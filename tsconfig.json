@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "types": ["vite/client", "node"],
+    "paths": {
+      // Match vite.config.ts: the shader library is vendored in this app.
+      "@fernantastic/shaderlibrary": [
+        "src/shaderlibrary/ShaderLibrary.ts",
+      ],
+      "@fernantastic/shaderlibrary/*": [
+        "src/shaderlibrary/*",
+      ],
+      // The vendored GUI the library imports as a bare specifier.
+      "tweaks": [
+        "src/shaderlibrary/thirdparty/tweaks/tweaks/tweaks.d.ts",
+      ],
+      "tweaks/gui": [
+        "src/shaderlibrary/thirdparty/tweaks/tweaks/gui.d.ts",
+      ],
+    },
+
+    /* Linting */
+    "noImplicitAny": false,
+    "noFallthroughCasesInSwitch": true,
+  },
+  "include": ["src", "vite.config.ts"],
+  "exclude": ["dist"],
+}

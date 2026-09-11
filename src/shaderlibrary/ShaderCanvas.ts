@@ -1,0 +1,2676 @@
+import { RenderTexture } from "./ShaderPass";
+import { splatSpriteUrl } from "./utils/textures";
+import { Bool, Float } from "./thirdparty/tweaks/tweaks/tweaks";
+import type { TweakGroup, TweakRegister } from "./thirdparty/tweaks/tweaks/tweaks";
+import type { UniformParser } from "./UniformParser";
+import { groupHasUniform, uniformKeys } from "./UniformParser";
+import type { TweakSchema } from "./tweaking/Tweaking";
+
+const coreIncludes = import.meta.glob("./includes/*.frag", {
+  query: "?raw",
+  eager: true,
+  import: "default",
+}) as Record<string, string>;
+
+export const includeFiles: Record<string, string> = {};
+
+/**
+ * How the engine's own includes are addressed outside the shader compiler: by
+ * the code panel's tabs and by the dev server's load/save endpoints. They live
+ * in the library package rather than in any project, so a repo-relative path
+ * would resolve against the host app and miss — the prefix is what tells the
+ * dev plugin to resolve against its own root instead.
+ */
+export const CORE_INCLUDE_PREFIX = "@shaderlibrary/src/includes/";
+
+/** Engine include sources, keyed by {@link CORE_INCLUDE_PREFIX} path. The
+ *  bundled copy, and so the fallback when no dev server is there to read the
+ *  file that is actually on disk. */
+export const coreIncludeSources: Record<string, string> = {};
+
+function loadIncludesFromGlob(globMap: Record<string, string>): void {
+  for (const [path, content] of Object.entries(globMap)) {
+    const filename = path.split("/").pop()!;
+    includeFiles[`./includes/${filename}`] = content;
+  }
+}
+
+/**
+ * Include files that belong to one sketch, as sketch id → basename → source.
+ * Looked up before {@link includeFiles}, so a sketch's own file wins over a
+ * shared include of the same name — and, more to the point, two sketches can
+ * hold files of the same name without one clobbering the other. That is what
+ * makes duplicating a multi-file sketch a matter of copying its folder.
+ */
+export const sketchIncludeFiles: Record<
+  string,
+  Record<string, string>
+> = {};
+
+// Core engine includes (shared across every project) with ./includes/ prefix.
+loadIncludesFromGlob(coreIncludes);
+for (const [path, content] of Object.entries(coreIncludes)) {
+  coreIncludeSources[`${CORE_INCLUDE_PREFIX}${path.split("/").pop()}`] = content;
+}
+
+/**
+ * Register additional include files from a project's includes folder.
+ * Called by main.ts for each discovered project.
+ */
+export async function registerProjectIncludes(
+  globLoaders: Record<string, () => Promise<string>>,
+): Promise<void> {
+  const loadedIncludes: Record<string, string> = {};
+  for (const [path, loader] of Object.entries(globLoaders)) {
+    loadedIncludes[path] = await loader();
+  }
+  loadIncludesFromGlob(loadedIncludes);
+}
+
+/** Register a project's sketch-local includes, keyed by sketch id. */
+export async function registerSketchIncludes(
+  bySketch: Record<string, Record<string, () => Promise<string>>>,
+): Promise<void> {
+  for (const [sketchId, files] of Object.entries(bySketch)) {
+    const target = (sketchIncludeFiles[sketchId] ??= {});
+    for (const [basename, loader] of Object.entries(files)) {
+      target[basename] = await loader();
+    }
+  }
+}
+
+/**
+ * Rendering mode for a registered pass.
+ *   Single   — main() renders straight to the screen.
+ *   TwoPass  — main() renders into the pass FBO (u_pass_1 / u_pass_1_data),
+ *              then main_pass_two() composes the final output to the screen.
+ */
+export enum PassMode {
+  Single = "single",
+  TwoPass = "two-pass",
+}
+
+/** One pass of a {@link ShaderCanvas.loadShaderChain} chain. */
+export interface ChainPassSpec {
+  /** Identifies the pass. Later passes sample it as `u_pass_<name>`, so this
+   *  has to be a valid GLSL identifier fragment and unique within the chain. */
+  name: string;
+  /** The pass's fragment source (`#include`s are expanded as usual). */
+  source: string;
+  /**
+   * Allocate this pass's target as RGBA16F instead of RGBA8. Turn it on when
+   * the pass carries linear HDR colour a later pass tonemaps, or packs
+   * something that isn't colour (depth, a blur radius) into a channel — 8 bits
+   * quantise both away. See {@link RenderTexture.hdr}.
+   */
+  hdr?: boolean;
+  /** Keep a mip chain, so later passes can `textureLod()` this one. Ignored on
+   *  the final pass, whose output goes straight to the canvas. */
+  mipmaps?: boolean;
+}
+
+/** Internal per-pass state for an active chain. */
+interface ChainPass extends Required<Omit<ChainPassSpec, "source">> {
+  source: string;
+  program: WebGLProgram | null;
+  target: RenderTexture | null;
+  /** Texture unit this pass's output is bound to for later passes. */
+  unit: number;
+}
+
+/** Keys identifying each independently-configurable render pass. */
+export type PassKey =
+  | "main"
+  | "mainData"
+  | "second"
+  | "geoColor"
+  | "geoDepth"
+  | "geoNormals"
+  | "cubeColor"
+  | "cubeDepth";
+
+/** Per-pass render configuration. */
+export interface PassSetting {
+  /** When false the pass is skipped entirely (not processed). */
+  enabled: boolean;
+  /** Absolute resolution multiplier applied to the base canvas size. */
+  downsample: number;
+  /**
+   * Depth passes only: when false (the default) the pass reuses its colour
+   * counterpart's downsample (geoDepth→geoColor, cubeDepth→cubeColor). When
+   * true the pass uses its own `downsample`.
+   */
+  overrideResolution?: boolean;
+  /**
+   * Keep a mip chain for this pass's texture (off by default). Enables
+   * textureLod() blurs of the pass, at the cost of regenerating mips each frame.
+   */
+  mipmaps?: boolean;
+  /**
+   * Main-pipeline passes (main / mainData / second) only: when true (the
+   * default) the pass's height is capped at 950 device pixels (aspect
+   * preserved) to bound texture memory on high-DPI displays. Toggle off to
+   * render at the full base×downsample resolution.
+   */
+  capResolution?: boolean;
+}
+
+/** A configurable pass available for the current experiment (dev panel UI). */
+export interface PassInfo {
+  key: PassKey;
+  /** Display label, sourced from the pass where it owns one. */
+  label: string;
+  /** Whether this pass inherits another pass's resolution unless overridden. */
+  follows: boolean;
+}
+
+/** A texture that can be shown in the debug-view selector. */
+export interface DebugView {
+  label: string;
+  /** Mode id consumed by debugView / the debug shader. */
+  mode: number;
+}
+
+/** Render-pass contract implemented by optional extensions. */
+export interface CanvasPass {
+  readonly colorLabel: string;
+  readonly dataLabel: string;
+  readonly screenLabel: string;
+  readonly colorAttachment: WebGLTexture | null;
+  readonly dataAttachment: WebGLTexture | null;
+  readonly screenAttachment: WebGLTexture | null;
+  readonly combined: boolean;
+  readonly geoPasses?: Array<{ key: PassKey; label: string }>;
+  readonly debugTextureNames?: Readonly<Record<number, string>>;
+  readonly debugCubeTextureNames?: Readonly<Record<number, string>>;
+  setLabels(color: string, data: string, screen: string): void;
+  setMipmaps(color: boolean, data: boolean): void;
+  setScreenMipmaps(value: boolean): void;
+  resize(colorWidth: number, colorHeight: number, dataWidth: number, dataHeight: number): void;
+  ensureSize(colorWidth: number, colorHeight: number, dataWidth?: number, dataHeight?: number): void;
+  ensureScreenSize(width: number, height: number): void;
+  bindColorFBO(): void;
+  bindDataFBO(): void;
+  bindScreenFBO(): void;
+  bindUniforms(): void;
+  generateMipmaps(): void;
+  reattachTextures(): void;
+  dispose(): void;
+}
+
+/**
+ * ShaderCanvas — WebGL2 fullscreen quad renderer.
+ *
+ * Standard uniforms automatically provided every frame:
+ *   uniform float u_time;          // seconds since experiment start
+ *   uniform vec2  u_resolution;    // canvas size in pixels
+ *   uniform vec2  u_mouse;         // mouse/touch position, 0..1 normalized, origin bottom-left
+ *   uniform float u_aspect;        // width / height
+ *
+ * Add extra uniforms via setUniform(). Supported types: float, vec2, vec3, vec4, int.
+ */
+export class ShaderCanvas {
+  private _gl: WebGL2RenderingContext;
+  private program: WebGLProgram | null = null;
+
+  /** True once the shader program has been compiled and linked. */
+  get isShaderReady(): boolean {
+    return this.program !== null;
+  }
+  private vao: WebGLVertexArrayObject | null = null;
+  /**
+   * Uniform locations cached per program. `gl.getUniformLocation()` is a slow
+   * synchronous driver round-trip, so we query each name once per program and
+   * reuse it across frames. Keyed by program (locations are program-specific)
+   * and stores `null` too, so missing uniforms aren't re-queried every draw.
+   */
+  private uniformCache: Map<
+    WebGLProgram,
+    Map<string, WebGLUniformLocation | null>
+  > = new Map();
+  private pendingUniforms: Map<string, number[]> = new Map();
+  /** Expose the pending-uniforms map for read-only iteration (used by Tweaks
+   *  to auto-discover runtime uniforms). */
+  /** The value a uniform was last given, built-ins included. */
+  getUniformValue(name: string): readonly number[] | undefined {
+    return this.lastUniformValues.get(name);
+  }
+
+  getPendingUniforms(): ReadonlyMap<string, readonly number[]> {
+    return this.pendingUniforms as ReadonlyMap<string, readonly number[]>;
+  }
+  /** The raw fragment shader source currently loaded, if any. */
+  fragSource = "";
+  /** Last value applied for each uniform — see applyUniform. */
+  private readonly lastUniformValues = new Map<string, number[]>();
+  /** The fragment source with all #include directives resolved. */
+  resolvedSource = "";
+
+  private additionalTextures: Map<
+    string,
+    { texture: WebGLTexture; unit: number; url: string }
+  > = new Map();
+  /** In-flight setTexture() loads: sampler name → the url currently loading.
+   *  Backs setTexture()'s dedup + last-request-wins supersession. */
+  private _pendingTextureLoads: Map<string, string> = new Map();
+  /** URLs whose image load failed. Never retried — see guard 4 in setTexture(). */
+  private _failedTextureUrls: Set<string> = new Set();
+  /** Cube map textures loaded from a URL and bound as samplerCube uniforms. */
+  private additionalCubeTextures: Map<
+    string,
+    { texture: WebGLTexture; unit: number; url: string }
+  > = new Map();
+  private cubeTexturePromise: Promise<void> = Promise.resolve();
+  /**
+   * Builds a cubemap WebGLTexture from an equirectangular image URL. Injected by
+   * a renderer extension. Until one is supplied, cube requests are deferred.
+   */
+  private equirectConverter:
+    ((url: string) => Promise<WebGLTexture | null>) | null = null;
+  private pendingCubeTextures: { uniformName: string; url: string }[] = [];
+  private nextTextureUnit = 2;
+
+  /**
+   * Two 1×1 placeholder textures (one 2D, one cube) parked on two reserved,
+   * never-otherwise-used texture units. Before every draw, EVERY sampler in the
+   * program is first pointed at the placeholder unit matching its type; the real
+   * binding loops then override the samplers we actually have. This makes any
+   * sampler that hasn't been given a texture yet — a sketch's `u_texture*` while
+   * its image is still loading, or `u_sky1` before the cubemap finishes building
+   * — resolve to a valid, correctly-typed unit instead of falling back to the
+   * default unit 0. Without it two failure modes appear on the first few frames:
+   *   • unit 0 still holds a first-pass FBO attachment → the first-pass draw
+   *     samples the target it renders into (WebGL "feedback loop" error), and
+   *   • an unbound samplerCube and an unbound sampler2D both default to unit 0
+   *     ("GL_INVALID_OPERATION: two textures of different types use the same
+   *     sampler location").
+   */
+  private _dummyTexture: WebGLTexture | null = null;
+  private _dummyCubeTexture: WebGLTexture | null = null;
+  private _dummyUnits: { tex2D: number; cube: number } | null = null;
+  /** Sampler uniforms per program: their location + whether they're a cube. */
+  private _samplerUniformCache: Map<
+    WebGLProgram,
+    { loc: WebGLUniformLocation; isCube: boolean; size: number }[]
+  > = new Map();
+
+  private getDummyTexture(): WebGLTexture {
+    if (this._dummyTexture) return this._dummyTexture;
+    const gl = this._gl;
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+      new Uint8Array([0, 0, 0, 255]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this._dummyTexture = tex;
+    return tex;
+  }
+
+  private getDummyCubeTexture(): WebGLTexture {
+    if (this._dummyCubeTexture) return this._dummyCubeTexture;
+    const gl = this._gl;
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
+    const px = new Uint8Array([0, 0, 0, 255]);
+    for (let f = 0; f < 6; f++) {
+      gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + f, 0, gl.RGBA, 1, 1, 0,
+        gl.RGBA, gl.UNSIGNED_BYTE, px);
+    }
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this._dummyCubeTexture = tex;
+    return tex;
+  }
+
+  /** The two reserved units for the placeholder textures: the top two fragment
+   *  texture units, which the sketch/first-pass texture units (starting at 2,
+   *  plus 10/11 for the first pass) never reach in practice. */
+  private getDummyUnits(): { tex2D: number; cube: number } {
+    if (this._dummyUnits) return this._dummyUnits;
+    const max = this._gl.getParameter(
+      this._gl.MAX_TEXTURE_IMAGE_UNITS,
+    ) as number;
+    this._dummyUnits = { tex2D: max - 1, cube: max - 2 };
+    return this._dummyUnits;
+  }
+
+  /** Active sampler uniforms of a program (cached; cleared on shader reload). */
+  private getSamplerUniforms(
+    program: WebGLProgram,
+  ): { loc: WebGLUniformLocation; isCube: boolean; size: number }[] {
+    const cached = this._samplerUniformCache.get(program);
+    if (cached) return cached;
+    const gl = this._gl;
+    const list: { loc: WebGLUniformLocation; isCube: boolean; size: number }[] =
+      [];
+    const n = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
+    for (let i = 0; i < n; i++) {
+      const info = gl.getActiveUniform(program, i);
+      if (!info) continue;
+      const isCube =
+        info.type === gl.SAMPLER_CUBE || info.type === gl.SAMPLER_CUBE_SHADOW;
+      const is2D =
+        info.type === gl.SAMPLER_2D || info.type === gl.SAMPLER_2D_SHADOW;
+      if (!isCube && !is2D) continue;
+      // Array samplers report a name like "u_foo[0]"; the base name locates the
+      // whole array so uniform1iv can set every element.
+      const baseName = info.name.replace(/\[0\]$/, "");
+      const loc = gl.getUniformLocation(program, baseName);
+      if (!loc) continue;
+      list.push({ loc, isCube, size: info.size });
+    }
+    this._samplerUniformCache.set(program, list);
+    return list;
+  }
+
+  /** Expose the WebGL2 context for advanced renderer extensions. */
+  get webglContext(): WebGL2RenderingContext {
+    return this._gl;
+  }
+
+  /**
+   * Externally-managed textures bound as sampler2D uniforms during every draw call.
+   * Added via setTextureGL(). The caller owns the texture lifecycle.
+   */
+  private externalTextures: Map<
+    string,
+    { texture: WebGLTexture; unit: number }
+  > = new Map();
+
+  /**
+   * Externally-managed CUBE map textures bound as samplerCube uniforms.
+   * Same lifecycle as externalTextures, but bound as TEXTURE_CUBE_MAP.
+   */
+  private externalCubeTextures: Map<
+    string,
+    { texture: WebGLTexture; unit: number }
+  > = new Map();
+
+  private _resizeObserver: ResizeObserver | null = null;
+
+  public time = 0;
+  public mouseX = 0.5;
+  public mouseY = 0.5;
+  /** 1 while a pointer/mouse button is held down, 0 otherwise (uniform u_mouseButton). */
+  public mouseButton = 0;
+  /** Cumulative pixel-space drag offset (dpr-adjusted), fed into uniform u_drag. */
+  public dragX = 0;
+  public dragY = 0;
+  public fps = 0;
+  public simulateTilt = false;
+
+  /**
+   * Per-pass render settings. Each pass has an `enabled` toggle (skip
+   * processing entirely) and an absolute `downsample` factor (1 = full
+   * resolution, 0.5 = half) applied to the base canvas size.
+   *
+   * Pass keys:
+   *   main      — the main/first pass (renders main()).
+   *   second    — the second pass (main_pass_two()), only in TwoPass mode.
+   *   geoColor  — extension-provided geometry colour (+ normals).
+   *   geoDepth  — extension-provided packed geometry depth.
+   *   cubeColor — scene cubemap colour.
+   *   cubeDepth — scene cubemap packed depth.
+   */
+  public passSettings: Record<PassKey, PassSetting> = {
+    main: { enabled: true, downsample: 1, mipmaps: false, capResolution: true },
+    mainData: {
+      enabled: true,
+      downsample: 1,
+      overrideResolution: false,
+      mipmaps: false,
+      capResolution: true,
+    },
+    second: {
+      enabled: true,
+      downsample: 1,
+      overrideResolution: false,
+      mipmaps: false,
+      capResolution: true,
+    },
+    geoColor: {
+      enabled: true,
+      downsample: 1,
+      overrideResolution: false,
+      mipmaps: false,
+    },
+    geoDepth: {
+      enabled: true,
+      downsample: 1,
+      overrideResolution: false,
+      mipmaps: false,
+    },
+    geoNormals: {
+      enabled: true,
+      downsample: 1,
+      overrideResolution: false,
+      mipmaps: false,
+    },
+    cubeColor: { enabled: true, downsample: 1, mipmaps: false },
+    cubeDepth: {
+      enabled: true,
+      downsample: 1,
+      overrideResolution: false,
+      mipmaps: false,
+    },
+  };
+
+  /**
+   * Effective downsample for a pass. Passes that don't override their
+   * resolution inherit (recursively) the pass they follow: second→main,
+   * geoColor→main, geoDepth→geoColor, cubeDepth→cubeColor.
+   */
+  effectiveDownsample(key: PassKey): number {
+    const s = this.passSettings[key];
+    if (!s.overrideResolution) {
+      // The data buffer follows the colour buffer unless overridden.
+      if (key === "mainData") return this.effectiveDownsample("main");
+      if (key === "second") return this.effectiveDownsample("main");
+      if (key === "geoDepth") return this.effectiveDownsample("geoColor");
+      if (key === "geoNormals") return this.effectiveDownsample("geoColor");
+      if (key === "cubeDepth") return this.effectiveDownsample("cubeColor");
+    }
+    return s.downsample;
+  }
+
+  /**
+   * The configurable passes available for the current experiment, in display
+   * order, each carrying its label. The dev panel builds its per-pass config
+   * folders from this list, so it always matches what the experiment uses.
+   */
+  getPasses(): PassInfo[] {
+    const passes: PassInfo[] = [
+      { key: "main", label: this._pass?.colorLabel || "Main", follows: false },
+    ];
+    if (this.hasSecondPass) {
+      passes.push(
+        {
+          key: "mainData",
+          label: this._pass?.dataLabel || "Main (Depth+Data)",
+          follows: true,
+        },
+        {
+          key: "second",
+          label: this._pass?.screenLabel || "Second",
+          follows: true,
+        },
+      );
+    }
+    if (this.hasGeoPass) {
+      // Labels come from the geo passes themselves (uniformName/label live on
+      // the pass). geoDepth/geoNormals follow geoColor's resolution.
+      const geo = this._pass?.geoPasses ?? [
+        { key: "geoColor" as PassKey, label: "Geo (Color)" },
+        { key: "geoDepth" as PassKey, label: "Geo (Depth)" },
+        { key: "geoNormals" as PassKey, label: "Geo (Normals)" },
+      ];
+      for (const g of geo) {
+        passes.push({
+          key: g.key,
+          label: g.label,
+          follows: g.key !== "geoColor",
+        });
+      }
+    }
+    if (this.hasGeoPassCubemap) {
+      passes.push(
+        { key: "cubeColor", label: "Cubemap Color", follows: false },
+        { key: "cubeDepth", label: "Cubemap Depth", follows: true },
+      );
+    }
+    return passes;
+  }
+
+  /**
+   * The textures viewable in the debug-view selector for the current
+   * experiment, using the same labels as the pass config folders so the two
+   * lists stay 1:1. "None" (0) is always first.
+   */
+  getDebugViews(): DebugView[] {
+    const views: DebugView[] = [{ label: "None", mode: 0 }];
+    // Debug mode id per pass key (consumed by the debug shader for unpacking).
+    const modeByKey: Partial<Record<PassKey, number>> = {
+      main: 1,
+      mainData: 2,
+      second: 3,
+      geoColor: 4,
+      geoDepth: 5,
+      geoNormals: 6,
+      cubeColor: 7,
+      cubeDepth: 8,
+    };
+    for (const p of this.getPasses()) {
+      const mode = modeByKey[p.key];
+      if (mode !== undefined) views.push({ label: p.label, mode });
+    }
+    return views;
+  }
+
+  /** The pass whose output reaches the screen (drives the canvas resolution). */
+  private get screenPassKey(): PassKey {
+    return this.hasSecondPass ? "second" : "main";
+  }
+
+  /**
+   * Multiplier applied to the on-screen canvas resolution. Derived from the
+   * downsample of whichever pass terminates at the screen. Kept as an accessor
+   * for backward compatibility with existing call sites.
+   */
+  get pixelScale(): number {
+    return this.effectiveDownsample(this.screenPassKey);
+  }
+  set pixelScale(value: number) {
+    this.passSettings[this.screenPassKey].downsample = value;
+  }
+
+  /** Base canvas pixel size (device pixels, before any downsample). */
+  basePixelSize(): { width: number; height: number } {
+    // A forced capture size is authoritative here too. The passes must be
+    // sized to what is being captured, not to however large the preview
+    // happens to be on screen — otherwise resizing the window changes the
+    // pass resolution, and with it the look, while you are setting a capture
+    // up. When a crop viewport is set, that is the real framed size, so the
+    // passes take its dimensions rather than the full output's.
+    if (this.captureSize) {
+      const v = this.captureViewport;
+      return {
+        width: Math.max(1, Math.round(v ? v.w : this.captureSize.width)),
+        height: Math.max(1, Math.round(v ? v.h : this.captureSize.height)),
+      };
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    // Attached canvas: device pixels = CSS size × dpr. Detached/offscreen canvas
+    // (clientWidth 0, e.g. the thumbnail-capture canvas) has no layout size, so
+    // its drawing-buffer (canvas.width/height) is already the device-pixel size —
+    // use it directly. Matches resize()'s clientWidth===0 fallback; otherwise the
+    // pass FBOs would collapse to 1px and render blank thumbnails.
+    return {
+      width: Math.max(
+        1,
+        this.canvas.clientWidth
+          ? Math.floor(this.canvas.clientWidth * dpr)
+          : this.canvas.width,
+      ),
+      height: Math.max(
+        1,
+        this.canvas.clientHeight
+          ? Math.floor(this.canvas.clientHeight * dpr)
+          : this.canvas.height,
+      ),
+    };
+  }
+
+  /** Absolute device-pixel size for a given pass (base × its downsample). */
+  passPixelSize(key: PassKey): { width: number; height: number } {
+    const base = this.basePixelSize();
+    // A capture at full resolution ignores every pass's downsample: those
+    // settings exist to keep a sketch interactive while you work on it, and
+    // that trade is the wrong one when the frame is going into a file. The
+    // resolution cap below is skipped for the same reason.
+    const s = this.captureFullRes ? 1 : this.effectiveDownsample(key);
+    let width = Math.max(1, Math.floor(base.width * s));
+    let height = Math.max(1, Math.floor(base.height * s));
+
+    // Cap main-pipeline pass texture height (aspect preserved) to prevent
+    // excessive memory usage on high-DPI displays. Per-pass toggle, default on.
+    const canCap =
+      !this.captureFullRes &&
+      (key === "main" || key === "mainData" || key === "second");
+    if (
+      canCap &&
+      (this.passSettings[key].capResolution ?? true) &&
+      height > 950
+    ) {
+      const aspectRatio = width / height;
+      height = 950;
+      width = Math.max(1, Math.floor(height * aspectRatio));
+    }
+
+    return { width, height };
+  }
+
+  /** Rendering mode of the registered pass, set via attachPass(pass, mode). */
+  private _passMode: PassMode = PassMode.Single;
+  private secondPassProgram: WebGLProgram | null = null;
+
+  /** True when the registered pass uses the two-pass (composite) pipeline. */
+  get hasSecondPass(): boolean {
+    return this._passMode === PassMode.TwoPass;
+  }
+
+  /** When true, externally-managed geo pass textures (u_pass_geo_*) are
+   *  bound during every draw call. Independent of the pass mode.
+   *  The pass is rendered only when the active extension requests it. */
+  useGeoPass = true;
+
+  /** True when a geo pass is actually in use — i.e. an attached pass has
+   *  registered geo textures. Used to decide whether
+   *  to surface geo pass controls/debug views. */
+  get hasGeoPass(): boolean {
+    return Boolean(this._pass?.geoPasses?.length);
+  }
+
+  /** True when the current pass was configured with a scene cubemap. Tracks the
+   *  config (set in setPass) rather than the lazily-bound cube texture, so the
+   *  dev panel's pass list is stable from the moment the experiment loads — the
+   *  cube texture itself only registers on the first render. */
+  private _cubemapConfigured = false;
+  get hasGeoPassCubemap(): boolean {
+    return this._cubemapConfigured;
+  }
+
+  /**
+   * Debug view mode — overrides the screen output with a raw texture.
+   *   0 = off (normal rendering)
+   *   1 = First Pass (Color)
+   *   2 = First Pass (Data)
+   *   3 = Second Pass (Color) — same as 0
+   *   4 = Geo Pass (Color)
+   *   5 = Geo Pass (Depth)
+   *   6 = Geo Pass (Normals)
+   *   7 = Geo Pass (Cubemap Color)
+   *   8 = Geo Pass (Cubemap Depth)
+   */
+  debugView = 0;
+  private _debugCubeProgram: WebGLProgram | null = null;
+  private _debugProgram: WebGLProgram | null = null;
+
+  /**
+   * ShaderPass managed by the experiment.  When set, the two‑pass pipeline
+   * renders into this pass's FBO and samples its textures.
+   */
+  private _pass: CanvasPass | null = null;
+  private _prevColorMipmaps = false;
+  private _prevDataMipmaps = false;
+  /** In single-pass mode, the downsampled color texture (if downsample < 1). */
+  private _singlePassColor: RenderTexture | undefined;
+
+  /** The render pass owned by the canvas (geo + FBO), or null if none. */
+  get geoPass(): CanvasPass | null {
+    return this._pass;
+  }
+
+  /**
+   * Create and register the render pass for this experiment, selecting its
+   * rendering mode. The canvas owns the pass and disposes it on teardown.
+   *   PassMode.Single  — main() renders straight to the screen.
+   *   PassMode.TwoPass — main() renders into the pass FBO, then
+   *                      main_pass_two() composes the final output.
+   *
+   * Returns the created pass (also reachable via `canvas.geoPass`). Call this
+   * BEFORE loadShader() so the second-pass program is built for the mode and
+   * the geo textures survive the shader's texture reset.
+   */
+  attachPass(pass: CanvasPass, mode: PassMode, cubemapConfigured = false): CanvasPass {
+    this._pass?.dispose();
+    this._pass = pass;
+    this._passMode = mode;
+    this._cubemapConfigured = cubemapConfigured;
+    // Label the pass textures here, where we know the mode. The dev panel reads
+    // these back via getPasses() / getDebugViews().
+    pass.setLabels(
+      mode === PassMode.TwoPass ? "Main (Color)" : "Main",
+      "Main (Depth+Data)",
+      "Second",
+    );
+    // The pass FBO is sized on the first render() via ensureSize(), respecting
+    // the `main` pass downsample. No eager resize needed here.
+    return pass;
+  }
+
+  /** Dispose & detach the current pass (call when tearing down an experiment). */
+  clearPass(): void {
+    this._pass?.dispose();
+    this._pass = null;
+    this._passMode = PassMode.Single;
+    this._cubemapConfigured = false;
+  }
+
+  private extParallel: { COMPLETION_STATUS_KHR: number } | null = null;
+  private pendingRecompile: {
+    program: WebGLProgram;
+    vs: WebGLShader;
+    fs: WebGLShader;
+    fragSource: string;
+    resolvedSource: string;
+    onReady: () => void;
+  } | null = null;
+
+  /**
+   * Optional callback fired when an async recompile succeeds.
+   * The dev-panel Debug module uses this to clear previous errors.
+   */
+  onRecompileSuccess: (() => void) | null = null;
+
+  /**
+   * Optional callback fired when an async recompile fails (link error).
+   * The dev-panel Debug module hooks into this to surface errors in-viewport.
+   */
+  onRecompileError: ((message: string) => void) | null = null;
+
+  /**
+   * When true (dev only — set by main.ts), {@link pollGlError} checks
+   * `gl.getError()` after each frame and reports the first GL error loudly.
+   * These errors (framebuffer feedback loops, bad binds) otherwise only appear
+   * as easily-missed Chromium console spam. gl.getError() stalls the pipeline,
+   * so this stays off in production.
+   */
+  debugCheckGlError = false;
+  /** Fired (once per sketch) when {@link pollGlError} sees a GL error. */
+  onGlError: ((message: string) => void) | null = null;
+  /** Report each sketch's first GL error only; reset on shader load. */
+  private _glErrorReported = false;
+
+  /** Expose the underlying canvas element for drag-physics normalisation. */
+  get canvasEl(): HTMLCanvasElement {
+    return this.canvas;
+  }
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    options: { preserveDrawingBuffer?: boolean } = {},
+  ) {
+    // `preserveDrawingBuffer` keeps the rendered image readable by toDataURL()
+    // after the draw call (used for offline thumbnail capture). It carries a
+    // small perf cost, so the live canvas leaves it off.
+    const gl = canvas.getContext("webgl2", {
+      preserveDrawingBuffer: options.preserveDrawingBuffer ?? false,
+    });
+    if (!gl) {
+      throw new Error("WebGL2 not supported");
+    }
+
+    this._gl = gl;
+    this.extParallel =
+      (gl.getExtension("KHR_parallel_shader_compile") as {
+        COMPLETION_STATUS_KHR: number;
+      } | null) ?? null;
+    this.setupQuad();
+    this.resize();
+    this._resizeObserver = new ResizeObserver(() => this.resize());
+    this._resizeObserver.observe(canvas);
+  }
+
+  /**
+   * Inject an equirect→cubemap converter. Any cube texture requested before
+   * this was available is built now.
+   */
+  setEquirectConverter(
+    fn: ((url: string) => Promise<WebGLTexture | null>) | null,
+  ): void {
+    this.equirectConverter = fn;
+    if (!fn) {
+      this.additionalCubeTextures.clear();
+      this.cubeTexturePromise = Promise.resolve();
+      return;
+    }
+    const pending = this.pendingCubeTextures;
+    this.pendingCubeTextures = [];
+    for (const { uniformName, url } of pending) {
+      void this.setTextureCube(uniformName, url);
+    }
+  }
+
+  /** Load an equirectangular image, convert it to a cube map, and bind it as a
+   *  samplerCube uniform (e.g. "u_sky1"). */
+  async setTextureCube(uniformName: string, url: string): Promise<void> {
+    const existing = this.additionalCubeTextures.get(uniformName);
+    if (existing && existing.url === url) return;
+
+    // A renderer extension may not have supplied the converter yet.
+    if (!this.equirectConverter) {
+      this.pendingCubeTextures = this.pendingCubeTextures.filter(
+        (p) => p.uniformName !== uniformName,
+      );
+      this.pendingCubeTextures.push({ uniformName, url });
+      return;
+    }
+
+    const converter = this.equirectConverter;
+    this.cubeTexturePromise = (async () => {
+      try {
+        const tex = await converter(url);
+        if (!tex || this.equirectConverter !== converter) return;
+        const prev = this.additionalCubeTextures.get(uniformName);
+        // The cubemap texture is owned by the converter — never delete it here.
+        const unit = prev ? prev.unit : this.nextTextureUnit++;
+        this.additionalCubeTextures.set(uniformName, { texture: tex, unit, url });
+      } catch (err) {
+        // A skybox that won't load (missing file, blocked request) should cost
+        // you the reflection, not the sketch: leave the sampler unbound and
+        // carry on. Swallowing it here also stops the rejection escaping as an
+        // "Uncaught (in promise)" — sketches call this as
+        // `void canvas.setTextureCube(...)`, so nothing was ever attached to
+        // catch it, and the same rejection was handed out again by
+        // getCubeTexturesPromise().
+        console.warn(
+          `Cube texture failed to load for ${uniformName} (${url}) — sampler left unbound.`,
+          err,
+        );
+      }
+    })();
+
+    await this.cubeTexturePromise;
+  }
+
+  getCubeTexturesPromise(): Promise<void> {
+    return this.cubeTexturePromise;
+  }
+
+  /**
+   * Register an externally-managed WebGL texture as a sampler2D uniform.
+   * The texture must be in this ShaderCanvas's GL context.
+   * Pass `null` to unregister. The caller owns creation and deletion.
+   */
+  setTextureGL(uniformName: string, texture: WebGLTexture | null): void {
+    if (texture === null) {
+      this.externalTextures.delete(uniformName);
+      return;
+    }
+    const existing = this.externalTextures.get(uniformName);
+    if (existing) {
+      existing.texture = texture;
+      return;
+    }
+    const unit = this.nextTextureUnit++;
+    this.externalTextures.set(uniformName, { texture, unit });
+  }
+
+  /**
+   * Register an externally-managed CUBE MAP texture as a samplerCube uniform.
+   * The texture must be in this ShaderCanvas's GL context.
+   * Pass `null` to unregister. The caller owns creation and deletion.
+   */
+  setTextureGLCube(uniformName: string, texture: WebGLTexture | null): void {
+    if (texture === null) {
+      this.externalCubeTextures.delete(uniformName);
+      return;
+    }
+    const existing = this.externalCubeTextures.get(uniformName);
+    if (existing) {
+      existing.texture = texture;
+      return;
+    }
+    const unit = this.nextTextureUnit++;
+    this.externalCubeTextures.set(uniformName, { texture, unit });
+  }
+
+  /** Load a 2D image and bind it as a sampler2D uniform */
+  async setTexture(uniformName: string, url: string): Promise<void> {
+    // Single source of truth for "is this texture loaded / loading?". Callers
+    // (e.g. applyTweaks) fire this every frame; the dedup below makes that safe
+    // and cheap, so no external "did I already request this?" cache is needed —
+    // that split-brain is exactly what silently dropped textures on a sketch
+    // switch. Three guards:
+    //   1. already bound with this url        → nothing to do
+    //   2. already loading this url           → let the in-flight load finish
+    //   3. a newer url was requested meanwhile → drop this stale result
+    if (this.additionalTextures.get(uniformName)?.url === url) return;
+    if (this._pendingTextureLoads.get(uniformName) === url) return;
+    //   4. already failed once → don't ask again. applyTweaks() re-declares
+    //      every texture every frame, so without this a URL that 404s is
+    //      retried at 60fps forever, one rejected promise per frame.
+    if (this._failedTextureUrls.has(url)) return;
+    this._pendingTextureLoads.set(uniformName, url);
+
+    const img = new Image();
+    // Required for textures hosted on an external origin. A
+    // cross-origin image loaded without this taints the canvas, and a tainted
+    // canvas makes toDataURL/toBlob/readPixels throw — which would break
+    // screenshots and video export at export time, long after the load that
+    // caused it. Must be set before .src. Harmless for same-origin and data:
+    // URLs; the host must send Access-Control-Allow-Origin to match.
+    img.crossOrigin = "anonymous";
+    img.src = url;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
+      });
+    } catch {
+      if (this._pendingTextureLoads.get(uniformName) === url) {
+        this._pendingTextureLoads.delete(uniformName);
+      }
+      // Warn once and give up on this URL rather than rethrowing. Callers use
+      // `void this.setTexture(...)` from a per-frame loop, so a rejection here
+      // was never caught by anything — it just printed an uncaught error every
+      // frame. A texture that will not load should cost you that texture, not
+      // the console. Same reasoning as setTextureCube() below.
+      this._failedTextureUrls.add(url);
+      console.warn(
+        `Texture failed to load for ${uniformName} (${url}) — sampler left unbound.`,
+      );
+      return;
+    }
+
+    // Superseded by a newer setTexture() for this sampler while we awaited, or
+    // the context went away — drop this result without touching GL state.
+    if (this._pendingTextureLoads.get(uniformName) !== url) return;
+    const gl = this._gl;
+    if (gl.isContextLost()) {
+      this._pendingTextureLoads.delete(uniformName);
+      return;
+    }
+
+    const tex = gl.createTexture();
+    if (!tex) {
+      this._pendingTextureLoads.delete(uniformName);
+      return;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_LINEAR,
+    );
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.generateMipmap(gl.TEXTURE_2D);
+
+    // Re-read existing after the await: reuse its unit and free the old texture.
+    const existing = this.additionalTextures.get(uniformName);
+    if (existing) gl.deleteTexture(existing.texture);
+    const unit = existing ? existing.unit : this.nextTextureUnit++;
+    this.additionalTextures.set(uniformName, { texture: tex, unit, url });
+    this._pendingTextureLoads.delete(uniformName);
+  }
+
+  /** Tear down the previous sketch's shader state. Shared by {@link loadShader}
+   *  and {@link loadShaderChain}: both replace the running program(s) wholesale,
+   *  and everything keyed to a program (uniform locations, sampler units,
+   *  textures) has to go with it. */
+  private resetForLoad(fragSource: string): void {
+    // Drop any recompile that was still pending for the previous shader.
+    if (this.pendingRecompile) {
+      this._gl.deleteShader(this.pendingRecompile.vs);
+      this._gl.deleteShader(this.pendingRecompile.fs);
+      this._gl.deleteProgram(this.pendingRecompile.program);
+      this.pendingRecompile = null;
+    }
+    // Clean up previous shader and second-pass resources
+    if (this.program) {
+      this._gl.deleteProgram(this.program);
+      this.program = null;
+    }
+    if (this.secondPassProgram) {
+      this._gl.deleteProgram(this.secondPassProgram);
+      this.secondPassProgram = null;
+    }
+    this.disposeChain();
+    // FBO / textures are managed by the experiment's ShaderPass now.
+
+    this.uniformCache.clear();
+    this._samplerUniformCache.clear();
+    this.pendingUniforms.clear();
+    this._knownAutoUniforms.clear();
+    this.fragSource = fragSource;
+    for (const [, entry] of this.additionalTextures) {
+      this._gl.deleteTexture(entry.texture);
+    }
+    this.additionalTextures.clear();
+    // In-flight loads target the now-cleared textures — drop them so setTexture()
+    // sees a clean slate and reloads for the new sketch (a stale entry here would
+    // otherwise make it think a texture is still on its way and skip the reload).
+    this._pendingTextureLoads.clear();
+    this._requestedTextures.clear();
+    this._glErrorReported = false; // re-arm the dev GL-error check for this sketch
+    // External textures are caller-managed — just clear the map, don't delete
+    this.externalTextures.clear();
+    this.nextTextureUnit = 2;
+    // Cube textures (e.g. the skybox) persist across reloads — re-reserve their
+    // units against the reset counter so they don't collide with sampler2D units.
+    for (const [, entry] of this.additionalCubeTextures) {
+      entry.unit = this.nextTextureUnit++;
+    }
+    // Re-register the pass's geo textures, which were just cleared above.
+    this._pass?.reattachTextures();
+  }
+
+  /** Compile and activate a new fragment shader. Call this in experiment init(). */
+  loadShader(fragSource: string): void {
+    this.resetForLoad(fragSource);
+
+    this.resolvedSource = this.preprocessShader(fragSource);
+
+    // First-pass program: when multi-pass, inject the define so common.frag
+    // exposes the second output (fragData) for depth / extra data.
+    let firstPassSource = this.resolvedSource;
+    if (this.hasSecondPass) {
+      firstPassSource = this.resolvedSource.replace(
+        /(#version[^\n]+\n)/,
+        "$1#define USE_SECOND_PASS 1\n",
+      );
+    }
+    // Compile via the same non-blocking path as startShaderRecompile(), so
+    // the sketch's *initial* load doesn't stall the main thread waiting for
+    // the driver to finish linking (previously the dominant cost of a first
+    // page load). finalizePendingRecompile() — called every render() — picks
+    // this up once ready: it assigns this.program, rebuilds the second pass
+    // if any, and reports success/failure via the same callbacks used for
+    // hot-reload.
+    const { program, vs, fs } = this.createProgramAsync(
+      VERT_SOURCE,
+      firstPassSource,
+    );
+    this.pendingRecompile = {
+      program,
+      vs,
+      fs,
+      fragSource,
+      resolvedSource: this.resolvedSource,
+      onReady: () => {},
+    };
+
+    if (!this.extParallel) {
+      this.finalizePendingRecompile();
+    }
+  }
+
+
+  /**
+   * Compile and activate a chain of fragment shaders. Each entry is its own
+   * file and its own program, run in order once per frame; every pass but the
+   * last renders into a texture the later ones can sample, and the last one
+   * produces the picture.
+   *
+   * This is the shape a multi-pass Shadertoy already has (Buffer A → B → C →
+   * Image), and porting one is meant to be mechanical: each tab stays a
+   * separate file with its own `mainImage`, and names its inputs with its own
+   * `#define iChannel0 u_pass_<name>` at the top.
+   *
+   * A pass is sampled by the ones after it as `u_pass_<name>` — the `u_pass_`
+   * prefix is load-bearing, since UniformParser uses it to tell a pass texture
+   * from a texture the panel should offer a picker for. Sampling a *later*
+   * pass is not possible: only already-rendered targets are bound, which is
+   * also what keeps a pass from reading the target it is drawing into.
+   *
+   * The whole chain renders at the `main` pass resolution, so the existing
+   * downsample control scales all of it, and the final target is blitted to
+   * the canvas exactly as the single-pass path does.
+   *
+   * Call this in `init()` instead of {@link loadShader} — the two are
+   * alternatives, and whichever ran last is the one that renders.
+   */
+  loadShaderChain(specs: ChainPassSpec[]): void {
+    if (specs.length === 0) {
+      throw new Error("[ShaderCanvas] loadShaderChain() needs at least one pass");
+    }
+    const seen = new Set<string>();
+    for (const s of specs) {
+      if (seen.has(s.name)) {
+        throw new Error(
+          `[ShaderCanvas] Duplicate chain pass name "${s.name}" — each pass is bound to u_pass_${s.name}, so names must be unique.`,
+        );
+      }
+      seen.add(s.name);
+    }
+
+    this.resetForLoad(specs.map((s) => s.source).join("\n"));
+    this.resolvedSource = this.chainParseSource(specs);
+
+    const chain: ChainPass[] = [];
+    try {
+      for (const spec of specs) {
+        chain.push({
+          name: spec.name,
+          source: spec.source,
+          program: this.compileProgram(
+            VERT_SOURCE,
+            this.preprocessShader(spec.source),
+          ),
+          target: new RenderTexture(this._gl, "color"),
+          unit: this.nextTextureUnit++,
+          hdr: spec.hdr ?? false,
+          mipmaps: spec.mipmaps ?? false,
+        });
+      }
+    } catch (err) {
+      // A later pass failing to compile would otherwise leave the earlier
+      // programs and their texture units orphaned.
+      for (const p of chain) {
+        if (p.program) this._gl.deleteProgram(p.program);
+        p.target?.dispose();
+      }
+      throw err;
+    }
+
+    this._chain = chain;
+    this.program = chain[chain.length - 1].program;
+  }
+
+  /** True while a pass chain (rather than a single shader) is driving the canvas. */
+  get hasChain(): boolean {
+    return this._chain !== null;
+  }
+
+  /**
+   * The source UniformParser and the code panel see for a chain: every pass
+   * expanded, concatenated, with repeat `uniform` declarations dropped.
+   *
+   * The dedupe is the point. Each pass includes common.frag, so a naive
+   * concatenation declares `u_time` (and everything beside it) once per pass,
+   * and UniformParser pushes a meta per occurrence — the panel would show four
+   * copies of every control. Keeping the first declaration of each name gives
+   * the union of the chain's uniforms, which is exactly what the panel should
+   * drive: `applyUniform` is a no-op against a program that doesn't declare a
+   * given name, so one control can feed whichever passes use it.
+   */
+  private chainParseSource(specs: ChainPassSpec[]): string {
+    const declared = new Set<string>();
+    const out: string[] = [];
+    for (const spec of specs) {
+      for (const line of this.preprocessShader(spec.source).split("\n")) {
+        const m = line.match(/^\s*uniform\s+\w+\s+(\w+)/);
+        if (m) {
+          if (declared.has(m[1])) continue;
+          declared.add(m[1]);
+        }
+        out.push(line);
+      }
+    }
+    return out.join("\n");
+  }
+
+  /**
+   * Recompile every pass of the running chain from its stored source. Used by
+   * hot-reload: the sources are unchanged, but the include files they expand
+   * may not be, so re-running preprocessShader picks up the edit.
+   *
+   * Programs are swapped only once all of them have compiled, so a syntax error
+   * mid-edit leaves the previously running chain on screen rather than a
+   * half-updated one.
+   */
+  recompileChain(): void {
+    if (!this._chain) return;
+    const built: WebGLProgram[] = [];
+    try {
+      for (const pass of this._chain) {
+        built.push(
+          this.compileProgram(VERT_SOURCE, this.preprocessShader(pass.source)),
+        );
+      }
+    } catch (err) {
+      for (const p of built) this._gl.deleteProgram(p);
+      throw err;
+    }
+    this._chain.forEach((pass, i) => {
+      if (pass.program) this._gl.deleteProgram(pass.program);
+      pass.program = built[i];
+    });
+    this.uniformCache.clear();
+    this._samplerUniformCache.clear();
+    this.resolvedSource = this.chainParseSource(this._chain);
+    this.program = this._chain[this._chain.length - 1].program;
+  }
+
+  private _chain: ChainPass[] | null = null;
+
+  private disposeChain(): void {
+    if (!this._chain) return;
+    for (const p of this._chain) {
+      if (p.program) this._gl.deleteProgram(p.program);
+      p.target?.dispose();
+    }
+    this._chain = null;
+  }
+
+  /** Run the chain: every pass into its own target, then blit the last to the
+   *  canvas. Mirrors the single-pass path's present logic so downsample and
+   *  crop behave identically. */
+  private renderChain(
+    crop: { x: number; y: number; w: number; h: number } | null,
+    screenW: number,
+    screenH: number,
+  ): void {
+    const gl = this._gl;
+    const chain = this._chain!;
+    const size = this.passPixelSize("main");
+
+    for (let i = 0; i < chain.length; i++) {
+      const pass = chain[i];
+      const target = pass.target!;
+      target.hdr = pass.hdr;
+      // The final pass is what reaches the screen; a mip chain on it would be
+      // built and never sampled.
+      target.mipmaps = i < chain.length - 1 && pass.mipmaps;
+      target.ensureSize(size.width, size.height);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+      gl.viewport(0, 0, size.width, size.height);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+
+      this.drawWithProgram(
+        pass.program!,
+        () => {
+          // Only passes already rendered this frame — which is also what stops
+          // a pass sampling the target it is currently drawing into.
+          for (let j = 0; j < i; j++) {
+            const src = chain[j];
+            gl.activeTexture(gl.TEXTURE0 + src.unit);
+            gl.bindTexture(gl.TEXTURE_2D, src.target!.texture);
+            const loc = this.getUniformLocation(`u_pass_${src.name}`);
+            if (loc) gl.uniform1i(loc, src.unit);
+          }
+        },
+        size,
+      );
+
+      target.generateMipmaps();
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, screenW, screenH);
+    const out = chain[chain.length - 1].target!.texture;
+    if (crop) this._blitTextureCropped(out, crop);
+    else this._blitTextureToScreen(out);
+  }
+
+  /** Start a non-blocking shader recompile using KHR_parallel_shader_compile.
+   *  The onReady callback fires (inside render()) once the new program is linked.
+   *  Falls back to synchronous compile when the extension is unavailable. */
+  startShaderRecompile(fragSource: string, onReady: () => void): void {
+    if (this.pendingRecompile) {
+      this._gl.deleteShader(this.pendingRecompile.vs);
+      this._gl.deleteShader(this.pendingRecompile.fs);
+      this._gl.deleteProgram(this.pendingRecompile.program);
+      this.pendingRecompile = null;
+    }
+
+    const resolvedSource = this.preprocessShader(fragSource);
+
+    if (this.resolvedSource === resolvedSource) {
+      onReady();
+      return;
+    }
+
+    // When multi-pass, inject the define for the first-pass program
+    const firstPassSource = this.hasSecondPass
+      ? resolvedSource.replace(
+          /(#version[^\n]+\n)/,
+          "$1#define USE_SECOND_PASS 1\n",
+        )
+      : resolvedSource;
+
+    const { program, vs, fs } = this.createProgramAsync(
+      VERT_SOURCE,
+      firstPassSource,
+    );
+    this.pendingRecompile = {
+      program,
+      vs,
+      fs,
+      fragSource,
+      resolvedSource,
+      onReady,
+    };
+
+    if (!this.extParallel) {
+      this.finalizePendingRecompile();
+    }
+  }
+
+  /** Compile the second-pass program from the same resolved source.
+   *  Renames the original main() to main_first_pass() and appends a
+   *  wrapper main() that calls main_pass_two(). */
+  private setupSecondPass(): void {
+    // Replace the first occurrence of 'void main(...)' with 'void main_first_pass(...)'
+    // then append a new main() that calls main_pass_two().
+    // Using a simple string search to avoid regex escape-character issues.
+    const searchStr = "void main(";
+    const replaceStr = "void main_first_pass(";
+    const idx = this.resolvedSource.indexOf(searchStr);
+    if (idx === -1) {
+      console.warn(
+        "[ShaderCanvas] Could not find main() for second pass. Disabling.",
+      );
+      this._passMode = PassMode.Single;
+      return;
+    }
+    const secondSource =
+      this.resolvedSource.slice(0, idx) +
+      replaceStr +
+      this.resolvedSource.slice(idx + searchStr.length) +
+      "\n\nvoid main() { main_pass_two(); }\n";
+
+    if (this.secondPassProgram) {
+      this._gl.deleteProgram(this.secondPassProgram);
+    }
+    try {
+      this.secondPassProgram = this.compileProgram(VERT_SOURCE, secondSource);
+      console.log(
+        "[ShaderCanvas] Second-pass program compiled OK (",
+        secondSource.length,
+        "chars )",
+      );
+    } catch (e) {
+      console.error("[ShaderCanvas] Second-pass compile FAILED:", e);
+      // Log first 200 chars of the generated source for diagnosis
+      console.error(
+        "[ShaderCanvas] Second-pass source head:",
+        secondSource.slice(0, 200),
+      );
+      this._passMode = PassMode.Single;
+    }
+  }
+
+  // FBO + textures are managed externally via ShaderPass now.
+
+  /** Full-screen draw with the given program.
+   *  Applies all standard + pending uniforms, then calls extraBindings
+   *  (used to bind the pass-1 texture for the second pass). */
+  private drawWithProgram(
+    program: WebGLProgram,
+    extraBindings?: () => void,
+    renderSize?: { width: number; height: number },
+  ): void {
+    const gl = this._gl;
+    this.program = program;
+    gl.useProgram(program);
+    // No uniformCache.clear() here: the cache is keyed per program, so locations
+    // persist across draws/frames instead of being re-queried from the driver.
+
+    // Resolution of the actual render target (the FBO may differ from screen).
+    const resW = renderSize?.width ?? this.canvas.width;
+    const resH = renderSize?.height ?? this.canvas.height;
+    // u_pixelScale is this pass's downsample relative to the base canvas size,
+    // derived from the real target size so it always matches u_resolution (each
+    // pass may render at a different resolution).
+    const base = this.basePixelSize();
+    const passScale = base.width > 0 ? resW / base.width : 1;
+
+    this.applyUniform("u_time", [this.time]);
+    this.applyUniform("u_resolution", [resW, resH]);
+    this.applyUniform("u_pixelScale", [passScale]);
+    this.applyUniform("u_mouse", [this.mouseX, this.mouseY]);
+    this.applyUniform("u_mouseButton", [this.mouseButton]);
+    this.applyUniform("u_drag", [this.dragX, this.dragY]);
+    this.applyUniform("u_aspect", [resW / resH]);
+
+    for (const [name, values] of this.pendingUniforms) {
+      this.applyUniform(name, values);
+    }
+
+    // Point every sampler at a type-matched placeholder unit first; the binding
+    // loops below (and the second pass's bindUniforms via extraBindings) then
+    // override the ones that actually have a texture. This keeps samplers whose
+    // texture is still loading — u_texture* before its image arrives, u_sky1
+    // before the cubemap builds — off the default unit 0 (a leftover first-pass
+    // attachment → feedback loop) and off each other (a cube + 2D sampler on the
+    // same unit → "two textures of different types use the same sampler
+    // location"). See getSamplerUniforms / the dummy-texture fields above.
+    const du = this.getDummyUnits();
+    gl.activeTexture(gl.TEXTURE0 + du.tex2D);
+    gl.bindTexture(gl.TEXTURE_2D, this.getDummyTexture());
+    gl.activeTexture(gl.TEXTURE0 + du.cube);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.getDummyCubeTexture());
+    for (const s of this.getSamplerUniforms(program)) {
+      const unit = s.isCube ? du.cube : du.tex2D;
+      if (s.size > 1) {
+        gl.uniform1iv(s.loc, new Array(s.size).fill(unit));
+      } else {
+        gl.uniform1i(s.loc, unit);
+      }
+    }
+
+    for (const [name, entry] of this.additionalCubeTextures) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, entry.texture);
+      const loc = this.getUniformLocation(name);
+      if (loc) gl.uniform1i(loc, entry.unit);
+    }
+
+    for (const [name, entry] of this.additionalTextures) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+      const loc = this.getUniformLocation(name);
+      if (loc) gl.uniform1i(loc, entry.unit);
+    }
+
+    if (this.useGeoPass) {
+      for (const [name, entry] of this.externalTextures) {
+        gl.activeTexture(gl.TEXTURE0 + entry.unit);
+        gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+        const loc = this.getUniformLocation(name);
+        if (loc) gl.uniform1i(loc, entry.unit);
+      }
+
+      for (const [name, entry] of this.externalCubeTextures) {
+        gl.activeTexture(gl.TEXTURE0 + entry.unit);
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, entry.texture);
+        const loc = this.getUniformLocation(name);
+        if (loc) gl.uniform1i(loc, entry.unit);
+      }
+    }
+
+    extraBindings?.();
+
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
+  /**
+   * Expand #include directives and track which line came from which file.
+   * This lets us map WebGL error line numbers back to source files.
+   */
+  private preprocessShader(source: string): string {
+    this.shaderLineMap = []; // line → { file, originalLine }
+
+    // Expand #include directives recursively so an included file can itself
+    // pull in another (e.g. common.frag includes color.frag). Walks line by
+    // line to keep the file/line map accurate for error reporting.
+    const expand = (content: string, fileName: string, depth: number): string => {
+      const lines = content.split("\n");
+      let result = "";
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].match(/^\s*#include\s+["<]([^">]+)[">]/);
+        if (m) {
+          const name = m[1];
+          // The running sketch's own folder first, then the shared includes.
+          const included =
+            (this._sketchScope
+              ? sketchIncludeFiles[this._sketchScope]?.[name]
+              : undefined) ?? includeFiles[`./includes/${name}`];
+          if (included === undefined) {
+            console.warn(`[ShaderCanvas] Include not found: ${name}`);
+            this.shaderLineMap.push({ file: fileName, originalLine: i + 1 });
+            result += `// #include "${name}" NOT FOUND`;
+          } else if (depth >= 16) {
+            console.warn(`[ShaderCanvas] Include nesting too deep at: ${name}`);
+            this.shaderLineMap.push({ file: fileName, originalLine: i + 1 });
+            result += `// #include "${name}" TOO DEEP`;
+          } else {
+            result += expand(included, name, depth + 1);
+          }
+        } else {
+          this.shaderLineMap.push({ file: fileName, originalLine: i + 1 });
+          result += lines[i];
+        }
+        if (i < lines.length - 1) result += "\n";
+      }
+      return result;
+    };
+
+    return expand(source, "shader", 0);
+  }
+
+  private shaderLineMap: Array<{ file: string; originalLine: number }> = [];
+
+  private _sketchScope: string | null = null;
+
+  /** Which sketch's local includes `#include` should consult first. Set by the
+   *  app before an experiment's init(); null falls back to shared includes only. */
+  setSketchScope(experimentId: string | null): void {
+    this._sketchScope = experimentId;
+  }
+
+  /**
+   * Parse a WebGL shader error log and map compiled line numbers back to
+   * original source files using the preprocessed line map.
+   */
+  private mapShaderError(infoLog: string): string {
+    const lines = infoLog.split("\n");
+    const result: string[] = [];
+
+    for (const line of lines) {
+      // Try to extract line number from the error (e.g., "ERROR: 0:123:")
+      const match = line.match(/0:(\d+):/);
+      if (match) {
+        const compiledLine = parseInt(match[1], 10) - 1; // 0-indexed
+        const mapping = this.shaderLineMap[compiledLine];
+        if (mapping) {
+          result.push(
+            line.replace(/0:\d+:/, `${mapping.file}:${mapping.originalLine}:`),
+          );
+        } else {
+          result.push(line);
+        }
+      } else {
+        result.push(line);
+      }
+    }
+
+    return result.join("\n");
+  }
+
+  /** Tracks which auto-discovered uniform names have been reported. */
+  private _knownAutoUniforms = new Set<string>();
+  private _onNewUniform: ((name: string, values: number[]) => void) | null = null;
+
+  /**
+   * Set a custom uniform. Call this in update() or in input callbacks.
+   * Supported value lengths: 1 (float/int), 2 (vec2), 3 (vec3), 4 (vec4)
+   * The first time a previously unknown name is set, the `onNewUniform`
+   * callback fires so Tweaks can auto-register it as a runtime uniform.
+   */
+  setUniform(name: string, ...values: number[]): void {
+    this.pendingUniforms.set(name, values);
+    if (this._onNewUniform && !this._knownAutoUniforms.has(name)) {
+      this._knownAutoUniforms.add(name);
+      this._onNewUniform(name, values);
+    }
+  }
+
+  /**
+   * Register a callback that fires the first time an unknown uniform name
+   * is set via {@link setUniform}. If uniforms were already set before the
+   * callback was installed they are replayed immediately.
+   */
+  onNewUniform(cb: (name: string, values: number[]) => void): void {
+    this._onNewUniform = cb;
+    // Replay any uniforms set before the callback was registered (e.g. during init()).
+    for (const [name, values] of this.pendingUniforms) {
+      if (!this._knownAutoUniforms.has(name)) {
+        this._knownAutoUniforms.add(name);
+        cb(name, values);
+      }
+    }
+  }
+
+  /** Clear the auto-uniform dedup set so recompiles/experiment switches
+   *  can re-discover uniforms. */
+  clearAutoUniforms(): void {
+    this._knownAutoUniforms.clear();
+  }
+
+  /** Sampler names this sketch has requested a texture for (dev audit). */
+  private _requestedTextures = new Set<string>();
+
+  /**
+   * Apply tweak values from a {@link TweakGroup} to this canvas's uniforms and
+   * textures, using metadata produced by {@link UniformParser}. The group is the
+   * source of truth; this reads it (vec components, colour vec4) and pushes the
+   * values to the shader. Textures only reload when their key changes.
+   */
+  applyTweaks(group: TweakGroup | undefined, parser: UniformParser): void {
+    if (!group) return;
+    for (const m of parser.metas) {
+      // Skip anything the group has not been given yet — see groupHasUniform.
+      // Without this, the frames between a recompile and the group catching up
+      // throw straight out of the render loop.
+      if (!groupHasUniform(group, m)) continue;
+      const { base, axes } = uniformKeys(m);
+      const count = m.components;
+      // Reuse the stored pending array (mutate in place) so this per-frame loop
+      // allocates nothing — no key strings, no slice/spread, no rest-param array.
+      let arr = this.pendingUniforms.get(m.name);
+      if (!arr || arr.length !== count) {
+        arr = new Array(count);
+        this.pendingUniforms.set(m.name, arr);
+      }
+      if (m.isColor) {
+        // Colour value is a vec4 [r,g,b,a]; push the uniform's component count.
+        const rgba = group[base] as number[];
+        for (let i = 0; i < count; i++) arr[i] = rgba[i];
+      } else if (count === 1) {
+        arr[0] = group[base] as number;
+      } else {
+        for (let i = 0; i < count; i++) arr[i] = group[axes[i]] as number;
+      }
+    }
+
+    for (const t of parser.textures) {
+      const texKey = `${t.folder} / ${t.name}`;
+      if (group.nameSpace[texKey] === undefined) continue; // group not caught up
+      const key = group[texKey] as string;
+      if (!key) continue;
+      // Record that this sketch wants a texture on this sampler — used by the
+      // dev texture audit (getUnloadedRequestedTextures) to detect a requested
+      // texture that never made it onto its sampler (the switch-desync bug).
+      this._requestedTextures.add(t.name);
+      // Declare intent every frame; setTexture() owns dedup (already loaded /
+      // already loading / superseded), so there is no separate guard here to
+      // fall out of sync with the actual bound textures.
+      void splatSpriteUrl(key).then((url) => this.setTexture(t.name, url));
+    }
+  }
+
+  /**
+   * Dev/test introspection: sampler2D uniforms that applyTweaks() requested a
+   * texture for but which aren't yet bound. Should settle to empty shortly after
+   * a sketch loads; anything left is a load failure or a stale-guard desync.
+   */
+  getUnloadedRequestedTextures(): string[] {
+    const missing: string[] = [];
+    for (const name of this._requestedTextures) {
+      if (!this.additionalTextures.has(name)) missing.push(name);
+    }
+    return missing;
+  }
+
+  /**
+   * Schema for the render passes (the "Passes" tab): a folder per pass with
+   * enable/downsample/mipmaps (+ override for passes that follow another).
+   * {@link applyPasses} reads the group back. Folder names are pass labels
+   * (mapped via getPasses()). The debug view + thumbnail overlay are NOT here —
+   * they're transient (rendered as raw GUI.Ref controls), not preset state.
+   */
+  passesSchema(): TweakSchema {
+    const out: TweakSchema = {};
+    for (const def of this.getPasses()) {
+      const ps = this.passSettings[def.key];
+      const f: Record<string, TweakRegister> = {
+        enabled: Bool(ps.enabled),
+        downsample: Float(ps.downsample, 0.1, 1, 0.05),
+        mipmaps: Bool(ps.mipmaps ?? false),
+      };
+      if (def.follows) {
+        f.overrideResolution = Bool(ps.overrideResolution ?? false);
+      }
+      if (
+        def.key === "main" ||
+        def.key === "mainData" ||
+        def.key === "second"
+      ) {
+        f.capResolution = Bool(ps.capResolution ?? true);
+      }
+      out[def.label] = f;
+    }
+    return out;
+  }
+
+  /** Apply the passes group to passSettings. Resizes only when a
+   *  resolution-affecting setting actually changed. */
+  applyPasses(group: TweakGroup | undefined): void {
+    if (!group) return;
+
+    let changed = false;
+    const set = <K extends keyof PassSetting>(
+      ps: PassSetting,
+      key: K,
+      value: PassSetting[K] | undefined,
+    ) => {
+      if (value !== undefined && ps[key] !== value) {
+        ps[key] = value;
+        changed = true;
+      }
+    };
+    for (const def of this.getPasses()) {
+      const ps = this.passSettings[def.key];
+      const base = def.label;
+      set(ps, "enabled", group[`${base} / enabled`] as boolean);
+      set(ps, "downsample", group[`${base} / downsample`] as number);
+      set(ps, "mipmaps", group[`${base} / mipmaps`] as boolean);
+      if (def.follows) {
+        set(
+          ps,
+          "overrideResolution",
+          group[`${base} / overrideResolution`] as boolean,
+        );
+      }
+      if (
+        def.key === "main" ||
+        def.key === "mainData" ||
+        def.key === "second"
+      ) {
+        set(ps, "capResolution", group[`${base} / capResolution`] as boolean);
+      }
+    }
+    if (changed) this.resize();
+  }
+
+  /** Returns a copy of all currently pending custom uniforms. */
+  getEntryUniforms(): Record<string, number[]> {
+    const out: Record<string, number[]> = {};
+    for (const [name, vals] of this.pendingUniforms) {
+      out[name] = [...vals];
+    }
+    return out;
+  }
+
+
+  private _ensureDebugProgram(): WebGLProgram | null {
+    if (this._debugProgram) return this._debugProgram;
+
+    const fragSrc = `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform sampler2D u_debugTex;
+uniform int u_debugMode;
+out vec4 fragColor;
+
+float unpackRGBAToDepth(vec4 v) {
+  const vec4 s = vec4(1.0/256.0/256.0/256.0, 1.0/256.0/256.0, 1.0/256.0, 1.0);
+  return dot(v, s);
+}
+
+void main() {
+  vec4 t = texture(u_debugTex, vUV);
+  if (u_debugMode == 2) {
+    // First Pass Data — single-channel depth in R
+    fragColor = vec4(vec3(t.r), 1.0);
+  } else if (u_debugMode == 5) {
+    // Geo Pass Depth — packed RGBA
+    float d = unpackRGBAToDepth(t);
+    fragColor = vec4(vec3(d), 1.0);
+  } else {
+    fragColor = vec4(t.rgb, 1.0);
+  }
+}`;
+
+    this._debugProgram = this.compileProgram(VERT_SOURCE, fragSrc);
+    return this._debugProgram;
+  }
+
+  /** Whether to render pass texture thumbnails on the canvas after the main render. */
+  showDebugThumbnails = false;
+
+  /**
+   * Return the WebGL texture for a given debug-view mode id.
+   *   1 = Main (Color)      2 = Main (Depth+Data)
+   *   4 = Geo (Color)       5 = Geo (Depth)
+   *   6 = Geo (Normals)
+   *   7/8 = Cubemap (handled separately — returns null here).
+   * Modes 0 (None) and 3 (Second Pass) also return null.
+   */
+  getDebugTexture(mode: number): WebGLTexture | null {
+    if (mode === 1) return this._pass?.colorAttachment ?? null;
+    if (mode === 2) return this._pass?.dataAttachment ?? null;
+    const name = this._pass?.debugTextureNames?.[mode];
+    if (!name) return null;
+    const entry = this.externalTextures.get(name);
+    return entry ? entry.texture : null;
+  }
+
+  /** Lazily create a program that renders a cubemap as an equirectangular panorama. */
+  private _ensureDebugCubeProgram(): WebGLProgram | null {
+    if (this._debugCubeProgram) return this._debugCubeProgram;
+
+    const fragSrc = `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform samplerCube u_debugCube;
+uniform int u_cubeMode;
+out vec4 fragColor;
+
+float unpackRGBAToDepth(vec4 v) {
+  const vec4 s = vec4(1.0/256.0/256.0/256.0, 1.0/256.0/256.0, 1.0/256.0, 1.0);
+  return dot(v, s);
+}
+
+void main() {
+  float lon = (vUV.x - 0.5) * 6.283185307;
+  float lat = (vUV.y - 0.5) * 3.141592654;
+  vec3 dir = vec3(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
+  vec4 c = texture(u_debugCube, dir);
+  if (u_cubeMode == 8) {
+    float d = unpackRGBAToDepth(c);
+    fragColor = vec4(vec3(d), 1.0);
+  } else {
+    fragColor = vec4(c.rgb, 1.0);
+  }
+}`;
+
+    this._debugCubeProgram = this.compileProgram(VERT_SOURCE, fragSrc);
+    return this._debugCubeProgram;
+  }
+
+  /** Draw the selected cubemap debug view as an equirectangular panorama. */
+  private _drawDebugCubeView(): void {
+    const gl = this._gl;
+    const prog = this._ensureDebugCubeProgram();
+    if (!prog) return;
+
+    const uniformName = this._pass?.debugCubeTextureNames?.[this.debugView];
+    if (!uniformName) return;
+    const entry = this.externalCubeTextures.get(uniformName);
+    if (!entry) return;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(prog);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, entry.texture);
+    const loc = gl.getUniformLocation(prog, "u_debugCube");
+    if (loc) gl.uniform1i(loc, 0);
+    const locMode = gl.getUniformLocation(prog, "u_cubeMode");
+    if (locMode) gl.uniform1i(locMode, this.debugView);
+
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
+  /** Draw a 2D texture across the whole current framebuffer (linear upscale).
+   *  Used to present the downsampled second-pass output without blitFramebuffer,
+   *  which can't target a multisampled default framebuffer. */
+  private _blitTextureToScreen(tex: WebGLTexture | null): void {
+    if (!tex) return;
+    const gl = this._gl;
+    const prog = this._ensureDebugProgram();
+    if (!prog) return;
+
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const locTex = gl.getUniformLocation(prog, "u_debugTex");
+    if (locTex) gl.uniform1i(locTex, 0);
+    const locMode = gl.getUniformLocation(prog, "u_debugMode");
+    if (locMode) gl.uniform1i(locMode, 0); // 0 → straight rgb copy
+
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
+  /** Lazily create the program that presents a finished frame into a crop
+   *  rectangle — see _blitTextureCropped. */
+  private _cropBlitProgram: WebGLProgram | null = null;
+  private _ensureCropBlitProgram(): WebGLProgram | null {
+    if (this._cropBlitProgram) return this._cropBlitProgram;
+
+    const fragSrc = `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform sampler2D u_srcTex;
+// Maps a point in the destination buffer (0..1) onto the source texture.
+uniform vec2 u_cropScale;
+uniform vec2 u_cropOffset;
+out vec4 fragColor;
+
+void main() {
+  vec2 uv = vUV * u_cropScale + u_cropOffset;
+  // Outside the source is the letterbox "contain" leaves behind. Black rather
+  // than clamped edge pixels, which would smear the border across the bars.
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  fragColor = vec4(texture(u_srcTex, uv).rgb, 1.0);
+}`;
+
+    this._cropBlitProgram = this.compileProgram(VERT_SOURCE, fragSrc);
+    return this._cropBlitProgram;
+  }
+
+  /**
+   * Present a finished frame into a rectangle of the drawing buffer.
+   *
+   * This is the second stage of the crop modes. Cropping cannot be done while
+   * the sketch draws: a shader normalises against `u_resolution` — the drawing
+   * buffer's size — and reads `gl_FragCoord` from the buffer's origin, so
+   * rendering it through a viewport of a different size squashes the whole
+   * composition by the ratio between the two, and correcting `u_resolution`
+   * alone would fix the scale but not the origin. So the sketch renders
+   * undistorted into a texture sized to the *reference* aspect (basePixelSize()
+   * already sizes the passes to the crop rectangle) and this scales and offsets
+   * that texture into place, cropping what falls outside the buffer and
+   * letterboxing what does not reach it.
+   *
+   * The rectangle is in drawing-buffer pixels with the origin at bottom-left,
+   * matching both gl.viewport and vUV, and may extend past the buffer.
+   */
+  private _blitTextureCropped(
+    tex: WebGLTexture | null,
+    rect: { x: number; y: number; w: number; h: number },
+  ): void {
+    if (!tex) return;
+    const gl = this._gl;
+    const prog = this._ensureCropBlitProgram();
+    // Without the program there is no crop to apply; a plain blit is a better
+    // failure than a black frame.
+    if (!prog) {
+      this._blitTextureToScreen(tex);
+      return;
+    }
+
+    const W = Math.max(1, this.canvas.width);
+    const H = Math.max(1, this.canvas.height);
+    const w = Math.max(1, rect.w);
+    const h = Math.max(1, rect.h);
+
+    gl.useProgram(prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const locTex = gl.getUniformLocation(prog, "u_srcTex");
+    if (locTex) gl.uniform1i(locTex, 0);
+    const locScale = gl.getUniformLocation(prog, "u_cropScale");
+    if (locScale) gl.uniform2f(locScale, W / w, H / h);
+    const locOffset = gl.getUniformLocation(prog, "u_cropOffset");
+    if (locOffset) gl.uniform2f(locOffset, -rect.x / w, -rect.y / h);
+
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
+  /** Draw the selected debug texture fullscreen, bypassing the normal second pass. */
+  private _drawDebugView(): void {
+    // Modes 7/8 use the cubemap-specific code path
+    if (this.debugView === 7 || this.debugView === 8) {
+      this._drawDebugCubeView();
+      return;
+    }
+
+    const gl = this._gl;
+    const prog = this._ensureDebugProgram();
+    if (!prog) return;
+
+    const tex = this.getDebugTexture(this.debugView);
+    if (!tex) return;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(prog);
+
+    // Bind the debug texture at unit 0
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const locTex = gl.getUniformLocation(prog, "u_debugTex");
+    if (locTex) gl.uniform1i(locTex, 0);
+
+    const locMode = gl.getUniformLocation(prog, "u_debugMode");
+    if (locMode) gl.uniform1i(locMode, this.debugView);
+
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  }
+
+
+  private _debugFuncPrograms = new Map<string, WebGLProgram>();
+  private _debugFuncVersion = 0;
+
+  /** Increment when resolvedSource changes so cached programs rebuild. */
+  clearDebugFunctionCache(): void {
+    for (const prog of this._debugFuncPrograms.values()) {
+      this._gl.deleteProgram(prog);
+      this.uniformCache.delete(prog);
+    }
+    this._debugFuncPrograms.clear();
+    this._debugFuncVersion++;
+  }
+
+  /** Generate a wrapper fragment shader that calls `funcName(uv)` at every pixel.
+   *  Reuses everything before `void main()` from the resolved source so all
+   *  uniform declarations, function definitions, and `#include` expansions
+   *  are available. */
+  private _generateDebugFuncFS(funcName: string): string | null {
+    const idx = this.resolvedSource.indexOf("void main(");
+    if (idx === -1) return null;
+    const header = this.resolvedSource.slice(0, idx);
+    return `${header}
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_resolution;
+    fragColor = ${funcName}(uv);
+}`;
+  }
+
+  /** Render a `// debug` shader function (vec2→vec4) to an offscreen FBO and
+   *  return RGBA pixel data. Returns null on compile or render failure.
+   *  The returned Uint8Array is valid only until the next call (same buffer).
+   *  Preview size should be modest (128×128 default). */
+  renderDebugFunction(name: string, width: number, height: number): Uint8Array | null {
+    const gl = this._gl;
+    let program = this._debugFuncPrograms.get(name);
+    if (!program) {
+      const fs = this._generateDebugFuncFS(name);
+      if (!fs) return null;
+      try {
+        program = this.compileProgram(VERT_SOURCE, fs);
+        this._debugFuncPrograms.set(name, program);
+      } catch {
+        return null;
+      }
+    }
+
+    // Offscreen FBO
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    if (!tex || !fbo) return null;
+
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+
+    // Save state
+    const prevProgram = this.program;
+    const prevFBO = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const prevViewport = gl.getParameter(gl.VIEWPORT);
+
+    gl.useProgram(program);
+    this.program = program;
+    // Cache is per-program; no clear needed (the debug-func program is cached).
+
+    this.applyUniform("u_time", [this.time]);
+    this.applyUniform("u_resolution", [width, height]);
+    this.applyUniform("u_aspect", [width / height]);
+    this.applyUniform("u_pixelScale", [1]);
+    this.applyUniform("u_mouse", [this.mouseX, this.mouseY]);
+    this.applyUniform("u_mouseButton", [this.mouseButton]);
+    this.applyUniform("u_drag", [this.dragX, this.dragY]);
+
+    for (const [n, vals] of this.pendingUniforms) this.applyUniform(n, vals);
+
+    for (const [name, entry] of this.additionalCubeTextures) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, entry.texture);
+      const loc = this.getUniformLocation(name);
+      if (loc) gl.uniform1i(loc, entry.unit);
+    }
+    for (const [name, entry] of this.additionalTextures) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+      const loc = this.getUniformLocation(name);
+      if (loc) gl.uniform1i(loc, entry.unit);
+    }
+
+    gl.viewport(0, 0, width, height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+    // Restore state
+    gl.bindFramebuffer(gl.FRAMEBUFFER, prevFBO);
+    gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+    gl.deleteTexture(tex);
+    gl.deleteFramebuffer(fbo);
+    this.program = prevProgram;
+    if (prevProgram) gl.useProgram(prevProgram);
+
+    return pixels;
+  }
+
+  /** Called by the main loop every frame. Do not call manually.
+   *  In TwoPass mode, this renders main() to an FBO texture
+   *  first, then renders main_pass_two() (which may sample u_pass_1) to
+   *  the screen. */
+  render(): void {
+    this.finalizePendingRecompile();
+
+    const gl = this._gl;
+    if (!this.program || !this.vao) {
+      return;
+    }
+
+    const screenW = this.canvas.width;
+    const screenH = this.canvas.height;
+    // Non-null when a crop mode is framing the output. Everything up to the
+    // final present is rendered at the crop rectangle's shape — the aspect the
+    // sketch was composed for — and _blitTextureCropped puts it in place.
+    const crop = this.presentRect;
+
+    if (this._chain) {
+      this.renderChain(crop, screenW, screenH);
+    } else if (this.hasSecondPass && this.secondPassProgram && this._pass) {
+      // The first pass renders the colour (u_pass_1) and data (u_pass_1_data)
+      // buffers, each at its own downsample. When the two sizes match they share
+      // one FBO and a single MRT draw fills both; when they differ the data
+      // buffer is drawn a second time into its own FBO.
+      const colorSize = this.passPixelSize("main");
+      const dataSize = this.passPixelSize("mainData");
+      const colorMip = this.passSettings.main.mipmaps ?? false;
+      const dataMip = this.passSettings.mainData.mipmaps ?? false;
+      this._pass.setMipmaps(colorMip, dataMip);
+      if (
+        colorMip !== this._prevColorMipmaps ||
+        dataMip !== this._prevDataMipmaps
+      ) {
+        this._prevColorMipmaps = colorMip;
+        this._prevDataMipmaps = dataMip;
+        this._pass.resize(
+          colorSize.width,
+          colorSize.height,
+          dataSize.width,
+          dataSize.height,
+        );
+      } else {
+        this._pass.ensureSize(
+          colorSize.width,
+          colorSize.height,
+          dataSize.width,
+          dataSize.height,
+        );
+      }
+
+      // ── Pass 1: render main() into the first-pass FBO(s) ──
+      if (this.passSettings.main.enabled) {
+        // Colour (+ data when sizes match).
+        this._pass.bindColorFBO();
+        gl.viewport(0, 0, colorSize.width, colorSize.height);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.drawWithProgram(this.program, undefined, colorSize);
+
+        // Separate data draw, only when the data buffer is a different size.
+        if (!this._pass.combined) {
+          this._pass.bindDataFBO();
+          gl.viewport(0, 0, dataSize.width, dataSize.height);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          this.drawWithProgram(this.program, undefined, dataSize);
+        }
+
+        // Generate MIP chains (the gaussian blur in pass 2 uses textureLod
+        // at LOD=2 for a 16× speed-up).
+        this._pass.generateMipmaps();
+      }
+
+      // Restore the on-screen viewport for pass 2 / debug output.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, screenW, screenH);
+
+      // ── Debug view — skip pass 2, draw selected texture directly ──
+      if (this.debugView > 0 && this.debugView !== 3) {
+        this._drawDebugView();
+        return;
+      }
+
+      // ── Pass 2: render main_pass_two() to a (possibly downsampled) FBO,
+      //    then blit to the full canvas. ──
+      if (this.passSettings.second.enabled) {
+        const screenSize = this.passPixelSize("second");
+        // A crop forces the intermediate: the second pass has to compose at the
+        // reference aspect (screenSize already has it, being derived from the
+        // crop rectangle) before anything is scaled into the output frame.
+        const useScreenFbo =
+          crop !== null || screenSize.width < screenW || screenSize.height < screenH;
+
+        // The render target, viewport, and u_resolution must all be the SAME
+        // size. When downsampling we render into the screen RenderTexture at
+        // screenSize; otherwise we render straight to the default framebuffer at
+        // its real size. Derive a single `targetSize` so they can't drift apart.
+        const targetSize = useScreenFbo
+          ? screenSize
+          : { width: screenW, height: screenH };
+
+        if (useScreenFbo) {
+          this._pass.setScreenMipmaps(
+            this.passSettings.second.mipmaps ?? false,
+          );
+          this._pass.ensureScreenSize(screenSize.width, screenSize.height);
+          this._pass.bindScreenFBO();
+        } else {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        }
+        gl.viewport(0, 0, targetSize.width, targetSize.height);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        const mainProgram = this.program;
+        this.drawWithProgram(
+          this.secondPassProgram,
+          () => {
+            this._pass!.bindUniforms();
+          },
+          targetSize,
+        );
+        this.program = mainProgram;
+
+        if (useScreenFbo) {
+          // Upscale the downsampled second-pass output to the full canvas with a
+          // textured fullscreen draw. (blitFramebuffer can't target the default
+          // framebuffer when it is multisampled — antialias:true — which raises
+          // "DRAW_FRAMEBUFFER may not have multiple samples".)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, screenW, screenH);
+          if (crop) this._blitTextureCropped(this._pass!.screenAttachment, crop);
+          else this._blitTextureToScreen(this._pass!.screenAttachment);
+        }
+      } else {
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+    } else {
+      // ── Normal single-pass rendering ──
+      // Routing the main pass through an FBO (rather than drawing straight to
+      // the screen) is what makes the downsample factor take effect and gives
+      // the "Main" debug view a texture to sample.
+      const colorSize = this.passPixelSize("main");
+      const mainMip = this.passSettings.main.mipmaps ?? false;
+      if (!this._singlePassColor) {
+        this._singlePassColor = new RenderTexture(gl, "color");
+      }
+      this._singlePassColor.mipmaps = mainMip;
+      this._singlePassColor.ensureSize(colorSize.width, colorSize.height);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, screenW, screenH);
+
+      if (this.debugView > 0 && this.debugView !== 3) {
+        this._drawDebugView();
+      } else if (this.passSettings.main.enabled) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this._singlePassColor.fbo);
+        gl.viewport(0, 0, colorSize.width, colorSize.height);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.drawWithProgram(this.program, undefined, colorSize);
+        this._singlePassColor.generateMipmaps();
+
+        // Upscale to the full canvas if downsampled, and into the crop
+        // rectangle when a crop mode is framing the output.
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, screenW, screenH);
+        if (crop) this._blitTextureCropped(this._singlePassColor.texture, crop);
+        else this._blitTextureToScreen(this._singlePassColor.texture);
+      } else {
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+    }
+
+    // ── Debug thumbnails overlay (bottom-right strip) ──
+    if (this.showDebugThumbnails) {
+      const gap = 2;
+      const thumbModes = [1, 2, 3, 4, 5, 6];
+      const thumbW = 160;
+      const thumbH = (screenH - gap) / thumbModes.length;
+      const count = thumbModes.length;
+      const totalH = count * (thumbH + gap);
+      const startX = screenW - thumbW - 0;
+      const startY = gap;
+
+      const prog = this._ensureDebugProgram();
+      if (prog) {
+        gl.useProgram(prog);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+        for (let i = 0; i < count; i++) {
+          const mode = thumbModes[i];
+          const tex = this.getDebugTexture(mode);
+          if (!tex) continue;
+
+          const vy = screenH - thumbH - startY - i * (thumbH + gap);
+          gl.viewport(startX, vy, thumbW, thumbH);
+
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          const locTex = gl.getUniformLocation(prog, "u_debugTex");
+          if (locTex) gl.uniform1i(locTex, 0);
+          const locMode = gl.getUniformLocation(prog, "u_debugMode");
+          if (locMode) gl.uniform1i(locMode, mode);
+
+          gl.bindVertexArray(this.vao);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.bindVertexArray(null);
+        }
+
+        gl.viewport(0, 0, screenW, screenH);
+      }
+    }
+  }
+
+  /**
+   * Dev-only: surface the frame's first GL error loudly instead of leaving it as
+   * easily-missed Chromium console spam. Call once per frame after render().
+   * Reports at most once per sketch (GL errors repeat every frame); re-armed on
+   * the next shader load. No-op unless {@link debugCheckGlError} is set.
+   */
+  pollGlError(): void {
+    if (!this.debugCheckGlError || this._glErrorReported) return;
+    const gl = this._gl;
+    const err = gl.getError();
+    if (err === gl.NO_ERROR) return;
+    this._glErrorReported = true;
+    const names: Record<number, string> = {
+      [gl.INVALID_ENUM]: "INVALID_ENUM",
+      [gl.INVALID_VALUE]: "INVALID_VALUE",
+      [gl.INVALID_OPERATION]: "INVALID_OPERATION",
+      [gl.INVALID_FRAMEBUFFER_OPERATION]: "INVALID_FRAMEBUFFER_OPERATION",
+      [gl.OUT_OF_MEMORY]: "OUT_OF_MEMORY",
+      [gl.CONTEXT_LOST_WEBGL]: "CONTEXT_LOST_WEBGL",
+    };
+    const name = names[err] ?? `0x${err.toString(16)}`;
+    const msg =
+      `GL error ${name} during render — likely a framebuffer feedback loop ` +
+      `or a stale texture/FBO bind. Further GL errors for this sketch are ` +
+      `suppressed; run \`npm run test:gl\` to reproduce and localise.`;
+    console.error("[ShaderCanvas] " + msg);
+    this.onGlError?.(msg);
+  }
+
+  /** Resize the canvas to match its CSS display size × devicePixelRatio. */
+  /**
+   * Render at a fixed size instead of following the element.
+   *
+   * Capture needs the shader running at the output resolution — 1920x1080, 4K
+   * — regardless of how big the panel happens to leave the viewport, and
+   * everything downstream (u_resolution, the pass FBOs sized from it, the
+   * aspect the sketch composes against) then follows for free, because they
+   * are all derived from the drawing buffer rather than from the element.
+   *
+   * Pass null to go back to following the element.
+   */
+  setCaptureSize(size: { width: number; height: number } | null): void {
+    this.captureSize = size;
+    this.resize();
+  }
+
+  /** The size capture is forcing, if any. */
+  getCaptureSize(): { width: number; height: number } | null {
+    return this.captureSize;
+  }
+
+  private captureSize: { width: number; height: number } | null = null;
+  /** Viewport override driving the crop modes — see setCaptureViewport. */
+  private captureViewport: { x: number; y: number; w: number; h: number } | null = null;
+  /** Render every pass at full resolution, ignoring their downsample. */
+  captureFullRes = false;
+
+  /**
+   * Frame the composition inside the drawing buffer.
+   *
+   * The rectangle may be bigger than the buffer, in which case the overflow is
+   * cropped, or smaller, in which case the remainder is letterboxed. It is not
+   * a `gl.viewport`: the sketch renders undistorted into a texture of the
+   * rectangle's shape (basePixelSize() takes its size from here) and render()
+   * scales that texture into this rectangle at the end of the frame — see
+   * _blitTextureCropped for why the viewport cannot do the job. Pass null to
+   * fill the buffer.
+   */
+  setCaptureViewport(rect: { x: number; y: number; w: number; h: number } | null): void {
+    this.captureViewport = rect;
+    this.resize();
+  }
+
+  /**
+   * The rectangle the finished frame is presented into, or null to fill the
+   * drawing buffer.
+   *
+   * Null for a rectangle that already covers the buffer exactly — "stretch",
+   * and any crop whose reference aspect matches the output — so those keep
+   * presenting with the plain blit they always did. Crop framing only means
+   * anything while a capture size is forced.
+   */
+  private get presentRect(): { x: number; y: number; w: number; h: number } | null {
+    const v = this.captureViewport;
+    if (!this.captureSize || !v) return null;
+    const covers =
+      v.x === 0 && v.y === 0 && v.w === this.canvas.width && v.h === this.canvas.height;
+    return covers ? null : v;
+  }
+
+  resize(): void {
+    // A forced capture size wins over the element's own box, and skips the
+    // devicePixelRatio scaling below — an output resolution is an exact pixel
+    // count, not a CSS size to be multiplied by the display's density.
+    if (this.captureSize) {
+      const { width, height } = this.captureSize;
+      if (this.canvas.width !== width || this.canvas.height !== height) {
+        this.canvas.width = width;
+        this.canvas.height = height;
+      }
+      // The full buffer, always: a crop rectangle is applied when the frame is
+      // presented, not while the sketch draws.
+      this._gl.viewport(0, 0, width, height);
+      return;
+    }
+
+    const clientWidth = this.canvas.clientWidth;
+    const clientHeight = this.canvas.clientHeight;
+
+    // If the canvas is not in the DOM or hidden, clientWidth/Height will be 0.
+    // In that case, we keep the existing width and height.
+    if (clientWidth === 0 || clientHeight === 0) {
+      this._gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      return;
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.floor(clientWidth * dpr);
+    const height = Math.floor(clientHeight * dpr);
+
+    if (this.canvas.width === width && this.canvas.height === height) {
+      return;
+    }
+
+    this.canvas.width = width;
+    this.canvas.height = height;
+    this._gl.viewport(0, 0, width, height);
+
+    // The first-pass FBO is sized independently (by its own `main` downsample)
+    // in render() via ensureSize(), so it is not resized to the screen here.
+    if (!this._pass && this.hasSecondPass) {
+      console.warn(
+        "[ShaderCanvas] TwoPass mode selected but no ShaderPass registered. " +
+          "Attach a pass with canvas.attachPass(pass, PassMode.TwoPass) before loading the shader.",
+      );
+    }
+  }
+
+  private setupQuad(): void {
+    const gl = this._gl;
+    const verts = new Float32Array([-1, -1, 3, -1, -1, 3]);
+    const buf = gl.createBuffer();
+
+    if (!buf) {
+      throw new Error("Failed to create WebGL buffer");
+    }
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+
+    const vao = gl.createVertexArray();
+    if (!vao) {
+      throw new Error("Failed to create WebGL vertex array");
+    }
+
+    this.vao = vao;
+    gl.bindVertexArray(this.vao);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+  }
+
+  private compileShaderAsync(type: number, source: string): WebGLShader {
+    const gl = this._gl;
+    const shader = gl.createShader(type);
+    if (!shader) {
+      throw new Error("Failed to create WebGL shader");
+    }
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    return shader;
+  }
+
+  private createProgramAsync(
+    vert: string,
+    frag: string,
+  ): { program: WebGLProgram; vs: WebGLShader; fs: WebGLShader } {
+    const gl = this._gl;
+    const program = gl.createProgram()!;
+    const vs = this.compileShaderAsync(gl.VERTEX_SHADER, vert);
+    const fs = this.compileShaderAsync(gl.FRAGMENT_SHADER, frag);
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.bindAttribLocation(program, 0, "aPosition");
+    gl.linkProgram(program);
+    return { program, vs, fs };
+  }
+
+  private compileProgram(vert: string, frag: string): WebGLProgram {
+    const gl = this._gl;
+    const program = gl.createProgram();
+
+    if (!program) {
+      throw new Error("Failed to create WebGL program");
+    }
+
+    const vs = this.compileShader(gl.VERTEX_SHADER, vert);
+    const fs = this.compileShader(gl.FRAGMENT_SHADER, frag);
+
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.bindAttribLocation(program, 0, "aPosition");
+    gl.linkProgram(program);
+
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const message =
+        gl.getProgramInfoLog(program) ?? "Unknown shader link error";
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      gl.deleteProgram(program);
+      throw new Error(`Shader link error: ${message}`);
+    }
+
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return program;
+  }
+
+  private compileShader(type: number, source: string): WebGLShader {
+    const gl = this._gl;
+    const shader = gl.createShader(type);
+
+    if (!shader) {
+      throw new Error("Failed to create WebGL shader");
+    }
+
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const infoLog =
+        gl.getShaderInfoLog(shader) ?? "Unknown shader compile error";
+      const mappedErr = this.mapShaderError(infoLog);
+      gl.deleteShader(shader);
+      const kind = type === gl.VERTEX_SHADER ? "vert" : "frag";
+      throw new Error(`Shader compile error (${kind}):\n${mappedErr}`);
+    }
+
+    return shader;
+  }
+
+  private getUniformLocation(name: string): WebGLUniformLocation | null {
+    const program = this.program;
+    if (!program) {
+      return null;
+    }
+
+    let progCache = this.uniformCache.get(program);
+    if (!progCache) {
+      progCache = new Map();
+      this.uniformCache.set(program, progCache);
+    }
+
+    // `has()` (not truthiness) so a cached `null` counts as "already queried"
+    // and a missing uniform is never re-fetched from the driver.
+    if (progCache.has(name)) {
+      return progCache.get(name)!;
+    }
+
+    const loc = this._gl.getUniformLocation(program, name);
+    progCache.set(name, loc);
+    return loc;
+  }
+
+  private applyUniform(name: string, values: number[]): void {
+    // Remember what every uniform was last set to. Built-ins like
+    // u_resolution and u_time are driven from here each frame and exist
+    // nowhere else the UI can read them, so without this the code panel has
+    // no way to show or scrub their actual values.
+    this.lastUniformValues.set(name, values.slice());
+
+    const loc = this.getUniformLocation(name);
+    if (!loc) {
+      return;
+    }
+
+    const gl = this._gl;
+    switch (values.length) {
+      case 1:
+        gl.uniform1f(loc, values[0]);
+        break;
+      case 2:
+        gl.uniform2f(loc, values[0], values[1]);
+        break;
+      case 3:
+        gl.uniform3f(loc, values[0], values[1], values[2]);
+        break;
+      case 4:
+        gl.uniform4f(loc, values[0], values[1], values[2], values[3]);
+        break;
+      default:
+        throw new Error(
+          `Unsupported uniform "${name}" with ${values.length} values`,
+        );
+    }
+  }
+
+  private finalizePendingRecompile(): void {
+    if (!this.pendingRecompile) return;
+
+    const gl = this._gl;
+    const p = this.pendingRecompile;
+
+    if (this.extParallel) {
+      const done = gl.getProgramParameter(
+        p.program,
+        this.extParallel.COMPLETION_STATUS_KHR,
+      );
+      if (!done) return;
+    }
+
+    this.pendingRecompile = null;
+
+    const prevPending = new Map(this.pendingUniforms);
+
+    if (gl.getProgramParameter(p.program, gl.LINK_STATUS)) {
+      if (this.program) gl.deleteProgram(this.program);
+      this.program = p.program;
+      this.uniformCache.clear();
+      this._samplerUniformCache.clear();
+      this.pendingUniforms.clear();
+      this.fragSource = p.fragSource;
+      this.resolvedSource = p.resolvedSource;
+      gl.deleteShader(p.vs);
+      gl.deleteShader(p.fs);
+      console.log("[ShaderCanvas] Async recompile OK");
+      this.clearDebugFunctionCache();
+      this.onRecompileSuccess?.();
+    } else {
+      // Grab the actual shader compile error (not just the generic link message)
+      const fragLog = gl.getShaderInfoLog(p.fs)?.trim();
+      const vertLog = gl.getShaderInfoLog(p.vs)?.trim();
+      const linkLog = gl.getProgramInfoLog(p.program)?.trim() ?? "Link error";
+      // Prefer the fragment shader compile error over the generic link message
+      const rawMsg =
+        fragLog && fragLog.length > 0
+          ? this.mapShaderError(fragLog)
+          : vertLog && vertLog.length > 0
+            ? vertLog
+            : linkLog;
+      console.error("[ShaderCanvas] Async recompile FAILED:", rawMsg);
+      this.onRecompileError?.(rawMsg);
+      gl.deleteShader(p.vs);
+      gl.deleteShader(p.fs);
+      gl.deleteProgram(p.program);
+    }
+
+    if (this.hasSecondPass) {
+      // Rebuild second-pass program from the new resolved source
+      if (this.secondPassProgram) {
+        gl.deleteProgram(this.secondPassProgram);
+      }
+      // FBO/textures are managed by the experiment's ShaderPass — no need
+      // to recreate them here.
+      this.setupSecondPass();
+    }
+
+    p.onReady();
+
+    for (const [name, vals] of prevPending) {
+      if (!this.pendingUniforms.has(name)) {
+        this.pendingUniforms.set(name, vals);
+      }
+    }
+  }
+}
+
+const VERT_SOURCE = /* glsl */ `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aPosition;
+out vec2 vUV;
+
+void main() {
+  vUV = aPosition * 0.5 + 0.5;
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}
+`;

@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Production build outputs
+dist/
+
+# System files
+.DS_Store
+Thumbs.db
+*.local
+
+# Logs and environment variables
+*.log
+.env
+.env.*
+!.env.example
+!.env.production
+pnpm-debug.log*
+
+# Xcode user-specific files
+DerivedData/
+*.xcuserstate
+xcuserdata/
+**/xcuserdata/
+
+# Optional local Apple config
+*.moved-aside
+.textures-raw
+
+# Extension build outputs
+extensions/**/target/
+extensions/**/Cargo.lock

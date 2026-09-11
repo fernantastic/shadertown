@@ -1,0 +1,79 @@
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+import { defineConfig } from "vite";
+
+// The plugin owns everything the shader library needs: discovering the
+// sketches under src/projects, the dev-server endpoints the tweaks panel
+// saves through, GLSL hot-swapping, and the resolve/optimizeDeps settings the
+// package requires. Only this app's own dev-server preferences live here.
+//
+// Where the library comes from is decided by whether a sibling checkout
+// exists, rather than by editing package.json and remembering to change it
+// back:
+//
+//   here      ../shaderlibrary is present, so build straight from the working
+//             copy. Library edits show up with no push and no lib:update, and
+//             that includes the dev-server plugin itself — an endpoint added
+//             to it works on the next restart.
+//   deployed  no sibling, so the package resolves normally: the commit the
+//             lockfile pins, fetched from GitHub. `pnpm run lib:update` is
+//             what moves that pin when a deploy should pick library work up.
+//
+// The consequence worth knowing: locally the app builds whatever is in the
+// working copy, committed or not. That is the point, but it does mean a broken
+// intermediate state in the library breaks the app immediately.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const localLib = path.resolve(here, "src/shaderlibrary");
+
+// A static import would resolve through node_modules before any of the above
+// could run, so the plugin is pulled in dynamically to honour the same choice.
+// The local path has to go through pathToFileURL: Node's ESM loader reads a
+// bare `E:\...` as the URL scheme `e:` and refuses it (ERR_UNSUPPORTED_ESM_URL_SCHEME).
+const { default: shaderLibrary } = await import(
+  pathToFileURL(path.join(localLib, "vite/index.js")).href
+);
+
+// Only the three shapes the app actually imports. `/vite` is listed for
+// completeness; the plugin above is the only thing that asks for it, and it
+// has already been resolved by then.
+const localAliases = [
+  {
+    find: /^@fernantastic\/shaderlibrary$/,
+    replacement: path.join(localLib, "ShaderLibrary.ts"),
+  },
+  {
+    find: /^@fernantastic\/shaderlibrary\/vite$/,
+    replacement: path.join(localLib, "vite/index.js"),
+  },
+  {
+    find: /^@fernantastic\/shaderlibrary\/(.*)$/,
+    replacement: path.join(localLib, "$1.ts"),
+  },
+];
+
+export default defineConfig({
+  // Texture URLs come from the repository manifests and their external R2 base URL.
+  plugins: [shaderLibrary()],
+  // Merged with the plugin's own aliases rather than replacing them — it adds
+  // the vendored `tweaks` specifier, which the library cannot load without.
+  //
+  // `dedupe` matters only in local mode: the sibling checkout resolves bare
+  // imports through its own node_modules, so without this the bundle would
+  // carry two copies of three — and a Mesh built by the library would fail
+  // every instanceof check in the app.
+  resolve: {
+    alias: localAliases,
+    dedupe: ["three", "delaunator"],
+  },
+  build: {
+    outDir: "dist",
+    assetsDir: "assets",
+  },
+  server: {
+    host: true,
+    allowedHosts: true,
+    port: 3001,
+    // No auto-open: `pnpm dev` prints the URL and leaves the browser alone.
+    open: false,
+  },
+});

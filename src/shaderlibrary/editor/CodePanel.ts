@@ -1,0 +1,2041 @@
+/**
+ * The code panel: a Monaco editor docked on the left, mirroring the tweaks
+ * panel on the right.
+ *
+ * Editing is live but not destructive. A keystroke recompiles the running
+ * shader from the in-memory buffer — no HTTP round trip, no file written — and
+ * only an explicit save (Cmd/Ctrl+S) puts it on disk. So experimenting never
+ * dirties the working tree; committing is always a decision.
+ *
+ * Monaco is imported dynamically so it lands in its own chunk. The mode is a
+ * runtime `?kiosk` check rather than a build flag, which means this panel
+ * exists in production builds too — the dynamic import is what keeps a kiosk
+ * load from ever downloading the editor.
+ */
+
+import type * as Monaco from "monaco-editor";
+import type { ProjectDefinition } from "../Registry";
+import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
+import { ScrubberWidget } from "./ScrubberWidget";
+import { formatFloat, uniformDeclSites } from "./scrubber";
+import {
+  ASPECT_RATIOS,
+  BUILTIN_PRESETS,
+  loadPresets,
+  presetFrom,
+  savePresets,
+  effectiveSize,
+  STILL_FORMATS,
+  type CapturePreset,
+  VIDEO_FORMATS,
+  CROP_MODES,
+  LENGTH_PRESETS,
+  captureStill,
+  RESOLUTIONS,
+  canEncode,
+  cropViewport,
+  downloadBlob,
+  loadSettings,
+  saveSettings,
+  type CaptureSettings,
+} from "../capture/capture";
+
+export interface CodePanelHost {
+  /** The launched experiment, or null on the loader screen. */
+  activeExperimentId(): string | null;
+  /** Discovered projects, used to locate a sketch's source files. */
+  projects: ProjectDefinition[];
+  /** Toggle the app's menu sidebar, exactly as its own button does. The panel
+   *  can cover that button, so the tab strip offers the same way in. */
+  toggleMenu(): void;
+  /**
+   * Push an edited buffer into the running sketch. Resolves to a compile
+   * error message, or null when the shader compiled.
+   */
+  applyEdit(path: string, content: string): Promise<string | null>;
+  /** Write a uniform through the tweak group, as the panel's controls do.
+   *  Always an array, so a vec3 and a float take the same path. */
+  setUniform(name: string, values: number[]): void;
+  /** What the tweak group knows about a uniform, or null if it owns none by
+   *  that name. Lets the scrubber reuse the panel's own range and value
+   *  rather than guessing its own. */
+  uniformInfo(name: string): UniformInfo | null;
+  /** The running shader with its #includes resolved. Built-ins are declared
+   *  there rather than in any sketch file, so it is the only place their
+   *  types can be found. */
+  resolvedSource(): string;
+  /** What a uniform was last set to on the canvas, built-ins included. */
+  canvasUniform(name: string): readonly number[] | undefined;
+  /** Snapshot timelines on the running sketch, and where each came from. */
+  timelines(): TimelineSummary[];
+  /** Add a timeline as data (tweaks.json), not code. */
+  addTimeline(id: string): void;
+  /** Remove a data-declared timeline. Code-declared ones cannot be removed. */
+  removeTimeline(id: string): void;
+  /** Point the timeline window at this timeline. */
+  editTimeline(id: string): void;
+  /** Turn a timeline's output on or off. */
+  setTimelineActive(id: string, active: boolean): void;
+  /** Set how strongly a timeline contributes, 0..1. */
+  setTimelineWeight(id: string, weight: number): void;
+  /** sketchParams of the running sketch. */
+  sketchParams(): Record<string, unknown> | null;
+  /** The tab's own settings, serialised, for save/revert. */
+  sketchSnapshot(): string;
+  restoreSketchSnapshot(json: string): void;
+  saveSketchSettings(): Promise<void>;
+  /**
+   * Copy this sketch to `newId`, carrying its live state. `files` are the
+   * editor's current buffers keyed relative to the sketch folder — the panel
+   * supplies them because the buffers are its own, and they are what makes the
+   * copy reflect unsaved code rather than what is on disk.
+   */
+  saveSketchAs(newId: string, files: Record<string, string>): Promise<void>;
+  /** The sketch's own framing aspect (width/height), or null for the canvas. */
+  sketchAspect(): number | null;
+  setSketchAspect(ratio: number | null): void;
+  /** Capture: render size, mirror window and recording. */
+  capture: {
+    setSize(
+      size: { width: number; height: number } | null,
+      viewport?: { x: number; y: number; w: number; h: number } | null,
+    ): void;
+    setSketchAspect(ratio: number | null): void;
+    referenceAspect(): number;
+    autoLength(): number | null;
+    /** Drive u_time from the capture tab's scrub, or null to hand the clock
+     *  back to the wall clock. Fields merge — a scrub passes only `time`. */
+    setPreview(
+      next: { length?: number; time?: number; playing?: boolean } | null,
+    ): void;
+    /** Notified each frame the preview clock is running, so the slider can
+     *  follow playback. Null stops listening. */
+    onPreviewTick(fn: ((time: number, playing: boolean) => void) | null): void;
+    openMirror(): void;
+    still(settings: CaptureSettings): Promise<Blob>;
+    record(
+      settings: CaptureSettings,
+      onProgress: (frame: number, total: number) => void,
+      signal: { cancelled: boolean },
+    ): Promise<Blob>;
+  };
+}
+
+export interface TimelineSummary {
+  id: string;
+  /** Declared by addSnapshotTimeline() in the sketch, so not removable here. */
+  fromCode: boolean;
+  keyframes: number;
+  /** Whether its values are currently reaching the sketch. */
+  active: boolean;
+  /** 0..1 contribution when blended with other timelines. */
+  weight: number;
+  /** Playhead position, 0..1. */
+  t: number;
+  /** Whether it is currently running. */
+  playing: boolean;
+}
+
+export interface UniformInfo {
+  components: number;
+  min: number;
+  max: number;
+  values: number[];
+}
+
+export interface CodePanelHandle {
+  /** Rebuild the tab strip for the currently launched sketch. */
+  refresh(): void;
+}
+
+interface OpenFile {
+  path: string;
+  label: string;
+  /** Sketch files sort before project includes. */
+  kind: "sketch" | "include";
+  model: Monaco.editor.ITextModel | null;
+  /** Buffer differs from what is on disk. */
+  dirty: boolean;
+  /** Buffer differs from what the running shader was built from. */
+  pending: boolean;
+  /** Last known on-disk text — the baseline for "dirty" and for reset. */
+  diskText: string;
+}
+
+/** Recompile debounce. Long enough to not fight a fast typist, short enough
+ *  that the shader feels like it is following along. */
+const RECOMPILE_DELAY_MS = 150;
+
+/** Editor font size bounds, and the key the chosen size persists under. */
+const FONT_SIZE_KEY = "code_font_size";
+const FONT_SIZE_MIN = 6;
+const FONT_SIZE_MAX = 32;
+
+/** The size to start at: whatever was last chosen, else the per-device default
+ *  (a phone gets the panel at a quarter of the desktop width, where 12px wraps
+ *  almost every line). Monaco sizes in CSS px and takes no notice of the
+ *  document font-size, so the 30% bump on <html> never reaches it. */
+function initialFontSize(): number {
+  const stored = Number(localStorage.getItem(FONT_SIZE_KEY));
+  if (Number.isFinite(stored) && stored >= FONT_SIZE_MIN && stored <= FONT_SIZE_MAX) {
+    return stored;
+  }
+  return window.matchMedia("(max-width: 900px)").matches ? 9 : 12;
+}
+
+/** How long after a keystroke the caret watcher stays quiet. */
+const TYPING_QUIET_MS = 400;
+
+/** Where unsaved buffers survive a reload. sessionStorage rather than
+ *  localStorage: an unsaved edit should outlive a refresh (Vite reloads the
+ *  page for all sorts of reasons) but not linger invisibly for days. */
+const DRAFT_KEY = "shaderlibrary_drafts";
+
+type Drafts = Record<string, string>;
+
+function readDrafts(): Drafts {
+  try {
+    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? "{}") as Drafts;
+  } catch {
+    return {};
+  }
+}
+
+function writeDraft(path: string, content: string | null): void {
+  const drafts = readDrafts();
+  if (content === null) delete drafts[path];
+  else drafts[path] = content;
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
+  } catch {
+    // Quota exceeded on a huge shader — losing the draft beats throwing.
+  }
+}
+
+/**
+ * Files belonging to a sketch: its own shaders, plus the includes its project
+ * ships (which it can `#include` and will want to edit alongside).
+ */
+function filesForExperiment(
+  projects: ProjectDefinition[],
+  experimentId: string,
+): Array<Omit<OpenFile, "model" | "dirty" | "pending" | "diskText">> {
+  const out: Array<Omit<OpenFile, "model" | "dirty" | "pending" | "diskText">> = [];
+
+  for (const project of projects) {
+    for (const path of Object.keys(project.sourceLoaders)) {
+      const isSketchFile = path.includes(`/${experimentId}/`);
+      const isProjectInclude = path.startsWith(`${project.includesRootPath}/`);
+      if (!isSketchFile && !isProjectInclude) continue;
+      out.push({
+        path,
+        label: path.split("/").pop() ?? path,
+        kind: isSketchFile ? "sketch" : "include",
+      });
+    }
+  }
+
+  return out.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "sketch" ? -1 : 1;
+    // The main shader is what you almost always want first.
+    const aMain = a.label === "shader.frag" ? 0 : 1;
+    const bMain = b.label === "shader.frag" ? 0 : 1;
+    return aMain - bMain || a.label.localeCompare(b.label);
+  });
+}
+
+/**
+ * Set `key` in a sketch's index.ts sketchParams, adding it when the sketch
+ * never declared it — `category` is new, so every sketch written before it
+ * existed has no line to replace. A new param is inserted directly above
+ * `name`, the order the sketch tab lists them in. Null when there is no
+ * sketchParams block to write into at all.
+ */
+function withSketchParam(
+  source: string,
+  key: string,
+  value: string | boolean,
+): string | null {
+  const literal =
+    typeof value === "boolean" ? String(value) : JSON.stringify(String(value));
+
+  const existing = new RegExp(`(\\b${key}\\s*:\\s*)([^,\\n]*)`);
+  if (existing.test(source)) return source.replace(existing, `$1${literal}`);
+
+  const anchor = /^([ \t]*)name\s*:/m.exec(source);
+  if (anchor) {
+    return (
+      source.slice(0, anchor.index) +
+      `${anchor[1]}${key}: ${literal},\n` +
+      source.slice(anchor.index)
+    );
+  }
+
+  const open = /sketchParams\s*(?::[^=]*)?=\s*\{/.exec(source);
+  if (open) {
+    const at = open.index + open[0].length;
+    return source.slice(0, at) + `\n    ${key}: ${literal},` + source.slice(at);
+  }
+  return null;
+}
+
+/** The directive as the shader preprocessor sees it, so a commented-out
+ *  `#include` no more counts here than it does there. Kept in step with
+ *  ShaderCanvas.preprocessShader. */
+const INCLUDE_RE = /^\s*#include\s+["<]([^">]+)[">]/;
+
+/** The names a source pulls in directly, in the order it pulls them. */
+function includedNames(source: string): string[] {
+  const names: string[] = [];
+  for (const line of source.split("\n")) {
+    const m = line.match(INCLUDE_RE);
+    if (m) names.push(m[1]);
+  }
+  return names;
+}
+
+/**
+ * Which of a sketch's candidate files it actually reaches. Its own sources are
+ * always in; a project include only when something the sketch compiles
+ * `#include`s it, directly or through another include.
+ *
+ * A project ships its includes to every sketch in it, and a given sketch uses
+ * one or two — the rest were tabs for files that have nothing to do with what
+ * is on screen.
+ */
+async function reachableFiles(
+  candidates: Array<Pick<OpenFile, "path" | "label" | "kind">>,
+  readText: (path: string) => Promise<string>,
+): Promise<Set<string>> {
+  // Includes resolve by basename, and a sketch's own file of that name wins
+  // over the project's — the same order the preprocessor looks them up in.
+  const byName = new Map<string, (typeof candidates)[number]>();
+  for (const file of candidates) {
+    const held = byName.get(file.label);
+    if (!held || (held.kind === "include" && file.kind === "sketch")) {
+      byName.set(file.label, file);
+    }
+  }
+
+  const reached = new Set<string>();
+  const queue = candidates.filter((f) => f.kind === "sketch");
+  for (const file of queue) reached.add(file.path);
+
+  for (let i = 0; i < queue.length; i++) {
+    const text = await readText(queue[i].path);
+    for (const name of includedNames(text)) {
+      // A name with no candidate is a built-in (src/includes/common.frag and
+      // friends), which the panel does not offer for editing anyway.
+      const target = byName.get(name);
+      if (!target || reached.has(target.path)) continue;
+      reached.add(target.path);
+      queue.push(target);
+    }
+  }
+
+  return reached;
+}
+
+/**
+ * Read a file's current text. Prefers the dev server, which reads from disk and
+ * therefore reflects edits made in a real editor; falls back to the bundled
+ * copy where no dev server exists (an editing session on a deployed build).
+ */
+async function readSource(
+  path: string,
+  loader: (() => Promise<string>) | undefined,
+): Promise<string> {
+  const fromDisk = await readSourceFromDisk(path);
+  if (fromDisk !== null) return fromDisk;
+  return loader ? await loader() : "";
+}
+
+/**
+ * Ask the dev server for a file, or null where there is no dev server.
+ *
+ * A 200 is not on its own proof that the middleware answered: a static host
+ * serving a built copy (Cloudflare Pages, say) falls back to index.html for
+ * any path it does not recognise, so /api/load-source comes back as the whole
+ * page with a cheerful 200. That HTML then landed in the editor and in the
+ * shader compiler, which reported it as `'<' : syntax error`. The header is
+ * set only by the middleware, so it — not the status — is the real test.
+ */
+async function readSourceFromDisk(path: string): Promise<string | null> {
+  try {
+    const res = await fetch(`/api/load-source?path=${encodeURIComponent(path)}`);
+    if (!res.ok || res.headers.get("X-Source-From-Disk") !== "1") return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
+}
+
+let monacoPromise: Promise<typeof Monaco> | null = null;
+
+async function loadMonaco(): Promise<typeof Monaco> {
+  if (!monacoPromise) {
+    monacoPromise = (async () => {
+      // editor.api rather than editor.main: the full bundle pulls in every
+      // built-in language's tokenizer and worker, none of which apply here.
+      // Explicit .js — monaco's exports map is a literal "./*": "./*", so it
+      // does no extension resolution of its own.
+      const monaco = await import("monaco-editor/esm/vs/editor/editor.api.js");
+      // editor.api brings the core cursor commands but not the word ones, so
+      // Alt+Left/Right reached no Monaco handler at all and fell through to the
+      // hidden textarea's own native word-jump — which moves a caret Monaco
+      // then has to reconcile with its cursor, hence the jumping being almost
+      // but not quite right. This registers the real commands (and with them
+      // Alt+Shift+Arrow to select by word, and Alt+Backspace to delete one).
+      // Imported rather than reimplemented: word boundaries are the editor's
+      // `wordSeparators` option, not something worth guessing at again here.
+      await import(
+        "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js"
+      );
+      const { default: EditorWorker } = await import(
+        "monaco-editor/esm/vs/editor/editor.worker.js?worker"
+      );
+      // Monaco refuses to start without a worker factory, even when the only
+      // language in play is a Monarch grammar that needs no worker of its own.
+      (self as any).MonacoEnvironment = { getWorker: () => new EditorWorker() };
+      registerGlsl(monaco as unknown as typeof Monaco);
+      return monaco as unknown as typeof Monaco;
+    })();
+  }
+  return monacoPromise;
+}
+
+export async function setupCodePanel(
+  host: CodePanelHost,
+): Promise<CodePanelHandle | null> {
+  const panel = document.getElementById("code-panel");
+  const handle = document.getElementById("code-panel-resize-handle");
+  const tabsEl = document.getElementById("code-tabs");
+  const editorEl = document.getElementById("code-editor");
+  // Monaco owns the element it is created in, so it gets its own child of
+  // #code-editor and the actions row sits below it inside the same box —
+  // hidden with it whenever a settings view takes over the panel.
+  const editorMountEl = document.getElementById("code-editor-mount");
+  const statusEl = document.getElementById("code-status");
+  if (!panel || !handle || !tabsEl || !editorEl || !editorMountEl || !statusEl) {
+    return null;
+  }
+
+  const monaco = await loadMonaco();
+
+  panel.classList.add("visible");
+  handle.classList.add("visible");
+  setupResize(panel, handle);
+
+  const editor = monaco.editor.create(editorMountEl, {
+    value: "",
+    language: GLSL_LANGUAGE_ID,
+    theme: "vs-dark",
+    automaticLayout: true,
+    minimap: { enabled: false },
+    // Smaller on a phone. Monaco sizes in CSS px and takes no notice of the
+    // document's font-size, so the 30% bump on <html> that scales the rest of
+    // the UI never reached it — but the panel it sits in is a quarter of the
+    // width it gets on a desktop, and 12px there wraps almost every line.
+    fontSize: initialFontSize(),
+    lineNumbers: "on",
+    scrollBeyondLastLine: false,
+    renderWhitespace: "none",
+    tabSize: 4,
+    // The panel is narrow and docked; horizontal scrolling to read a long
+    // line is worse than wrapping it.
+    wordWrap: "on",
+  });
+
+  /** Every editable file of the sketch, whether or not it is reached. */
+  let allFiles: OpenFile[] = [];
+  /** The subset shown as tabs: what the sketch actually compiles. */
+  let files: OpenFile[] = [];
+  let active: OpenFile | null = null;
+  let recompileTimer: number | undefined;
+
+  /** Timestamp of the last content change, so the caret watcher can tell
+   *  "you moved to a number" from "you are in the middle of typing one". */
+  let lastEditAt = 0;
+  /** True while the sketch settings view replaces the editor. */
+  let sketchView = false;
+  /** True while the capture settings view replaces the editor. */
+  let captureView = false;
+  /** Set by the scrubber while it keeps a literal in step with its slider:
+   *  the edit should still count as a change, but recompiling would discard
+   *  the preview uniform that is already rendering the result. */
+  let quietEdit = false;
+  /** Set when the panel is deliberately navigating (save-as opens the copy),
+   *  so the unsaved-changes guard does not challenge a departure we asked for
+   *  — the edits it would be warning about have just been written elsewhere. */
+  let navigatingAway = false;
+
+  const compileBtn = document.getElementById("code-compile") as HTMLButtonElement;
+  const resetBtn = document.getElementById("code-reset") as HTMLButtonElement;
+  const saveBtn = document.getElementById("code-save") as HTMLButtonElement;
+  const autoLabel = document.getElementById("code-auto") as HTMLLabelElement;
+  const autoInput = document.getElementById("code-auto-input") as HTMLInputElement;
+
+  // Auto-compile is on by default — the shader following along as you type is
+  // the point — but a heavy sketch can make every keystroke stutter, so it's
+  // switchable and the choice persists.
+  let autoCompile = localStorage.getItem("code_auto_compile") !== "0";
+  autoInput.checked = autoCompile;
+  autoLabel.classList.toggle("on", autoCompile);
+  autoInput.addEventListener("change", () => {
+    autoCompile = autoInput.checked;
+    autoLabel.classList.toggle("on", autoCompile);
+    localStorage.setItem("code_auto_compile", autoCompile ? "1" : "0");
+    // Turning it back on should catch up rather than wait for a keystroke.
+    if (autoCompile && active?.pending) void compileNow(active);
+  });
+
+  // Editor font size. The panel is narrow, so being able to trade legibility
+  // against how much fits on a line is worth a control; the choice persists.
+  const fontDecBtn = document.getElementById("code-font-dec") as HTMLButtonElement;
+  const fontIncBtn = document.getElementById("code-font-inc") as HTMLButtonElement;
+  let fontSize = initialFontSize();
+  const applyFontSize = (next: number) => {
+    fontSize = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, next));
+    editor.updateOptions({ fontSize });
+    localStorage.setItem(FONT_SIZE_KEY, String(fontSize));
+    fontDecBtn.disabled = fontSize <= FONT_SIZE_MIN;
+    fontIncBtn.disabled = fontSize >= FONT_SIZE_MAX;
+    fontDecBtn.title = `Smaller editor font (${fontSize}px)`;
+    fontIncBtn.title = `Larger editor font (${fontSize}px)`;
+  };
+  applyFontSize(fontSize);
+  fontDecBtn.addEventListener("click", () => applyFontSize(fontSize - 1));
+  fontIncBtn.addEventListener("click", () => applyFontSize(fontSize + 1));
+
+  // Click a number to scrub it. Promotion rewrites the buffer, so it routes
+  // through the same compile path as typing rather than touching the canvas
+  // directly — the tweak group remains the only thing that drives uniforms.
+  const scrubber = new ScrubberWidget({
+    monaco,
+    editor,
+    setUniform: host.setUniform,
+    uniformInfo: host.uniformInfo,
+    resolvedSource: host.resolvedSource,
+    canvasUniform: host.canvasUniform,
+    // Compiles a source the buffer never sees — how the scrubber's temporary
+    // uniform drives the shader without dirtying your file.
+    compileSource: (source) => {
+      if (active) void host.applyEdit(active.path, source);
+    },
+    setQuiet: (q) => {
+      quietEdit = q;
+    },
+    recompile: () => {
+      if (active) void compileNow(active);
+    },
+  });
+  // The caret is the trigger, not the click. Clicking is only one way to put
+  // the caret on a number — arrow keys and Find are others — and a click that
+  // lands a pixel off the token used to do nothing at all.
+  const considerCaret = () => {
+    // A range selection means you are working with the text, not sitting on one
+    // number: the popup would cover what you just selected, and it is anyone's
+    // guess which of the selected literals it would claim to be scrubbing.
+    // Checked ahead of the typing guard so selecting always closes it.
+    const sel = editor.getSelection();
+    if (sel && !sel.isEmpty()) return scrubber.hide();
+    // Typing moves the caret constantly; opening a popup mid-word would fight
+    // whatever you are writing.
+    if (Date.now() - lastEditAt < TYPING_QUIET_MS) return;
+    const pos = editor.getPosition();
+    if (pos) scrubber.onCaret(pos);
+    else scrubber.hide();
+  };
+  // Selection rather than position: a drag that only grows the selection past
+  // an anchor the caret already sits on still has to close the popup, and every
+  // plain caret move is a selection change too.
+  editor.onDidChangeCursorSelection(considerCaret);
+  editor.onMouseDown(() => {
+    // The caret moves after mousedown, so look once it has landed.
+    window.setTimeout(considerCaret, 0);
+  });
+  // Escape closes the scrubber and puts the value back. Handled here rather
+  // than as an action with an Escape keybinding, which would swallow the key
+  // for everything else the editor uses it for — leaving Find, dismissing a
+  // suggestion — whenever no popup happened to be open.
+  editor.onKeyDown((e) => {
+    if (e.keyCode !== monaco.KeyCode.Escape || !scrubber.isOpen()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    scrubber.cancel();
+  });
+
+  // Reset: throw the buffer away and take what is on disk.
+  resetBtn.addEventListener("click", () => {
+    if (!active) return;
+    void resetFile(active);
+  });
+
+  const setStatus = (text: string, kind: "" | "ok" | "error" = "") => {
+    statusEl.textContent = text;
+    statusEl.className = kind;
+  };
+
+  const loaderFor = (path: string) => {
+    for (const project of host.projects) {
+      const loader = project.sourceLoaders[path];
+      if (loader) return loader;
+    }
+    return undefined;
+  };
+
+  /** Source text for the reachability scan. An open buffer counts before disk
+   *  — the tab strip should follow the `#include` you just typed — and a file
+   *  read only for the scan is cached, so a rescan costs nothing until a new
+   *  name appears. Cleared on refresh, when the sketch changes underneath it. */
+  const scanCache = new Map<string, string>();
+  const scanText = async (path: string): Promise<string> => {
+    const file = allFiles.find((f) => f.path === path);
+    if (file?.model) return file.model.getValue();
+    const cached = scanCache.get(path);
+    if (cached !== undefined) return cached;
+    const text = await readSource(path, loaderFor(path));
+    scanCache.set(path, text);
+    return text;
+  };
+
+  /** Re-derive the visible tabs from what the sketch reaches. An include the
+   *  sketch no longer uses keeps its tab while it is open or unsaved: dropping
+   *  the file someone is editing out from under them would be worse than one
+   *  stale tab. */
+  const syncVisibleFiles = async () => {
+    const reached = await reachableFiles(allFiles, scanText);
+    files = allFiles.filter(
+      (f) => reached.has(f.path) || f === active || f.dirty,
+    );
+  };
+
+  /** Save and reset only mean something when the buffer differs from disk. */
+  const syncActions = () => {
+    const dirty = !!active?.dirty;
+    saveBtn.disabled = !dirty;
+    resetBtn.disabled = !dirty;
+    saveBtn.title = dirty
+      ? "Write this file to disk (Cmd/Ctrl+S)"
+      : "No changes to save";
+    resetBtn.title = dirty
+      ? "Discard edits and reload this file from disk"
+      : "No changes to discard";
+  };
+
+  const renderTabs = () => {
+    syncActions();
+    tabsEl.replaceChildren();
+
+    // Not a view at all: it opens the app's menu sidebar, the same thing the
+    // canvas's menu button does. It leads the strip because it is the way out
+    // of the panel rather than something within it.
+    const menuTab = document.createElement("button");
+    menuTab.className = "code-tab";
+    menuTab.textContent = "menu";
+    menuTab.title = "Open the menu";
+    menuTab.addEventListener("click", () => host.toggleMenu());
+    tabsEl.appendChild(menuTab);
+
+    // The sketch tab is a view, not a file — it edits sketchParams and the
+    // sketch's timelines rather than a buffer.
+    const sketchTab = document.createElement("button");
+    sketchTab.className = "code-tab";
+    sketchTab.textContent = "sketch";
+    sketchTab.title = "Sketch settings: parameters and timelines";
+    if (sketchView) sketchTab.classList.add("active");
+    sketchTab.addEventListener("click", () => openSketchView());
+    tabsEl.appendChild(sketchTab);
+
+    const captureTab = document.createElement("button");
+    captureTab.className = "code-tab";
+    captureTab.textContent = "capture";
+    captureTab.title = "Record this sketch to an MP4";
+    if (captureView) captureTab.classList.add("active");
+    captureTab.addEventListener("click", () => openCaptureView());
+    tabsEl.appendChild(captureTab);
+
+    for (const file of files) {
+      const btn = document.createElement("button");
+      btn.className = "code-tab";
+      btn.textContent = file.label;
+      btn.title = file.path;
+      if (file === active && !sketchView) btn.classList.add("active");
+      if (file.dirty) btn.classList.add("dirty");
+      btn.addEventListener("click", () => void openFile(file));
+      tabsEl.appendChild(btn);
+    }
+  };
+
+  const openFile = async (file: OpenFile) => {
+    if (!file.model) {
+      const onDisk = await readSource(file.path, loaderFor(file.path));
+      // A draft from before a reload wins over the file, so a refresh never
+      // silently throws away what you were writing.
+      const draft = readDrafts()[file.path];
+      const text = draft ?? onDisk;
+      file.diskText = onDisk;
+      file.dirty = draft !== undefined && draft !== onDisk;
+      file.model = monaco.editor.createModel(
+        text,
+        GLSL_LANGUAGE_ID,
+        monaco.Uri.parse(`shaderlibrary:///${file.path}`),
+      );
+      file.model.onDidChangeContent(() => {
+        const value = file.model!.getValue();
+        file.dirty = value !== file.diskText;
+        writeDraft(file.path, file.dirty ? value : null);
+        lastEditAt = Date.now();
+        renderTabs();
+        // An open scrubber follows the number being typed. The caret watcher
+        // cannot do this: it deliberately stands down while you type, which is
+        // exactly when the value in the buffer is changing. It also takes over
+        // the recompile while a preview is up, because compiling the buffer
+        // there would retire the uniform the popup is driving.
+        const scrubbing = scrubber.onBufferChanged();
+        if (!quietEdit && !scrubbing) scheduleRecompile(file);
+      });
+      // A restored draft hasn't been compiled into the running shader yet.
+      if (file.dirty) scheduleRecompile(file);
+    }
+    scrubber.hide();
+    if (captureView) {
+      host.capture.setSketchAspect(host.sketchAspect());
+      closeCaptureView();
+    }
+    sketchView = false;
+    captureView = false;
+    sketchEl.style.display = "none";
+    captureEl.style.display = "none";
+    editorEl.style.display = "";
+    active = file;
+    editor.setModel(file.model);
+    renderTabs();
+    setStatus(file.path);
+  };
+
+  const compileNow = async (file: OpenFile) => {
+    window.clearTimeout(recompileTimer);
+    const content = file.model?.getValue() ?? "";
+    const error = await host.applyEdit(file.path, content);
+    file.pending = false;
+    compileBtn.classList.remove("pending");
+    setStatus(error ?? `${file.path} — compiled`, error ? "error" : "ok");
+    // An edit can add or remove an `#include`, which changes which files the
+    // sketch is made of. This is the debounced point where that has settled.
+    await syncVisibleFiles();
+    renderTabs();
+  };
+
+  const scheduleRecompile = (file: OpenFile) => {
+    if (!autoCompile) {
+      // Manual mode: mark that the running shader is behind the buffer, and
+      // leave it to you to decide when to interrupt it.
+      file.pending = true;
+      compileBtn.classList.add("pending");
+      setStatus(`${file.path} — edited, press compile`);
+      return;
+    }
+    window.clearTimeout(recompileTimer);
+    recompileTimer = window.setTimeout(
+      () => void compileNow(file),
+      RECOMPILE_DELAY_MS,
+    );
+  };
+
+  const save = async (file: OpenFile) => {
+    const content = file.model?.getValue() ?? "";
+    try {
+      const res = await fetch("/api/save-source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: file.path, content }),
+      });
+      if (!res.ok) {
+        const { error } = await res.json().catch(() => ({ error: res.statusText }));
+        setStatus(`save failed: ${error}`, "error");
+        return;
+      }
+      file.dirty = false;
+      file.diskText = content;
+      writeDraft(file.path, null);
+      renderTabs();
+      setStatus(`saved ${file.path}`, "ok");
+    } catch (err) {
+      // No dev server: an editing session on a deployed build is preview-only.
+      setStatus(
+        `save unavailable (no dev server): ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+
+  /** Discard the buffer and reload from disk. */
+  const resetFile = async (file: OpenFile) => {
+    const text = await readSource(file.path, loaderFor(file.path));
+    file.diskText = text;
+    writeDraft(file.path, null);
+    scrubber.hide();
+    // setValue rather than a ranged edit: reset is meant to be a clean break,
+    // and this keeps it a single undo step.
+    file.model?.setValue(text);
+    file.dirty = false;
+    renderTabs();
+    await compileNow(file);
+    setStatus(`reset ${file.path} to disk`, "ok");
+  };
+
+  // addAction rather than addCommand: it registers a real editor action, which
+  // binds the keystroke reliably and shows up in the command palette.
+  editor.addAction({
+    id: "shaderlibrary.saveSource",
+    label: "Save shader source to disk",
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+    run: () => {
+      if (active) void save(active);
+    },
+  });
+
+  saveBtn.addEventListener("click", () => {
+    if (active) void save(active);
+  });
+  compileBtn.addEventListener("click", () => {
+    if (active) void compileNow(active);
+  });
+  // Monaco's own comment action lives in a contrib module that editor.api.js
+  // does not pull in — which is the point of importing the API rather than the
+  // full bundle, but it also means Ctrl+/ reached nothing at all. Ours is a few
+  // lines and binds the key that was actually asked for: Ctrl+/ on a Mac is
+  // WinCtrl, and CtrlCmd covers Cmd+/ here and Ctrl+/ everywhere else.
+  editor.addAction({
+    id: "shaderlibrary.toggleLineComment",
+    label: "Toggle line comment",
+    keybindings: [
+      monaco.KeyMod.WinCtrl | monaco.KeyCode.Slash,
+      monaco.KeyMod.CtrlCmd | monaco.KeyCode.Slash,
+    ],
+    run: (ed) => toggleLineComment(monaco, ed),
+  });
+
+  editor.addAction({
+    id: "shaderlibrary.compile",
+    label: "Recompile the shader from the buffer",
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
+    run: () => {
+      if (active) void compileNow(active);
+    },
+  });
+
+  // Sketch settings view
+
+  const sketchEl = document.createElement("div");
+  sketchEl.id = "code-sketch";
+  sketchEl.style.display = "none";
+  editorEl.parentElement?.insertBefore(sketchEl, editorEl.nextSibling);
+
+  // Capture
+
+  const captureEl = document.createElement("div");
+  captureEl.id = "code-capture";
+  captureEl.style.display = "none";
+  editorEl.parentElement?.insertBefore(captureEl, editorEl.nextSibling);
+
+  let settings: CaptureSettings = loadSettings();
+  let autoLength = true;
+  let recording: { cancelled: boolean } | null = null;
+  /** Preview playback state, mirrored here so a re-render restores the button
+   *  and slider as they were. The clock itself lives in Main (see setPreview). */
+  let previewPlaying = false;
+  let previewTime = 0;
+  /** True between pointerdown and pointerup on the scrub. The per-frame tick
+   *  must not write `value` back while a drag owns it, or the thumb fights the
+   *  pointer. */
+  let scrubbing = false;
+  // On window rather than the slider, so a drag released off the thumb still
+  // ends; registered once here rather than per render, which would pile up a
+  // listener on every settings change.
+  window.addEventListener("pointerup", () => (scrubbing = false));
+
+  const openCaptureView = () => {
+    scrubber.hide();
+    captureView = true;
+    sketchView = false;
+    sketchEl.style.display = "none";
+    editorEl.style.display = "none";
+    captureEl.style.display = "";
+    renderTabs();
+    // The preview clock is this tab's, so it is taken here and given back in
+    // closeCaptureView — outside the tab u_time is the ordinary path.
+    host.capture.setPreview({
+      length: settings.length,
+      time: previewTime,
+      playing: previewPlaying,
+    });
+    renderCaptureView();
+    // Framing is part of the settings, so entering the tab shows the sketch at
+    // the capture aspect straight away rather than after a first record.
+    const out = effectiveSize(settings, host.sketchAspect());
+    host.capture.setSize(out, cropViewport(settings, out));
+    setStatus(`capture ${out.width}×${out.height}`);
+  };
+
+  /** Hand the clock back and stop listening. Called from every path that leaves
+   *  the capture tab, so no route out can leave u_time parked on the scrub. */
+  const closeCaptureView = () => {
+    host.capture.onPreviewTick(null);
+    host.capture.setPreview(null);
+  };
+
+  const renderCaptureView = () => {
+    captureEl.replaceChildren();
+
+    const section = (title: string) => {
+      const h = document.createElement("div");
+      h.className = "code-sketch-head";
+      h.textContent = title;
+      captureEl.appendChild(h);
+    };
+    const row = (label: string, control: HTMLElement) => {
+      const r = document.createElement("label");
+      r.className = "code-sketch-row";
+      const l = document.createElement("span");
+      l.className = "code-sketch-label";
+      l.textContent = label;
+      r.append(l, control);
+      captureEl.appendChild(r);
+      return r;
+    };
+
+    section("presets");
+
+    const allPresets = (): CapturePreset[] => [...BUILTIN_PRESETS, ...loadPresets()];
+    const presetSel = document.createElement("select");
+    presetSel.className = "code-sketch-input";
+    const pick = document.createElement("option");
+    pick.value = "";
+    pick.textContent = "choose…";
+    presetSel.appendChild(pick);
+    for (const p of allPresets()) {
+      const o = document.createElement("option");
+      o.value = p.name;
+      o.textContent = p.name;
+      presetSel.appendChild(o);
+    }
+    presetSel.addEventListener("change", () => {
+      const found = allPresets().find((p) => p.name === presetSel.value);
+      if (!found) return;
+      settings = { ...settings, ...found.settings };
+      apply();
+    });
+    row("preset", presetSel);
+
+    const saveRow = document.createElement("div");
+    saveRow.className = "code-sketch-row";
+    const savePreset = document.createElement("button");
+    savePreset.className = "code-sketch-add";
+    savePreset.textContent = "save as preset";
+    savePreset.title =
+      "Save the framing and encoding settings under a name. Clip length and " +
+      "frame rate are left out — those belong to the shot, not the format.";
+    savePreset.addEventListener("click", () => {
+      const name = window.prompt("Preset name:")?.trim();
+      if (!name) return;
+      if (BUILTIN_PRESETS.some((p) => p.name === name)) {
+        setStatus(`"${name}" is a built-in preset — pick another name`, "error");
+        return;
+      }
+      const mine = loadPresets().filter((p) => p.name !== name);
+      mine.push({ name, settings: presetFrom(settings) });
+      savePresets(mine);
+      renderCaptureView();
+      setStatus(`saved preset "${name}"`, "ok");
+    });
+    saveRow.appendChild(savePreset);
+
+    const userPresets = loadPresets();
+    if (userPresets.length) {
+      const del = document.createElement("button");
+      del.className = "code-sketch-del";
+      del.textContent = "delete";
+      del.title = "Delete the selected preset (built-in ones cannot be deleted)";
+      del.addEventListener("click", () => {
+        const name = presetSel.value;
+        if (!name || BUILTIN_PRESETS.some((p) => p.name === name)) {
+          setStatus("select one of your own presets to delete", "error");
+          return;
+        }
+        savePresets(loadPresets().filter((p) => p.name !== name));
+        renderCaptureView();
+        setStatus(`deleted preset "${name}"`, "ok");
+      });
+      saveRow.appendChild(del);
+    }
+    captureEl.appendChild(saveRow);
+
+    section("framing");
+
+    // With this off the sketch's own aspect wins, so a capture frames what you
+    // have been looking at instead of quietly reframing it.
+    const override = document.createElement("input");
+    override.type = "checkbox";
+    override.checked = settings.overrideAspect;
+    override.title =
+      "Choose the aspect here rather than taking it from the sketch";
+    override.addEventListener("change", () => {
+      settings.overrideAspect = override.checked;
+      apply();
+    });
+    row("override aspect", override);
+
+    // Always derived — the sketch decides what it was composed for.
+    settings.referenceAspect = host.capture.referenceAspect();
+
+    const sketchRatio = host.sketchAspect();
+    const locked = !settings.overrideAspect && sketchRatio != null;
+    // The effective size is derived, never written back: your chosen
+    // resolution stays yours, so ticking the override again returns to it
+    // rather than to whatever the sketch's shape implied.
+    const out = effectiveSize(settings, sketchRatio);
+
+    const aspect = document.createElement("select");
+    aspect.className = "code-sketch-input";
+    const currentRatio = out.width / out.height;
+    for (const a of ASPECT_RATIOS) {
+      const o = document.createElement("option");
+      o.value = String(a.ratio);
+      o.textContent = a.label;
+      if (Math.abs(a.ratio - currentRatio) < 0.01) o.selected = true;
+      aspect.appendChild(o);
+    }
+    aspect.disabled = locked;
+    aspect.title = locked
+      ? "Taken from the sketch — tick 'override aspect' to choose here"
+      : "Aspect of the captured frame";
+    aspect.addEventListener("change", () => {
+      // Keep the pixel count roughly where it was and re-derive the sides, so
+      // switching 16:9 to 9:16 gives a comparable image rather than a tiny or
+      // enormous one.
+      const ratio = parseFloat(aspect.value);
+      const pixels = settings.width * settings.height;
+      settings.height = Math.round(Math.sqrt(pixels / ratio) / 2) * 2;
+      settings.width = Math.round((settings.height * ratio) / 2) * 2;
+      apply();
+    });
+    row("aspect", aspect);
+
+    const res = document.createElement("select");
+    res.className = "code-sketch-input";
+    const custom = document.createElement("option");
+    custom.textContent = `${out.width} × ${out.height}`;
+    custom.value = "";
+    res.appendChild(custom);
+    for (const r of RESOLUTIONS) {
+      const o = document.createElement("option");
+      o.value = `${r.width}x${r.height}`;
+      o.textContent = r.label;
+      if (r.width === out.width && r.height === out.height) {
+        o.selected = true;
+      }
+      res.appendChild(o);
+    }
+    res.addEventListener("change", () => {
+      if (!res.value) return;
+      const [w, h] = res.value.split("x").map(Number);
+      // A resolution implies its aspect, so this sets both — the aspect
+      // dropdown re-derives from the size on the next render.
+      settings.width = w;
+      settings.height = h;
+      apply();
+    });
+    row("resolution", res);
+
+    const crop = document.createElement("select");
+    crop.className = "code-sketch-input";
+    for (const m of CROP_MODES) {
+      const o = document.createElement("option");
+      o.value = m.value;
+      o.textContent = m.label;
+      if (m.value === settings.crop) o.selected = true;
+      crop.appendChild(o);
+    }
+    crop.title =
+      "How a sketch composed for one aspect is framed into another. " +
+      "'none' lets it recompose for the output size instead.";
+    crop.addEventListener("change", () => {
+      settings.crop = crop.value as CaptureSettings["crop"];
+      apply();
+    });
+    row("crop", crop);
+
+    const mirror = document.createElement("button");
+    mirror.className = "code-sketch-add";
+    mirror.textContent = "open separate window";
+    mirror.title = "A bare window showing the same frames, for a second monitor";
+    mirror.addEventListener("click", () => host.capture.openMirror());
+    row("preview", mirror);
+
+    section("output");
+
+    const videoFormat = document.createElement("select");
+    videoFormat.className = "code-sketch-input";
+    for (const f of VIDEO_FORMATS) {
+      const o = document.createElement("option");
+      o.value = f.value;
+      o.textContent = f.label;
+      if (f.value === settings.videoFormat) o.selected = true;
+      videoFormat.appendChild(o);
+    }
+    videoFormat.addEventListener("change", () => {
+      settings.videoFormat = videoFormat.value as CaptureSettings["videoFormat"];
+      apply();
+    });
+    row("video format", videoFormat);
+
+    const stillFormat = document.createElement("select");
+    stillFormat.className = "code-sketch-input";
+    for (const f of STILL_FORMATS) {
+      const o = document.createElement("option");
+      o.value = f.value;
+      o.textContent = f.label;
+      if (f.value === settings.stillFormat) o.selected = true;
+      stillFormat.appendChild(o);
+    }
+    stillFormat.addEventListener("change", () => {
+      settings.stillFormat = stillFormat.value as CaptureSettings["stillFormat"];
+      apply();
+    });
+    row("still format", stillFormat);
+
+    const fullRes = document.createElement("input");
+    fullRes.type = "checkbox";
+    fullRes.checked = settings.fullRes;
+    fullRes.title =
+      "Render every pass at full resolution, ignoring its downsample. Those " +
+      "settings keep a sketch interactive while you work; that is the wrong " +
+      "trade for a frame going into a file. Applies only while capturing.";
+    fullRes.addEventListener("change", () => {
+      settings.fullRes = fullRes.checked;
+      apply();
+    });
+    row("override downsample (SUPER HI RES)", fullRes);
+
+    const isStill = false;
+
+    section("clip");
+
+    const preset = document.createElement("select");
+    preset.className = "code-sketch-input";
+    const customLen = document.createElement("option");
+    customLen.value = "";
+    customLen.textContent = `${settings.length.toFixed(3)}s`;
+    preset.appendChild(customLen);
+    for (const p of LENGTH_PRESETS) {
+      const o = document.createElement("option");
+      o.value = String(p.seconds);
+      o.textContent = p.label;
+      if (Math.abs(p.seconds - settings.length) < 1e-3) o.selected = true;
+      preset.appendChild(o);
+    }
+    preset.disabled = isStill;
+    preset.title =
+      "Multiples of \u03c0 loop seamlessly for anything driven by sin/cos of u_time";
+    preset.addEventListener("change", () => {
+      if (!preset.value) return;
+      autoLength = false;
+      settings.length = parseFloat(preset.value);
+      apply();
+    });
+    row("preset", preset);
+
+    const auto = document.createElement("input");
+    auto.type = "checkbox";
+    auto.checked = autoLength;
+    auto.addEventListener("change", () => {
+      autoLength = auto.checked;
+      apply();
+    });
+    const autoRow = row("from timelines", auto);
+    const fromTimelines = host.capture.autoLength();
+    if (autoLength && fromTimelines) settings.length = fromTimelines;
+    autoRow.title = fromTimelines
+      ? `Longest active timeline: ${fromTimelines.toFixed(2)}s`
+      : "No active timeline to take a length from";
+
+    const length = document.createElement("input");
+    length.className = "code-sketch-input";
+    length.type = "number";
+    length.min = "0.1";
+    length.step = "0.1";
+    length.value = String(settings.length);
+    length.disabled = isStill || (autoLength && !!fromTimelines);
+    length.addEventListener("change", () => {
+      settings.length = Math.max(0.1, parseFloat(length.value) || 3);
+      apply();
+    });
+    row("length (s)", length);
+
+    // Preview: scrub u_time over the clip rather than watching the sketch run.
+    // The slider spans exactly the clip length and the timelines are seeked by
+    // position, so this shows the frames a capture would encode — which is the
+    // point of having it here rather than reusing the timeline window.
+    section("preview");
+    host.capture.setPreview({ length: settings.length });
+
+    const previewRow = document.createElement("div");
+    previewRow.className = "code-sketch-row";
+
+    const playBtn = document.createElement("button");
+    playBtn.className = "code-sketch-del";
+    const syncPlayBtn = () => {
+      playBtn.textContent = previewPlaying ? "❚❚" : "▶";
+      playBtn.title = previewPlaying ? "Pause the preview" : "Play the preview";
+    };
+    syncPlayBtn();
+    playBtn.addEventListener("click", () => {
+      previewPlaying = !previewPlaying;
+      host.capture.setPreview({ playing: previewPlaying });
+      syncPlayBtn();
+    });
+    previewRow.appendChild(playBtn);
+
+    const timeLabel = () =>
+      `${previewTime.toFixed(2)} / ${settings.length.toFixed(2)}s`;
+    const readout = document.createElement("span");
+    readout.className = "code-sketch-meta";
+    readout.textContent = timeLabel();
+
+    const scrub = document.createElement("input");
+    scrub.className = "code-sketch-weight";
+    scrub.type = "range";
+    scrub.min = "0";
+    scrub.max = String(settings.length);
+    // A thousand steps across the clip whatever its length, so the scrub has
+    // the same feel at 1s as at 30s.
+    scrub.step = String(settings.length / 1000);
+    scrub.value = String(Math.min(previewTime, settings.length));
+    scrub.title = "Scrub u_time across the clip";
+    scrub.addEventListener("pointerdown", () => (scrubbing = true));
+    scrub.addEventListener("input", () => {
+      previewTime = parseFloat(scrub.value);
+      host.capture.setPreview({ time: previewTime });
+      readout.textContent = timeLabel();
+    });
+    previewRow.appendChild(scrub);
+    previewRow.appendChild(readout);
+
+    captureEl.appendChild(previewRow);
+
+    // Updated in place rather than by re-rendering: a re-render every frame
+    // would rebuild the slider out from under a drag, and churn the whole tab.
+    host.capture.onPreviewTick((t, playing) => {
+      previewTime = t;
+      if (!scrubbing) scrub.value = String(t);
+      readout.textContent = timeLabel();
+      if (playing !== previewPlaying) {
+        previewPlaying = playing;
+        syncPlayBtn();
+      }
+    });
+
+    section("encoding");
+
+    const fps = document.createElement("select");
+    fps.className = "code-sketch-input";
+    for (const f of [24, 30, 60]) {
+      const o = document.createElement("option");
+      o.value = String(f);
+      o.textContent = `${f} fps`;
+      if (f === settings.fps) o.selected = true;
+      fps.appendChild(o);
+    }
+    fps.addEventListener("change", () => {
+      settings.fps = parseInt(fps.value, 10);
+      apply();
+    });
+    row("frame rate", fps);
+
+    const bitrate = document.createElement("select");
+    bitrate.className = "code-sketch-input";
+    for (const [label, bps] of [
+      ["10 Mbps", 10_000_000],
+      ["25 Mbps", 25_000_000],
+      ["40 Mbps", 40_000_000],
+      ["80 Mbps", 80_000_000],
+      ["120 Mbps", 120_000_000],
+    ] as Array<[string, number]>) {
+      const o = document.createElement("option");
+      o.value = String(bps);
+      o.textContent = label;
+      if (bps === settings.bitrate) o.selected = true;
+      bitrate.appendChild(o);
+    }
+    bitrate.addEventListener("change", () => {
+      settings.bitrate = parseInt(bitrate.value, 10);
+      apply();
+    });
+    row("bitrate", bitrate);
+
+    const frames = Math.round(settings.length * settings.fps);
+    const summary = document.createElement("div");
+    summary.className = "code-sketch-empty";
+    summary.textContent =
+      `${frames} frames · ${out.width}×${out.height} · ` +
+      `${settings.fps}fps · ${(settings.bitrate / 1e6).toFixed(0)}Mbps` +
+      (settings.fullRes ? " · full-res passes" : "");
+    captureEl.appendChild(summary);
+
+    const actions = document.createElement("div");
+    actions.className = "code-sketch-row";
+    const go = document.createElement("button");
+    go.className = "code-sketch-add";
+    go.textContent = recording ? "cancel" : `capture ${settings.videoFormat}`;
+    go.addEventListener("click", () => {
+      if (recording) {
+        recording.cancelled = true;
+        return;
+      }
+      void record();
+    });
+    actions.appendChild(go);
+
+    const stillBtn = document.createElement("button");
+    stillBtn.className = "code-sketch-add";
+    stillBtn.textContent = `capture ${settings.stillFormat}`;
+    stillBtn.disabled = !!recording;
+    stillBtn.addEventListener("click", () => void captureOneFrame());
+    actions.appendChild(stillBtn);
+    captureEl.appendChild(actions);
+  };
+
+  /** Re-render and push the new framing to the canvas. */
+  const apply = () => {
+    saveSettings(settings);
+    const out = effectiveSize(settings, host.sketchAspect());
+    host.capture.setSize(out, cropViewport(settings, out));
+    renderCaptureView();
+    setStatus(`capture ${settings.width}×${settings.height}`);
+  };
+
+  const captureOneFrame = async () => {
+    try {
+      const blob = await host.capture.still(settings);
+      downloadBlob(
+        blob,
+        `${host.activeExperimentId() ?? "sketch"}-${settings.width}x${settings.height}.${settings.stillFormat}`,
+      );
+      setStatus(`captured ${(blob.size / 1e3).toFixed(0)} KB`, "ok");
+    } catch (err) {
+      setStatus(
+        `capture failed: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+
+  const record = async () => {
+    const support = await canEncode(settings);
+    if (!support.ok) {
+      setStatus(`cannot capture: ${support.reason}`, "error");
+      return;
+    }
+    recording = { cancelled: false };
+    renderCaptureView();
+    try {
+      const blob = await host.capture.record(
+        settings,
+        (frame, total) =>
+          setStatus(
+            `capturing ${frame}/${total} (${Math.round((frame / total) * 100)}%)`,
+          ),
+        recording,
+      );
+      const cancelled = recording.cancelled;
+      downloadBlob(
+        blob,
+        `${host.activeExperimentId() ?? "sketch"}-${settings.width}x${settings.height}.${settings.videoFormat}`,
+      );
+      setStatus(
+        cancelled
+          ? `stopped early — saved what was rendered (${(blob.size / 1e6).toFixed(1)} MB)`
+          : `captured ${(blob.size / 1e6).toFixed(1)} MB`,
+        "ok",
+      );
+    } catch (err) {
+      setStatus(
+        `capture failed: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    } finally {
+      recording = null;
+      renderCaptureView();
+    }
+  };
+
+  /** Settings as they were at the last save — what revert goes back to, and
+   *  what "changed" is measured against. */
+  let savedSketch = "";
+  /** sketchParams edited but not yet written to index.ts. */
+  let pendingParams: Record<string, string | boolean> = {};
+  /** Which sketch the staged params belong to. A refresh for the same sketch
+   *  keeps them; only moving to another sketch throws them away. */
+  let pendingParamsFor: string | null = null;
+
+  const sketchDirty = () =>
+    host.sketchSnapshot() !== savedSketch || Object.keys(pendingParams).length > 0;
+
+  /** Re-read the SAVE/REVERT bar's enabled state without rebuilding the view.
+   *  Replaced each time the view renders; a no-op until it first has. */
+  let syncSketchBar: () => void = () => {};
+
+  const openSketchView = () => {
+    scrubber.hide();
+    if (captureView) {
+      host.capture.setSketchAspect(host.sketchAspect());
+      closeCaptureView();
+    }
+    sketchView = true;
+    captureView = false;
+    captureEl.style.display = "none";
+    editorEl.style.display = "none";
+    sketchEl.style.display = "";
+    renderTabs();
+    renderSketchView();
+    setStatus("sketch settings");
+  };
+
+  const renderSketchView = () => {
+    sketchEl.replaceChildren();
+    const params = host.sketchParams();
+    if (!params) {
+      const empty = document.createElement("div");
+      empty.className = "code-sketch-empty";
+      empty.textContent = "no sketch launched";
+      sketchEl.appendChild(empty);
+      return;
+    }
+
+    const section = (title: string) => {
+      const h = document.createElement("div");
+      h.className = "code-sketch-head";
+      h.textContent = title;
+      sketchEl.appendChild(h);
+    };
+
+    // Same shape as the tweaks panel's bar: a dot when there is something to
+    // save, revert live only while there is, so the buttons say what state
+    // the sketch is in without being read.
+    const bar = document.createElement("div");
+    bar.className = "code-sketch-bar";
+    const saveBtn2 = document.createElement("button");
+    saveBtn2.className = "code-sketch-save";
+    saveBtn2.addEventListener("click", () => void saveSketchSettings());
+    const revertBtn = document.createElement("button");
+    revertBtn.className = "code-sketch-save";
+    revertBtn.textContent = "REVERT";
+    // Retarget the two buttons in place rather than re-rendering the view.
+    // A full re-render from a field's handler would detach this very button
+    // between the mousedown and the mouseup of the click that is landing on
+    // it — the browser then fires no click at all, so editing a param and
+    // pressing SAVE saved nothing.
+    syncSketchBar = () => {
+      const dirty = sketchDirty();
+      saveBtn2.textContent = dirty ? "● SAVE" : "SAVE";
+      saveBtn2.classList.toggle("dirty", dirty);
+      saveBtn2.disabled = !dirty;
+      revertBtn.disabled = !dirty;
+      revertBtn.title = dirty
+        ? "Discard these changes and go back to the last saved settings"
+        : "Nothing to revert";
+    };
+    syncSketchBar();
+    revertBtn.addEventListener("click", () => {
+      pendingParams = {};
+      host.restoreSketchSnapshot(savedSketch);
+      host.capture.setSketchAspect(host.sketchAspect());
+      window.setTimeout(renderSketchView, 250);
+      setStatus("reverted sketch settings");
+    });
+    // Always live, unlike SAVE and REVERT: a save-as is worth doing whether or
+    // not anything is currently unsaved — branching off a sketch you like is
+    // the usual reason to reach for it.
+    const saveAsBtn = document.createElement("button");
+    saveAsBtn.className = "code-sketch-save";
+    saveAsBtn.textContent = "SAVE AS…";
+    saveAsBtn.title =
+      "Copy this sketch under a new name and open it. Takes everything as it " +
+      "stands right now — code, panel values, timelines — including edits you " +
+      "have not saved. This sketch is left as it is.";
+    saveAsBtn.addEventListener("click", () => void saveAs());
+
+    bar.append(saveBtn2, revertBtn, saveAsBtn);
+    sketchEl.appendChild(bar);
+
+    section("parameters");
+    // Only the params worth editing by hand. The rest are behavioural flags
+    // the sketch's own code is the right place for.
+    for (const key of ["category", "name", "date", "desc", "draft", "instructions"]) {
+      if (!(key in params)) continue;
+      const row = document.createElement("label");
+      row.className = "code-sketch-row";
+      const label = document.createElement("span");
+      label.className = "code-sketch-label";
+      label.textContent = key;
+      row.appendChild(label);
+
+      // A staged edit shows its own value, not what is still on disk.
+      const value = key in pendingParams ? pendingParams[key] : params[key];
+      if (typeof value === "boolean") {
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = value;
+        box.addEventListener("change", () => {
+          pendingParams[key] = box.checked;
+          syncSketchBar();
+        });
+        row.appendChild(box);
+      } else {
+        const field = document.createElement("input");
+        field.className = "code-sketch-input";
+        field.value = String(value ?? "");
+        // `input`, not `change`: change only fires once the field loses focus,
+        // so typing (or clearing) a param and going straight for SAVE left
+        // nothing staged — and SAVE sat disabled, swallowing the click.
+        field.addEventListener("input", () => {
+          pendingParams[key] = field.value;
+          syncSketchBar();
+        });
+        row.appendChild(field);
+      }
+      sketchEl.appendChild(row);
+    }
+
+    const aspectSel = document.createElement("select");
+    aspectSel.className = "code-sketch-input";
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "none (canvas)";
+    if (host.sketchAspect() == null) none.selected = true;
+    aspectSel.appendChild(none);
+    for (const a of ASPECT_RATIOS) {
+      const o = document.createElement("option");
+      o.value = String(a.ratio);
+      o.textContent = a.label;
+      if (Math.abs(a.ratio - (host.sketchAspect() ?? -1)) < 0.01) o.selected = true;
+      aspectSel.appendChild(o);
+    }
+    aspectSel.title =
+      "How this sketch is framed outside the capture tab. Saved with the " +
+      "sketch, so it is how the sketch looks whenever you open it.";
+    aspectSel.addEventListener("change", () => {
+      const ratio = aspectSel.value ? parseFloat(aspectSel.value) : null;
+      host.setSketchAspect(ratio);
+      host.capture.setSketchAspect(ratio);
+      // Re-render so the bar notices: without this the setting changed but
+      // SAVE stayed dead, so there was no way to persist it.
+      renderSketchView();
+    });
+    const aspectRow = document.createElement("label");
+    aspectRow.className = "code-sketch-row";
+    const aspectLabel = document.createElement("span");
+    aspectLabel.className = "code-sketch-label";
+    aspectLabel.textContent = "aspect";
+    aspectRow.append(aspectLabel, aspectSel);
+    sketchEl.appendChild(aspectRow);
+
+    section("timelines");
+    const timelines = host.timelines();
+    if (!timelines.length) {
+      const none = document.createElement("div");
+      none.className = "code-sketch-empty";
+      none.textContent = "none yet";
+      sketchEl.appendChild(none);
+    }
+    for (const tl of timelines) {
+      const row = document.createElement("div");
+      row.className = "code-sketch-row";
+
+      // Active: whether this timeline's values reach the sketch at all.
+      const active = document.createElement("input");
+      active.type = "checkbox";
+      active.checked = tl.active;
+      active.title = tl.active
+        ? "Driving the sketch — untick to mute it"
+        : "Muted — tick to let it drive the sketch";
+      active.addEventListener("change", () => {
+        host.setTimelineActive(tl.id, active.checked);
+        window.setTimeout(renderSketchView, 200);
+      });
+      row.appendChild(active);
+
+      const name = document.createElement("span");
+      name.className = "code-sketch-label";
+      name.textContent = tl.id;
+      const meta = document.createElement("span");
+      meta.className = "code-sketch-meta";
+      meta.textContent = `${tl.keyframes} keys${tl.fromCode ? " · in code" : ""}`;
+
+      // Where the playhead is, updated in place rather than by re-rendering
+      // the row — a re-render would yank the weight slider out from under a
+      // drag. `data-tl` is how the poller finds it again.
+      const time = document.createElement("span");
+      time.className = "code-sketch-time";
+      time.dataset.tl = tl.id;
+      const bar = document.createElement("span");
+      bar.className = "code-sketch-time-bar";
+      time.appendChild(bar);
+
+      row.append(name, meta, time);
+
+      // The mixer: how much of this timeline lands. Keyframable by another
+      // timeline, which is what lets one fade others in and out.
+      const weight = document.createElement("input");
+      weight.className = "code-sketch-weight";
+      weight.type = "range";
+      weight.min = "0";
+      weight.max = "1";
+      weight.step = "0.001";
+      weight.value = String(tl.weight);
+      weight.title = `weight ${tl.weight.toFixed(3)}`;
+      weight.addEventListener("input", () => {
+        host.setTimelineWeight(tl.id, parseFloat(weight.value));
+        weight.title = `weight ${weight.value}`;
+      });
+      // On release, not on every frame of the drag: re-rendering mid-drag
+      // would tear the slider out from under the pointer, but the bar still
+      // has to find out the sketch is now dirty.
+      weight.addEventListener("change", () => renderSketchView());
+      row.appendChild(weight);
+
+      const edit = document.createElement("button");
+      edit.className = "code-sketch-del";
+      edit.textContent = "edit";
+      edit.title = "Open this timeline in the timeline window";
+      edit.addEventListener("click", () => host.editTimeline(tl.id));
+      row.appendChild(edit);
+      if (!tl.fromCode) {
+        const del = document.createElement("button");
+        del.className = "code-sketch-del";
+        del.textContent = "×";
+        del.title = "Delete this timeline";
+        del.addEventListener("click", () => {
+          host.removeTimeline(tl.id);
+          window.setTimeout(renderSketchView, 300);
+        });
+        row.appendChild(del);
+      } else {
+        const lock = document.createElement("span");
+        lock.className = "code-sketch-del";
+        lock.textContent = "";
+        lock.title =
+          "Declared by addSnapshotTimeline() in this sketch, so it is removed " +
+          "by editing the code — deleting it here would only come back on the " +
+          "next launch.";
+        row.appendChild(lock);
+      }
+      sketchEl.appendChild(row);
+    }
+
+    const addRow = document.createElement("div");
+    addRow.className = "code-sketch-row";
+    const input = document.createElement("input");
+    input.className = "code-sketch-input";
+    input.placeholder = "new timeline id";
+    const add = document.createElement("button");
+    add.className = "code-sketch-add";
+    add.textContent = "add";
+    const doAdd = () => {
+      const id = input.value.trim();
+      if (!/^[\w.-]+$/.test(id)) return;
+      host.addTimeline(id);
+      input.value = "";
+      window.setTimeout(renderSketchView, 300);
+    };
+    add.addEventListener("click", doAdd);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") doAdd();
+    });
+    addRow.append(input, add);
+    sketchEl.appendChild(addRow);
+  };
+
+  /**
+   * The sketch's own files as they stand in the editor, keyed relative to the
+   * sketch folder.
+   *
+   * These are laid over the server's copy of what is on disk, so a file that
+   * was never opened is deliberately absent: leaving it out means the copy
+   * keeps it, which is what we want. Only what the editor is actually holding
+   * a different version of needs to travel.
+   */
+  const liveSketchFiles = async (
+    expId: string,
+  ): Promise<Record<string, string>> => {
+    const out: Record<string, string> = {};
+    const drafts = readDrafts();
+    const marker = `/${expId}/`;
+
+    for (const file of files) {
+      if (file.kind !== "sketch") continue;
+      // lastIndexOf, not indexOf: a project and a sketch may share a name, and
+      // the sketch folder is always the later of the two segments.
+      const at = file.path.lastIndexOf(marker);
+      if (at === -1) continue;
+      // An unopened file has no model, but may still have a draft from before
+      // a reload — that draft is the newest version of it that exists.
+      const text = file.model?.getValue() ?? drafts[file.path];
+      if (text !== undefined) out[file.path.slice(at + marker.length)] = text;
+    }
+
+    // Staged sketchParams live in this panel until a save writes them into
+    // index.ts, and index.ts is not one of the editor's tabs — so apply them
+    // to a fresh read rather than letting the copy take the stale file.
+    const staged = Object.entries(pendingParams);
+    const sibling = files.find((f) => f.kind === "sketch");
+    if (staged.length && sibling) {
+      const target = sibling.path.replace(/[^/]+$/, "index.ts");
+      let source = await readSource(target, loaderFor(target));
+      for (const [key, value] of staged) {
+        source = withSketchParam(source, key, value) ?? source;
+      }
+      out["index.ts"] = source;
+    }
+
+    return out;
+  };
+
+  /**
+   * Copy the sketch under a new name, then open the copy.
+   *
+   * Opening it is the point: a save-as is for carrying on working, on the new
+   * one. It navigates rather than switching in place so the copy is read back
+   * from what was just written — the surest way for what you end up editing to
+   * be exactly the state that was saved. The sketch you left keeps its own
+   * unsaved edits, which live in sessionStorage and survive the trip.
+   */
+  const saveAs = async () => {
+    const expId = host.activeExperimentId();
+    if (!expId) return setStatus("no sketch launched", "error");
+
+    const name = window.prompt("Save this sketch as:", `${expId}-copy`)?.trim();
+    if (!name) return;
+    if (!/^[\w.-]+$/.test(name) || name === "." || name === "..") {
+      return setStatus("a name can only use letters, numbers, . _ and -", "error");
+    }
+    if (name === expId) return setStatus("that is its name already", "error");
+
+    setStatus(`saving as ${name}…`);
+    try {
+      await host.saveSketchAs(name, await liveSketchFiles(expId));
+    } catch (err) {
+      return setStatus(
+        `save as failed: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+
+    setStatus(`saved as ${name} — opening it`, "ok");
+    // The new folder makes the dev server tell the page to reload. Put the new
+    // sketch in the URL first, so whichever reload happens — its one or ours —
+    // lands on the copy rather than back here.
+    navigatingAway = true;
+    const url = new URL(window.location.href);
+    url.searchParams.set("exp", name);
+    history.replaceState(history.state, "", url.toString());
+    window.location.href = url.toString();
+  };
+
+  /** Write every staged change: params into index.ts, the rest into tweaks.json. */
+  const saveSketchSettings = async () => {
+    // Snapshot before the first write: writing index.ts hot-swaps the sketch,
+    // which refreshes the panel — reading each value out of pendingParams
+    // lazily could pick up undefined halfway through the loop.
+    const staged = Object.entries(pendingParams);
+    pendingParams = {};
+    for (const [key, value] of staged) {
+      await writeSketchParam(key, value);
+    }
+    try {
+      await host.saveSketchSettings();
+      savedSketch = host.sketchSnapshot();
+      setStatus("saved sketch settings", "ok");
+    } catch (err) {
+      setStatus(
+        `save failed: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+    renderSketchView();
+  };
+
+  /**
+   * Rewrite one entry of the sketch's `static readonly sketchParams`.
+   *
+   * A targeted replacement rather than a re-serialisation of the whole object:
+   * sketchParams is hand-written code that spreads Experiment.sketchParams and
+   * may carry comments, and rewriting it wholesale would flatten all of that.
+   */
+  const writeSketchParam = async (key: string, value: string | boolean) => {
+    const expId = host.activeExperimentId();
+    if (!expId) return;
+    // The sketch's index.ts sits beside its shader files.
+    const sibling = files.find((f) => f.kind === "sketch");
+    if (!sibling) return setStatus("cannot locate index.ts", "error");
+    const target = sibling.path.replace(/[^/]+$/, "index.ts");
+
+    const source = await readSourceFromDisk(target);
+    if (source === null) {
+      return setStatus("cannot read index.ts (no dev server)", "error");
+    }
+
+    const next = withSketchParam(source, key, value);
+    if (next === null) {
+      return setStatus("no sketchParams block in index.ts", "error");
+    }
+
+    try {
+      const res = await fetch("/api/save-source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: target, content: next }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error ?? res.statusText);
+      // The write triggers Vite's hot-swap, which re-launches the sketch; the
+      // view then re-reads the new params.
+      setStatus(`${key} updated`, "ok");
+      window.setTimeout(renderSketchView, 600);
+    } catch (err) {
+      setStatus(
+        `save failed: ${err instanceof Error ? err.message : String(err)}`,
+        "error",
+      );
+    }
+  };
+
+  // Live values
+
+  /**
+   * Show each uniform's current value beside its declaration, so dragging a
+   * slider in the tweaks panel is visible in the code.
+   *
+   * Decorations, not edits: the annotation in the source is the sketch's
+   * *default*, and the live value belongs to the tweak group. Writing it into
+   * the buffer would dirty the file every time you touched a slider and
+   * quietly redefine what the annotation means. This is a read-out that
+   * happens to sit in the gutter of the code.
+   */
+  const liveValues = editor.createDecorationsCollection();
+  let liveSignature = "";
+
+  const updateLiveValues = () => {
+    const model = editor.getModel();
+    if (!model || sketchView || !panel.classList.contains("visible")) return;
+
+    const decorations: Monaco.editor.IModelDeltaDecoration[] = [];
+    const parts: string[] = [];
+
+    for (const site of uniformDeclSites(model.getValue())) {
+      const info = host.uniformInfo(site.name);
+      if (!info) continue;
+      const shown = info.values.map((v) => formatFloat(v)).join(", ");
+      parts.push(`${site.name}=${shown}`);
+      decorations.push({
+        // Spanning the line, not a zero-width range at its end: Monaco renders
+        // nothing at all for injected text on an empty range.
+        range: new monaco.Range(site.line, 1, site.line, site.endCol),
+        options: {
+          after: {
+            content: `   ${shown}`,
+            inlineClassName: "code-live-value",
+          },
+        },
+      });
+    }
+
+    // Only touch the editor when something actually moved; setting
+    // decorations every tick makes Monaco re-render for nothing.
+    const signature = parts.join("|");
+    if (signature === liveSignature) return;
+    liveSignature = signature;
+    liveValues.set(decorations);
+  };
+
+  /** Move each timeline's playhead marker without re-rendering its row —
+   *  a re-render would pull the weight slider out from under a drag. */
+  const updateTimeMarkers = () => {
+    if (!sketchView) return;
+    for (const tl of host.timelines()) {
+      const el = sketchEl.querySelector<HTMLElement>(
+        `.code-sketch-time[data-tl="${CSS.escape(tl.id)}"]`,
+      );
+      const bar = el?.firstElementChild as HTMLElement | null;
+      if (!el || !bar) continue;
+      bar.style.left = `${Math.max(0, Math.min(1, tl.t)) * 100}%`;
+      el.classList.toggle("playing", tl.playing);
+      el.title = `t ${tl.t.toFixed(3)}${tl.playing ? " · playing" : ""}`;
+    }
+  };
+
+  // The panel's sliders are dragged outside our control, so poll rather than
+  // hook them — cheap, since the signature check short-circuits a no-op.
+  const liveTimer = window.setInterval(() => {
+    updateLiveValues();
+    updateTimeMarkers();
+  }, 120);
+  window.addEventListener("beforeunload", () => window.clearInterval(liveTimer));
+
+  // Don't let the window go while a buffer differs from disk. Drafts survive a
+  // *reload* in sessionStorage, but closing the tab takes them with it, and an
+  // edited shader you never saved is gone for good.
+  window.addEventListener("beforeunload", (e) => {
+    if (navigatingAway) return;
+    const unsaved = files.filter((f) => f.dirty);
+    if (!unsaved.length) return;
+    // Browsers show their own wording, not ours; preventDefault is what asks.
+    e.preventDefault();
+    e.returnValue = "";
+  });
+
+  const refresh = async () => {
+    scrubber.hide();
+    // A launched sketch takes its saved framing straight away — the aspect is
+    // part of how the sketch looks, not something you re-apply each time.
+    if (!captureView) host.capture.setSketchAspect(host.sketchAspect());
+    savedSketch = host.sketchSnapshot();
+    const expId = host.activeExperimentId();
+    // A refresh is not only a sketch change: every hot-swap of the running
+    // sketch comes through here, and one happens whenever any of its files is
+    // written — a shader saved from the code tab, uniform values written by the
+    // tweaks panel's SAVE. Discarding staged params on those meant typing a
+    // param, pressing an unrelated SAVE, and watching the field snap back to
+    // what is still on disk.
+    // `expId &&`: a relaunch tears the old sketch down first, and that teardown
+    // refreshes the panel with no sketch at all. Treating that as a change of
+    // sketch would clear the staging a moment before the same sketch comes
+    // back, which is the whole bug.
+    if (expId && expId !== pendingParamsFor) {
+      pendingParams = {};
+      pendingParamsFor = expId;
+    }
+    for (const file of allFiles) file.model?.dispose();
+    allFiles = [];
+    files = [];
+    active = null;
+    scanCache.clear();
+    editor.setModel(null);
+
+    if (!expId) {
+      renderTabs();
+      setStatus("no sketch launched");
+      return;
+    }
+
+    allFiles = filesForExperiment(host.projects, expId).map((f) => ({
+      ...f,
+      model: null,
+      dirty: false,
+      pending: false,
+      diskText: "",
+    }));
+    // Show the sketch's own files immediately; the includes it reaches need
+    // their sources read before we know which they are.
+    files = allFiles.filter((f) => f.kind === "sketch");
+    renderTabs();
+    if (files.length) void openFile(files[0]);
+    else setStatus(`no editable sources found for ${expId}`);
+    await syncVisibleFiles();
+    renderTabs();
+  };
+
+  void refresh();
+  return { refresh };
+}
+
+/**
+ * Comment or uncomment the current line, or every line the selection touches.
+ *
+ * A toggle, so it uncomments only when *every* non-blank line in the range is
+ * already commented — a mixed block gets commented, which is what makes the
+ * key safe to hit twice. The `//` goes at the shallowest indent in the range
+ * rather than at each line's own, so a commented block keeps its shape.
+ */
+function toggleLineComment(
+  monaco: typeof Monaco,
+  ed: Monaco.editor.ICodeEditor,
+): void {
+  const model = ed.getModel();
+  const sel = ed.getSelection();
+  if (!model || !sel) return;
+
+  // A selection ending at column 1 stops on the line above: that last line is
+  // where the anchor landed, not a line anyone meant to include.
+  let endLine = sel.endLineNumber;
+  if (endLine > sel.startLineNumber && sel.endColumn === 1) endLine--;
+
+  const lines: Array<{ n: number; text: string; indent: number }> = [];
+  for (let n = sel.startLineNumber; n <= endLine; n++) {
+    const text = model.getLineContent(n);
+    if (!text.trim()) continue; // blank lines come along, uncommented
+    lines.push({ n, text, indent: text.length - text.trimStart().length });
+  }
+  if (!lines.length) return;
+
+  const edits: Monaco.editor.IIdentifiedSingleEditOperation[] = [];
+  if (lines.every((l) => l.text.trimStart().startsWith("//"))) {
+    for (const l of lines) {
+      // Take back the space commenting added, when it is there.
+      const len = l.text.startsWith("// ", l.indent) ? 3 : 2;
+      edits.push({
+        range: new monaco.Range(l.n, l.indent + 1, l.n, l.indent + 1 + len),
+        text: "",
+      });
+    }
+  } else {
+    const col = Math.min(...lines.map((l) => l.indent)) + 1;
+    for (const l of lines) {
+      edits.push({ range: new monaco.Range(l.n, col, l.n, col), text: "// " });
+    }
+  }
+  ed.executeEdits("shaderlibrary.comment", edits);
+}
+
+/** Drag-to-resize, mirroring the tweaks panel's handle on the other side. */
+function setupResize(panel: HTMLElement, handle: HTMLElement): void {
+  const MIN_WIDTH = 260;
+  const clampWidth = (w: number) =>
+    Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - 200));
+
+  const applyWidth = (w: number) => {
+    document.documentElement.style.setProperty("--code-width", `${w}px`);
+    // The canvas is a flex sibling, so it needs to re-read its own box.
+    window.dispatchEvent(new Event("resize"));
+  };
+
+  const stored = parseFloat(localStorage.getItem("code_panel_width") || "");
+  if (isFinite(stored)) applyWidth(clampWidth(stored));
+
+  let dragging = false;
+  handle.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    handle.classList.add("dragging");
+    handle.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    // Panel is on the left, so its width is simply the pointer's x.
+    applyWidth(clampWidth(e.clientX));
+  });
+  const endDrag = (e: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    handle.classList.remove("dragging");
+    handle.releasePointerCapture?.(e.pointerId);
+    const w = getComputedStyle(document.documentElement)
+      .getPropertyValue("--code-width")
+      .trim();
+    localStorage.setItem("code_panel_width", String(parseFloat(w)));
+  };
+  handle.addEventListener("pointerup", endDrag);
+  handle.addEventListener("pointercancel", endDrag);
+  void panel;
+}

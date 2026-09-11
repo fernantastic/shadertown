@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <!-- maximum-scale/user-scalable: this is a canvas and a code editor,
+             neither of which has anything to gain from a page zoom, and iOS
+             offers no way back out of the one it applies when a small font is
+             focused. The editor's hidden textarea is sized past the 16px
+             threshold too, so the zoom is refused at both ends. -->
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+        />
+        <title>Experiments</title>
+        <!-- Standalone launch. On iPhone there is no Fullscreen API for
+             ordinary elements, so "Add to Home Screen" is the only way to lose
+             the URL bar — these are what make that launch chromeless.
+             apple-mobile-web-app-capable is the one iOS has always honoured;
+             the manifest's display:standalone covers iOS 16.4+ and Android.
+             black-translucent lets the canvas run under the status bar, which
+             is why index.html already asks for viewport-fit=cover. -->
+        <meta name="apple-mobile-web-app-capable" content="yes" />
+        <meta name="mobile-web-app-capable" content="yes" />
+        <meta
+            name="apple-mobile-web-app-status-bar-style"
+            content="black-translucent"
+        />
+        <meta name="apple-mobile-web-app-title" content="Sketches" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link
+            rel="icon"
+            href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧪</text></svg>"
+        />
+    </head>
+    <body>
+        <shader-library></shader-library>
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>

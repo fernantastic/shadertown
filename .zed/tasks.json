@@ -1,0 +1,27 @@
+[
+  {
+    "label": "dev",
+    "command": "pnpm run dev -- --host",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "build",
+    "command": "pnpm run build",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "new experiment",
+    "command": "bash ./scripts/new-experiment.sh",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "pull shaderlibrary",
+    "command": "bash ./scripts/pull-shaderlibrary.sh",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "pull shaderlibrary (+ move deploy pin)",
+    "command": "bash ./scripts/pull-shaderlibrary.sh --pin",
+    "use_new_terminal": true,
+  },
+]

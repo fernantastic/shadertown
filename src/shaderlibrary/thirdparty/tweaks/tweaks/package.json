@@ -1,0 +1,51 @@
+{
+  "name": "tweaks",
+  "version": "0.4.1",
+  "description": "A GUI library with an immediate mode API to inspect, tweak and save values back to your code",
+  "author": "Julian Garnier",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/juliangarnier/tweaks.git"
+  },
+  "homepage": "https://github.com/juliangarnier/tweaks",
+  "bugs": {
+    "url": "https://github.com/juliangarnier/tweaks/issues"
+  },
+  "type": "module",
+  "main": "tweaks.js",
+  "bin": "cli.js",
+  "exports": {
+    ".": {
+      "types": "./tweaks.d.ts",
+      "default": "./tweaks.js"
+    },
+    "./gui": {
+      "types": "./gui.d.ts",
+      "default": "./gui.js"
+    }
+  },
+  "types": "tweaks.d.ts",
+  "files": [
+    "*.js",
+    "*.d.ts"
+  ],
+  "scripts": {
+    "prepublishOnly": "rm -f *.d.ts && tsc --declaration --emitDeclarationOnly --allowJs --outDir . --project tsconfig.json --noEmit false",
+    "postpublish": "rm -f *.d.ts"
+  },
+  "keywords": [
+    "gui",
+    "imgui",
+    "tweaks",
+    "debug",
+    "devtools",
+    "ui",
+    "immediate-mode",
+    "panel"
+  ],
+  "devDependencies": {
+    "@types/node": "^25.0.10",
+    "typescript": "^5.9.3"
+  }
+}

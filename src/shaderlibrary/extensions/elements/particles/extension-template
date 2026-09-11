@@ -1,0 +1,89 @@
+===label===
+Particles / Splats
+===desc===
+GPU particle system sampling the first-pass depth buffer (splat particles)
+===imports===
+import { PassMode } from "@fernantastic/shaderlibrary/ShaderCanvas";
+import { createThreeJSPass, type ThreeJSPassHandle } from "@fernantastic/shaderlibrary/extensions/threejspass/index";
+import ParticleSystem, { ParticlesLoader } from "@fernantastic/shaderlibrary/extensions/elements/particles/particles";
+===fields===
+private particlesLoader = new ParticlesLoader();
+private particles: ParticleSystem[] = [];
+private threejs!: ThreeJSPassHandle;
+===preinit===
+// ── Particles: set up two-pass pipeline (MUST be before loadShader) ──
+// Comment out to use one-pass mode (particles won't render).
+this.threejs = createThreeJSPass(ctx.canvas, PassMode.TwoPass);
+// (Optional) Enable cubemap for environment reflections:
+// void splatSpriteUrl(DEFAULT_SKYBOX_KEY).then((u) => ctx.canvas.setTextureCube("u_sky1", u));
+===init===
+this.threejs.three.camera.layers.enable(1);
+{
+  const ps = new ParticleSystem("particles", ctx.canvas, this.particlesLoader);
+  // Register custom uniforms BEFORE buildSystem():
+  // ps.registerUniform("u_my_uniform", 1.0, { min: 0, max: 2 });
+  this.threejs.three.add(ps.buildSystem().points);
+  this.registerPresetSource(ps);
+  this.particles.push(ps);
+}
+===update===
+this.particles.forEach(p => p.update(time, delta));
+
+// Render particles via the geo pass.
+const geoPass = this.threejs.pass;
+geoPass.syncFirstPassTextures();
+geoPass.renderGeo(this.ctx.canvas);
+===destroy===
+for (const p of this.particles) {
+  const sys = p.system;
+  if (sys) this.threejs.three.scene.remove(sys.points);
+  p.disposeSystem(sys);
+}
+this.particlesLoader.dispose();
+this.threejs.dispose();
+===devpanel===
+this.particles.forEach(p => p.addSystemFolder(panel, "Particles"));
+===shader===
+#include "common.frag"
+#include "threejspass.frag"
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_resolution;
+    vec2 st = (gl_FragCoord.xy - 0.5 * u_resolution) / min(u_resolution.x, u_resolution.y);
+
+    // First pass: dark background with a subtle vignette
+    float vignette = 1.0 - length(uv - 0.5) * 0.8;
+    vec3 col = vec3(0.015, 0.015, 0.04) * vignette;
+
+    fragColor = vec4(col, 1.0);
+
+    #ifdef USE_SECOND_PASS
+    // Data buffer the particle vertex shader reads back:
+    //   .r = normalised ray-march depth (1.0 = far)
+    //   .g = hit type (0.0 = HIT_NONE)
+    fragData = vec4(1.0, 0.0, 0.0, 1.0);
+    #endif
+}
+
+#ifdef USE_SECOND_PASS
+void main_pass_two() {
+    vec2 uv = gl_FragCoord.xy / u_resolution;
+
+    // First-pass colour
+    vec3 p1col = texture(u_pass_1, uv).rgb;
+    float p1depth = texture(u_pass_1_data, uv).r;
+
+    // Geo pass (particles rendered by Three.js)
+    vec4 geoCol;
+    float geoDepth;
+    vec3 geoNormal;
+    threejs_get_geo(uv, geoCol, geoDepth, geoNormal);
+
+    // Composite particles over the first pass
+    vec3 col;
+    float depth;
+    mix_passes(p1col, p1depth, geoCol, geoDepth, col, depth, 0.0);
+
+    fragColor = vec4(col, 1.0);
+}
+#endif

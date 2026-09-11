@@ -1,0 +1,511 @@
+/**
+ * Recording a sketch to an MP4.
+ *
+ * Frame-stepped rather than realtime: the clock is set to frame n, the sketch
+ * renders, the frame is encoded, repeat. That takes longer than the clip it
+ * produces, but every frame lands regardless of how slow the shader is, so a
+ * 4K capture of a heavy sketch comes out identical to a cheap one and the file
+ * is exactly the length that was asked for. Recording in realtime would drop
+ * frames precisely when the sketch is worth recording.
+ *
+ * Timelines are driven by position, not by playback: each active timeline is
+ * seeked to its own normalised progress for the frame, so a capture is
+ * reproducible and does not depend on how long encoding took.
+ */
+
+import {
+  BufferTarget,
+  CanvasSource,
+  Mp4OutputFormat,
+  Output,
+  QUALITY_HIGH,
+  WebMOutputFormat,
+} from "mediabunny";
+import type { ShaderCanvas } from "../ShaderCanvas";
+import type { SnapshotTimeline } from "../tweaking/timeline/SnapshotTimeline";
+
+/** Aspect ratios offered for capture, widest first. */
+export const ASPECT_RATIOS: Array<{ label: string; ratio: number }> = [
+  { label: "21:9", ratio: 21 / 9 },
+  { label: "16:9", ratio: 16 / 9 },
+  { label: "3:2", ratio: 3 / 2 },
+  { label: "4:3", ratio: 4 / 3 },
+  { label: "1:1", ratio: 1 },
+  { label: "4:5", ratio: 4 / 5 },
+  { label: "9:16", ratio: 9 / 16 },
+];
+
+/** Output sizes. Choosing one implies its aspect ratio. */
+export const RESOLUTIONS: Array<{ label: string; width: number; height: number }> = [
+  { label: "1280 × 720", width: 1280, height: 720 },
+  { label: "1920 × 1080", width: 1920, height: 1080 },
+  { label: "2560 × 1440", width: 2560, height: 1440 },
+  { label: "3840 × 2160 (4K)", width: 3840, height: 2160 },
+  { label: "1080 × 1080", width: 1080, height: 1080 },
+  { label: "1080 × 1350", width: 1080, height: 1350 },
+  { label: "1080 × 1920", width: 1080, height: 1920 },
+];
+
+/**
+ * How the shader's framing maps into a capture aspect it was not composed for.
+ *
+ * Everything except "none" works by framing rather than by touching the
+ * shader: the sketch keeps composing for a *reference* aspect, into an
+ * offscreen texture of that shape, and the rectangle below decides which part
+ * of that composition the output frames. The rectangle may be larger than the
+ * drawing buffer, in which case the excess is cropped, or smaller, in which
+ * case the remainder is letterboxed — see ShaderCanvas.setCaptureViewport.
+ */
+export type CropMode =
+  /** Compose for the capture aspect directly. The sketch sees the real size
+   *  and re-derives its own framing; nothing is cropped or scaled. */
+  | "none"
+  /** Fill the frame, distorting if the aspects differ. */
+  | "stretch"
+  /** Match heights and let the sides crop or reveal. */
+  | "fit-vertical"
+  /** Match widths and let the top and bottom crop or reveal. */
+  | "fit-horizontal"
+  /** Uniform scale until the frame is covered; the overflow is cropped. */
+  | "cover"
+  /** Uniform scale until it all fits; the remainder is letterboxed. */
+  | "contain";
+
+export const CROP_MODES: Array<{ value: CropMode; label: string }> = [
+  { value: "none", label: "none — recompose" },
+  { value: "stretch", label: "stretch" },
+  { value: "fit-vertical", label: "fit vertical (by height)" },
+  { value: "fit-horizontal", label: "fit horizontal (by width)" },
+  { value: "cover", label: "cover (crop overflow)" },
+  { value: "contain", label: "contain (letterbox)" },
+];
+
+/** What a capture produces. */
+export type CaptureFormat = "mp4" | "webm" | "png" | "jpg" | "webp";
+
+export const VIDEO_FORMATS: Array<{ value: "mp4" | "webm"; label: string }> = [
+  { value: "mp4", label: "MP4 (H.264)" },
+  { value: "webm", label: "WebM (VP9)" },
+];
+
+export const STILL_FORMATS: Array<{ value: "png" | "jpg" | "webp"; label: string }> = [
+  { value: "png", label: "PNG" },
+  { value: "jpg", label: "JPEG 100%" },
+  { value: "webp", label: "WebP" },
+];
+
+/**
+ * Clip lengths. The multiples of π are there because a sketch driven by
+ * sin/cos of u_time loops seamlessly over them — a 2π clip of `sin(u_time)`
+ * ends exactly where it began, which is what makes a looping export possible
+ * without keyframing anything.
+ */
+export const LENGTH_PRESETS: Array<{ label: string; seconds: number }> = [
+  { label: "1s", seconds: 1 },
+  { label: "3s", seconds: 3 },
+  { label: "5s", seconds: 5 },
+  { label: "10s", seconds: 10 },
+  { label: "20s", seconds: 20 },
+  { label: "30s", seconds: 30 },
+  { label: "2π (6.283s)", seconds: 2 * Math.PI },
+  { label: "4π (12.566s)", seconds: 4 * Math.PI },
+  { label: "6π (18.850s)", seconds: 6 * Math.PI },
+];
+
+export interface CaptureSettings {
+  width: number;
+  height: number;
+  /** Seconds. */
+  length: number;
+  fps: number;
+  /** Bits per second. 0 means "let the encoder choose a high quality". */
+  bitrate: number;
+  crop: CropMode;
+  /**
+   * Aspect the sketch is treated as having been composed for.
+   *
+   * Derived, never chosen: it is the sketch's own aspect, or the canvas's
+   * current shape when the sketch has none. Offering it as a separate control
+   * only allowed it to contradict the sketch it is meant to describe.
+   */
+  referenceAspect: number;
+  format: CaptureFormat;
+  /** Video container/codec, kept apart from the still format so switching
+   *  between them does not lose the other's choice. */
+  videoFormat: "mp4" | "webm";
+  stillFormat: "png" | "jpg" | "webp";
+  /** Ignore each pass's downsample and render them at full resolution. */
+  fullRes: boolean;
+  /**
+   * Whether the aspect below is this panel's to choose. Off — the default —
+   * means the sketch's own framing decides, so a capture matches what you have
+   * been looking at rather than silently reframing it.
+   */
+  overrideAspect: boolean;
+}
+
+export const DEFAULT_SETTINGS: CaptureSettings = {
+  width: 1920,
+  height: 1080,
+  length: 3,
+  fps: 60,
+  bitrate: 40_000_000,
+  crop: "none",
+  referenceAspect: 16 / 9,
+  format: "mp4",
+  videoFormat: "mp4",
+  stillFormat: "png",
+  fullRes: false,
+  overrideAspect: false,
+};
+
+const STORE_KEY = "shaderlibrary_capture";
+const PRESET_KEY = "shaderlibrary_capture_presets";
+
+/** A named set of capture settings. */
+export interface CapturePreset {
+  name: string;
+  settings: Partial<CaptureSettings>;
+}
+
+/**
+ * The presets that ship with the panel.
+ *
+ * Each sets overrideAspect, because choosing a preset is choosing a shape —
+ * leaving the sketch's aspect in charge would silently ignore half of what
+ * the preset says.
+ */
+export const BUILTIN_PRESETS: CapturePreset[] = [
+  {
+    name: "tall",
+    settings: {
+      width: 1080,
+      height: 1920,
+      bitrate: 25_000_000,
+      crop: "fit-vertical",
+      overrideAspect: true,
+      fullRes: false,
+    },
+  },
+  {
+    name: "wide",
+    settings: {
+      width: 1920,
+      height: 1080,
+      bitrate: 25_000_000,
+      crop: "fit-vertical",
+      overrideAspect: true,
+      fullRes: false,
+    },
+  },
+  {
+    name: "4K",
+    settings: {
+      width: 3840,
+      height: 2160,
+      bitrate: 120_000_000,
+      crop: "fit-vertical",
+      overrideAspect: true,
+      fullRes: true,
+    },
+  },
+];
+
+/** Presets you have saved, on top of the built-in ones. */
+export function loadPresets(): CapturePreset[] {
+  try {
+    const raw = localStorage.getItem(PRESET_KEY);
+    return raw ? (JSON.parse(raw) as CapturePreset[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePresets(presets: CapturePreset[]): void {
+  try {
+    localStorage.setItem(PRESET_KEY, JSON.stringify(presets));
+  } catch {
+    // Quota or private mode; not worth failing over.
+  }
+}
+
+/** Everything a preset is allowed to carry — deliberately not the clip length
+ *  or frame rate, which belong to the shot rather than the format. */
+export function presetFrom(settings: CaptureSettings): Partial<CaptureSettings> {
+  return {
+    width: settings.width,
+    height: settings.height,
+    bitrate: settings.bitrate,
+    crop: settings.crop,
+    overrideAspect: settings.overrideAspect,
+    fullRes: settings.fullRes,
+    videoFormat: settings.videoFormat,
+    stillFormat: settings.stillFormat,
+  };
+}
+
+/** Capture settings survive a reload — they are a setup, not a one-off. */
+export function loadSettings(): CaptureSettings {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    // Merged over the defaults so a stored file from an older version, or one
+    // missing a key added since, still yields a complete set.
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<CaptureSettings>) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(settings: CaptureSettings): void {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(settings));
+  } catch {
+    // Private mode or a full quota: not worth failing a capture over.
+  }
+}
+
+/**
+ * The viewport a crop mode implies, in drawing-buffer pixels.
+ *
+ * "none" returns null — the sketch composes for the real output size and
+ * nothing is framed for it. Every other mode sizes a viewport for the
+ * reference aspect and centres it, letting it spill outside the buffer where
+ * the mode calls for cropping.
+ */
+/**
+ * The size a capture actually comes out at.
+ *
+ * With "override aspect" on, that is exactly what the panel says — the
+ * capture aspect is the final aspect of the output. With it off the sketch's
+ * shape wins, and the size is re-derived at the same pixel count.
+ *
+ * Derived rather than written back: the stored width and height are your
+ * choice, and toggling the override off used to overwrite them, so ticking it
+ * again gave you the sketch's shape instead of the one you had picked.
+ */
+export function effectiveSize(
+  settings: CaptureSettings,
+  sketchAspect: number | null,
+): { width: number; height: number } {
+  if (settings.overrideAspect || !sketchAspect) {
+    return { width: settings.width, height: settings.height };
+  }
+  const pixels = settings.width * settings.height;
+  const height = Math.round(Math.sqrt(pixels / sketchAspect) / 2) * 2;
+  return { width: Math.round((height * sketchAspect) / 2) * 2, height };
+}
+
+export function cropViewport(
+  settings: CaptureSettings,
+  size?: { width: number; height: number },
+): { x: number; y: number; w: number; h: number } | null {
+  const { crop, referenceAspect: ref } = settings;
+  const { width: W, height: H } = size ?? { width: settings.width, height: settings.height };
+  if (crop === "none") return null;
+  if (crop === "stretch") return { x: 0, y: 0, w: W, h: H };
+
+  let w = W;
+  let h = H;
+  if (crop === "fit-vertical") {
+    // Heights match; the width follows the reference aspect, so the sides
+    // reveal more of the composition or fall outside the frame.
+    h = H;
+    w = H * ref;
+  } else if (crop === "fit-horizontal") {
+    w = W;
+    h = W / ref;
+  } else {
+    const outAspect = W / H;
+    // cover: scale until neither axis leaves a gap. contain: until both fit.
+    const matchWidth = crop === "cover" ? outAspect < ref : outAspect > ref;
+    if (matchWidth) {
+      h = H;
+      w = H * ref;
+    } else {
+      w = W;
+      h = W / ref;
+    }
+  }
+
+  return {
+    x: Math.round((W - w) / 2),
+    y: Math.round((H - h) / 2),
+    w: Math.round(w),
+    h: Math.round(h),
+  };
+}
+
+export interface CaptureHooks {
+  canvas: ShaderCanvas;
+  /** Timelines to drive; only the applied ones are seeked. */
+  timelines(): SnapshotTimeline[];
+  /** Render one frame at the current state. */
+  renderFrame(): void;
+  /** Called after each frame so a UI can show progress. */
+  onProgress?(frame: number, total: number): void;
+  /** The size to render at, once the aspect override has been resolved. */
+  effectiveSize?(): { width: number; height: number };
+}
+
+/** The longest duration among the timelines currently driving the sketch. */
+export function autoLengthFrom(timelines: SnapshotTimeline[]): number | null {
+  const active = timelines.filter((tl) => tl.applied && tl.weight > 0);
+  if (!active.length) return null;
+  const longest = Math.max(...active.map((tl) => tl.duration || 0));
+  return longest > 0 ? longest : null;
+}
+
+/** Whether this browser can encode H.264 at the requested size. */
+export async function canEncode(
+  settings: CaptureSettings,
+): Promise<{ ok: boolean; reason?: string }> {
+  if (typeof VideoEncoder === "undefined") {
+    return { ok: false, reason: "This browser has no WebCodecs VideoEncoder." };
+  }
+  try {
+    const support = await VideoEncoder.isConfigSupported({
+      codec: "avc1.640033",
+      width: settings.width,
+      height: settings.height,
+      framerate: settings.fps,
+      bitrate: settings.bitrate || undefined,
+    });
+    return support.supported
+      ? { ok: true }
+      : { ok: false, reason: "H.264 is not supported at this size." };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Render and encode the whole clip. Resolves to the finished MP4.
+ *
+ * The canvas is left at whatever capture size it was given — restoring it is
+ * the caller's job, since the capture panel also uses that size for its
+ * letterboxed preview and should not have it yanked away the moment a
+ * recording ends.
+ */
+export async function captureToMp4(
+  hooks: CaptureHooks,
+  settings: CaptureSettings,
+  signal?: { cancelled: boolean },
+): Promise<Blob> {
+  const { canvas } = hooks;
+  const total = Math.max(1, Math.round(settings.length * settings.fps));
+  const size = hooks.effectiveSize?.() ?? {
+    width: settings.width,
+    height: settings.height,
+  };
+
+  canvas.setCaptureSize(size);
+  canvas.setCaptureViewport(cropViewport(settings, size));
+  canvas.captureFullRes = settings.fullRes;
+
+  const webm = settings.videoFormat === "webm";
+  const output = new Output({
+    format: webm ? new WebMOutputFormat() : new Mp4OutputFormat(),
+    target: new BufferTarget(),
+  });
+
+  void size;
+  const source = new CanvasSource(canvas.canvasEl, {
+    // VP9 for WebM, H.264 for MP4 — each container's usual codec, so the file
+    // plays everywhere the container does.
+    codec: webm ? "vp9" : "avc",
+    bitrate: settings.bitrate || QUALITY_HIGH,
+  });
+  output.addVideoTrack(source, { frameRate: settings.fps });
+  await output.start();
+
+  const timelines = hooks.timelines().filter((tl) => tl.applied);
+  // Remember where each timeline was, so a capture does not leave the sketch
+  // parked at the end of the clip.
+  const restore = timelines.map((tl) => ({ tl, t: tl.t, playing: tl.playing }));
+  for (const { tl } of restore) tl.stopPlay();
+
+  try {
+    for (let frame = 0; frame < total; frame++) {
+      if (signal?.cancelled) break;
+
+      const seconds = frame / settings.fps;
+      canvas.time = seconds;
+      // Progress through the clip, not through wall-clock time: this is what
+      // makes a capture reproducible and independent of encoding speed.
+      const progress = total > 1 ? frame / (total - 1) : 0;
+      for (const tl of timelines) tl.setTime(progress);
+
+      hooks.renderFrame();
+      await source.add(seconds, 1 / settings.fps);
+      hooks.onProgress?.(frame + 1, total);
+    }
+
+    await output.finalize();
+    const buffer = (output.target as BufferTarget).buffer;
+    if (!buffer) throw new Error("Encoding produced no data.");
+    return new Blob([buffer], {
+      type: webm ? "video/webm" : "video/mp4",
+    });
+  } finally {
+    canvas.captureFullRes = false;
+    for (const { tl, t, playing } of restore) {
+      tl.setTime(t);
+      if (playing) tl.startPlay({ loop: true });
+    }
+  }
+}
+
+/**
+ * Render one frame and return it as a still.
+ *
+ * Goes through the same size and crop path as a video capture, so a PNG is
+ * framed identically to the MP4 you would have got — the point of a still is
+ * usually a thumbnail of the clip.
+ */
+export async function captureStill(
+  hooks: CaptureHooks,
+  settings: CaptureSettings,
+): Promise<Blob> {
+  const { canvas } = hooks;
+  const size = hooks.effectiveSize?.() ?? {
+    width: settings.width,
+    height: settings.height,
+  };
+  canvas.setCaptureSize(size);
+  canvas.setCaptureViewport(cropViewport(settings, size));
+  canvas.captureFullRes = settings.fullRes;
+  try {
+    hooks.renderFrame();
+  } finally {
+    canvas.captureFullRes = false;
+  }
+
+  const type =
+    settings.stillFormat === "png"
+      ? "image/png"
+      : settings.stillFormat === "webp"
+        ? "image/webp"
+        : "image/jpeg";
+  // Quality 1 for JPEG and WebP: a still from a capture panel is a master, not
+  // something to be shrunk on the way out.
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.canvasEl.toBlob(resolve, type, 1),
+  );
+  if (!blob) throw new Error("Could not read the canvas.");
+  return blob;
+}
+
+/** Hand a finished capture to the browser as a download. */
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  // Revoking immediately can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

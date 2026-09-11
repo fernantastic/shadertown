@@ -1,0 +1,51 @@
+===label===
+Three.js WebGPU Environment
+===desc===
+Standalone WebGPU renderer with a TSL node-graph HDR environment (blended cubemaps, procedural fallback, hue/saturation/intensity) – fully separate from the WebGL ShaderCanvas pipeline.
+===standalone===
+true
+===imports===
+import { ThreeWebGPU, THREE } from "@fernantastic/shaderlibrary/extensions/threewebgpu/ThreeWebGPU";
+===fields===
+private wgpu!: ThreeWebGPU;
+private sphereLeft!: THREE.Mesh;
+private sphereRight!: THREE.Mesh;
+===init===
+const container = document.createElement("div");
+container.id = "wgpu-container";
+container.style.cssText = "position:fixed;inset:0;z-index:1";
+document.body.appendChild(container);
+
+this.wgpu = new ThreeWebGPU(container);
+
+// Optional: call setHdrTextures() with equirectangular URLs to enable the
+// TSL environment node graph (blended cubemaps, procedural mix, color
+// adjustments). Without it the scene renders with a plain background.
+// void this.wgpu.setHdrTextures(hdrUrl1, hdrUrl2);
+
+// Add scene objects — use MeshNormalMaterial etc. (MeshStandardMaterial has
+// a known texture-reinit bug in Three.js r184 WebGPU.)
+const geo = new THREE.SphereGeometry(0.5, 64, 32);
+this.sphereLeft = new THREE.Mesh(geo, new THREE.MeshNormalMaterial());
+this.sphereLeft.position.x = -2;
+this.wgpu.scene.add(this.sphereLeft);
+
+this.sphereRight = new THREE.Mesh(geo, new THREE.MeshNormalMaterial());
+this.sphereRight.position.x = 2;
+this.wgpu.scene.add(this.sphereRight);
+===update===
+this.wgpu.controls.update();
+this.wgpu.render();
+===destroy===
+this.wgpu.dispose();
+const el = document.getElementById("wgpu-container");
+if (el) el.remove();
+===devpanel===
+const env = panel.addFolder({ title: "WebGPU Environment" });
+this.addControls(env, this.wgpu.settings, {
+  mix: { min: -1, max: 1, step: 0.01, label: "Cubemap mix" },
+  procedural: { min: 0, max: 1, step: 0.01, label: "Procedural" },
+  intensity: { min: 0, max: 3, step: 0.01, label: "Intensity" },
+  hue: { min: 0, max: 1, step: 0.01, label: "Hue" },
+  saturation: { min: 0, max: 1, step: 0.01, label: "Saturation" },
+});

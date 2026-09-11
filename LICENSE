@@ -1,0 +1,5 @@
+Licensing is scoped by directory.
+
+See src/projects/restofus/LICENSE and src/shaderlibrary/LICENSE for the scoped
+project licenses. See THIRD_PARTY.md for third-party source code, fonts,
+snippets, and texture assets.

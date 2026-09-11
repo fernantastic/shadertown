@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "dev",
+      "type": "shell",
+      "command": "pnpm run dev -- --host",
+      "isBackground": true,
+      "problemMatcher": "$tsc-watch",
+    },
+    {
+      "label": "build",
+      "type": "shell",
+      "command": "pnpm run build",
+      "problemMatcher": "$tsc",
+    },
+    {
+      "label": "new experiment",
+      "type": "shell",
+      "command": "bash ./scripts/new-experiment.sh",
+      "problemMatcher": [],
+    },
+    {
+      "label": "pull shaderlibrary",
+      "type": "shell",
+      "command": "bash ./scripts/pull-shaderlibrary.sh",
+      "problemMatcher": [],
+    },
+    {
+      "label": "pull shaderlibrary (+ move deploy pin)",
+      "type": "shell",
+      "command": "bash ./scripts/pull-shaderlibrary.sh --pin",
+      "problemMatcher": [],
+    },
+  ],
+}

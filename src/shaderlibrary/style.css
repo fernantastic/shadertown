@@ -1,0 +1,2119 @@
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html {
+    font-size: 130%; /* Scales all rem units by 30% */
+    overscroll-behavior: none;
+    overflow: auto;
+}
+
+html,
+body {
+    width: 100%;
+    height: 100%;
+    background: #000;
+    font-family: monospace;
+    position: relative;
+
+    -webkit-user-select: none; /* Safari */
+    -ms-user-select: none; /* IE 10 and IE 11 */
+    user-select: none; /* Standard syntax */
+    touch-action: none;
+}
+
+:root {
+    --bottom-ui-offset: 0px;
+}
+
+#canvas-parent {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+#canvas-parent canvas {
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+
+    -webkit-user-select: none; /* Safari */
+    -ms-user-select: none; /* IE 10 and IE 11 */
+    user-select: none; /* Standard syntax */
+}
+
+/* Loading overlay with thumbnail as background image */
+#loading-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: #000 no-repeat center / cover;
+    z-index: 10;
+    opacity: 1;
+    transition: opacity 0.6s ease-out;
+    pointer-events: none;
+    touch-action: none;
+    filter: blur(64px);
+}
+
+#loading-overlay.hidden {
+    opacity: 0;
+}
+
+:root {
+    --sidebar-width: 340px;
+}
+
+/* Phone in landscape. The desktop defaults come to 460 + 340 = 800px, against
+   roughly 750px of usable width once a notched phone's safe-area insets are
+   taken out — so the canvas was left with nothing. These leave the sketch a
+   readable square between the two panels.
+
+   Defaults only: a dragged width is written by main.ts and CodePanel.ts as an
+   inline style on <html>, which outranks a stylesheet rule, so a panel that
+   has been resized keeps its size. */
+@media (max-width: 900px) and (orientation: landscape) {
+    :root {
+        --code-width: 260px;
+        --sidebar-width: 240px;
+    }
+}
+
+/* Phone: the tab strip is the one row you have to hit accurately to get
+   anywhere, and at its desktop size it is about 21px tall — half what a thumb
+   reliably lands on. The strip is the only thing that grows; the editor below
+   keeps whatever is left. */
+@media (max-width: 900px) {
+    #code-tabs .code-tab {
+        min-height: 40px;
+        padding: 6px 14px;
+        font-size: 12px;
+    }
+}
+
+/* Top-level layout: viewport column (canvas + timeline panel, stacked) next
+   to the sidebar. Both the sidebar's width and the timeline panel's height
+   are still just the `--sidebar-width`/`--timeline-height` vars main.ts's
+   drag handles write — only how they're consumed changed, from a fixed-
+   position offset computed onto the canvas to an actual flex-basis on the
+   sibling that owns the space. The canvas itself never sets a size: it's the
+   lone `flex: 1 1 auto` in each axis, so it always claims whatever's left. */
+#app-row {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    height: 100%;
+}
+
+#viewport-column {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+}
+
+#canvas-container {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+}
+
+/* Code panel: the left-hand mirror of #dev-panel. Same flex-basis-from-a-CSS-var
+   trick, so #viewport-column absorbs whatever width is left over. */
+#code-panel {
+    position: relative;
+    flex: 0 0 var(--code-width, 460px);
+    width: var(--code-width, 460px);
+    height: 100%;
+    background: #1e1e1e;
+    overflow: hidden;
+    z-index: 10;
+    display: none;
+}
+#code-panel.visible {
+    display: flex;
+    flex-direction: column;
+}
+
+#code-tabs {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: stretch;
+    gap: 1px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: #181818;
+    border-bottom: 1px solid #000;
+    scrollbar-width: none;
+    /* html/body set `touch-action: none` so a drag on the canvas never pans
+       the page. Inherited here that leaves a horizontally scrollable strip
+       whose scrolling is forbidden, and WebKit takes the touch for a gesture
+       it then cannot perform — the tabs received no pointer events at all on
+       iOS. Naming the one gesture this strip actually wants gives the touch
+       somewhere to go, and taps through to the buttons. */
+    touch-action: pan-x;
+}
+#code-tabs::-webkit-scrollbar {
+    display: none;
+}
+#code-tabs .code-tab {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    font-family: monospace;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.45);
+    background: #222;
+    border: none;
+    cursor: pointer;
+    white-space: nowrap;
+    /* Tap, but no double-tap zoom — which on a strip of small targets fires
+       far more often by accident than on purpose. */
+    touch-action: manipulation;
+}
+#code-tabs .code-tab:hover {
+    color: rgba(255, 255, 255, 0.75);
+}
+#code-tabs .code-tab.active {
+    color: #fff;
+    background: #1e1e1e;
+}
+/* Unsaved-changes dot, so an in-memory edit is visibly not yet on disk. */
+#code-tabs .code-tab.dirty::after {
+    content: "●";
+    margin-left: 6px;
+    font-size: 9px;
+    color: #e0a33e;
+}
+
+#code-editor {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Monaco's own container. It takes the height the actions row leaves, and
+   min-height lets it shrink instead of pushing the row off the panel. */
+#code-editor-mount {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+}
+
+/* Monaco types into a hidden textarea parked under the caret, and iOS Safari
+   zooms the whole page in whenever a focused field's font is under 16px — as
+   this one's is, since Monaco copies the editor's font onto it and the phone
+   size is 9px. It zooms in on the tap and never back out, leaving a pinch as
+   the only way to undo it. 16px here is never seen: the textarea is
+   transparent, 1px of it shows, and it sits behind the rendered text at
+   z-index -10. !important because Monaco writes the size as an inline style. */
+.monaco-editor .inputarea {
+    font-size: 16px !important;
+}
+
+#code-actions {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 6px;
+    background: #181818;
+    border-top: 1px solid #000;
+}
+
+#code-actions button {
+    padding: 3px 12px;
+    font-family: monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: rgba(255, 255, 255, 0.7);
+    background: #2a2a2a;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    cursor: pointer;
+}
+#code-actions button:hover {
+    color: #fff;
+    background: #343434;
+}
+#code-actions button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+/* Pending edits are the reason to press compile, so say so. */
+#code-compile.pending {
+    color: #e0a33e;
+    border-color: #5a4520;
+}
+
+/* Font size stepper, pushed to the far end of the action row so it reads as a
+   view setting rather than another verb alongside compile/save/reset. */
+#code-font {
+    display: flex;
+    gap: 4px;
+    margin-left: auto;
+}
+#code-actions #code-font button {
+    padding: 3px 8px;
+    min-width: 24px;
+    line-height: 1;
+    touch-action: manipulation;
+}
+
+#code-auto {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-family: monospace;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.45);
+    cursor: pointer;
+    user-select: none;
+}
+#code-auto input {
+    margin: 0;
+    accent-color: #6bcf7f;
+    cursor: pointer;
+}
+#code-auto.on {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+#code-status {
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    font-family: monospace;
+    font-size: 10px;
+    line-height: 1.5;
+    color: rgba(255, 255, 255, 0.4);
+    background: #181818;
+    border-top: 1px solid #000;
+    white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#code-status.error {
+    color: #ff6b6b;
+}
+#code-status.ok {
+    color: #6bcf7f;
+}
+
+#code-panel-resize-handle {
+    position: fixed;
+    left: var(--code-width, 460px);
+    top: 0;
+    width: 6px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 15;
+    display: none;
+    background: transparent;
+    transition: background 0.15s ease;
+}
+#code-panel-resize-handle.visible {
+    display: block;
+}
+#code-panel-resize-handle:hover,
+#code-panel-resize-handle.dragging {
+    background: rgba(255, 255, 255, 0.12);
+}
+#code-panel-resize-handle::after {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 2px;
+    height: 32px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.2);
+    transition: background 0.15s ease;
+}
+#code-panel-resize-handle:hover::after,
+#code-panel-resize-handle.dragging::after {
+    background: rgba(255, 255, 255, 0.45);
+}
+
+#dev-panel {
+    position: relative;
+    flex: 0 0 var(--sidebar-width, 340px);
+    width: var(--sidebar-width, 340px);
+    height: 100%;
+    background: #181818;
+    overflow: hidden; /* inner regions own the scrolling */
+    z-index: 10;
+    display: none;
+}
+#dev-panel.visible {
+    display: flex;
+    flex-direction: column;
+}
+
+/* Docked tweaks panel: full height. The title, variation row, SAVE/REVERT/RESET
+   bar and tabs stay fixed at the top; only the scroll section (folders + inline
+   tab content) below the tabs scrolls, flexing to the remaining height. */
+#dev-panel .gui_root.gui_panel {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    box-sizing: border-box; /* keep the panel's border inside the 100% height */
+}
+/* Uniform rows driven by the active snapshot timeline — tinted so it's obvious
+   which controls the timeline is animating. `.timeline_relative` (a key stored
+   as a delta from the baseline) gets a distinct hue from absolute keys. In the
+   tweaks panel both classes are toggled by the lib's row renderer from
+   prop.timelineControlled; the timeline window's own track rows (`.tl-track`,
+   always tracked by definition) set them directly in tracksHtml — same two
+   classes, same rule, so a track looks identical to its panel counterpart
+   rather than a second near-duplicate style. */
+#dev-panel .gui_root .row.has_timeline,
+#timeline-panel .tl-track.has_timeline {
+    --tl-tint: #4ab8ff;
+    box-shadow: inset 3px 0 0 0 var(--tl-tint);
+    background: color-mix(in srgb, var(--tl-tint) 12%, transparent);
+}
+#dev-panel .gui_root .row.has_timeline.timeline_relative,
+#timeline-panel .tl-track.has_timeline.timeline_relative {
+    --tl-tint: #b98cff;
+}
+/* Zebra striping across the uniform tracks — a subtle parity tint so adjacent
+   rows read as distinct. `.tl-tracks-rest` holds only the uniform `.tl-track`s
+   (the ruler/section rows are siblings), so :nth-child parity is clean. The
+   `#timeline-panel` prefix keeps these above the shared `.has_timeline` base
+   tint every track carries; the whole set below is ordered base → zebra →
+   hover → sel at matching specificity so the later rule wins on overlap. */
+#timeline-panel .tl-tracks-rest .tl-track:nth-child(even) {
+    background: color-mix(in srgb, var(--tl-tint, #4ab8ff) 18%, transparent);
+}
+#timeline-panel .tl-tracks-rest .tl-track:nth-child(even) .tl-lane {
+    background: #161616;
+}
+/* Hover (direct, or cross-linked from a hovered tweaks-panel row via hoverKey)
+   and selection both tint the *whole* row: the label column (row background)
+   and the keyframe lane, whose own opaque dark bg is tinted here so the
+   highlight doesn't stop at the label. */
+#timeline-panel .tl-tracks-rest .tl-track.tl-hover {
+    background: color-mix(in srgb, var(--tl-tint, #4ab8ff) 24%, transparent);
+}
+#timeline-panel .tl-tracks-rest .tl-track.tl-hover .tl-lane {
+    background: color-mix(in srgb, var(--tl-tint, #4ab8ff) 16%, #101010);
+}
+/* Selected track (label click, or via a selected marker) — brightest, since it
+   reads as "this is what ADD/REL/✕/DEL ALL below act on". */
+#timeline-panel .tl-tracks-rest .tl-track.tl-sel {
+    background: color-mix(in srgb, var(--tl-tint, #4ab8ff) 34%, transparent);
+}
+#timeline-panel .tl-tracks-rest .tl-track.tl-sel .tl-lane {
+    background: color-mix(in srgb, var(--tl-tint, #4ab8ff) 26%, #101010);
+}
+/* Cross-panel hover mirror: a tweaks-panel uniform row lights up when its
+   uniform is hovered on either side (tl-xhover toggled in renderTimelineRowExtras).
+   Same specificity as the `.has_timeline` base tint, placed after it so it wins;
+   falls back to the default tint hue for rows not otherwise on the timeline. */
+#dev-panel .gui_root .row.tl-xhover {
+    background: color-mix(in srgb, var(--tl-tint, #4ab8ff) 22%, transparent);
+}
+/* Keyframe-add button appended to every capturable uniform row when a
+   timeline is open (see renderTimelineRowExtras in gui.ts) — rotated
+   into a diamond to match the timeline window's own keyframe markers
+   (.tl-marker). Tinted the same as the row's left border when that row is
+   already on the timeline, so it reads as "this key is on the timeline;
+   click to pin another keyframe" vs. plain "add this uniform to the timeline". */
+#dev-panel .gui_root .tl-keyframe-btn .icon.gui_icon_dot {
+    transform: rotate(45deg);
+}
+#dev-panel .gui_root .row.has_timeline .tl-keyframe-btn {
+    color: var(--tl-tint);
+}
+#dev-panel .gui_root .row.has_timeline .tl-keyframe-btn:active {
+    color: #fff;
+}
+/* Lock mode — see markLocked/toggleLock in tweaks/gui.ts.
+
+   The library builds a `.tweak_lock` into every uniform row once and keeps it;
+   `#dev-panel.lock_mode` is the only thing that decides whether it shows, so
+   entering and leaving the mode costs a class flip rather than a rebuild of
+   every row. It sits at the *left* of the label because `.tweak_revert` (the
+   unsaved dot) already owns the right edge, and the label is padded out of its
+   way only while the mode is on — off, the rows are laid out exactly as before.
+
+   Amber rather than the timeline's blue: the two tints can land on the same row
+   (a locked uniform that a timeline also drives) and they mean unrelated
+   things, so they must not read as the same state. */
+#dev-panel .gui_root .tweak_lock {
+    display: none;
+    cursor: pointer;
+    pointer-events: auto;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1lh;
+    height: 1lh;
+    color: #6e6e6e;
+}
+#dev-panel.lock_mode .gui_root .label > .tweak_lock {
+    display: flex;
+}
+#dev-panel.lock_mode .gui_root .label:has(> .tweak_lock) {
+    padding-left: 1lh;
+}
+/* `.lock_tint` marks the rows still in play — the ones Randomize and Mutate may
+   move — so locking a uniform makes it go quiet rather than light up. Locking is
+   subtractive, and what the tint answers is "how much is still loose".
+
+   Descendant selectors, not direct-child: the class is toggled on the row that
+   owns the key, but the button can sit one level down in a wrapped control (the
+   Texture picker nests a select_row) — see the label lookup in gui.js. Rows
+   never nest across keys, so this cannot reach another key's button. */
+/* One button, two icons: the open padlock while the key is still loose, the
+   closed one once it is locked and the row has gone quiet. */
+#dev-panel .gui_root .tweak_lock .gui_icon_unlock {
+    display: none;
+}
+#dev-panel .gui_root .row.lock_tint .tweak_lock .gui_icon_unlock {
+    display: flex;
+}
+#dev-panel .gui_root .row.lock_tint .tweak_lock .gui_icon_lock {
+    display: none;
+}
+#dev-panel .gui_root .tweak_lock:hover {
+    color: #fff;
+}
+#dev-panel .gui_root .row.lock_tint .tweak_lock {
+    color: var(--lock-tint, #e0a33e);
+}
+#dev-panel .gui_root .row.lock_tint {
+    box-shadow: inset 3px 0 0 0 var(--lock-tint, #e0a33e);
+    background: color-mix(in srgb, var(--lock-tint, #e0a33e) 14%, transparent);
+}
+/* The mode's own toggle, in the Randomize/Mutate row. */
+#dev-panel .gui_root .lock-mode-btn.lock-on {
+    color: var(--lock-tint, #e0a33e);
+    box-shadow: inset 0 0 0 1px var(--lock-tint, #e0a33e);
+}
+/* Settings title bar */
+#dev-panel .panel_header {
+    flex: none;
+}
+/* Content column fills the remaining height; its children are fixed except the
+   scroll section, which grows and scrolls. */
+#dev-panel .panel_content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+#dev-panel .panel_content > * {
+    flex: none;
+}
+#dev-panel .panel_scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* Watched-variables footer: pinned below the scroll section, never scrolls.
+   As a direct child of .panel_content it inherits flex:none, so the scroll
+   section above shrinks to make room. Visuals follow the tweaks GUI style. */
+#dev-panel .watched_footer {
+    flex: none;
+    max-height: 40%;
+    overflow-y: auto;
+}
+
+/* Tint the "X" (active watch toggle in Debug + unwatch button in the footer)
+   with the tweaks accent/primary color. */
+#dev-panel .watch_btn.is_active,
+#dev-panel .watched_footer .watch_btn {
+    color: var(--gui-color-6);
+}
+
+/* Resize handle between canvas and sidebar */
+#dev-panel-resize-handle {
+    position: fixed;
+    right: var(--sidebar-width, 340px);
+    top: 0;
+    width: 6px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 15;
+    display: none;
+    background: transparent;
+    transition: background 0.15s ease;
+}
+#dev-panel-resize-handle.visible {
+    display: block;
+}
+#dev-panel-resize-handle:hover,
+#dev-panel-resize-handle.dragging {
+    background: rgba(255, 255, 255, 0.12);
+}
+#dev-panel-resize-handle::after {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 2px;
+    height: 32px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.2);
+    transition: background 0.15s ease;
+}
+#dev-panel-resize-handle:hover::after,
+#dev-panel-resize-handle.dragging::after {
+    background: rgba(255, 255, 255, 0.45);
+}
+
+#debug-error {
+    /*width: 100%;*/
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 2%;
+    background: rgba(255, 255, 0, 0.5);
+    color: red;
+    font-size: 26px;
+    line-height: 38px;
+    font-weight: 500;
+    font-family: monospace;
+    display: none;
+    text-decoration: solid;
+    /*max-width: 500px;
+    */
+    /*padding-right: 50%*/
+}
+
+#instructions {
+    position: absolute;
+    top: 1rem;
+    left: 0;
+    right: 0;
+    z-index: 15;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(8px);
+    color: rgba(255, 255, 255, 0.75);
+    font-family: monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.08em;
+    padding: 0.4rem 1rem;
+    border-radius: 0;
+    pointer-events: none;
+    white-space: normal;
+    width: 100%;
+    text-align: center;
+    overflow-wrap: anywhere;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+
+#instructions.visible {
+    opacity: 1;
+}
+
+#loader {
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(
+        circle,
+        rgba(190, 81, 196, 1) 0%,
+        rgba(199, 87, 190, 1) 51%,
+        rgba(137, 83, 168, 1) 100%
+    );
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    z-index: 10;
+    transition: opacity 0.3s ease;
+    overflow: hidden;
+}
+
+.loader-content {
+    flex: 1;
+    width: 100%;
+    overflow-y: auto;
+    padding: 1rem;
+    -webkit-overflow-scrolling: touch;
+}
+
+.sort-dropdown {
+    position: relative;
+    display: flex;
+    justify-content: flex-end;
+    margin: 0.75rem 0;
+}
+
+.sort-trigger {
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.7);
+    font-family: monospace;
+    font-size: 0.625rem;
+    letter-spacing: 0.1em;
+    padding: 0.3rem 0.5rem;
+    cursor: pointer;
+    outline: none;
+    min-width: 6rem;
+    text-align: center;
+}
+
+.sort-trigger:hover,
+.sort-trigger.open {
+    border-color: rgba(255, 255, 255, 0.4);
+    color: #fff;
+}
+
+.sort-menu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 50;
+    background: #1e031a;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    min-width: 6rem;
+}
+
+.sort-menu.open {
+    display: block;
+}
+
+.sort-option {
+    display: block;
+    width: 100%;
+    background: none;
+    border: none;
+    color: rgba(255, 255, 255, 0.6);
+    font-family: monospace;
+    font-size: 0.625rem;
+    letter-spacing: 0.1em;
+    padding: 0.4rem 0.5rem;
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.sort-option:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+}
+
+.sort-option.active {
+    color: #fff;
+}
+
+.loader-content {
+    flex: 1;
+    width: 100%;
+    overflow-y: auto;
+    padding: 0 1rem 1rem;
+    -webkit-overflow-scrolling: touch;
+}
+
+.loader-footer {
+    width: 100%;
+    padding: 0.1rem;
+    display: flex;
+    justify-content: center;
+    background: rgba(80, 7, 68, 0.25);
+    backdrop-filter: blur(5px);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+#loader.hidden {
+    opacity: 0;
+    pointer-events: none;
+}
+
+#loader h1 {
+    font-size: 1.125rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: #000;
+    margin-bottom: 0.5rem;
+}
+
+#exp-list {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.75rem;
+    width: 100%;
+    max-width: 450px;
+    margin: 0 auto;
+    padding: 0.5rem;
+}
+
+.exp-btn {
+    background: rgba(80, 7, 68, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #fff;
+    font-family: monospace;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    width: 100%;
+    min-width: 0; /* Prevents long text from stretching the grid column */
+    text-align: center;
+    backdrop-filter: blur(10px);
+}
+
+.exp-btn:hover {
+    background: rgba(80, 7, 68, 0.6);
+}
+
+.thumbnail-container {
+    width: 100%;
+    aspect-ratio: var(--thumbnail-aspect-ratio, 1 / 3);
+    background: linear-gradient(135deg, #30032a, #500744);
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.thumbnail {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: opacity 0.3s ease;
+}
+
+.exp-btn .title {
+    font-size: 0.625rem;
+    font-weight: bold;
+    letter-spacing: 0.02em;
+    color: #fff;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    width: 100%;
+    padding: 0 0.125rem;
+}
+
+.drafts-separator {
+    grid-column: 1 / -1;
+    font-family: monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #000;
+    margin-top: 1.5rem;
+    margin-bottom: 0.5rem;
+    text-align: left;
+    border-bottom: 1px dashed rgba(0, 0, 0, 0.3);
+    padding-bottom: 0.25rem;
+    width: 100%;
+}
+
+#pause-btn {
+    position: absolute;
+    bottom: 3.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid #444;
+    color: #aaa;
+    font-family: monospace;
+    font-size: 1rem;
+    cursor: pointer;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.2s ease;
+    line-height: 1;
+}
+
+#pause-btn:hover {
+    border-color: #fff;
+    color: #fff;
+}
+
+#pause-btn.hidden {
+    display: none;
+}
+
+/* Round icon buttons — the icon carries the meaning, so there is no label to
+   size around; the circle matches #pause-btn. */
+.icon-btn {
+    position: absolute;
+    bottom: calc(1.0rem + var(--bottom-ui-offset));
+    background: rgba(255,255,255,1);
+    border: 1px solid  rgba(0,0,0,0.2) ;
+    color: #aaa;
+    cursor: pointer;
+    z-index: 20;
+    width: 1.3rem;
+    height: 1.3rem;
+    padding: 0;
+    border-radius: 50%;
+    align-items: center;
+    justify-content: center;
+    transition:
+        border-color 0.2s ease,
+        color 0.2s ease;
+    display: none;
+}
+
+.icon-btn svg {
+    width: .8rem;
+    height: .8rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.icon-btn:hover {
+    border-color: #000;
+    color: #000;
+}
+
+#menu-btn {
+    left: 1.5rem;
+}
+
+/* Menu sidebar ------------------------------------------------------------
+   The scrim is the tap-outside target as well as the dimmer, so it covers the
+   viewport rather than sitting behind the sidebar only. */
+#menu-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    background: rgba(0, 0, 0, 0.45);
+    display: flex;
+}
+#menu-scrim[hidden] {
+    display: none;
+}
+
+#menu-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 11rem;
+    max-width: 80vw;
+    padding: 0.75rem 0;
+    background: #181818;
+    border-right: 1px solid #000;
+    /* In landscape on a notched phone the left inset is ~47px, and without
+       this the first item sits under the notch. */
+    padding-left: env(safe-area-inset-left, 0px);
+    overflow-y: auto;
+    /* Same reason as #menu-sketches below: a scrollable box under the
+       touch-action: none on body is inert on iOS unless it names its gesture. */
+    touch-action: pan-y;
+}
+
+.menu-item {
+    display: block;
+    /* The sketch strip is the only part meant to give up height. */
+    flex: 0 0 auto;
+    width: 100%;
+    padding: 0.6rem 1.25rem;
+    font-family: monospace;
+    font-size: 0.75rem;
+    letter-spacing: 0.08em;
+    text-align: left;
+    color: rgba(255, 255, 255, 0.75);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    /* Comfortably tappable: the icon buttons this replaces were sized for a
+       mouse, and 44px is the smallest target that reliably works by thumb. */
+    min-height: 44px;
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+    color: #fff;
+    background: #2a2a2a;
+}
+
+/* Sketch switcher: the loader grid in miniature, so changing which sketch you
+   are editing doesn't mean going Back and losing the running one first. */
+.menu-heading {
+    flex: 0 0 auto;
+    padding: 0.9rem 1.25rem 0.35rem;
+    font-family: monospace;
+    font-size: 0.625rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.35);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin-top: 0.5rem;
+}
+
+#menu-sketches {
+    /* Takes whatever height the items above leave; min-height lets it shrink
+       below its content, which is what makes it the part that scrolls. */
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 0 0.5rem 0.5rem;
+    /* html/body set touch-action: none so a drag on the canvas never pans the
+       page. Without claiming the one gesture this strip does want, iOS treats
+       the touch as a pan it is forbidden to perform and the items receive no
+       pointer events at all — not a swallowed click, nothing fires. */
+    touch-action: pan-y;
+    -webkit-overflow-scrolling: touch;
+}
+
+.menu-sketch {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.25rem;
+    font-family: monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    text-align: left;
+    color: rgba(255, 255, 255, 0.7);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.menu-sketch:hover,
+.menu-sketch:focus-visible {
+    color: #fff;
+    background: #2a2a2a;
+}
+/* The one you are already editing, so the strip says where you are as well as
+   where you can go. */
+.menu-sketch.active {
+    color: #fff;
+    background: #2a2a2a;
+    border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Mirrors the loader's own drafts divider, so the two lists read as the same
+   list. Darker rules than the grid's, which sits on a bright background. */
+.menu-sketch-separator {
+    flex: 0 0 auto;
+    margin: 0.75rem 0 0.25rem;
+    padding: 0 0.25rem 0.25rem;
+    font-family: monospace;
+    font-size: 0.625rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.35);
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.2);
+}
+
+/* The frame carries the placeholder, so a sketch that has never had its
+   Screenshot taken is still a row of the same height as the rest. */
+.menu-sketch .menu-sketch-thumb {
+    flex: 0 0 auto;
+    width: 3rem;
+    aspect-ratio: var(--thumbnail-aspect-ratio, 1 / 3);
+    overflow: hidden;
+    background: linear-gradient(135deg, #30032a, #500744);
+}
+.menu-sketch .menu-sketch-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: opacity 0.3s ease;
+}
+
+.menu-sketch .menu-sketch-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Only offered for a sketch that actually has timelines — otherwise the item
+   would toggle a panel that has nothing to show. */
+#menu-timeline {
+    display: none;
+}
+body.has-timeline #menu-timeline {
+    display: block;
+}
+
+/* Creating a sketch writes files through the dev server, so the item is absent
+   in kiosk mode, where it could only fail. See setupNewSketchButton. */
+#menu-new-sketch {
+    display: none;
+}
+body.can-create-sketch #menu-new-sketch {
+    display: block;
+}
+
+/* Hidden for now, at Fernando's request. The toggle itself still works — drop
+   this rule to bring the item back. */
+#menu-panels {
+    display: none;
+}
+
+/* Hide panels: they give up their space to the canvas. The --code-width and
+   --sidebar-width vars are left untouched, so restoring is just dropping the
+   class and the panels come back at whatever width they were dragged to.
+   Distinct from fullscreen, which is about the browser's chrome, not the
+   app's. */
+body.panels-hidden #code-panel,
+body.panels-hidden #code-panel-resize-handle,
+body.panels-hidden #dev-panel,
+body.panels-hidden #dev-panel-resize-handle,
+body.panels-hidden #timeline-panel,
+body.panels-hidden #timeline-panel-resize-handle {
+    display: none;
+}
+
+/* Nothing in JavaScript hides the URL bar on iPhone, so rather than offer a
+   control that does nothing there, the item is absent. Add to Home Screen is
+   the route on that device — see the meta tags in the host app's index.html. */
+body.no-native-fullscreen #menu-fullscreen {
+    display: none;
+}
+
+/* Portrait hides the panels whatever the preference says, so the toggle would
+   be claiming a power it does not have. The preference itself is untouched and
+   takes effect again on the way back to landscape. */
+body.panels-forced-hidden #menu-panels {
+    display: none;
+}
+
+#drafts-btn {
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #fff;
+    font-family: monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.1em;
+    padding: 0.5rem 1.25rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    display: none;
+}
+
+#drafts-btn.visible {
+    display: block;
+}
+
+.icon-btn.visible {
+    display: flex;
+}
+
+#drafts-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: #fff;
+}
+
+#info-btn {
+    right: 1.5rem;
+}
+
+#preset-container {
+    position: absolute;
+    bottom: 3.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: none;
+    flex-direction: row;
+    align-items: stretch;
+}
+
+#preset-container.visible {
+    display: flex;
+}
+
+#preset-prev,
+#preset-next {
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid #444;
+    color: #aaa;
+    font-family: monospace;
+    font-size: 0.6875rem;
+    cursor: pointer;
+    width: 2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+        border-color 0.2s ease,
+        color 0.2s ease;
+}
+
+#preset-prev {
+    border-radius: 3px 0 0 3px;
+}
+
+#preset-next {
+    border-radius: 0 3px 3px 0;
+}
+
+#preset-name {
+    background: rgba(0, 0, 0, 0.5);
+    border-top: 1px solid #444;
+    border-bottom: 1px solid #444;
+    border-left: none;
+    border-right: none;
+    color: #aaa;
+    font-family: monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.1em;
+    padding: 0.375rem 0.875rem;
+    cursor: default;
+    white-space: nowrap;
+    width: 11rem;
+    text-align: center;
+    transition:
+        border-color 0.2s ease,
+        color 0.2s ease;
+}
+
+#preset-prev:hover,
+#preset-next:hover {
+    border-color: #fff;
+    color: #fff;
+}
+
+#replay-btn {
+    position: absolute;
+    bottom: calc(1.5rem + var(--bottom-ui-offset));
+    right: 50%;
+    transform: translateX(50%);
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid #444;
+    color: #aaa;
+    font-family: monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.1em;
+    padding: 0.375rem 0.875rem;
+    cursor: pointer;
+    z-index: 20;
+    display: none;
+}
+
+#touch-btn {
+    position: absolute;
+    left: 50%;
+    top: 75%;
+    transform: translate(-50%, -50%);
+    width: 16vh;
+    height: 16vh;
+    border-radius: 50%;
+    border: none;
+    background-color: rgba(255, 255, 255, 0.3);
+    background-image: url(../textures/png/gui/touch.png);
+    background-size: 50%;
+    background-position: center;
+    background-repeat: no-repeat;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 1.5s ease;
+    backdrop-filter: blur(5px);
+    z-index: 100;
+    pointer-events: none;
+}
+
+#touch-btn::before {
+    content: "";
+    position: absolute;
+    inset: 0vh;
+    border-radius: 50%;
+    background: conic-gradient(
+        from 0deg,
+        rgba(255, 0, 0, 1) 0%,
+        rgba(255, 154, 0, 1) 10%,
+        rgba(208, 222, 33, 1) 20%,
+        rgba(79, 220, 74, 1) 30%,
+        rgba(63, 218, 216, 1) 40%,
+        rgba(47, 201, 226, 1) 50%,
+        rgba(28, 127, 238, 1) 60%,
+        rgba(95, 21, 242, 1) 70%,
+        rgba(186, 12, 248, 1) 80%,
+        rgba(251, 7, 217, 1) 90%,
+        rgba(255, 0, 0, 1) 100%
+    );
+    mask-image: radial-gradient(circle, transparent 0%, transparent 7.0vh, black 7.4vh, black 8.1vh, transparent 8.1vh);
+    z-index: -1;
+}
+#touch-btn.hidden {
+    opacity: 0;
+}
+
+#touch-btn:hover {
+    background-color: rgba(255, 255, 255, 0.6);
+    /*transform: translate(-50%, -50%) scale(1.1);*/
+}
+
+#touch-btn:active {
+    /*transform: translate(-50%, -50%) scale(0.95);*/
+}
+
+/* Modal Styles */
+.modal-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(5px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+}
+
+.modal-overlay.visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.modal-content {
+    background: #1e031a;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    padding: 2rem;
+    max-width: 400px;
+    width: 90%;
+    color: #fff;
+    font-family: monospace;
+}
+
+.modal-title {
+    font-size: 1rem;
+    margin-top: 0;
+    margin-bottom: 1rem;
+    color: #ffffff;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.2);
+    padding-bottom: 0.5rem;
+}
+
+.modal-body {
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: #ccc;
+    margin-bottom: 1.5rem;
+    white-space: pre-wrap;
+}
+
+.modal-close-btn {
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #fff;
+    font-family: monospace;
+    font-size: 0.6875rem;
+    letter-spacing: 0.1em;
+    padding: 0.375rem 0.875rem;
+    cursor: pointer;
+    float: right;
+    transition: all 0.2s ease;
+}
+
+.modal-close-btn:hover {
+    background: rgba(255, 255, 255, 0.2);
+    border-color: #fff;
+}
+
+#timeline-panel {
+    position: relative;
+    flex: 0 0 var(--timeline-height, 120px);
+    width: 100%;
+    height: var(--timeline-height, 120px);
+    background: #181818;
+    overflow: hidden;
+    z-index: 10;
+    display: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+body.has-timeline #timeline-panel {
+    display: flex;
+    flex-direction: column;
+}
+/* Snapshot system off: gray-wash the whole window and label it. pointer-events
+   stays off so the ENABLED/DISABLED toggle underneath is still clickable. */
+#timeline-panel.tl-system-disabled::after {
+    content: "Snapshot System Disabled";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(30, 30, 30, 0.55);
+    color: #d0d0d0;
+    font-size: 13px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    pointer-events: none;
+    z-index: 50;
+}
+/* This window is opened non-floating (GUI.SetParent("timeline-panel") then a
+   title-only BeginWindow), so BeginWindow never allocates the floating case's
+   `.panel_header`/`.panel_content` wrapper elements — its children (tl-transport,
+   tl-body, tl-selrow) render straight into `.gui_root.gui_panel`. Style that
+   root directly rather than the (here nonexistent) panel_content. */
+#timeline-panel .gui_root.gui_panel {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    gap: 3px;
+}
+/* Every direct child (transport row, body, selection row) keeps its natural
+   height by default — `.tl-body` opts back into flexing below, so it alone
+   claims the leftover space and its `.tl-tracks-rest` can scroll within it. */
+#timeline-panel .gui_root.gui_panel > * {
+    flex: none;
+}
+
+#timeline-panel-resize-handle {
+    position: fixed;
+    left: 0;
+    right: var(--sidebar-width, 340px);
+    bottom: var(--timeline-height, 120px);
+    height: 4px;
+    cursor: row-resize;
+    z-index: 15;
+    display: none;
+    background: transparent;
+    transition: background 0.15s ease;
+}
+body.has-timeline #timeline-panel-resize-handle {
+    display: block;
+}
+
+/* Collapsed: the panel yields its height to the canvas. The handle goes too —
+   it is positioned at `bottom: var(--timeline-height)`, so leaving it up would
+   put a 4px row-resize strip floating across the middle of the canvas with no
+   panel under it. --timeline-height itself is untouched, so expanding again
+   restores whatever height it was dragged to. */
+body.timeline-collapsed #timeline-panel,
+body.timeline-collapsed #timeline-panel-resize-handle {
+    display: none;
+}
+#timeline-panel-resize-handle:hover,
+#timeline-panel-resize-handle.dragging {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+
+/* `.tl-transport`/`.tl-body`/`.tl-selrow` are live GUI.BeginGroup elements, so
+   (like `.tl-tracks` etc. below) a bare single-class selector loses to the
+   framework's `.gui_root :not(.html *) { all: revert }` reset (2 classes) —
+   these need the same ID-qualified boost to actually apply. */
+#timeline-panel .gui_root.gui_panel > .tl-transport {
+    align-items: center;
+    flex: none;
+}
+.tl-time {
+    font-family: monospace;
+    font-size: 11px;
+    color: #ddd;
+    min-width: 92px;
+    text-align: center;
+    white-space: nowrap;
+}
+.tl-time span {
+    color: #777;
+}
+
+/* Body: label column + lane column, playhead overlays both rows. Boosted
+   (ID-qualified) so it beats the live-element reset — see the note above
+   `.tl-transport` — and claims the leftover height so its scroll-section
+   child has a real box to scroll within instead of growing to fit content.
+   Direct children are the ruler, the fixed header rows (blank scrub row,
+   section-bands, keyframe-diamonds), then the scroll section — `gap` spaces
+   them the same way `.panel_scroll`'s own gap used to when they lived inside it. */
+#timeline-panel .gui_root.gui_panel > .tl-body {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 2px;
+    --tl-label-w: 120px;
+}
+.tl-track-label {
+    flex: 0 0 var(--tl-label-w);
+    width: var(--tl-label-w);
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 8px;
+    font-size: 11px;
+    color: #aaa;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+}
+.tl-track-label:hover {
+    color: #fff;
+}
+.tl-ruler-label {
+    color: #666;
+    font-size: 10px;
+}
+/* Add/remove-section buttons, same widgets as the Sections row below —
+   the section-bands row's label column just hosts them instead of a name.
+   Live (GUI.BeginGroup): boosted so the buttons sit side by side instead of
+   stacking — see the .tl-tracks comment above for why. */
+.gui_root .tl-track-label.tl-section-btns {
+    display: flex;
+    flex: 0 0 var(--tl-label-w);
+    width: var(--tl-label-w);
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 8px;
+    gap: 2px;
+}
+.tl-lane {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    background: #101010;
+    border-radius: 2px;
+    cursor: crosshair;
+}
+/* The section-bands row's lane is its own GUI.Html() root (not nested inside
+   a larger raw-HTML blob like every other lane), so it isn't exempt from the
+   reset either — restate its cosmetics at higher specificity. */
+.gui_root .tl-track-header > .tl-lane {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    background: #101010;
+    border-radius: 2px;
+    cursor: crosshair;
+}
+
+/* Ruler. Row height is a hard constant (26px) shared with the JS — ticks and
+   section bands are sized to it directly (`height`, not `top:0;bottom:0`), so
+   they never depend on `.tl-lane`'s own height resolving correctly. */
+.tl-row.tl-ruler {
+    flex: none;
+    display: flex;
+    height: 26px;
+    margin-bottom: 2px;
+}
+.tl-ruler .tl-lane {
+    background: #161616;
+}
+.tl-section-band {
+    position: absolute;
+    top: 0;
+    height: 26px;
+    overflow: hidden;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+/* Reused inside a 22px-tall .tl-track row (the section-bands header row),
+   not just the 26px ruler — override to match, same hard-constant reasoning
+   as .tl-secline above. */
+.tl-track-header .tl-section-band {
+    height: 22px;
+}
+.tl-section-band span {
+    font-size: 10px;
+    color: #ded;
+    padding-left: 4px;
+    opacity: 0.85;
+    white-space: nowrap;
+}
+/* Playback-mode marker (forward/loop/pause) pinned to a section band's right
+   edge — clipped by the band's own `overflow: hidden` like everything else
+   in it, so it never bleeds into the next section. */
+.tl-section-playback {
+    position: absolute;
+    top: 50%;
+    right: 3px;
+    transform: translateY(-50%);
+    width: 12px;
+    height: 12px;
+    opacity: 0.85;
+    pointer-events: none;
+}
+.tl-section-playback svg {
+    width: 100%;
+    height: 100%;
+    fill: #ded;
+}
+/* Grab strips for a section's own start/end. When two sections are
+   contiguous these sit right next to each other at the same visual boundary
+   (start-edge offset right, end-edge offset left) so each is independently
+   draggable instead of forcing one shared boundary; height matches the row
+   (26px ruler, 22px header track). */
+.tl-section-handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    cursor: ew-resize;
+    z-index: 3;
+}
+.tl-section-handle[data-edge="start"] {
+    margin-left: 0;
+}
+.tl-section-handle[data-edge="end"] {
+    margin-left: -5px;
+}
+.tl-section-handle:hover {
+    background: rgba(255, 255, 255, 0.25);
+}
+.tl-tick {
+    position: absolute;
+    top: 0;
+    height: 26px;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.22);
+    pointer-events: none;
+}
+.tl-tick span {
+    position: absolute;
+    top: 11px;
+    left: 3px;
+    font-size: 10px;
+    color: #999;
+    white-space: nowrap;
+}
+.tl-kfd {
+    position: absolute;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    /* Same top:50%/translate convention as the (confirmed-working) .tl-marker,
+       rather than bottom-anchoring, so it can't be affected by anything odd
+       about how `bottom` resolves in this container. */
+    transform: translate(-50%, -50%) rotate(45deg);
+    background: var(--gui-color-6, #e9b23a);
+    border: 1px solid rgba(0, 0, 0, 0.55);
+    box-sizing: border-box;
+    cursor: pointer;
+    z-index: 2;
+}
+.tl-kfd:hover,
+.tl-kfd.tl-active {
+    background: #fff;
+}
+
+/* Scroll container for the per-uniform tracks — `.tl-tracks-rest` (the raw-HTML
+   wrapper renderBody's tracksHtml() renders into) carries `.panel_scroll`
+   directly rather than being nested inside a separate BeginScrollSection group:
+   it's the only thing that ever goes in there, so the extra div bought nothing,
+   and it sidesteps `.gui_root .col { align-items: flex-start }` — the class
+   BeginScrollSection's own wrapper (`div.col.panel_scroll`) would've added —
+   which shrinks a flex column's children to content width instead of
+   stretching them, collapsing every track row down to its label's width.
+   Needs the framework reset exemption boost — this root div is raw-HTML-created
+   but (like .tl-lane) not itself exempt, only its children are. The top
+   border/padding is the divider that sits between the fixed header rows above
+   (blank scrub row, section-bands, keyframe-diamonds — see renderBody) and the
+   first scrolled track row. */
+#timeline-panel .gui_root .tl-body .tl-tracks-rest {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding-top: 2px;
+    /* Its content is rebuilt via innerHTML on nearly every render (the
+       playhead position alone changes continuously) — CSS scroll anchoring
+       (on by default) reacts to that as "content shifted" and silently
+       re-adjusts scrollTop on its own, asynchronously, after our own
+       save/restore in renderBody has already run — the two fight, and
+       anchoring wins, snapping the list back to 0 shortly after every
+       legitimate scroll. Rebuilding scroll position ourselves (renderBody,
+       selectTrack) makes the browser's own heuristic redundant and actively
+       harmful here. */
+    overflow-anchor: none;
+}
+.tl-track {
+    display: flex;
+    height: 22px;
+    flex: none;
+}
+/* Live: the section-bands/keyframe-diamonds header rows (GUI.BeginGroup,
+   hosts real +/x buttons) — direct children of `.tl-body`, above the scroll
+   section, not inside it. Needs the boost so its label and lane sit side by
+   side instead of stacking (the reset's `all: revert` otherwise wins over a
+   bare `.tl-track` and drops back to block). */
+.gui_root .tl-body .tl-track.tl-track-header {
+    display: flex;
+    height: 22px;
+    flex: none;
+}
+/* The two aggregate rows (sections, all-keyframes) sit above the per-uniform
+   tracks as fixed header content, not bound to any uniform — just
+   header/scrub/playhead. */
+/* Sized to .tl-track's constant height (22px) for the same reason as the
+   ruler's ticks/bands above — no reliance on `.tl-lane`'s own height. */
+.tl-secline {
+    position: absolute;
+    top: 0;
+    height: 22px;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.07);
+    pointer-events: none;
+}
+.tl-curve {
+    position: absolute;
+    inset: 2px;
+    width: calc(100% - 4px);
+    height: calc(100% - 4px);
+    pointer-events: none;
+}
+.tl-curve polyline {
+    fill: none;
+    stroke: var(--gui-color-6, #4af);
+    stroke-opacity: 0.65;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+/* A colour track's ramp, in place of the polyline a numeric track gets. Inset
+   and dimmed so the markers and playhead still read on top of it. */
+.tl-gradient {
+    position: absolute;
+    inset: 4px 2px;
+    width: calc(100% - 4px);
+    height: calc(100% - 8px);
+    border-radius: 2px;
+    opacity: 0.55;
+    pointer-events: none;
+}
+.tl-marker {
+    position: absolute;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    background: #e9b23a;
+    border: 1px solid rgba(0, 0, 0, 0.55);
+    cursor: pointer;
+    box-sizing: border-box;
+}
+.tl-marker:hover {
+    background: #ffd76e;
+}
+.tl-marker.tl-sel {
+    background: #fff;
+    border-color: #e9b23a;
+}
+.tl-marker.tl-eased {
+    border-color: #7fd8c8;
+}
+.tl-empty {
+    color: #666;
+    font-size: 11px;
+    padding: 10px;
+}
+
+/* Red time marker: one segment per lane (ruler + every track), positioned with
+   the exact same `left:%`-inside-`.tl-lane` convention as ticks and markers —
+   not a separate cross-cutting overlay. The lanes stack with no gaps, so the
+   segments read as one continuous line down through the tracks. Each lane's
+   height is a hard constant (matching .tl-row.tl-ruler / .tl-track above),
+   not resolved via `bottom:0`, for the same robustness reason as ticks. */
+.tl-playhead {
+    position: absolute;
+    top: 0;
+    height: 22px; /* .tl-track's height */
+    width: 2px;
+    margin-left: -1px;
+    background: #ff3b3b;
+    box-shadow: 0 0 4px rgba(255, 40, 40, 0.8);
+    pointer-events: none;
+    z-index: 5;
+}
+.tl-playhead-ruler {
+    height: 26px; /* .tl-row.tl-ruler's height */
+}
+/* Gray "snapped" playhead: where a keyframe added now would land (live time
+   rounded to the grid). Sits behind the red live playhead — dimmer, no glow. */
+.tl-playhead-snapped {
+    background: #888;
+    box-shadow: none;
+    z-index: 4;
+}
+/* Grab handle at the top of the red line (ruler segment only). */
+.tl-playhead i {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 7px solid #ff3b3b;
+}
+
+/* Selection + sections rows — the selected-keyframe editor and (currently
+   unused) sections row, both direct children of `.gui_root.gui_panel` like
+   `.tl-transport`/`.tl-body` above, so boosted the same way. Pinned at the
+   bottom of the window by `flex: none` below the `.tl-body` that flexes. */
+#timeline-panel .gui_root.gui_panel > .tl-selrow,
+#timeline-panel .gui_root.gui_panel > .tl-sections {
+    align-items: center;
+    flex: none;
+}
+/* ADD/REL/✕/DEL ALL — grouped together and pushed to the row's right edge by
+   the flex:1 spacer rendered just before this group (see renderSelectionEditor). */
+#timeline-panel .gui_root.gui_panel .tl-selrow-actions {
+    align-items: center;
+    flex: none;
+}
+.tl-selname {
+    font-size: 11px;
+    color: #ddd;
+    min-width: 110px;
+    white-space: nowrap;
+}
+.tl-selname span {
+    color: #888;
+}
+.tl-easelabel {
+    font-size: 10px;
+    color: #888;
+}
+
+/* Number scrubber popup, anchored to the literal it edits. */
+.code-scrubber {
+    background: #252526;
+    border: 1px solid #3a3a3a;
+    border-radius: 3px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+    padding: 5px 6px;
+    font-family: monospace;
+    font-size: 11px;
+    z-index: 40;
+}
+.code-scrubber-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.code-scrubber-name,
+.code-scrubber-bound {
+    background: #1b1b1b;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    color: #ddd;
+    font-family: monospace;
+    font-size: 11px;
+    padding: 2px 4px;
+}
+.code-scrubber-name {
+    width: 92px;
+}
+.code-scrubber-bound {
+    width: 54px;
+}
+.code-scrubber-slider {
+    width: 150px;
+    accent-color: #e0a33e;
+}
+.code-scrubber-value {
+    min-width: 52px;
+    color: #e0a33e;
+    text-align: right;
+}
+/* The value readout is an input: sized to the bounds row's spacer so the
+   slider rows stay aligned, and stripped of its spinners, which would eat
+   width this column does not have (the arrow keys still step it). */
+.code-scrubber-field {
+    background: #1b1b1b;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    box-sizing: border-box;
+    font-family: monospace;
+    font-size: 11px;
+    padding: 1px 3px;
+    width: 52px;
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+.code-scrubber-field:focus {
+    outline: none;
+    border-color: #e0a33e;
+}
+.code-scrubber-field::-webkit-inner-spin-button,
+.code-scrubber-field::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+.code-scrubber-tag {
+    color: rgba(255, 255, 255, 0.4);
+    padding: 0 2px;
+}
+.code-scrubber-close {
+    background: transparent;
+    border: none;
+    color: rgba(255, 255, 255, 0.4);
+    cursor: pointer;
+    font-size: 13px;
+    line-height: 1;
+    padding: 0 2px;
+}
+.code-scrubber-close:hover {
+    color: #fff;
+}
+
+.code-scrubber-promote {
+    background: #2a2a2a;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    color: #e0a33e;
+    cursor: pointer;
+    font-family: monospace;
+    font-size: 10px;
+    padding: 2px 6px;
+    white-space: nowrap;
+}
+.code-scrubber-promote:hover {
+    background: #343434;
+    color: #fff;
+}
+
+.code-scrubber-axis {
+    color: rgba(255, 255, 255, 0.35);
+    width: 10px;
+    text-align: center;
+}
+
+.code-scrubber-newname {
+    background: #1b1b1b;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    color: #ddd;
+    font-family: monospace;
+    font-size: 10px;
+    padding: 2px 4px;
+    width: 74px;
+}
+.code-scrubber-newname::placeholder {
+    color: rgba(255, 255, 255, 0.25);
+}
+.code-scrubber-note {
+    color: rgba(255, 255, 255, 0.3);
+    font-size: 9px;
+    white-space: nowrap;
+}
+
+/* Bounds header: min and max sit at the ends of the track the sliders below
+   occupy, so the slider rows all share one geometry and stay aligned. */
+.code-scrubber-bounds {
+    padding-bottom: 2px;
+}
+.code-scrubber-boundspan {
+    display: flex;
+    justify-content: space-between;
+    width: 150px;
+}
+
+/* Sketch settings view — replaces the editor when its tab is active. */
+#code-sketch {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px;
+    font-family: monospace;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.75);
+}
+.code-sketch-head {
+    margin: 10px 0 4px;
+    color: rgba(255, 255, 255, 0.35);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    font-size: 9px;
+}
+.code-sketch-head:first-child {
+    margin-top: 0;
+}
+.code-sketch-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+}
+.code-sketch-label {
+    flex: 0 0 78px;
+    color: rgba(255, 255, 255, 0.5);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.code-sketch-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: #1b1b1b;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    color: #ddd;
+    font-family: monospace;
+    font-size: 11px;
+    padding: 2px 5px;
+}
+.code-sketch-meta {
+    flex: 1 1 auto;
+    color: rgba(255, 255, 255, 0.3);
+    font-size: 10px;
+}
+.code-sketch-del,
+.code-sketch-add {
+    background: transparent;
+    border: 1px solid transparent;
+    color: rgba(255, 255, 255, 0.4);
+    cursor: pointer;
+    font-family: monospace;
+    font-size: 11px;
+    padding: 1px 6px;
+}
+.code-sketch-add {
+    border-color: #3a3a3a;
+    background: #2a2a2a;
+}
+.code-sketch-del:hover,
+.code-sketch-add:hover {
+    color: #fff;
+    background: #343434;
+}
+.code-sketch-empty {
+    color: rgba(255, 255, 255, 0.25);
+    padding: 2px 0;
+}
+
+/* Live uniform value shown beside its declaration. Deliberately quiet: it is
+   a read-out of the tweak group, not part of the source. */
+.code-live-value {
+    color: rgba(224, 163, 62, 0.65) !important;
+    font-style: italic;
+}
+.code-sketch-weight {
+    flex: 0 0 70px;
+    accent-color: #e0a33e;
+}
+
+/* Playhead marker on a timeline row in the sketch tab. */
+.code-sketch-time {
+    position: relative;
+    flex: 0 0 46px;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.12);
+}
+.code-sketch-time-bar {
+    position: absolute;
+    top: -2px;
+    width: 2px;
+    height: 7px;
+    border-radius: 1px;
+    background: rgba(255, 255, 255, 0.5);
+    transform: translateX(-1px);
+}
+.code-sketch-time.playing .code-sketch-time-bar {
+    background: #6bcf7f;
+}
+
+#new-sketch-btn {
+    display: none;
+}
+#new-sketch-btn.visible {
+    display: inline-block;
+}
+
+/* Letterbox. The drawing buffer already has the capture aspect, so the bars
+   come for free from object-fit — no layout changes, which is what the first
+   attempt got wrong: sizing #canvas-parent from an aspect-ratio alone left it
+   with nothing to size from and collapsed it to a few pixels. */
+#canvas-parent.letterboxed canvas {
+    object-fit: contain;
+    background: #000;
+}
+
+#code-capture {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px;
+    font-family: monospace;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.75);
+}
+#code-capture select.code-sketch-input {
+    cursor: pointer;
+}
+
+/* Sketch tab's save/revert bar — same read-at-a-glance shape as the tweaks
+   panel's: a dot when there is something to save, both dead when there isn't. */
+.code-sketch-bar {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.code-sketch-save {
+    flex: 1 1 auto;
+    padding: 4px 8px;
+    font-family: monospace;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: rgba(255, 255, 255, 0.7);
+    background: #2a2a2a;
+    border: 1px solid #3a3a3a;
+    border-radius: 2px;
+    cursor: pointer;
+}
+.code-sketch-save:hover:not(:disabled) {
+    color: #fff;
+    background: #343434;
+}
+.code-sketch-save:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+.code-sketch-save.dirty {
+    color: #e0a33e;
+    border-color: #5a4520;
+}

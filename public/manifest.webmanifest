@@ -1,0 +1,10 @@
+{
+  "name": "Rest of Us — sketches",
+  "short_name": "Sketches",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000"
+}

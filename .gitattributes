@@ -1,0 +1,32 @@
+# Set default behavior to automatically normalize line endings
+* text=auto eol=lf
+
+# Force common text files to use LF line endings
+*.html      text eol=lf
+*.css       text eol=lf
+*.js        text eol=lf
+*.ts        text eol=lf
+*.json      text eol=lf
+*.md        text eol=lf
+*.sh        text eol=lf
+*.frag      text eol=lf
+*.vert      text eol=lf
+*.glsl      text eol=lf
+
+# Xcode / Swift files
+*.swift     text eol=lf
+*.plist     text eol=lf
+*.pbxproj   text merge=union
+*.xcworkspacedata text
+*.xcscheme   text
+
+# Binary files (prevent Git from trying to fix line endings)
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.webp      binary
+*.ico       binary
+*.mp3       binary
+*.wav       binary
+*.ogg       binary

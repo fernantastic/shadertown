@@ -1,0 +1,65 @@
+===label===
+Three.js Pass
+===desc===
+Optional Three.js WebGL scene rendered into color, depth, and normal textures for shader composition.
+===imports===
+import { PassMode } from "@fernantastic/shaderlibrary/ShaderCanvas";
+import { createThreeJSPass, THREE, type ThreeJSPassHandle } from "@fernantastic/shaderlibrary/extensions/threejspass/index";
+===fields===
+private threejs!: ThreeJSPassHandle;
+private threeMesh!: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+===preinit===
+// The pass must be attached before loadShader() compiles the two-pass shader.
+this.threejs = createThreeJSPass(ctx.canvas, PassMode.TwoPass);
+===init===
+const geometry = new THREE.BoxGeometry(0.65, 0.65, 0.65);
+const material = new THREE.MeshStandardMaterial({
+  color: 0x66aaff,
+  roughness: 0.35,
+  metalness: 0.1,
+});
+this.threeMesh = new THREE.Mesh(geometry, material);
+this.threeMesh.position.set(0, 0.4, 0);
+this.threejs.three.add(this.threeMesh);
+===update===
+this.threeMesh.rotation.x += delta * 0.25;
+this.threeMesh.rotation.y += delta * 0.5;
+this.threejs.pass.renderGeo(this.ctx.canvas);
+===destroy===
+this.threejs.three.scene.remove(this.threeMesh);
+this.threeMesh.geometry.dispose();
+this.threeMesh.material.dispose();
+this.threejs.dispose();
+===shader===
+#include "common.frag"
+#include "threejspass.frag"
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / u_resolution;
+    vec3 col = mix(vec3(0.015, 0.02, 0.04), vec3(0.08, 0.12, 0.2), uv.y);
+
+    fragColor = vec4(col, 1.0);
+
+    #ifdef USE_SECOND_PASS
+    // No first-pass geometry: leave its normalized depth at the far plane.
+    fragData = vec4(1.0, 0.0, 0.0, 1.0);
+    #endif
+}
+
+#ifdef USE_SECOND_PASS
+void main_pass_two() {
+    vec2 uv = gl_FragCoord.xy / u_resolution;
+    vec3 passColor = texture(u_pass_1, uv).rgb;
+    float passDepth = texture(u_pass_1_data, uv).r;
+
+    vec4 geoColor;
+    float geoDepth;
+    vec3 geoNormal;
+    threejs_get_geo(uv, geoColor, geoDepth, geoNormal);
+
+    vec3 col;
+    float depth;
+    mix_passes(passColor, passDepth, geoColor, geoDepth, col, depth, 0.0);
+    fragColor = vec4(col, 1.0);
+}
+#endif

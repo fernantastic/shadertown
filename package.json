@@ -1,0 +1,35 @@
+{
+  "name": "restofus_work",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@types/three": "^0.184.1",
+    "@types/node": "^25.9.5",
+    "three": "^0.184.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.2.0"
+  },
+  "dependencies": {
+    "delaunator": "^5.1.0",
+    "mediabunny": "^1.51.0",
+    "monaco-editor": "^0.55.0"
+  },
+  "peerDependencies": {
+    "three": "^0.184.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  }
+}
