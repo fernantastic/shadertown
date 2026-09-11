@@ -768,6 +768,27 @@ export class ShaderCanvas {
     return this.canvas;
   }
 
+  readPixels(): Uint8Array {
+    const pixels = new Uint8Array(this.canvas.width * this.canvas.height * 4);
+    this._gl.readPixels(
+      0,
+      0,
+      this.canvas.width,
+      this.canvas.height,
+      this._gl.RGBA,
+      this._gl.UNSIGNED_BYTE,
+      pixels,
+    );
+    const row = this.canvas.width * 4;
+    for (let y = 0; y < this.canvas.height / 2; y++) {
+      const other = this.canvas.height - 1 - y;
+      const top = pixels.slice(y * row, (y + 1) * row);
+      pixels.copyWithin(y * row, other * row, (other + 1) * row);
+      pixels.set(top, other * row);
+    }
+    return pixels;
+  }
+
   constructor(
     private canvas: HTMLCanvasElement,
     options: { preserveDrawingBuffer?: boolean } = {},

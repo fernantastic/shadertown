@@ -87,6 +87,10 @@ class ShaderLibrary extends HTMLElement {
         </nav>
       </div>
       <div id="loader">
+        <div class="loader-footer">
+          <button id="new-sketch-btn">+ new sketch</button>
+          <button id="drafts-btn">see drafts</button>
+        </div>
         <div class="loader-content">
           <div class="sort-dropdown">
             <button id="sort-trigger" class="sort-trigger">Sort</button>
@@ -97,10 +101,6 @@ class ShaderLibrary extends HTMLElement {
             </div>
           </div>
           <div id="exp-list"></div>
-        </div>
-        <div class="loader-footer">
-          <button id="new-sketch-btn">+ new sketch</button>
-          <button id="drafts-btn">see drafts</button>
         </div>
       </div>
     `;

@@ -21,6 +21,7 @@ import { hostProjects } from "./HostProjects";
 import {
   autoLengthFrom,
   captureStill,
+  captureToGif,
   captureToMp4,
   effectiveSize,
   type CaptureSettings,
@@ -67,6 +68,28 @@ export const THUMBNAIL_ASPECT_RATIO = {
 /** Multiplier for shader render resolution vs. page element size.
  *  1 = full resolution (slower), 0.5 = half resolution (faster). */
 export const SHADER_PIXEL_SCALE = 0.5;
+
+let timelinesEnabled = true;
+
+async function loadFeatures(): Promise<void> {
+  document.body.classList.add("codeeditor-show-uniform-values");
+  try {
+    const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
+    if (!response.ok) return;
+    const features = (await response.json()) as {
+      timelines?: boolean;
+      codeeditor?: { showUniformValuesInCode?: boolean };
+    };
+    timelinesEnabled = features.timelines !== false;
+    document.body.classList.toggle(
+      "codeeditor-show-uniform-values",
+      features.codeeditor?.showUniformValuesInCode !== false,
+    );
+  } catch {
+    timelinesEnabled = true;
+  }
+  document.body.classList.toggle("timelines-disabled", !timelinesEnabled);
+}
 
 /** DOM references the app shell (src/main.ts) looks up by id and hands in â€”
  *  this module is the reusable "library" half and shouldn't know about
@@ -294,7 +317,8 @@ function makeCaptureController() {
     ): Promise<Blob> {
       capturing = true;
       try {
-        return await captureToMp4(
+        const capture = settings.videoFormat === "gif" ? captureToGif : captureToMp4;
+        return await capture(
           {
             canvas: shaderCanvas,
             timelines: () => activeExperiment?.snapshotTimelines ?? [],
@@ -833,7 +857,7 @@ async function launch(
   // would also offer a Timeline menu item with nothing to reveal.
   document.body.classList.toggle(
     "has-timeline",
-    activeExperiment.snapshotTimelines.length > 0 && Debug.isEditing(),
+    timelinesEnabled && activeExperiment.snapshotTimelines.length > 0 && Debug.isEditing(),
   );
 
   // Show UI immediately while shaders compile in the background
@@ -1471,6 +1495,7 @@ function updateDraftsUI(): void {
 }
 
 export async function initApp(ctx: MainAppContext): Promise<void> {
+  await loadFeatures();
   // Apply the global thumbnail aspect ratio setting to the CSS variable
   document.documentElement.style.setProperty(
     "--thumbnail-aspect-ratio",
@@ -1539,7 +1564,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     document.head.appendChild(style);
   } else {
     setupDevPanel();
-    setupTimelinePanel();
+    if (timelinesEnabled) setupTimelinePanel();
     setupOrientationPanels();
     setupNewSketchButton();
     // Dynamic import so Monaco lands in its own chunk: the mode is a runtime

@@ -21,6 +21,7 @@ import {
   QUALITY_HIGH,
   WebMOutputFormat,
 } from "mediabunny";
+import { GIFEncoder, applyPalette, quantize } from "gifenc";
 import type { ShaderCanvas } from "../ShaderCanvas";
 import type { SnapshotTimeline } from "../tweaking/timeline/SnapshotTimeline";
 
@@ -81,11 +82,12 @@ export const CROP_MODES: Array<{ value: CropMode; label: string }> = [
 ];
 
 /** What a capture produces. */
-export type CaptureFormat = "mp4" | "webm" | "png" | "jpg" | "webp";
+export type CaptureFormat = "mp4" | "webm" | "gif" | "png" | "jpg" | "webp";
 
-export const VIDEO_FORMATS: Array<{ value: "mp4" | "webm"; label: string }> = [
+export const VIDEO_FORMATS: Array<{ value: "mp4" | "webm" | "gif"; label: string }> = [
   { value: "mp4", label: "MP4 (H.264)" },
   { value: "webm", label: "WebM (VP9)" },
+  { value: "gif", label: "GIF" },
 ];
 
 export const STILL_FORMATS: Array<{ value: "png" | "jpg" | "webp"; label: string }> = [
@@ -132,7 +134,7 @@ export interface CaptureSettings {
   format: CaptureFormat;
   /** Video container/codec, kept apart from the still format so switching
    *  between them does not lose the other's choice. */
-  videoFormat: "mp4" | "webm";
+  videoFormat: "mp4" | "webm" | "gif";
   stillFormat: "png" | "jpg" | "webp";
   /** Ignore each pass's downsample and render them at full resolution. */
   fullRes: boolean;
@@ -360,6 +362,7 @@ export function autoLengthFrom(timelines: SnapshotTimeline[]): number | null {
 export async function canEncode(
   settings: CaptureSettings,
 ): Promise<{ ok: boolean; reason?: string }> {
+  if (settings.videoFormat === "gif") return { ok: true };
   if (typeof VideoEncoder === "undefined") {
     return { ok: false, reason: "This browser has no WebCodecs VideoEncoder." };
   }
@@ -450,6 +453,52 @@ export async function captureToMp4(
     return new Blob([buffer], {
       type: webm ? "video/webm" : "video/mp4",
     });
+  } finally {
+    canvas.captureFullRes = false;
+    for (const { tl, t, playing } of restore) {
+      tl.setTime(t);
+      if (playing) tl.startPlay({ loop: true });
+    }
+  }
+}
+
+export async function captureToGif(
+  hooks: CaptureHooks,
+  settings: CaptureSettings,
+  signal?: { cancelled: boolean },
+): Promise<Blob> {
+  const { canvas } = hooks;
+  const total = Math.max(1, Math.round(settings.length * settings.fps));
+  const size = hooks.effectiveSize?.() ?? { width: settings.width, height: settings.height };
+  canvas.setCaptureSize(size);
+  canvas.setCaptureViewport(cropViewport(settings, size));
+  canvas.captureFullRes = settings.fullRes;
+  const gif = GIFEncoder();
+  const timelines = hooks.timelines().filter((tl) => tl.applied);
+  const restore = timelines.map((tl) => ({ tl, t: tl.t, playing: tl.playing }));
+  for (const { tl } of restore) tl.stopPlay();
+
+  try {
+    for (let frame = 0; frame < total; frame++) {
+      if (signal?.cancelled) break;
+      const seconds = frame / settings.fps;
+      canvas.time = seconds;
+      const progress = total > 1 ? frame / (total - 1) : 0;
+      for (const tl of timelines) tl.setTime(progress);
+      hooks.renderFrame();
+      const pixels = canvas.readPixels();
+      const palette = quantize(pixels, 256);
+      const index = applyPalette(pixels, palette);
+      gif.writeFrame(index, canvas.canvasEl.width, canvas.canvasEl.height, {
+        palette,
+        delay: Math.max(2, Math.round(100 / settings.fps)),
+        repeat: 0,
+      });
+      hooks.onProgress?.(frame + 1, total);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    gif.finish();
+    return new Blob([gif.bytes()], { type: "image/gif" });
   } finally {
     canvas.captureFullRes = false;
     for (const { tl, t, playing } of restore) {

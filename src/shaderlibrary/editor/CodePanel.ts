@@ -1205,7 +1205,7 @@ export async function setupCodePanel(
     readout.textContent = timeLabel();
 
     const scrub = document.createElement("input");
-    scrub.className = "code-sketch-weight";
+    scrub.className = "code-sketch-weight code-capture-scrub";
     scrub.type = "range";
     scrub.min = "0";
     scrub.max = String(settings.length);
@@ -1288,12 +1288,9 @@ export async function setupCodePanel(
     actions.className = "code-sketch-row";
     const go = document.createElement("button");
     go.className = "code-sketch-add";
-    go.textContent = recording ? "cancel" : `capture ${settings.videoFormat}`;
+    go.textContent = `capture ${settings.videoFormat}`;
     go.addEventListener("click", () => {
-      if (recording) {
-        recording.cancelled = true;
-        return;
-      }
+      if (recording) return;
       void record();
     });
     actions.appendChild(go);
@@ -1304,7 +1301,26 @@ export async function setupCodePanel(
     stillBtn.disabled = !!recording;
     stillBtn.addEventListener("click", () => void captureOneFrame());
     actions.appendChild(stillBtn);
+
+    const gifBtn = document.createElement("button");
+    gifBtn.className = "code-sketch-add";
+    gifBtn.textContent = "capture gif";
+    gifBtn.disabled = !!recording;
+    gifBtn.addEventListener("click", () => void record("gif"));
+    actions.appendChild(gifBtn);
     captureEl.appendChild(actions);
+
+    const cancelRow = document.createElement("div");
+    cancelRow.className = "code-sketch-row code-capture-cancel-row";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.className = "code-sketch-add code-capture-cancel";
+    cancelBtn.textContent = "cancel capture";
+    cancelBtn.disabled = !recording;
+    cancelBtn.addEventListener("click", () => {
+      if (recording) recording.cancelled = true;
+    });
+    cancelRow.appendChild(cancelBtn);
+    captureEl.appendChild(cancelRow);
   };
 
   /** Re-render and push the new framing to the canvas. */
@@ -1332,8 +1348,9 @@ export async function setupCodePanel(
     }
   };
 
-  const record = async () => {
-    const support = await canEncode(settings);
+  const record = async (format: CaptureSettings["videoFormat"] = settings.videoFormat) => {
+    const captureSettings = { ...settings, videoFormat: format };
+    const support = await canEncode(captureSettings);
     if (!support.ok) {
       setStatus(`cannot capture: ${support.reason}`, "error");
       return;
@@ -1342,7 +1359,7 @@ export async function setupCodePanel(
     renderCaptureView();
     try {
       const blob = await host.capture.record(
-        settings,
+        captureSettings,
         (frame, total) =>
           setStatus(
             `capturing ${frame}/${total} (${Math.round((frame / total) * 100)}%)`,
@@ -1352,7 +1369,7 @@ export async function setupCodePanel(
       const cancelled = recording.cancelled;
       downloadBlob(
         blob,
-        `${host.activeExperimentId() ?? "sketch"}-${settings.width}x${settings.height}.${settings.videoFormat}`,
+        `${host.activeExperimentId() ?? "sketch"}-${settings.width}x${settings.height}.${format}`,
       );
       setStatus(
         cancelled
@@ -1542,6 +1559,7 @@ export async function setupCodePanel(
     aspectRow.append(aspectLabel, aspectSel);
     sketchEl.appendChild(aspectRow);
 
+    if (document.body.classList.contains("timelines-disabled")) return;
     section("timelines");
     const timelines = host.timelines();
     if (!timelines.length) {
@@ -1829,6 +1847,11 @@ export async function setupCodePanel(
   const updateLiveValues = () => {
     const model = editor.getModel();
     if (!model || sketchView || !panel.classList.contains("visible")) return;
+    if (!document.body.classList.contains("codeeditor-show-uniform-values")) {
+      liveSignature = "";
+      liveValues.clear();
+      return;
+    }
 
     const decorations: Monaco.editor.IModelDeltaDecoration[] = [];
     const parts: string[] = [];
