@@ -912,6 +912,19 @@ body {
     display: none;
 }
 
+#menu-fullscreen-square {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 101;
+    width: 7rem;
+    height: 7rem;
+    padding: 0.5rem;
+    color: #fff;
+    background: #181818 !important;
+    border: 1px solid #fff !important;
+}
+
 #menu-sidebar {
     display: flex;
     flex-direction: column;
@@ -2138,4 +2151,115 @@ body.timeline-collapsed #timeline-panel-resize-handle {
 .code-sketch-save.dirty {
     color: #e0a33e;
     border-color: #5a4520;
+}
+
+#loader {
+    background: #fff;
+    color: #000;
+    font-family: Verdana, sans-serif;
+}
+#loader a,
+#loader a:visited,
+#loader a:hover,
+#loader a:focus {
+    color: #00e;
+    text-decoration: none;
+}
+#loader h1,
+#loader button,
+#loader .sort-option,
+#loader .exp-btn {
+    color: #000;
+    font-family: Verdana, sans-serif;
+    letter-spacing: normal;
+}
+#loader .loader-footer {
+    background: #fff;
+    border-bottom: 1px solid #000;
+}
+#loader .sort-trigger,
+#loader .sort-menu {
+    background: #fff;
+    color: #000;
+    border-color: #000;
+}
+#loader .sort-option:hover,
+#loader .sort-option.active,
+#loader .exp-btn:hover,
+#loader .exp-btn:focus-visible {
+    background: #fff;
+    color: #000;
+}
+#loader .thumbnail-container {
+    background: #fff;
+}
+
+*,
+*::before,
+*::after {
+    /*font-family: Verdana, sans-serif !important;*/
+    /*font-size: 16px !important;*/
+}
+
+button {
+    margin: 2px;
+    border: 1px solid currentColor !important;
+    border-radius: 0 !important;
+    outline: none;
+    background: transparent !important;
+    box-shadow: none !important;
+    transition: none !important;
+    appearance: none;
+}
+
+#loader {
+    position: static;
+    inset: auto;
+    width: auto;
+    height: auto;
+    min-height: 100%;
+    display: block;
+    overflow: visible;
+}
+#loader .loader-content {
+    width: auto;
+    max-width: none;
+    overflow: visible;
+    padding: 1em;
+}
+#loader .loader-footer {
+    width: auto;
+    justify-content: flex-start;
+    padding: 0.5em 1em;
+}
+#loader .sort-dropdown {
+    justify-content: flex-start;
+    margin: 1em 0;
+}
+#loader .sort-menu {
+    left: 0;
+    right: auto;
+}
+#loader #exp-list {
+    display: block;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+}
+#loader .exp-btn {
+    display: block;
+    width: auto;
+    text-align: left;
+    padding: 0.5em 0;
+}
+#loader .thumbnail-container {
+    width: auto;
+    height: auto;
+    aspect-ratio: auto;
+}
+#loader .thumbnail {
+    width: auto;
+    height: auto;
+    max-width: 100%;
 }
