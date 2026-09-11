@@ -19,6 +19,17 @@ for (const list of Object.values(categories)) list.sort((a, b) => a.localeCompar
 
 export function getAsset(key: string): TextureAsset | undefined { return assets.get(key)?.asset; }
 export function getPack(key: string): TexturePack | undefined { const entry = assets.get(key); return entry && manifests.find((m) => m.assets[key])?.packs[entry.asset.pack]; }
+export function previewUrl(key: string): string {
+  const candidate = candidates(key)[0];
+  if (urlByKey[candidate]) return urlByKey[candidate];
+  const entry = assets.get(candidate);
+  if (!entry) return urlByKey[DEFAULT_TEXTURE_KEY];
+  for (const format of ["avif", "webp", "png"]) {
+    const variant = [...(entry.asset.variants[format] ?? [])].sort((a, b) => a.w - b.w).at(-1);
+    if (variant) return assetUrl(entry.baseUrl, variant.path);
+  }
+  return urlByKey[DEFAULT_TEXTURE_KEY];
+}
 export function notices(): string[] {
   return [...new Set(
     manifests.flatMap((m) => Object.values(m.packs)

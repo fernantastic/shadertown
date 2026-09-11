@@ -91,6 +91,8 @@ export interface CodePanelHost {
    * copy reflect unsaved code rather than what is on disk.
    */
   saveSketchAs(newId: string, files: Record<string, string>): Promise<void>;
+  runtimeSketchIndexSource(): string | null;
+  saveRuntimeSketch(files: Record<string, string>, newId?: string): Promise<boolean>;
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
   setSketchAspect(ratio: number | null): void;
@@ -146,6 +148,8 @@ export interface UniformInfo {
 export interface CodePanelHandle {
   /** Rebuild the tab strip for the currently launched sketch. */
   refresh(): void;
+  snapshotFiles(): Promise<Record<string, string>>;
+  setNavigatingAway(value: boolean): void;
 }
 
 interface OpenFile {
@@ -674,8 +678,9 @@ export async function setupCodePanel(
       // silently throws away what you were writing.
       const draft = readDrafts()[file.path];
       const text = draft ?? onDisk;
-      file.diskText = onDisk;
-      file.dirty = draft !== undefined && draft !== onDisk;
+      const runtime = file.kind === "sketch" && !!host.runtimeSketchIndexSource();
+      file.diskText = runtime ? "" : onDisk;
+      file.dirty = runtime || draft !== undefined && draft !== onDisk;
       file.model = monaco.editor.createModel(
         text,
         GLSL_LANGUAGE_ID,
@@ -746,6 +751,10 @@ export async function setupCodePanel(
   const save = async (file: OpenFile) => {
     const content = file.model?.getValue() ?? "";
     try {
+      if (host.runtimeSketchIndexSource()) {
+        await host.saveRuntimeSketch(await liveSketchFiles(host.activeExperimentId() ?? ""));
+        return;
+      }
       const res = await fetch("/api/save-source", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -779,7 +788,7 @@ export async function setupCodePanel(
     // setValue rather than a ranged edit: reset is meant to be a clean break,
     // and this keeps it a single undo step.
     file.model?.setValue(text);
-    file.dirty = false;
+    file.dirty = file.kind === "sketch" && !!host.runtimeSketchIndexSource();
     renderTabs();
     await compileNow(file);
     setStatus(`reset ${file.path} to disk`, "ok");
@@ -1398,7 +1407,9 @@ export async function setupCodePanel(
   let pendingParamsFor: string | null = null;
 
   const sketchDirty = () =>
-    host.sketchSnapshot() !== savedSketch || Object.keys(pendingParams).length > 0;
+    !!host.runtimeSketchIndexSource() ||
+    host.sketchSnapshot() !== savedSketch ||
+    Object.keys(pendingParams).length > 0;
 
   /** Re-read the SAVE/REVERT bar's enabled state without rebuilding the view.
    *  Replaced each time the view renders; a no-op until it first has. */
@@ -1711,7 +1722,9 @@ export async function setupCodePanel(
     const sibling = files.find((f) => f.kind === "sketch");
     if (staged.length && sibling) {
       const target = sibling.path.replace(/[^/]+$/, "index.ts");
-      let source = await readSource(target, loaderFor(target));
+      let source =
+        host.runtimeSketchIndexSource() ??
+        await readSource(target, loaderFor(target));
       for (const [key, value] of staged) {
         source = withSketchParam(source, key, value) ?? source;
       }
@@ -1743,7 +1756,12 @@ export async function setupCodePanel(
 
     setStatus(`saving as ${name}…`);
     try {
-      await host.saveSketchAs(name, await liveSketchFiles(expId));
+      const liveFiles = await liveSketchFiles(expId);
+      if (host.runtimeSketchIndexSource()) {
+        await host.saveRuntimeSketch(liveFiles, name);
+        return;
+      }
+      await host.saveSketchAs(name, liveFiles);
     } catch (err) {
       return setStatus(
         `save as failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -1764,6 +1782,19 @@ export async function setupCodePanel(
 
   /** Write every staged change: params into index.ts, the rest into tweaks.json. */
   const saveSketchSettings = async () => {
+    if (host.runtimeSketchIndexSource()) {
+      try {
+        await host.saveRuntimeSketch(
+          await liveSketchFiles(host.activeExperimentId() ?? ""),
+        );
+      } catch (err) {
+        setStatus(
+          `save failed: ${err instanceof Error ? err.message : String(err)}`,
+          "error",
+        );
+      }
+      return;
+    }
     // Snapshot before the first write: writing index.ts hot-swaps the sketch,
     // which refreshes the panel — reading each value out of pendingParams
     // lazily could pick up undefined halfway through the loop.
@@ -1970,7 +2001,13 @@ export async function setupCodePanel(
   };
 
   void refresh();
-  return { refresh };
+  return {
+    refresh,
+    snapshotFiles: () => liveSketchFiles(host.activeExperimentId() ?? ""),
+    setNavigatingAway: (value) => {
+      navigatingAway = value;
+    },
+  };
 }
 
 /**

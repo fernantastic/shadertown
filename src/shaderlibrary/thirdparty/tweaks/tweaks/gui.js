@@ -1914,12 +1914,15 @@ function Scrubber(target, labelKey, rangeStart, rangeEnd, min = -Infinity, max =
  * @param {LabelKey} labelKey
  */
 function Option(target, value, labelKey) {
-  const widget = getOrCreateWidget('option', labelKey, target, 'option');
+  const widget = getOrCreateWidget('option', value, target, 'option');
   if (!widget.init) {
     const $el = /** @type {HTMLOptionElement} */(widget.$root);
-    $el.textContent = widget.label || `${widget.labelKey}`;
     $el.value = `${value}`;
     widget.init = true;
+  }
+  if (widget.displayLabel !== labelKey) {
+    widget.$root.textContent = `${labelKey}`;
+    widget.displayLabel = labelKey;
   }
   updateInputValueIfNeeded(widget);
 }
@@ -1950,7 +1953,7 @@ function SelectInput(target, labelKey, list) {
   if (Array.isArray(list)) {
     for (let i = 0, l = list.length; i < l; i++) Option(list, i, list[i]);
   } else if (list && typeof list === 'object') {
-    for (const name in list) Option(list, name, name);
+    for (const name in list) Option(list, name, list[name]);
   }
   PopParent();
   updateInputValueIfNeeded(widget);
@@ -3266,9 +3269,6 @@ function BeginPanel(title = 'GUI', fitContent = true, visible, x, y, width, heig
         }
       EndGroup('leftPanelButtons');
     PopParent();
-  } else if (!isPopup) {
-    // Non-floating, non-popup panel header
-    WindowBar(title);
   }
 
   // Content group + tweakInfo

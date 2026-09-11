@@ -324,6 +324,38 @@ styles.textContent = /*css*/`
   .gui_root .col {
     flex-direction: column;
   }
+  .gui_root .texture_picker {
+    gap: var(--gui-gap-y);
+  }
+  .gui_root .texture_value > .texture_controls {
+    flex: 1;
+    width: auto;
+  }
+  .gui_root .texture_controls > .category_file_row {
+    width: 100%;
+    padding-inline: var(--gui-gap-x);
+  }
+  .gui_root .category_file_row > .ui_item {
+    flex: 1;
+    min-width: 0;
+  }
+  .gui_root .texture_controls > .tex_nav {
+    padding-inline: var(--gui-gap-x);
+  }
+  .gui_root .texture_preview {
+    flex: 0 0 calc(3lh + var(--gui-gap-y));
+    width: calc(3lh + var(--gui-gap-y));
+    height: calc(3lh + var(--gui-gap-y));
+    max-height: 100%;
+    aspect-ratio: 1;
+    overflow: hidden;
+    background: var(--gui-color-input-bg);
+  }
+  .gui_root .texture_preview img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
 
   /** Popup */
   html:has(.gui_popup_window),

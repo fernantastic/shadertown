@@ -59,6 +59,7 @@ export interface ProjectDefinition {
    *  and its includes), keyed by repo-root-relative path → lazy raw-text loader.
    *  Powers the code panel's tabs; unused by rendering. */
   sourceLoaders: Record<string, () => Promise<string>>;
+  experimentsRootPath: string;
 }
 
 /** Strip a leading "./" and trailing "/" so declared paths compare cleanly
@@ -226,6 +227,7 @@ export const projects: ProjectDefinition[] = await Promise.allSettled(
         includesLoaders,
         sketchIncludesLoaders,
         includesRootPath: `${source.rootPath}/${id}/${includesPath}`,
+        experimentsRootPath: `${source.rootPath}/${id}/${experimentsPath}`,
         textureLoaders,
         experimentEntries,
         sourceLoaders,

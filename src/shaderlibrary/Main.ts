@@ -30,6 +30,13 @@ import {
 import * as Debug from "./Debug";
 import type { SnapshotTimeline } from "./tweaking/timeline/SnapshotTimeline";
 import { Tweaking } from "./tweaking/Tweaking";
+import { setRuntimeTweaksFile, type TweaksFile } from "./tweaking/utils";
+import type { CodePanelHandle } from "./editor/CodePanel";
+import DefaultSketch from "./assets/default/index";
+import defaultIndexSource from "./assets/default/index.ts?raw";
+import defaultShaderSource from "./assets/default/shader.frag?raw";
+import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
+import defaultTweaks from "./assets/default/tweaks.json";
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
  *  Screenshot button to `<experiment-dir>/thumbnail.jpg`.
@@ -105,6 +112,7 @@ export interface MainAppContext {
   menuScrim: HTMLDivElement;
   menuBack: HTMLButtonElement;
   menuFullscreen: HTMLButtonElement;
+  menuFullscreenSquare: HTMLButtonElement;
   menuPanels: HTMLButtonElement;
   menuTimeline: HTMLButtonElement;
   menuSketches: HTMLDivElement;
@@ -136,37 +144,64 @@ function getIsAll(): boolean {
   return Debug.isEditing();
 }
 
-/**
- * "+ new sketch" in the loader: creates the folder, index.ts and shader.frag
- * on disk through the dev server, then launches it â€” so a sketch can be
- * started, edited and saved without leaving the page.
- */
-async function createNewSketch(): Promise<void> {
-  const id = window.prompt("New sketch id (letters, digits, - and _):");
-  if (!id) return;
-  if (!/^[\w.-]+$/.test(id)) {
-    window.alert("Ids can only contain letters, digits, dots, dashes and underscores.");
+function createSketchGuid(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
+  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
+}
+
+function createNewSketch(shouldPushState = true): void {
+  discardRuntimeSketch();
+  const project = projects.find(
+    (candidate) => !candidate.experimentsRootPath.startsWith("node_modules/"),
+  );
+  if (!project) {
+    window.alert("Could not create the sketch: no project to add to");
     return;
   }
-  try {
-    const res = await fetch("/api/create-sketch", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      window.alert(`Could not create the sketch: ${body.error ?? res.statusText}`);
-      return;
-    }
-    // The plugin's watcher rebuilds the projects module, which arrives as a
-    // full reload; land straight in the new sketch on the way back.
-    window.location.search = `?exp=${encodeURIComponent(id)}&dev`;
-  } catch (err) {
-    window.alert(
-      `Could not reach the dev server: ${err instanceof Error ? err.message : String(err)}`,
-    );
+
+  const id = createSketchGuid();
+  const today = new Date();
+  const date =
+    `${today.getFullYear()}` +
+    `${String(today.getMonth() + 1).padStart(2, "0")}` +
+    `${String(today.getDate()).padStart(2, "0")}`;
+  const shaderPath = `${project.experimentsRootPath}/${id}/shader.frag`;
+  const indexSource = defaultIndexSource
+    .replace(/(\bname\s*:\s*)"[^"]*"/, `$1${JSON.stringify(id)}`)
+    .replace(/(\bdate\s*:\s*)"[^"]*"/, `$1${JSON.stringify(date)}`);
+  class RuntimeSketch extends DefaultSketch {
+    static readonly sketchParams = {
+      ...DefaultSketch.sketchParams,
+      name: id,
+      date,
+    };
   }
+
+  project.sourceLoaders[shaderPath] = async () => defaultShaderSource;
+  setRuntimeTweaksFile(id, defaultTweaks as TweaksFile);
+  cachedThumbnailUrls.set(id, defaultThumbnailUrl);
+  runtimeSketch = { id, project, shaderPath, indexSource };
+
+  const url = new URL(window.location.href);
+  url.searchParams.delete("exp");
+  if (shouldPushState) history.pushState({}, "", url.toString());
+  else history.replaceState({}, "", url.toString());
+
+  void launch(
+    {
+      id,
+      getExperimentCtor: async () => RuntimeSketch,
+      name: id,
+      category: RuntimeSketch.sketchParams.category ?? "",
+      date,
+      draft: true,
+    },
+    false,
+  );
 }
 
 function setupNewSketchButton(): void {
@@ -176,10 +211,6 @@ function setupNewSketchButton(): void {
     btn.addEventListener("click", () => void createNewSketch());
   }
 
-  // The same thing from the menu, so a new sketch can be started without first
-  // going back to the gallery. Both are set up here, in the non-kiosk branch:
-  // creating one needs the dev server, so the item stays absent where it could
-  // only fail â€” the body class is what reveals it.
   const menuItem = document.getElementById("menu-new-sketch");
   if (menuItem) {
     menuItem.addEventListener("click", () => {
@@ -498,6 +529,7 @@ let menuBtn: HTMLButtonElement;
 let menuScrim: HTMLDivElement;
 let menuBack: HTMLButtonElement;
 let menuFullscreen: HTMLButtonElement;
+let menuFullscreenSquare: HTMLButtonElement;
 let menuPanels: HTMLButtonElement;
 let menuTimeline: HTMLButtonElement;
 let menuSketches: HTMLDivElement;
@@ -524,8 +556,59 @@ let tweaks: Tweaking;
 let activeExperiment: Experiment | null = null;
 let activeExperimentId: string | null = null;
 /** The code panel, once its chunk has loaded (dev only). */
-let codePanel: { refresh(): void } | null = null;
+let codePanel: CodePanelHandle | null = null;
+let runtimeSketch: {
+  id: string;
+  project: (typeof projects)[number];
+  shaderPath: string;
+  indexSource: string;
+} | null = null;
+let runtimeSave: Promise<boolean> | null = null;
 let rafId = 0;
+
+function discardRuntimeSketch(): void {
+  if (!runtimeSketch) return;
+  delete runtimeSketch.project.sourceLoaders[runtimeSketch.shaderPath];
+  setRuntimeTweaksFile(runtimeSketch.id, null);
+  cachedThumbnailUrls.delete(runtimeSketch.id);
+  runtimeSketch = null;
+}
+
+async function saveRuntimeSketch(
+  files: Record<string, string>,
+  newId?: string,
+): Promise<boolean> {
+  if (!runtimeSketch) return false;
+  if (runtimeSave) return runtimeSave;
+
+  const current = runtimeSketch;
+  const id = newId ?? current.id;
+  const previousUrl = window.location.href;
+  const previousState = history.state;
+  const url = new URL(previousUrl);
+  url.searchParams.set("exp", id);
+  codePanel?.setNavigatingAway(true);
+  history.replaceState({ expId: id }, "", url.toString());
+
+  runtimeSave = (async () => {
+    try {
+      await tweaks.saveNewSketch(id, {
+        "index.ts": current.indexSource,
+        "shader.frag": defaultShaderSource,
+        ...files,
+      });
+      window.location.href = url.toString();
+      return true;
+    } catch (err) {
+      history.replaceState(previousState, "", previousUrl);
+      codePanel?.setNavigatingAway(false);
+      throw err;
+    } finally {
+      runtimeSave = null;
+    }
+  })();
+  return runtimeSave;
+}
 
 let startTime = 0;
 let lastTime = 0;
@@ -594,6 +677,7 @@ function setActiveSortOption(value: string): void {
 let isPaused = false;
 
 function teardownActiveExperiment(): void {
+  const previousId = activeExperimentId;
   insEl.classList.remove("visible");
   pauseBtn.classList.add("hidden");
   touchBtn.classList.add("hidden");
@@ -611,6 +695,7 @@ function teardownActiveExperiment(): void {
     activeExperimentId = null;
     codePanel?.refresh();
   }
+  if (runtimeSketch?.id === previousId) discardRuntimeSketch();
 }
 
 /** What a sketch is called in a list: its category ahead of its name when it
@@ -1170,7 +1255,9 @@ async function toggleFullscreen(): Promise<void> {
 }
 
 function updateFullscreenLabel(): void {
-  menuFullscreen.textContent = isFullscreen() ? "Exit fullscreen" : "Fullscreen";
+  const label = isFullscreen() ? "Exit fullscreen" : "Fullscreen";
+  menuFullscreen.textContent = label;
+  menuFullscreenSquare.textContent = label;
 }
 
 function onFullscreenChange(): void {
@@ -1521,6 +1608,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     menuScrim,
     menuBack,
     menuFullscreen,
+    menuFullscreenSquare,
     menuPanels,
     menuTimeline,
     menuSketches,
@@ -1557,6 +1645,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   input = new Input(canvasEl);
   audio = new Audio();
   tweaks = new Tweaking();
+  tweaks.materialize = async () =>
+    saveRuntimeSketch((await codePanel?.snapshotFiles()) ?? {});
+  tweaks.unsavedRuntime = () => !!runtimeSketch;
   tweaks.init();
   if (Debug.isKiosk()) {
     const style = document.createElement("style");
@@ -1576,6 +1667,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
         setupCodePanel({
           activeExperimentId: () => activeExperimentId,
           projects,
+          runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
+          saveRuntimeSketch,
           applyEdit: applyShaderEdit,
           toggleMenu: () => setMenuOpen(!isMenuOpen()),
           capture: makeCaptureController(),
@@ -1773,6 +1866,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     setMenuOpen(false);
     void toggleFullscreen();
   });
+  menuFullscreenSquare.addEventListener("click", () => void toggleFullscreen());
   menuTimeline.addEventListener("click", () => {
     setMenuOpen(false);
     setTimelineCollapsed(!isTimelineCollapsed());
@@ -1848,14 +1942,13 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   // needs to do.
 
   const initialExpId = new URLSearchParams(window.location.search).get("exp");
-  if (initialExpId) {
-    const definition = experiments.find((def) => def.id === initialExpId);
-    if (definition) {
-      launch(definition, false);
-    }
+  const initialDefinition = initialExpId
+    ? experiments.find((def) => def.id === initialExpId)
+    : undefined;
+  if (initialDefinition) {
+    launch(initialDefinition, false);
   } else {
-    draftsBtn.classList.add("visible");
-    updateDraftsUI();
+    createNewSketch(false);
   }
   updateBottomUiOffset();
 

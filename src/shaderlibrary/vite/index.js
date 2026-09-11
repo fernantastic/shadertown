@@ -618,10 +618,23 @@ export default function shaderLibrary(options = {}) {
             if (!isSafeId(to)) return sendJson(res, 400, { error: "bad name" });
             if (from === to) return sendJson(res, 400, { error: "same name" });
 
-            const src = findExperimentDir(from, projectRoots);
-            if (!src) return sendJson(res, 404, { error: "no such sketch" });
-            // A sibling of the original, so the copy lands in the same project.
-            const dest = path.join(path.dirname(src), to);
+            const isDefaultTemplate = from === "default";
+            const src = isDefaultTemplate
+              ? path.join(PACKAGE_ROOT, "assets", "default")
+              : findExperimentDir(from, projectRoots);
+            if (!src || !fs.existsSync(src)) return sendJson(res, 404, { error: "no such sketch" });
+            let destinationRoot = path.dirname(src);
+            if (isDefaultTemplate) {
+              const projectDir = fs.existsSync(hostProjectsRoot)
+                ? fs.readdirSync(hostProjectsRoot)
+                  .map((projectId) => path.join(hostProjectsRoot, projectId))
+                  .find((projectDir) => fs.existsSync(path.join(projectDir, "project.json")))
+                : null;
+              if (!projectDir) return sendJson(res, 404, { error: "no project to add to" });
+              const experimentsPath = experimentsDirOf(projectDir) ?? "experiments";
+              destinationRoot = path.join(projectDir, experimentsPath);
+            }
+            const dest = path.join(destinationRoot, to);
             if (fs.existsSync(dest)) {
               return sendJson(res, 409, { error: `"${to}" already exists` });
             }

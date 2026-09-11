@@ -21,6 +21,7 @@ import {
   presetNames as presetNamesImpl,
   prevPreset as prevPresetImpl,
   saveSketchAs,
+  saveNewSketch,
   saveToFile,
 } from "./state";
 
@@ -68,6 +69,8 @@ export class Tweaking {
    *  renderPresetsGroup. */
   lockMode = false;
   commitInProgress = false;
+  materialize: (() => Promise<boolean>) | null = null;
+  unsavedRuntime: (() => boolean) | null = null;
 
   dynamicUniforms: Map<string, boolean> = new Map();
   debugPlotTargets = new Map<string, Record<string, any>>();
@@ -139,7 +142,7 @@ export class Tweaking {
       // them by comparing value against saved — these two put them through it
       // anyway: the count lights SAVE and REVERT, and revert restores them
       // alongside the values.
-      extraUnsaved: () => locksDirty(this),
+      extraUnsaved: () => locksDirty(this) + (this.unsavedRuntime?.() ? 1 : 0),
       revert: () => revertLocks(this),
     });
     GUI.render(() => renderPanel(this));
@@ -186,6 +189,10 @@ export class Tweaking {
    *  `files` are the editor's buffers, keyed relative to the sketch folder. */
   async saveSketchAs(newId: string, files: Record<string, string>): Promise<void> {
     await saveSketchAs(this, newId, files);
+  }
+
+  async saveNewSketch(newId: string, files: Record<string, string>): Promise<void> {
+    await saveNewSketch(this, newId, files);
   }
 
   destroy(): void {}

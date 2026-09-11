@@ -85,6 +85,7 @@ class ShaderLibrary extends HTMLElement {
           <div class="menu-heading">Sketches</div>
           <div id="menu-sketches" role="list"></div>
         </nav>
+        <button id="menu-fullscreen-square" aria-label="Fullscreen">Fullscreen</button>
       </div>
       <div id="loader">
         <div class="loader-footer">
@@ -128,6 +129,7 @@ class ShaderLibrary extends HTMLElement {
       menuScrim: getElementByIdOrThrow<HTMLDivElement>("menu-scrim"),
       menuBack: getElementByIdOrThrow<HTMLButtonElement>("menu-back"),
       menuFullscreen: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen"),
+      menuFullscreenSquare: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen-square"),
       menuPanels: getElementByIdOrThrow<HTMLButtonElement>("menu-panels"),
       menuTimeline: getElementByIdOrThrow<HTMLButtonElement>("menu-timeline"),
       menuSketches: getElementByIdOrThrow<HTMLDivElement>("menu-sketches"),

@@ -103,6 +103,11 @@ const tweaksFileLoaders: Record<string, () => Promise<TweaksFile>> = {
 
 const tweaksFileCache = new Map<string, TweaksFile | null>();
 
+export function setRuntimeTweaksFile(id: string, data: TweaksFile | null): void {
+  if (data) tweaksFileCache.set(id, data);
+  else tweaksFileCache.delete(id);
+}
+
 export async function tweaksFileFor(id: string): Promise<TweaksFile | null> {
   if (tweaksFileCache.has(id)) {
     return tweaksFileCache.get(id) ?? null;

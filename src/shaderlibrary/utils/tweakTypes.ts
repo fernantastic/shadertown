@@ -1,6 +1,6 @@
 import { registerTypeGUI, TweakRegister } from "../thirdparty/tweaks/tweaks/tweaks";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
-import { allKeys } from "./textures";
+import { allKeys, categories, previewUrl } from "./textures";
 import { registerColorPicker } from "./colorPicker";
 
 export { Color } from "./colorPicker";
@@ -15,20 +15,6 @@ export { Color } from "./colorPicker";
  * reference-based dirty/save detection works.
  */
 
-/** Texture options as a `{ key: key }` map so the <select> value stays the key
- *  string (an array list would store the option index instead). Rebuilt
- *  lazily whenever allKeys grows (e.g. a project's textures are registered
- *  after this module first loads — see registerProjectTextures in textures.ts). */
-let textureOptionsCache: Record<string, string> | null = null;
-let textureOptionsCacheLength = -1;
-function textureOptions(): Record<string, string> {
-  if (!textureOptionsCache || textureOptionsCacheLength !== allKeys.length) {
-    textureOptionsCache = Object.fromEntries(allKeys.map((k) => [k, k]));
-    textureOptionsCacheLength = allKeys.length;
-  }
-  return textureOptionsCache;
-}
-
 function stepKey(current: string, dir: number): string {
   if (allKeys.length === 0) return current;
   const i = allKeys.indexOf(current);
@@ -36,24 +22,49 @@ function stepKey(current: string, dir: number): string {
   return allKeys[n];
 }
 
+const categoryByLabel = new Map<string, string>();
+const categoryTargetByLabel = new Map<string, { category: string }>();
+const categoryOptions = Object.fromEntries(["all", "default", ...Object.keys(categories)].map((name) => [name, name]));
+
+function textureFilename(key: string): string {
+  return key.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? key;
+}
+
 /** Build a Texture control descriptor for a schema. Value is a texture key. */
 export function Texture(defaultKey: string): TweakRegister {
   return { type: "Texture", defaultValue: defaultKey, list: allKeys };
 }
 
-// A texture picker: a key dropdown plus prev / random / next buttons.
 registerTypeGUI("Texture", (prop, labelKey) => {
-  // Push the control's label as the id scope BEFORE opening the row, so each
-  // texture control gets its own `tex_nav` group (the widget identity keys on the
-  // active id) instead of all of them collapsing into one shared row.
   GUI.PushId(typeof labelKey === "string" ? labelKey : String(labelKey));
-  GUI.BeginGroup("tex_nav", "div.row");
-  let changed = GUI.Select(prop, labelKey, textureOptions());
+  GUI.BeginGroup("texture_picker", "div.col.texture_picker");
+  GUI.BeginGroup("texture_value", "div.row");
+  GUI.BeginGroup("texture_controls", "div.col.texture_controls");
+  GUI.BeginGroup("texture_label", "div.row");
+  GUI.Label(labelKey);
+  GUI.EndGroup();
+  const categoryKey = String(labelKey);
+  const currentCategory = categoryByLabel.get(categoryKey) ?? prop.value.split("/")[0];
+  const categoryTarget = categoryTargetByLabel.get(categoryKey) ?? { category: currentCategory };
+  categoryTargetByLabel.set(categoryKey, categoryTarget);
+  GUI.BeginGroup("category_file_row", "div.row.category_file_row");
+  let changed = GUI.SelectInput(categoryTarget, "category", categoryOptions);
+  if (categoryTarget.category !== currentCategory) {
+    categoryByLabel.set(categoryKey, categoryTarget.category);
+    const nextKeys = categoryTarget.category === "all" ? allKeys : categoryTarget.category === "default" ? [allKeys[0]] : categories[categoryTarget.category] ?? [];
+    if (nextKeys.length && !nextKeys.includes(prop.value)) {
+      prop.value = nextKeys[0];
+      changed = true;
+    }
+  }
+  const fileKeys = categoryTarget.category === "all" ? allKeys : categoryTarget.category === "default" ? [allKeys[0]] : categories[categoryTarget.category] ?? [];
+  changed = GUI.SelectInput(prop, labelKey, Object.fromEntries(fileKeys.map((key) => [key, textureFilename(key)]))) || changed;
+  GUI.EndGroup();
+  GUI.BeginGroup("tex_nav", "div.row.tex_nav");
   if (GUI.Button('<{chevronLeft}>')) {
     prop.value = stepKey(prop.value, -1);
     changed = true;
   }
-
   if (GUI.Button('<{chevronRight}>')) {
     prop.value = stepKey(prop.value, 1);
     changed = true;
@@ -64,6 +75,10 @@ registerTypeGUI("Texture", (prop, labelKey) => {
       : prop.value;
     changed = true;
   }
+  GUI.EndGroup();
+  GUI.EndGroup();
+  GUI.Html("div.texture_preview", `<img src="${previewUrl(prop.value)}" alt="${prop.value}">`);
+  GUI.EndGroup();
   GUI.EndGroup();
   GUI.PopId();
   return changed;

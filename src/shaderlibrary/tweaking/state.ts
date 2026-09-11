@@ -225,9 +225,39 @@ export async function saveSketchAs(
   }
 }
 
+export async function saveNewSketch(
+  tweaks: Tweaking,
+  newId: string,
+  files: Record<string, string>,
+): Promise<void> {
+  const versions = { ...getVersions(tweaks) };
+  if (tweaks.presetVersion) versions[tweaks.presetVersion] = snapshot(tweaks);
+
+  const res = await fetch("/api/copy-sketch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: "default",
+      to: newId,
+      files,
+      tweaks: tweaksFilePayload(tweaks, versions),
+    }),
+  });
+  if (!res.ok) {
+    const { error } = await res
+      .json()
+      .catch(() => ({ error: res.statusText }));
+    throw new Error(String(error));
+  }
+}
+
 export async function commitTweaks(tweaks: Tweaking): Promise<void> {
   try {
     if (!tweaks.experimentId) return;
+    if (await tweaks.materialize?.()) {
+      tweaks.savedLockedKeys = new Set(tweaks.lockedKeys);
+      return;
+    }
     const versions = getVersions(tweaks);
     versionSave(tweaks, versions, tweaks.presetVersion);
 
