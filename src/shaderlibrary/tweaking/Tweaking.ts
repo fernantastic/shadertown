@@ -22,6 +22,7 @@ import {
   prevPreset as prevPresetImpl,
   saveSketchAs,
   saveNewSketch,
+  saveAutosaveSketch,
   saveToFile,
 } from "./state";
 
@@ -146,7 +147,9 @@ export class Tweaking {
       revert: () => revertLocks(this),
     });
     GUI.render(() => renderPanel(this));
-    GUI.render(() => renderTimelineWindow(this));
+    if (!document.body.classList.contains("timelines-disabled")) {
+      GUI.render(() => renderTimelineWindow(this));
+    }
   }
 
   async launch(sketch: Experiment, canvas: ShaderCanvas, experimentId = ""): Promise<void> {
@@ -193,6 +196,10 @@ export class Tweaking {
 
   async saveNewSketch(newId: string, files: Record<string, string>): Promise<void> {
     await saveNewSketch(this, newId, files);
+  }
+
+  async saveAutosaveSketch(newId: string, files: Record<string, string>): Promise<void> {
+    await saveAutosaveSketch(this, newId, files);
   }
 
   destroy(): void {}

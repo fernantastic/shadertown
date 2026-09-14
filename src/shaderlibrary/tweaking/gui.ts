@@ -56,6 +56,11 @@ const propToKey = new WeakMap<object, string>();
 function markTimelineControlled(tweaks: Tweaking): void {
   const ns = tweaks.valuesGroup?.nameSpace as Record<string, any> | undefined;
   if (!ns) return;
+  if (document.body.classList.contains("timelines-disabled")) {
+    for (const k of timelineTintedKeys) if (ns[k]) ns[k].timelineControlled = undefined;
+    timelineTintedKeys.clear();
+    return;
+  }
   const tl = tweaks.sketch?.snapshotTimelines?.find(
     (t) => t.id === tweaks.sketch?.activeSnapshotTimeline,
   );
@@ -290,6 +295,10 @@ function reconcileWatchToggles(tweaks: Tweaking): void {
 
 function renderFolders(group: TweakGroup, folders: string[]): void {
   for (const folder of folders) {
+    if (
+      document.body.classList.contains("timelines-disabled") &&
+      folder.startsWith("Timeline: ")
+    ) continue;
     GUI.TweaksFolder(folder, true);
     GUI.Tweaks(group, folder);
     GUI.EndTweaksFolder();
@@ -377,6 +386,7 @@ function matchesFolder(propFolder: string, filter: string): boolean {
  *  assumption broken by a future library change — aborts the whole pass
  *  rather than risk wiring either one to the wrong uniform. */
 function renderTimelineRowExtras(tweaks: Tweaking): void {
+  if (document.body.classList.contains("timelines-disabled")) return;
   const group = tweaks.valuesGroup;
   if (!group) return;
   const tl = tweaks.sketch?.snapshotTimelines.find((t) => t.id === tweaks.sketch?.activeSnapshotTimeline);
@@ -569,7 +579,12 @@ function renderBtnContent(
 function renderDebugTab(tweaks: Tweaking): void {
   tweaks.debugRenderFn?.();
 
-  const rKeys = runtimeKeys(tweaks);
+  const ns = tweaks.valuesGroup?.nameSpace as Record<string, any> | undefined;
+  const rKeys = runtimeKeys(tweaks).filter(
+    (key) =>
+      !document.body.classList.contains("timelines-disabled") ||
+      !ns?.[key]?.isTimeline,
+  );
   const debugFloatKeys = rKeys.filter((k) => k.startsWith("Debug / "));
   const otherRuntimeKeys = rKeys.filter((k) => !k.startsWith("Debug / "));
   const hasDebugFloats = debugFloatKeys.length > 0;
@@ -578,7 +593,7 @@ function renderDebugTab(tweaks: Tweaking): void {
   const hasFunctions = tweaks.debugFunctions.length > 0;
   const hasButtons = tweaks.sketch.debugButtons.length > 0;
   if (!hasDebugFloats && !hasRuntime && !hasDynamic && !hasFunctions && !hasButtons) {
-    GUI.Label("No uniforms or debug functions in this sketch.");
+    // GUI.Label("No uniforms or debug functions in this sketch.");
     // Not a return: the built-ins below are the library's own, so they are
     // worth seeing precisely when the sketch declares nothing of its own.
   }
@@ -725,6 +740,10 @@ function renderWatched(tweaks: Tweaking): void {
   for (const key of tweaks.watchedKeys) {
     if (key.startsWith("btn / ")) continue;
     const label = key.split(" / ")[1] ?? key;
+    if (
+      document.body.classList.contains("timelines-disabled") &&
+      ns?.[key]?.isTimeline
+    ) continue;
     if (ns && key in ns) {
       GUI.BeginGroup("watch_row_" + key, "div.row");
       renderUniformContent(tweaks, key, label, label);

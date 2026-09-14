@@ -153,6 +153,8 @@ function createSketchGuid(): string {
   return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
 }
 
+const AUTOSAVE_SLOT_KEY = "shaderlibrary_autosave_slot";
+
 function createNewSketch(shouldPushState = true): void {
   discardRuntimeSketch();
   const project = projects.find(
@@ -184,7 +186,19 @@ function createNewSketch(shouldPushState = true): void {
   project.sourceLoaders[shaderPath] = async () => defaultShaderSource;
   setRuntimeTweaksFile(id, defaultTweaks as TweaksFile);
   cachedThumbnailUrls.set(id, defaultThumbnailUrl);
-  runtimeSketch = { id, project, shaderPath, indexSource };
+  const storedAutosaveSlot = Number(localStorage.getItem(AUTOSAVE_SLOT_KEY));
+  runtimeSketch = {
+    id,
+    project,
+    shaderPath,
+    indexSource,
+    autosaveSlot:
+      Number.isInteger(storedAutosaveSlot) &&
+      storedAutosaveSlot >= 1 &&
+      storedAutosaveSlot <= 5
+        ? storedAutosaveSlot
+        : 0,
+  };
 
   const url = new URL(window.location.href);
   url.searchParams.delete("exp");
@@ -562,8 +576,10 @@ let runtimeSketch: {
   project: (typeof projects)[number];
   shaderPath: string;
   indexSource: string;
+  autosaveSlot: number;
 } | null = null;
 let runtimeSave: Promise<boolean> | null = null;
+let runtimeAutosave: Promise<void> = Promise.resolve();
 let rafId = 0;
 
 function discardRuntimeSketch(): void {
@@ -608,6 +624,37 @@ async function saveRuntimeSketch(
     }
   })();
   return runtimeSave;
+}
+
+async function autosaveRuntimeSketch(
+  files: Record<string, string>,
+): Promise<boolean> {
+  const current = runtimeSketch;
+  if (!current) return false;
+  let saved = false;
+  runtimeAutosave = runtimeAutosave
+    .catch(() => {})
+    .then(async () => {
+      if (runtimeSketch !== current) return;
+      const slot = current.autosaveSlot % 5 + 1;
+      const snapshot = {
+        "shader.frag": defaultShaderSource,
+        ...files,
+      };
+      snapshot["index.ts"] = (files["index.ts"] ?? current.indexSource)
+        .replace(/(\bdraft\s*:\s*)false/, "$1true");
+      await tweaks.saveAutosaveSketch(`autosave-${slot}`, snapshot);
+      if (runtimeSketch === current) {
+        current.autosaveSlot = slot;
+        localStorage.setItem(AUTOSAVE_SLOT_KEY, String(slot));
+      }
+      saved = true;
+    })
+    .catch((err) => {
+      console.error("Autosave failed:", err);
+    });
+  await runtimeAutosave;
+  return saved;
 }
 
 let startTime = 0;
@@ -795,7 +842,10 @@ function layoutExperiments(definitions: ExperimentDefinition[]): ListEntry[] {
 function renderMenuSketches(): void {
   menuSketches.replaceChildren();
 
-  const addRow = (definition: ExperimentDefinition) => {
+  const addRow = (
+    definition: ExperimentDefinition,
+    parent: HTMLElement = menuSketches,
+  ) => {
     const btn = document.createElement("button");
     btn.className = "menu-sketch";
     btn.title = displayName(definition);
@@ -820,10 +870,40 @@ function renderMenuSketches(): void {
       setMenuOpen(false);
       void launch(definition);
     });
-    menuSketches.appendChild(btn);
+    parent.appendChild(btn);
   };
 
-  for (const entry of layoutExperiments(getVisibleExperiments(experiments))) {
+  const autosaves = experiments
+    .filter((definition) => /^autosave-[1-5]$/.test(definition.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const regularExperiments = experiments.filter(
+    (definition) => !/^autosave-[1-5]$/.test(definition.id),
+  );
+
+  if (autosaves.length > 0) {
+    const dropdown = document.createElement("details");
+    dropdown.className = "menu-autosaves";
+    dropdown.open = autosaves.some(
+      (definition) => definition.id === activeExperimentId,
+    );
+
+    const summary = document.createElement("summary");
+    summary.className = "menu-autosaves-summary";
+    summary.textContent = `Autosaves (${autosaves.length})`;
+    dropdown.appendChild(summary);
+
+    const list = document.createElement("div");
+    list.className = "menu-autosaves-list";
+    for (const definition of autosaves) {
+      addRow(definition, list);
+    }
+    dropdown.appendChild(list);
+    menuSketches.appendChild(dropdown);
+  }
+
+  for (const entry of layoutExperiments(
+    getVisibleExperiments(regularExperiments),
+  )) {
     if (entry.kind === "sketch") {
       addRow(entry.definition);
       continue;
@@ -886,6 +966,7 @@ async function launch(
   }
 
   teardownActiveExperiment();
+  const loadingOverlay = document.getElementById("loading-overlay");
 
   // Hide loader immediately so it doesn't block the thumbnail view
   loaderEl.classList.add("hidden");
@@ -895,7 +976,6 @@ async function launch(
   activeExperimentId = definition.id;
 
   // Show thumbnail immediately when sketch is selected
-  const loadingOverlay = document.getElementById("loading-overlay");
   if (loadingOverlay) {
     const thumbnailUrl = await thumbnailUrlFor(definition.id);
     loadingOverlay.style.backgroundImage = thumbnailUrl ? `url('${thumbnailUrl}')` : "";
@@ -929,6 +1009,7 @@ async function launch(
     // the experiment's destroy() expects may not exist yet.
     activeExperiment = null;
     activeExperimentId = null;
+    loadingOverlay?.classList.add("hidden");
     return;
   }
 
@@ -1150,10 +1231,13 @@ function updateLaunchUI(exp: Experiment): void {
     presetNext.onclick = null;
   }
 
+  const loadingOverlay = document.getElementById("loading-overlay");
+
   // 4. Defer the transition and loop to the next frame when the main thread is free.
   // This ensures the 300ms fade-out transition runs smoothly at full frame rate.
   requestAnimationFrame(() => {
     loaderEl.classList.add("hidden");
+    loadingOverlay?.classList.add("hidden");
     menuBtn.classList.add("visible");
     draftsBtn.classList.remove("visible");
     updateBottomUiOffset();
@@ -1669,6 +1753,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           projects,
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
           saveRuntimeSketch,
+          autosaveRuntimeSketch,
           applyEdit: applyShaderEdit,
           toggleMenu: () => setMenuOpen(!isMenuOpen()),
           capture: makeCaptureController(),

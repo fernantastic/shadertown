@@ -93,6 +93,7 @@ export interface CodePanelHost {
   saveSketchAs(newId: string, files: Record<string, string>): Promise<void>;
   runtimeSketchIndexSource(): string | null;
   saveRuntimeSketch(files: Record<string, string>, newId?: string): Promise<boolean>;
+  autosaveRuntimeSketch(files: Record<string, string>): Promise<boolean>;
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
   setSketchAspect(ratio: number | null): void;
@@ -456,6 +457,7 @@ export async function setupCodePanel(
   let files: OpenFile[] = [];
   let active: OpenFile | null = null;
   let recompileTimer: number | undefined;
+  let compileQueue: Promise<void> = Promise.resolve();
 
   /** Timestamp of the last content change, so the caret watcher can tell
    *  "you moved to a number" from "you are in the middle of typing one". */
@@ -646,7 +648,9 @@ export async function setupCodePanel(
     const sketchTab = document.createElement("button");
     sketchTab.className = "code-tab";
     sketchTab.textContent = "sketch";
-    sketchTab.title = "Sketch settings: parameters and timelines";
+    sketchTab.title = document.body.classList.contains("timelines-disabled")
+      ? "Sketch settings: parameters"
+      : "Sketch settings: parameters and timelines";
     if (sketchView) sketchTab.classList.add("active");
     sketchTab.addEventListener("click", () => openSketchView());
     tabsEl.appendChild(sketchTab);
@@ -719,17 +723,25 @@ export async function setupCodePanel(
     setStatus(file.path);
   };
 
-  const compileNow = async (file: OpenFile) => {
+  const compileNow = (file: OpenFile): Promise<void> => {
     window.clearTimeout(recompileTimer);
     const content = file.model?.getValue() ?? "";
-    const error = await host.applyEdit(file.path, content);
-    file.pending = false;
-    compileBtn.classList.remove("pending");
-    setStatus(error ?? `${file.path} — compiled`, error ? "error" : "ok");
-    // An edit can add or remove an `#include`, which changes which files the
-    // sketch is made of. This is the debounced point where that has settled.
-    await syncVisibleFiles();
-    renderTabs();
+    compileQueue = compileQueue
+      .catch(() => {})
+      .then(async () => {
+        const error = await host.applyEdit(file.path, content);
+        if (!error && host.runtimeSketchIndexSource()) {
+          await host.autosaveRuntimeSketch(
+            await liveSketchFiles(host.activeExperimentId() ?? ""),
+          );
+        }
+        file.pending = false;
+        compileBtn.classList.remove("pending");
+        setStatus(error ?? `${file.path} — compiled`, error ? "error" : "ok");
+        await syncVisibleFiles();
+        renderTabs();
+      });
+    return compileQueue;
   };
 
   const scheduleRecompile = (file: OpenFile) => {
@@ -1156,19 +1168,23 @@ export async function setupCodePanel(
     });
     row("preset", preset);
 
-    const auto = document.createElement("input");
-    auto.type = "checkbox";
-    auto.checked = autoLength;
-    auto.addEventListener("change", () => {
-      autoLength = auto.checked;
-      apply();
-    });
-    const autoRow = row("from timelines", auto);
-    const fromTimelines = host.capture.autoLength();
+    const timelinesEnabled = !document.body.classList.contains("timelines-disabled");
+    const fromTimelines = timelinesEnabled ? host.capture.autoLength() : null;
+    if (!timelinesEnabled) autoLength = false;
+    if (timelinesEnabled) {
+      const auto = document.createElement("input");
+      auto.type = "checkbox";
+      auto.checked = autoLength;
+      auto.addEventListener("change", () => {
+        autoLength = auto.checked;
+        apply();
+      });
+      const autoRow = row("from timelines", auto);
+      autoRow.title = fromTimelines
+        ? `Longest active timeline: ${fromTimelines.toFixed(2)}s`
+        : "No active timeline to take a length from";
+    }
     if (autoLength && fromTimelines) settings.length = fromTimelines;
-    autoRow.title = fromTimelines
-      ? `Longest active timeline: ${fromTimelines.toFixed(2)}s`
-      : "No active timeline to take a length from";
 
     const length = document.createElement("input");
     length.className = "code-sketch-input";
@@ -1489,10 +1505,13 @@ export async function setupCodePanel(
     const saveAsBtn = document.createElement("button");
     saveAsBtn.className = "code-sketch-save";
     saveAsBtn.textContent = "SAVE AS…";
-    saveAsBtn.title =
-      "Copy this sketch under a new name and open it. Takes everything as it " +
-      "stands right now — code, panel values, timelines — including edits you " +
-      "have not saved. This sketch is left as it is.";
+    saveAsBtn.title = document.body.classList.contains("timelines-disabled")
+      ? "Copy this sketch under a new name and open it. Takes everything as it " +
+        "stands right now — code and panel values — including edits you have " +
+        "not saved. This sketch is left as it is."
+      : "Copy this sketch under a new name and open it. Takes everything as it " +
+        "stands right now — code, panel values, timelines — including edits you " +
+        "have not saved. This sketch is left as it is.";
     saveAsBtn.addEventListener("click", () => void saveAs());
 
     bar.append(saveBtn2, revertBtn, saveAsBtn);

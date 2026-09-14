@@ -6,8 +6,8 @@ export default class Sketch extends Experiment {
   static readonly sketchParams = {
     ...Experiment.sketchParams,
     draft: false,
-    date: "20260727",
-    category: "landscape",
+    date: "20269999",
+    category: "",
     name: "basic",
     desc: "",
   };

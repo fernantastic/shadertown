@@ -477,6 +477,7 @@ export default function shaderLibrary(options = {}) {
       // it finished loading.
       const invalidateProjects = (file) => {
         if (!file.startsWith(hostProjectsRoot)) return;
+        if (/[\\/]autosave-[1-5](?:[\\/]|$)/.test(file)) return;
         const mod = server.moduleGraph.getModuleById(RESOLVED_VIRTUAL_ID);
         if (!mod) return;
         server.moduleGraph.invalidateModule(mod);
@@ -613,7 +614,7 @@ export default function shaderLibrary(options = {}) {
         // state that was never saved. Disk first, live state second, so the
         // unsaved version always wins.
         if (url === "/api/copy-sketch" && req.method === "POST") {
-          readJsonBody(req, res, ({ from, to, files, tweaks }) => {
+          readJsonBody(req, res, ({ from, to, files, tweaks, overwrite }) => {
             if (!isSafeId(from)) return sendJson(res, 400, { error: "bad source id" });
             if (!isSafeId(to)) return sendJson(res, 400, { error: "bad name" });
             if (from === to) return sendJson(res, 400, { error: "same name" });
@@ -635,7 +636,11 @@ export default function shaderLibrary(options = {}) {
               destinationRoot = path.join(projectDir, experimentsPath);
             }
             const dest = path.join(destinationRoot, to);
-            if (fs.existsSync(dest)) {
+            const canOverwrite =
+              isDefaultTemplate &&
+              overwrite === true &&
+              /^autosave-[1-5]$/.test(to);
+            if (fs.existsSync(dest) && !canOverwrite) {
               return sendJson(res, 409, { error: `"${to}" already exists` });
             }
 

@@ -430,6 +430,7 @@ export class SnapshotTimeline extends Tweakable {
     const key = `${RUNTIME_FOLDER} / ${this.id} ${leaf}`;
     if (!ns[key]) group.add(key, Float(def, min, max, step));
     ns[key].isRuntime = true;
+    ns[key].isTimeline = true;
     return ns[key];
   }
 

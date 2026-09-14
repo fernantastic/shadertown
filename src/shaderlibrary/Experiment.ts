@@ -484,6 +484,7 @@ export abstract class Experiment {
    * the background is indistinguishable from the button being broken.
    */
   editSnapshotTimeline(id: string): void {
+    if (document.body.classList.contains("timelines-disabled")) return;
     this.setActiveSnapshotTimeline(id);
     openTimelineWindow();
   }
@@ -501,7 +502,9 @@ export abstract class Experiment {
   ): SnapshotTimeline {
     const timeline = this.addTweaks(new SnapshotTimeline(id, opts));
     this.snapshotTimelines.push(timeline);
-    this.addDebugButton("Edit Snapshot Timeline: " + id, () => this.editSnapshotTimeline(id));
+    if (!document.body.classList.contains("timelines-disabled")) {
+      this.addDebugButton("Edit Snapshot Timeline: " + id, () => this.editSnapshotTimeline(id));
+    }
     return timeline;
   }
 
