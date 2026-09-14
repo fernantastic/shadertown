@@ -1,0 +1,24 @@
+<div id="account-scrim" hidden>
+  <form id="account-form">
+    <h1>Shaders for the Rest of Us</h1>
+    <label>Username<input id="account-username" name="username" autocomplete="username" required></label>
+    <label>Password<input id="account-password" name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <div id="account-error" role="alert"></div>
+  </form>
+</div>
+<main id="browse-page">
+  <section id="library-panel">
+    <button id="browse-new" type="button">New Shader</button>
+    <div id="library-header">
+      <h2 id="library-title">My Shaders</h2>
+    </div>
+    <div id="library-tabs">
+      <button type="button" data-list="my">My Shaders</button>
+      <button type="button" data-list="class">Class Shaders</button>
+      <button type="button" data-list="professor">Professor Shaders</button>
+    </div>
+    <div id="library-status"></div>
+    <div id="library-sketches"></div>
+  </section>
+</main>

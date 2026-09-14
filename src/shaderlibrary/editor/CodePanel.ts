@@ -97,7 +97,28 @@ export interface CodePanelHost {
    */
   saveSketchAs(newId: string, files: Record<string, string>): Promise<void>;
   runtimeSketchIndexSource(): string | null;
-  saveRuntimeSketch(files: Record<string, string>, newId?: string): Promise<boolean>;
+  onlineMetadata(): {
+    title: string;
+    note: string;
+    category: string;
+    sectionId: string | null;
+    visibility: "private" | "class" | "professor";
+    editable: boolean;
+    historical: boolean;
+    isAdmin: boolean;
+    sections: Array<{ id: string; name: string }>;
+  } | null;
+  saveOnlineMetadata(input: {
+    title?: string;
+    note?: string;
+    category?: string;
+    sectionId?: string | null;
+    visibility?: "private" | "class" | "professor";
+  }): Promise<void>;
+  forkSketch(): void;
+  openRevisions(): void;
+  exportSketch(): void;
+  saveRuntimeSketch(files: Record<string, string>, newId?: string, title?: string): Promise<boolean>;
   autosaveRuntimeSketch(files: Record<string, string>): Promise<boolean>;
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
@@ -355,6 +376,9 @@ async function readSource(
   path: string,
   loader: (() => Promise<string>) | undefined,
 ): Promise<string> {
+  if (document.body.classList.contains("online-sketch")) {
+    return loader ? await loader() : "";
+  }
   const fromDisk = await readSourceFromDisk(path);
   if (fromDisk !== null) return fromDisk;
   return loader ? await loader() : "";
@@ -652,6 +676,8 @@ export async function setupCodePanel(
     const moreMenu = document.getElementById("code-more-menu");
     const saveAsButton = document.getElementById("code-save-as");
     const captureButton = document.getElementById("code-capture");
+    const revisionsButton = document.getElementById("code-revisions");
+    const exportButton = document.getElementById("code-export");
     tabsEl.replaceChildren();
     const headerTopRow = document.getElementById("code-settings-row") as HTMLElement;
     const headerBottomRow = document.getElementById("code-editor-row") as HTMLElement;
@@ -690,7 +716,7 @@ export async function setupCodePanel(
       saveSketchTab.onclick = () => void saveSketch();
       headerTopRow.appendChild(saveSketchTab);
     }
-    if (moreButton && moreMenu && saveAsButton && captureButton) {
+    if (moreButton && moreMenu && saveAsButton && captureButton && revisionsButton && exportButton) {
       moreButton.style.display = "inline-block";
       moreButton.onclick = (event) => {
         event.stopPropagation();
@@ -703,6 +729,14 @@ export async function setupCodePanel(
       captureButton.onclick = () => {
         moreMenu.hidden = true;
         openCaptureView();
+      };
+      revisionsButton.onclick = () => {
+        moreMenu.hidden = true;
+        host.openRevisions();
+      };
+      exportButton.onclick = () => {
+        moreMenu.hidden = true;
+        host.exportSketch();
       };
       (sketchView || captureView ? headerBottomRow : headerTopRow).append(
         moreButton,
@@ -729,9 +763,8 @@ export async function setupCodePanel(
       // silently throws away what you were writing.
       const draft = readDrafts()[file.path];
       const text = draft ?? onDisk;
-      const runtime = file.kind === "sketch" && !!host.runtimeSketchIndexSource();
-      file.diskText = runtime ? "" : onDisk;
-      file.dirty = runtime || draft !== undefined && draft !== onDisk;
+      file.diskText = onDisk;
+      file.dirty = draft !== undefined && draft !== onDisk;
       file.model = monaco.editor.createModel(
         text,
         GLSL_LANGUAGE_ID,
@@ -847,7 +880,7 @@ export async function setupCodePanel(
     // setValue rather than a ranged edit: reset is meant to be a clean break,
     // and this keeps it a single undo step.
     file.model?.setValue(text);
-    file.dirty = file.kind === "sketch" && !!host.runtimeSketchIndexSource();
+    file.dirty = false;
     renderTabs();
     await compileNow(file);
     setStatus(`reset ${file.path} to disk`, "ok");
@@ -1466,6 +1499,13 @@ export async function setupCodePanel(
   let savedScreenshotRevision = 0;
   /** sketchParams edited but not yet written to index.ts. */
   let pendingParams: Record<string, string | boolean> = {};
+  let pendingMetadata: Partial<{
+    title: string;
+    note: string;
+    category: string;
+    sectionId: string | null;
+    visibility: "private" | "class" | "professor";
+  }> = {};
   /** Which sketch the staged params belong to. A refresh for the same sketch
    *  keeps them; only moving to another sketch throws them away. */
   let pendingParamsFor: string | null = null;
@@ -1473,11 +1513,26 @@ export async function setupCodePanel(
   const sketchDirty = () =>
     host.sketchSnapshot() !== savedSketch ||
     host.screenshotRevision() !== savedScreenshotRevision ||
-    Object.keys(pendingParams).length > 0;
+    Object.keys(pendingParams).length > 0 ||
+    Object.keys(pendingMetadata).length > 0;
 
   /** Re-read the SAVE/REVERT bar's enabled state without rebuilding the view.
    *  Replaced each time the view renders; a no-op until it first has. */
   let syncSketchBar: () => void = () => {};
+  let sketchSaving = false;
+  let sketchSaveMessage = "";
+  let sketchSaveKind: "" | "ok" | "error" = "";
+
+  const setSketchSaveState = (message: string, kind: "" | "ok" | "error" = "") => {
+    sketchSaveMessage = message;
+    sketchSaveKind = kind;
+    setStatus(message, kind);
+    const state = sketchEl.querySelector<HTMLElement>(".code-sketch-save-state");
+    if (state) {
+      state.textContent = message;
+      state.className = `code-sketch-save-state${kind ? ` ${kind}` : ""}`;
+    }
+  };
 
   const openSketchView = () => {
     scrubber.hide();
@@ -1535,9 +1590,9 @@ export async function setupCodePanel(
       saveBtn2.textContent = dirty ? "● SAVE" : "SAVE";
       saveBtn2.classList.toggle("dirty", dirty);
       revertBtn.classList.toggle("dirty", dirty);
-      saveBtn2.textContent = dirty ? "SAVE SETTINGS" : "SAVE SETTINGS";
-      saveBtn2.disabled = !dirty;
-      revertBtn.disabled = !dirty;
+      saveBtn2.textContent = sketchSaving ? "SAVING…" : "SAVE SETTINGS";
+      saveBtn2.disabled = sketchSaving || !dirty;
+      revertBtn.disabled = sketchSaving || !dirty;
       revertBtn.title = dirty
         ? "Discard these changes and go back to the last saved settings"
         : "Nothing to revert";
@@ -1545,6 +1600,7 @@ export async function setupCodePanel(
     syncSketchBar();
     revertBtn.addEventListener("click", () => {
       pendingParams = {};
+      pendingMetadata = {};
       host.restoreSketchSnapshot(savedSketch);
       host.restoreScreenshot();
       savedScreenshotRevision = host.screenshotRevision();
@@ -1556,12 +1612,20 @@ export async function setupCodePanel(
     screenshotBtn.className = "code-sketch-save";
     screenshotBtn.textContent = "Update Screenshot";
     screenshotBtn.title = "Save the next frame as this sketch's thumbnail";
+    const screenshotMetadata = host.onlineMetadata();
+    screenshotBtn.disabled = !!screenshotMetadata && (!screenshotMetadata.editable || screenshotMetadata.historical);
     screenshotBtn.addEventListener("click", () => {
       host.screenshot();
       window.setTimeout(renderSketchView, 250);
     });
 
     sketchEl.appendChild(bar);
+    const saveState = document.createElement("div");
+    saveState.className = `code-sketch-save-state${sketchSaveKind ? ` ${sketchSaveKind}` : ""}`;
+    saveState.textContent = sketchSaveMessage;
+    saveState.setAttribute("role", "status");
+    saveState.setAttribute("aria-live", "polite");
+    sketchEl.appendChild(saveState);
 
     const settingsRow = document.createElement("div");
     settingsRow.className = "code-sketch-settings-row";
@@ -1586,9 +1650,99 @@ export async function setupCodePanel(
 
     const appendSettings = (element: Node) => settingsColumn.appendChild(element);
 
+    const metadata = host.onlineMetadata();
+    if (metadata) {
+      const editable = metadata.editable && !metadata.historical;
+      if (!editable) {
+        const notice = document.createElement("div");
+        notice.className = "code-sketch-readonly-notice";
+        notice.append("This shader is read only, fork it to make your own copy. ");
+        const fork = document.createElement("a");
+        fork.href = "#fork";
+        fork.textContent = "Fork this shader";
+        fork.addEventListener("click", (event) => {
+          event.preventDefault();
+          host.forkSketch();
+        });
+        notice.appendChild(fork);
+        appendSettings(notice);
+      }
+      const metadataRow = (labelText: string, control: HTMLElement) => {
+        const row = document.createElement("label");
+        row.className = "code-sketch-row";
+        const label = document.createElement("span");
+        label.className = "code-sketch-label";
+        label.textContent = labelText;
+        row.append(label, control);
+        appendSettings(row);
+      };
+      const textControl = (key: "title" | "note" | "category", multiline = false) => {
+        const control = multiline ? document.createElement("textarea") : document.createElement("input");
+        control.className = "code-sketch-input";
+        control.value = String(pendingMetadata[key] ?? metadata[key]);
+        control.toggleAttribute("disabled", !editable || (key === "category" && !metadata.isAdmin));
+        control.addEventListener("input", () => {
+          pendingMetadata[key] = control.value;
+          syncSketchBar();
+        });
+        return control;
+      };
+      metadataRow("name", textControl("title"));
+      metadataRow("note", textControl("note", true));
+
+      if (editable) {
+        const visibility = document.createElement("select");
+        visibility.className = "code-sketch-input";
+        const choices: Array<[string, string]> = [
+          ["private", "Mine only"],
+          ["class", "Visible to my section"],
+        ];
+        if (metadata.isAdmin) choices.push(["professor", "Professor shaders"]);
+        const currentVisibility = String(pendingMetadata.visibility ?? metadata.visibility);
+        for (const [value, label] of choices) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          option.selected = value === currentVisibility;
+          visibility.appendChild(option);
+        }
+        visibility.addEventListener("change", () => {
+          pendingMetadata.visibility = visibility.value as "private" | "class" | "professor";
+          syncSketchBar();
+        });
+        metadataRow("visibility", visibility);
+      }
+
+      if (metadata.isAdmin) {
+        metadataRow("category", textControl("category"));
+        const sectionSelect = document.createElement("select");
+        sectionSelect.className = "code-sketch-input";
+        const all = document.createElement("option");
+        all.value = "";
+        all.textContent = "All sections";
+        sectionSelect.appendChild(all);
+        const currentSection = String(pendingMetadata.sectionId ?? metadata.sectionId ?? "");
+        for (const item of metadata.sections) {
+          const option = document.createElement("option");
+          option.value = item.id;
+          option.textContent = item.name;
+          option.selected = item.id === currentSection;
+          sectionSelect.appendChild(option);
+        }
+        sectionSelect.toggleAttribute("disabled", !editable);
+        sectionSelect.addEventListener("change", () => {
+          pendingMetadata.sectionId = sectionSelect.value || null;
+          syncSketchBar();
+        });
+        metadataRow("section", sectionSelect);
+      }
+
+    }
+
     // Only the params worth editing by hand. The rest are behavioural flags
     // the sketch's own code is the right place for.
-    for (const key of ["category", "name", "date", "draft"]) {
+    const paramKeys = host.runtimeSketchIndexSource() ? [] : ["category", "name", "date", "draft"];
+    for (const key of paramKeys) {
       if (!(key in params)) continue;
       const row = document.createElement("label");
       row.className = "code-sketch-row";
@@ -1840,7 +1994,9 @@ export async function setupCodePanel(
     try {
       const liveFiles = await liveSketchFiles(expId);
       if (host.runtimeSketchIndexSource()) {
-        await host.saveRuntimeSketch(liveFiles, name);
+        const title = window.prompt("Name your copy", `Copy of ${String(host.sketchParams()?.name ?? "Sketch")}`)?.trim();
+        if (!title) return setStatus("save as cancelled");
+        await host.saveRuntimeSketch(liveFiles, name, title);
         return;
       }
       await host.saveSketchAs(name, liveFiles);
@@ -1857,25 +2013,44 @@ export async function setupCodePanel(
     // lands on the copy rather than back here.
     navigatingAway = true;
     const url = new URL(window.location.href);
-    url.searchParams.set("exp", name);
+    url.pathname = `/sketch/${encodeURIComponent(name)}`;
+    url.searchParams.delete("exp");
+    url.searchParams.delete("revision");
     history.replaceState(history.state, "", url.toString());
     window.location.href = url.toString();
   };
 
   /** Write every staged change: params into index.ts, the rest into tweaks.json. */
   const saveSketchSettings = async () => {
+    const metadata = host.onlineMetadata();
+    if (metadata && (!metadata.editable || metadata.historical)) {
+      setSketchSaveState("This shader is read only. Fork it to save changes.", "error");
+      return;
+    }
+    if (sketchSaving) return;
+    sketchSaving = true;
+    setSketchSaveState("Saving…");
+    syncSketchBar();
     if (host.runtimeSketchIndexSource()) {
       try {
+        await host.saveOnlineMetadata(pendingMetadata);
+        pendingMetadata = {};
         await host.saveRuntimeSketch(
           await liveSketchFiles(host.activeExperimentId() ?? ""),
         );
         await host.saveScreenshot();
+        savedSketch = host.sketchSnapshot();
+        savedScreenshotRevision = host.screenshotRevision();
+        setSketchSaveState("Saved sketch settings", "ok");
       } catch (err) {
-        setStatus(
+        setSketchSaveState(
           `save failed: ${err instanceof Error ? err.message : String(err)}`,
           "error",
         );
+      } finally {
+        sketchSaving = false;
       }
+      renderSketchView();
       return;
     }
     // Snapshot before the first write: writing index.ts hot-swaps the sketch,
@@ -1891,12 +2066,14 @@ export async function setupCodePanel(
       await host.saveScreenshot();
       savedSketch = host.sketchSnapshot();
       savedScreenshotRevision = host.screenshotRevision();
-      setStatus("saved sketch settings", "ok");
+      setSketchSaveState("Saved sketch settings", "ok");
     } catch (err) {
-      setStatus(
+      setSketchSaveState(
         `save failed: ${err instanceof Error ? err.message : String(err)}`,
         "error",
       );
+    } finally {
+      sketchSaving = false;
     }
     renderSketchView();
   };
@@ -2063,6 +2240,7 @@ export async function setupCodePanel(
     // back, which is the whole bug.
     if (expId && expId !== pendingParamsFor) {
       pendingParams = {};
+      pendingMetadata = {};
       pendingParamsFor = expId;
     }
     for (const file of allFiles) file.model?.dispose();

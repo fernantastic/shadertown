@@ -24,10 +24,13 @@ import {
   saveNewSketch,
   saveAutosaveSketch,
   saveToFile,
+  tweaksFilePayload,
+  getVersions,
+  snapshot,
 } from "./state";
 
 export type { TweakSchema } from "./utils";
-import type { TimelineDef } from "./utils";
+import type { TimelineDef, TweaksFile } from "./utils";
 
 /** The Screenshot button's four states — see {@link Tweaking.screenshotStatus}. */
 export type ScreenshotStatus = "idle" | "saving" | "saved" | "failed";
@@ -200,6 +203,12 @@ export class Tweaking {
 
   async saveAutosaveSketch(newId: string, files: Record<string, string>): Promise<void> {
     await saveAutosaveSketch(this, newId, files);
+  }
+
+  filePayload(): TweaksFile {
+    const versions = { ...getVersions(this) };
+    if (this.presetVersion) versions[this.presetVersion] = snapshot(this);
+    return tweaksFilePayload(this, versions);
   }
 
   destroy(): void {}

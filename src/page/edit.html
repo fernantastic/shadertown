@@ -14,6 +14,8 @@
         <div id="code-more-menu" hidden>
           <button class="code-tab" type="button" id="code-save-as">save as...</button>
           <button class="code-tab" type="button" id="code-capture">capture</button>
+          <button class="code-tab" type="button" id="code-revisions">revisions</button>
+          <button class="code-tab" type="button" id="code-export">export zip</button>
         </div>
       </div>
       <div class="code-header-row" hidden>
@@ -80,9 +82,25 @@
     <button class="menu-item" id="menu-fullscreen">Fullscreen</button>
     <button class="menu-item" id="menu-panels">Hide panels</button>
     <button class="menu-item" id="menu-timeline">Show timeline</button>
+    <button class="menu-item" id="menu-signout">Sign out</button>
     <div class="menu-heading">Sketches</div>
     <div id="menu-sketches" role="list"></div>
   </nav>
   <button id="menu-fullscreen-square" aria-label="Fullscreen">Fullscreen</button>
+</div>
+<div id="account-scrim" hidden>
+  <form id="account-form">
+    <h1>Shaders for the Rest of Us</h1>
+    <label>Username<input id="account-username" name="username" autocomplete="username" required></label>
+    <label>Password<input id="account-password" name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <div id="account-error" role="alert"></div>
+  </form>
+</div>
+<div id="revision-scrim" hidden>
+  <section id="revision-panel">
+    <div class="revision-header"><h2>Revisions</h2><button id="revision-close" type="button">Close</button></div>
+    <div id="revision-list"></div>
+  </section>
 </div>
 </div>

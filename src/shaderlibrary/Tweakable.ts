@@ -21,7 +21,7 @@ import type { UniformMeta } from "./UniformParser";
 const AXES = ["x", "y", "z"] as const;
 type Wrapper = { value: any };
 type Vec3Like = { x: number; y: number; z: number; clone?: () => Vec3Like; copy?: (v: Vec3Like) => unknown; set?: (x: number, y: number, z: number) => unknown };
-type ColorLike = { r: number; g: number; b: number; clone?: () => ColorLike; copy?: (v: ColorLike) => unknown; setRGB?: (r: number, g: number, b: number) => unknown };
+type ColorLike = { r: number; g: number; b: number; clone?: () => ColorLike; setRGB?: (r: number, g: number, b: number) => unknown };
 class VectorValue {
   constructor(public x = 0, public y = 0, public z = 0, public w?: number) {}
   set(x: number, y: number, z = 0, w?: number): this { this.x = x; this.y = y; this.z = z; if (w !== undefined) this.w = w; return this; }

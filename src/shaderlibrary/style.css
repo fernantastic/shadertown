@@ -70,6 +70,8 @@ body {
     --sidebar-width: 340px;
     --accent-color: #e0a33e;
     --accent-border: #5a4520;
+    --button-background: var(--accent-color);
+    --button-color: #17120a;
 }
 
 /* Phone in landscape. The desktop defaults come to 460 + 340 = 800px, against
@@ -138,8 +140,8 @@ body {
 }
 
 .header button {
-    background-color: white;
-    color: white;
+    background-color: var(--button-background);
+    color: var(--button-color);
     padding: .3rem;
     font-size: 0.6rem;
 }
@@ -155,6 +157,14 @@ body {
     font-size: 0.5rem;
     color: black;
     padding-left: 0.2rem;
+}
+#header-editing {
+    font-size: 0.55rem;
+    color: #111;
+    white-space: nowrap;
+}
+#header-editing[hidden] {
+    display: none;
 }
 #viewport-column {
     position: relative;
@@ -2085,11 +2095,325 @@ body.timeline-collapsed #timeline-panel-resize-handle {
 
 button {
     margin: 2px;
-    border: 1px solid currentColor !important;
-    border-radius: 0 !important;
+    border: 1px solid currentColor;
+    border-radius: 0;
     outline: none;
-    background: transparent !important;
-    box-shadow: none !important;
-    transition: none !important;
+    box-shadow: none;
+    transition: none;
     appearance: none;
+}
+#account-scrim,
+#revision-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    background: rgba(0, 0, 0, 0.78);
+    backdrop-filter: blur(10px);
+    color: #f7f7f2;
+}
+
+#account-scrim[hidden],
+#revision-scrim[hidden],
+#browse-page[hidden],
+#admin-page[hidden],
+#admin-form[hidden],
+#header-admin[hidden] {
+    display: none;
+}
+
+#account-scrim {
+    display: grid;
+    place-items: center;
+}
+
+#account-form {
+    width: min(25rem, calc(100vw - 2rem));
+    display: grid;
+    gap: 1rem;
+    padding: 2rem;
+    background: #161616;
+    border: 1px solid #555;
+}
+
+#account-form h1 {
+    margin: 0 0 0.5rem;
+    font-size: 1.4rem;
+}
+
+#account-form label {
+    display: grid;
+    gap: 0.4rem;
+}
+
+#account-form input,
+#account-form button,
+#library-panel button,
+#revision-panel button {
+    font: inherit;
+}
+
+#account-form input {
+    padding: 0.75rem;
+    color: white;
+    background: #090909;
+    border: 1px solid #777;
+}
+
+#account-form button {
+    padding: 0.75rem;
+    color: var(--button-color);
+    background: var(--button-background);
+    border-color: var(--accent-border);
+}
+
+#browse-new {
+    display: block;
+    width: min(28rem, 100%);
+    margin: 0 0 1.25rem;
+    padding: 1rem 1.25rem;
+    color: var(--button-color);
+    background: var(--button-background);
+    border: 2px solid var(--accent-border);
+    font: bold 1rem monospace;
+    text-align: left;
+    cursor: pointer;
+}
+
+#account-error,
+#library-status {
+    min-height: 1.2em;
+    color: #ff8d8d;
+}
+
+#browse-page,
+#admin-page,
+#revision-scrim {
+    overflow: auto;
+    min-height: 100vh;
+    padding: calc(var(--header-height) + 1rem) 1rem 1rem;
+    color: #f7f7f2;
+    background: #101010;
+}
+
+#library-panel,
+#admin-panel,
+#revision-panel {
+    width: min(72rem, 100%);
+    min-height: calc(100vh - 2rem);
+    margin: 0 auto;
+    padding: 1.25rem;
+    background: #101010;
+    border: 1px solid #555;
+}
+
+#library-header,
+.admin-header,
+.revision-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+#library-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1rem 0;
+}
+
+#library-tabs button,
+#revision-close {
+    padding: 0.55rem 0.8rem;
+    color: inherit;
+    background: #242424;
+    border: 1px solid #666;
+}
+
+#library-tabs button.active {
+    color: #111;
+    background: #f1f1e9;
+}
+
+#library-sketches {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    gap: 1rem;
+}
+
+.library-card {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    padding: 0;
+    overflow: hidden;
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    text-decoration: none;
+    background: #1b1b1b;
+    border: 1px solid #4a4a4a;
+    cursor: pointer;
+}
+
+.library-card img,
+.library-card-placeholder {
+    width: 100%;
+    height: 280px;
+    aspect-ratio: 3 / 4;
+    object-fit: cover;
+    background: #080808;
+}
+
+.library-category-heading {
+    grid-column: 1 / -1;
+    margin: 1rem 0 0.25rem;
+    color: var(--accent-color);
+    font-size: 0.9rem;
+}
+
+.library-card-copy {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.7rem;
+}
+
+.library-card-copy small {
+    color: #aaa;
+}
+
+#revision-list {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+.revision-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    width: 100%;
+    padding: 0.8rem;
+    text-align: left;
+    color: inherit;
+    background: #1b1b1b;
+    border: 1px solid #555;
+}
+
+body.online-readonly #code-save,
+body.online-readonly #code-save-sketch {
+    display: none !important;
+}
+
+#library-all[hidden] {
+    display: none !important;
+}
+
+@media (max-width: 760px) {
+    #library-sketches {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+#admin-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 1rem 0 2rem;
+    padding: 1rem;
+    border: 1px solid #555;
+}
+
+#admin-form label {
+    display: grid;
+    gap: 0.35rem;
+}
+
+#admin-form input,
+#admin-form select,
+#admin-form button,
+.admin-user-row button {
+    padding: 0.65rem;
+    color: inherit;
+    background: #181818;
+    border: 1px solid #666;
+}
+
+.admin-form-actions,
+#admin-error {
+    grid-column: 1 / -1;
+}
+
+#admin-error {
+    color: #ff8d8d;
+}
+
+#admin-users {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.admin-user-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr auto;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.7rem;
+    border: 1px solid #444;
+}
+
+.code-sketch-note {
+    min-height: 6rem;
+    resize: vertical;
+}
+
+.code-sketch-metadata-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.code-sketch-metadata-actions button {
+    padding: 0.5rem 0.7rem;
+    color: var(--button-color);
+    background: var(--button-background);
+    border-color: var(--accent-border);
+    cursor: pointer;
+}
+
+.code-sketch-readonly-notice {
+    margin: 0 0 0.75rem;
+    padding: 0.65rem 0.75rem;
+    color: #f0d59a;
+    background: #2a2112;
+    border: 1px solid var(--accent-border);
+    line-height: 1.4;
+}
+
+.code-sketch-readonly-notice a {
+    color: var(--accent-color);
+}
+
+.code-sketch-save-state {
+    min-height: 1.5em;
+    margin: 0 0 8px;
+    font-size: 11px;
+}
+
+.code-sketch-save-state.ok {
+    color: #6bcf7f;
+}
+
+.code-sketch-save-state.error {
+    color: #ff6b6b;
+}
+
+@media (max-width: 700px) {
+    #admin-form {
+        grid-template-columns: 1fr;
+    }
+
+    .admin-user-row {
+        grid-template-columns: 1fr auto;
+    }
 }

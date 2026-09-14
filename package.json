@@ -8,9 +8,14 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:cloudflare": "npx wrangler pages dev dist",
+    "dev:local": "npm run db:migrate:local && npm run build && npx wrangler pages dev dist",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "db:migrate:local": "npx wrangler d1 migrations apply restofus-f26 --local",
+    "db:migrate:remote": "npx wrangler d1 migrations apply restofus-f26 --remote",
+    "deploy": "npx wrangler pages deploy dist --project-name restofus-tool"
   },
   "devDependencies": {
     "@types/node": "^25.9.5",

@@ -1,17 +1,17 @@
 # Rest of Us
 
-A static web editor for shader sketches.
+A shared web editor for shader sketches, backed by Cloudflare Pages Functions and D1.
 
 ## Development
 
 Requirements: Node.js 20+ and pnpm.
 
+The regular Vite server is useful for frontend-only work. Authentication and cloud persistence require the Pages runtime.
+
 ~~~bash
 pnpm install
-pnpm dev
+pnpm dev:local
 ~~~
-
-Open the URL printed by Vite, normally http://localhost:3001.
 
 Other commands:
 
@@ -20,6 +20,34 @@ pnpm typecheck
 pnpm build
 pnpm preview
 ~~~
+
+## Cloudflare
+
+The Pages project is `restofus-tool`, and the D1 database is `restofus-f26`. The Pages configuration and D1 binding are in `wrangler.jsonc`.
+
+Apply migrations and deploy with:
+
+~~~bash
+pnpm db:migrate:remote
+pnpm build
+pnpm deploy
+~~~
+
+## Database backups
+
+D1 Time Travel is enabled automatically and provides point-in-time recovery for 7 days on the Free plan or 30 days on a paid plan. The `D1 backup` GitHub Actions workflow also exports the complete database every day at 03:17 UTC and keeps each SQL export for 90 days.
+
+To enable the daily export, add a GitHub repository Actions secret named `CLOUDFLARE_API_TOKEN`. Use a Cloudflare API token with `D1:Read` access for account `86cf8adfd8802e7637a4a5128b9f15de`, then run the workflow manually once from the repository's Actions page to verify it. Backups can be downloaded from an individual workflow run's Artifacts section.
+
+To make an immediate local backup:
+
+~~~bash
+npx wrangler d1 export restofus-f26 --remote --skip-confirmation --output=restofus-f26.sql
+~~~
+
+`migrations/0001_initial.sql` creates the two initial sections, five student accounts, and the professor account. Replace the seeded password hashes when rotating those initial credentials.
+
+Cloud sketches contain `shader.frag`, `tweaks.json`, and `thumbnail.jpg`. The TypeScript experiment wrappers under `src/projects` are used only to bundle the categorized Professor sketches.
 
 ## Textures
 
@@ -60,8 +88,7 @@ src/
     └── tweaking/
 ~~~
 
-Each experiment normally contains an index.ts sketch and one or more shader
-files.
+Categorized repository experiments appear in Professor Shaders. Student-created sketches are loaded from D1 at runtime and do not contain arbitrary TypeScript.
 
 
 ## Acknowledgments

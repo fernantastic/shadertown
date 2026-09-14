@@ -4,6 +4,7 @@ node_modules/
 
 # Production build outputs
 dist/
+.wrangler/
 
 # System files
 .DS_Store

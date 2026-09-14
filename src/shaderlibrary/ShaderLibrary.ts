@@ -1,6 +1,8 @@
-import * as Main from "./Main";
 import type { MainAppContext } from "./Main";
-import appHtml from "../page/app.html?raw";
+import "./style.css";
+import editHtml from "../page/edit.html?raw";
+import browseHtml from "../page/browse.html?raw";
+import adminHtml from "../page/admin.html?raw";
 import headerHtml from "../page/header.html?raw";
 
 /**
@@ -12,7 +14,9 @@ class ShaderLibrary extends HTMLElement {
   connectedCallback(): void {
     // Build the entire DOM structure. Actual app initialization is deferred
     // to init() — the caller (e.g. src/main.ts) decides when to start it.
-    this.innerHTML = `${headerHtml}${appHtml}`;
+    const browsing = window.location.pathname === "/" || window.location.pathname === "/browse";
+    const administering = window.location.pathname === "/admin";
+    this.innerHTML = `${headerHtml}${browsing ? browseHtml : administering ? adminHtml : editHtml}`;
 
 
   }
@@ -20,6 +24,16 @@ class ShaderLibrary extends HTMLElement {
   /** Wire up the library and start the app. Call once the element is in the
    *  DOM (e.g. from src/main.ts's initApp()). */
   async init(): Promise<void> {
+    if (window.location.pathname === "/" || window.location.pathname === "/browse") {
+      const { initBrowse } = await import("./Browse");
+      await initBrowse();
+      return;
+    }
+    if (window.location.pathname === "/admin") {
+      const { initAdmin } = await import("./Admin");
+      await initAdmin();
+      return;
+    }
     const getElementByIdOrThrow = <T extends HTMLElement>(
       id: string,
     ): T => {
@@ -43,7 +57,8 @@ class ShaderLibrary extends HTMLElement {
       touchBtn: getElementByIdOrThrow<HTMLButtonElement>("touch-btn"),
     };
 
-    await Main.initApp(ctx);
+    const { initApp } = await import("./Main");
+    await initApp(ctx);
   }
 }
 

@@ -1,0 +1,186 @@
+export type SketchList = "my" | "class" | "professor";
+
+export interface OnlineUser {
+  username: string;
+  displayName: string;
+  role: "student" | "admin";
+  sectionId: string | null;
+  sectionName: string | null;
+}
+
+export interface SketchSummary {
+  id: string;
+  title: string;
+  visibility: "private" | "class" | "professor";
+  ownerName: string;
+  sectionId: string | null;
+  sectionName: string | null;
+  sourceSketchId: string | null;
+  currentRevisionId: string;
+  createdAt: string;
+  updatedAt: string;
+  note: string;
+  category: string;
+  editable: boolean;
+  thumbnailUrl: string;
+}
+
+export interface SketchPackage extends SketchSummary {
+  shader: string;
+  tweaks: Record<string, unknown>;
+  revisionId: string;
+  revisionKind: "create" | "autosave" | "manual";
+  revisionCreatedAt: string;
+  historical: boolean;
+}
+
+export interface SketchRevision {
+  id: string;
+  kind: "create" | "autosave" | "manual";
+  created_at: string;
+  created_by_name: string;
+}
+
+async function responseJson<T>(response: Response): Promise<T> {
+  const data = await response.json().catch(() => ({})) as T & { error?: string };
+  if (!response.ok) throw new Error(data.error ?? response.statusText);
+  return data;
+}
+
+export async function me(): Promise<OnlineUser | null> {
+  const response = await fetch("/api/auth/me");
+  if (response.status === 401) return null;
+  return (await responseJson<{ user: OnlineUser }>(response)).user;
+}
+
+export async function login(username: string, password: string): Promise<OnlineUser> {
+  const response = await fetch("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  return (await responseJson<{ user: OnlineUser }>(response)).user;
+}
+
+export async function logout(): Promise<void> {
+  await responseJson(await fetch("/api/auth/logout", { method: "POST" }));
+}
+
+export async function listSketches(list: SketchList): Promise<SketchSummary[]> {
+  const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`);
+  return (await responseJson<{ sketches: SketchSummary[] }>(response)).sketches;
+}
+
+export async function loadSketch(id: string, revisionId?: string): Promise<SketchPackage> {
+  const query = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : "";
+  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}${query}`);
+  return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
+}
+
+export async function createSketch(input: {
+  id?: string;
+  title: string;
+  shader: string;
+  tweaks: unknown;
+  sourceSketchId?: string;
+}): Promise<SketchSummary> {
+  const response = await fetch("/api/sketches", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return (await responseJson<{ sketch: SketchSummary }>(response)).sketch;
+}
+
+export async function saveRevision(
+  id: string,
+  input: { shader?: string; tweaks?: unknown; kind?: "autosave" | "manual" },
+): Promise<{ id: string; unchanged: boolean }> {
+  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}/revisions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return responseJson(response);
+}
+
+export async function updateSketch(
+  id: string,
+  input: { title?: string; note?: string; category?: string; sectionId?: string | null; visibility?: SketchSummary["visibility"] },
+): Promise<SketchSummary> {
+  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return (await responseJson<{ sketch: SketchSummary }>(response)).sketch;
+}
+
+export async function saveThumbnail(id: string, dataUrl: string): Promise<void> {
+  await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}/thumbnail`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dataUrl }),
+  }));
+}
+
+export async function listRevisions(id: string): Promise<SketchRevision[]> {
+  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}/revisions`);
+  return (await responseJson<{ revisions: SketchRevision[] }>(response)).revisions;
+}
+
+export interface SectionRecord {
+  id: string;
+  name: string;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  username: string;
+  display_name: string;
+  role: "student" | "admin";
+  section_id: string | null;
+  section_name: string | null;
+  created_at: string;
+}
+
+export async function sections(): Promise<SectionRecord[]> {
+  const response = await fetch("/api/sections");
+  return (await responseJson<{ sections: SectionRecord[] }>(response)).sections;
+}
+
+export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[] }> {
+  return responseJson(await fetch("/api/admin/users"));
+}
+
+export async function createUser(input: {
+  username: string;
+  displayName: string;
+  password: string;
+  role: "student" | "admin";
+  sectionId: string | null;
+}): Promise<void> {
+  await responseJson(await fetch("/api/admin/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }));
+}
+
+export async function updateStudent(id: string, input: {
+  username: string;
+  displayName: string;
+  password?: string;
+  role: "student" | "admin";
+  sectionId: string | null;
+}): Promise<void> {
+  await responseJson(await fetch(`/api/admin/users/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }));
+}
+
+export function emergencyDraftKey(id: string): string {
+  return `restofus_emergency_${id}`;
+}

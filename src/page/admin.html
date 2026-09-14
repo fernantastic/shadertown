@@ -1,0 +1,25 @@
+<div id="account-scrim" hidden>
+  <form id="account-form">
+    <h1>Shaders for the Rest of Us</h1>
+    <label>Username<input id="account-username" name="username" autocomplete="username" required></label>
+    <label>Password<input id="account-password" name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <div id="account-error" role="alert"></div>
+  </form>
+</div>
+<main id="admin-page">
+  <section id="admin-panel">
+    <div class="admin-header"><h2>Users</h2><button id="admin-new" type="button">Add User</button></div>
+    <form id="admin-form" hidden>
+      <input id="admin-user-id" type="hidden">
+      <label>Display name<input id="admin-display-name" required maxlength="120"></label>
+      <label>Username<input id="admin-username" required maxlength="80"></label>
+      <label>Role<select id="admin-role" required><option value="student">Student</option><option value="admin">Admin</option></select></label>
+      <label>Section<select id="admin-section"></select></label>
+      <label>New password<input id="admin-password" type="password" minlength="10" autocomplete="new-password"><small>Leave blank to keep the current password.</small></label>
+      <div class="admin-form-actions"><button type="submit">Save User</button><button id="admin-cancel" type="button">Cancel</button></div>
+      <div id="admin-error" role="alert"></div>
+    </form>
+    <div id="admin-users"></div>
+  </section>
+</main>

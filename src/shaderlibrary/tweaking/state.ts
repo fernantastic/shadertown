@@ -3,6 +3,7 @@ import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
 import type { TweakSource } from "../Experiment";
 import { splatSpriteUrl } from "../utils/textures";
 import type { Tweaking } from "./Tweaking";
+import { createSketch } from "../../online";
 import { isRuntimeKey } from "./experiment";
 import { restoreTimelines, allTimelineOverrideBase } from "./timeline/SnapshotTimeline";
 import {
@@ -133,7 +134,7 @@ export function snapshot(tweaks: Tweaking, onlyDirty = false, useLiveValues = fa
  * differs. Takes its version map as an argument rather than reading it, so a
  * save-as can pass one it has adjusted without disturbing the real one.
  */
-function tweaksFilePayload(
+export function tweaksFilePayload(
   tweaks: Tweaking,
   versions: Record<string, VariationSnapshot>,
 ): TweaksFile {
@@ -207,22 +208,17 @@ export async function saveSketchAs(
   const versions = { ...getVersions(tweaks) };
   if (tweaks.presetVersion) versions[tweaks.presetVersion] = snapshot(tweaks);
 
-  const res = await fetch("/api/copy-sketch", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: tweaks.experimentId,
-      to: newId,
-      files,
-      tweaks: tweaksFilePayload(tweaks, versions),
-    }),
+  const shader = files["shader.frag"];
+  if (!shader) throw new Error("shader.frag is missing");
+  const title = window.prompt("Name your copy", `Copy of ${tweaks.experimentId}`)?.trim();
+  if (!title) throw new Error("Save As cancelled");
+  await createSketch({
+    id: newId,
+    title,
+    shader,
+    tweaks: tweaksFilePayload(tweaks, versions),
+    sourceSketchId: tweaks.experimentId,
   });
-  if (!res.ok) {
-    const { error } = await res
-      .json()
-      .catch(() => ({ error: res.statusText }));
-    throw new Error(String(error));
-  }
 }
 
 export async function saveNewSketch(

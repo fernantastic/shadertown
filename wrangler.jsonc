@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "restofus-tool",
+  "compatibility_date": "2026-09-14",
+  "pages_build_output_dir": "./dist",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "restofus-f26",
+      "database_id": "4442ef1f-38e0-4f6a-a178-432f35537dab"
+    }
+  ]
+}

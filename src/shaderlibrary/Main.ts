@@ -2,7 +2,7 @@ import "./style.css";
 import { Audio } from "./Audio";
 import { Input } from "./Input";
 import { Experiment } from "./Experiment";
-import type { SketchParams } from "./Experiment";
+import type { ExperimentContext, SketchParams } from "./Experiment";
 import {
   ShaderCanvas,
   includeFiles,
@@ -32,11 +32,11 @@ import type { SnapshotTimeline } from "./tweaking/timeline/SnapshotTimeline";
 import { Tweaking } from "./tweaking/Tweaking";
 import { setRuntimeTweaksFile, type TweaksFile } from "./tweaking/utils";
 import { setupCodePanel, type CodePanelHandle } from "./editor/CodePanel";
-import DefaultSketch from "./assets/default/index";
-import defaultIndexSource from "./assets/default/index.ts?raw";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
+import * as Online from "../online";
+import { makeZip } from "../zip";
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
  *  Screenshot button to `<experiment-dir>/thumbnail.jpg`.
@@ -144,19 +144,7 @@ function getIsAll(): boolean {
   return Debug.isEditing();
 }
 
-function createSketchGuid(): string {
-  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0"));
-  return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
-}
-
-const AUTOSAVE_SLOT_KEY = "shaderlibrary_autosave_slot";
-
-function createNewSketch(shouldPushState = true): void {
-  discardRuntimeSketch();
+async function createNewSketch(shouldPushState = true): Promise<void> {
   const project = projects.find(
     (candidate) => !candidate.experimentsRootPath.startsWith("node_modules/"),
   );
@@ -165,62 +153,24 @@ function createNewSketch(shouldPushState = true): void {
     return;
   }
 
-  const id = createSketchGuid();
-  const today = new Date();
-  const date =
-    `${today.getFullYear()}` +
-    `${String(today.getMonth() + 1).padStart(2, "0")}` +
-    `${String(today.getDate()).padStart(2, "0")}`;
-  const shaderPath = `${project.experimentsRootPath}/${id}/shader.frag`;
-  const indexSource = defaultIndexSource
-    .replace(/(\bname\s*:\s*)"[^"]*"/, `$1${JSON.stringify(id)}`)
-    .replace(/(\bdate\s*:\s*)"[^"]*"/, `$1${JSON.stringify(date)}`);
-  class RuntimeSketch extends DefaultSketch {
-    static readonly sketchParams = {
-      ...DefaultSketch.sketchParams,
-      name: id,
-      date,
-    };
-  }
-
-  project.sourceLoaders[shaderPath] = async () => defaultShaderSource;
-  setRuntimeTweaksFile(id, defaultTweaks as TweaksFile);
-  cachedThumbnailUrls.set(id, defaultThumbnailUrl);
-  const storedAutosaveSlot = Number(localStorage.getItem(AUTOSAVE_SLOT_KEY));
-  runtimeSketch = {
-    id,
-    project,
-    shaderPath,
-    indexSource,
-    autosaveSlot:
-      Number.isInteger(storedAutosaveSlot) &&
-      storedAutosaveSlot >= 1 &&
-      storedAutosaveSlot <= 5
-        ? storedAutosaveSlot
-        : 0,
-  };
-
-  const url = new URL(window.location.href);
-  url.searchParams.delete("exp");
-  if (shouldPushState) history.pushState({}, "", url.toString());
-  else history.replaceState({}, "", url.toString());
-
-  void launch(
-    {
+  try {
+    const id = crypto.randomUUID();
+    const sketch = await Online.createSketch({
       id,
-      getExperimentCtor: async () => RuntimeSketch,
-      name: id,
-      category: RuntimeSketch.sketchParams.category ?? "",
-      date,
-      draft: true,
-    },
-    false,
-  );
+      title: id,
+      shader: defaultShaderSource,
+      tweaks: defaultTweaks,
+    });
+    await copyThumbnail(defaultThumbnailUrl, sketch.id);
+    await openOnlineSketch(sketch, undefined, shouldPushState);
+  } catch (err) {
+    window.alert(`Could not create the sketch: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 function setupNewSketchButton(): void {
-  const btn = document.getElementById("new-sketch-btn");
-  if (btn) {
+  for (const btn of [document.getElementById("new-sketch-btn"), document.getElementById("header-new")]) {
+    if (!btn) continue;
     btn.classList.add("visible");
     btn.addEventListener("click", () => void createNewSketch());
   }
@@ -567,11 +517,442 @@ let runtimeSketch: {
   project: (typeof projects)[number];
   shaderPath: string;
   indexSource: string;
-  autosaveSlot: number;
+  shaderSource: string;
+  title: string;
+  editable: boolean;
+  historical: boolean;
+  thumbnailUrl: string;
+  visibility: Online.SketchSummary["visibility"];
+  note: string;
+  category: string;
+  sectionId: string | null;
 } | null = null;
 let runtimeSave: Promise<boolean> | null = null;
 let runtimeAutosave: Promise<void> = Promise.resolve();
 let rafId = 0;
+let onlineUser: Online.OnlineUser;
+let availableSections: Online.SectionRecord[] = [];
+
+function onlineProject(): (typeof projects)[number] {
+  const project = projects.find((candidate) => !candidate.experimentsRootPath.startsWith("node_modules/"));
+  if (!project) throw new Error("No project is available for online sketches");
+  return project;
+}
+
+function compactDate(value: string): string {
+  return value.slice(0, 10).replaceAll("-", "");
+}
+
+function sketchIdFromLocation(): string | null {
+  const path = window.location.pathname.match(/^\/sketch\/([^/]+)\/?$/);
+  return path ? decodeURIComponent(path[1]) : new URLSearchParams(window.location.search).get("exp");
+}
+
+function urlForSketch(id: string, revisionId?: string): URL {
+  const url = new URL(window.location.href);
+  url.pathname = `/sketch/${encodeURIComponent(id)}`;
+  url.searchParams.delete("exp");
+  if (revisionId) url.searchParams.set("revision", revisionId);
+  else url.searchParams.delete("revision");
+  return url;
+}
+
+function onlineDefinition(
+  sketch: Online.SketchPackage,
+  revisionId?: string,
+): ExperimentDefinition {
+  const project = onlineProject();
+  const path = `${project.experimentsRootPath}/${sketch.id}/shader.frag`;
+  return {
+    id: sketch.id,
+    name: sketch.title,
+    category: "",
+    date: compactDate(sketch.createdAt),
+    draft: false,
+    getExperimentCtor: async () => {
+      const emergency = !revisionId && sketch.editable
+        ? localStorage.getItem(Online.emergencyDraftKey(sketch.id))
+        : null;
+      if (emergency) {
+        try {
+          const saved = JSON.parse(emergency) as { shader?: string; tweaks?: TweaksFile };
+          if (saved.shader) sketch.shader = saved.shader;
+          if (saved.tweaks) sketch.tweaks = saved.tweaks;
+        } catch {}
+      }
+      discardRuntimeSketch();
+      project.sourceLoaders[path] = async () => sketch.shader;
+      setRuntimeTweaksFile(sketch.id, sketch.tweaks as TweaksFile);
+      cachedThumbnailUrls.set(sketch.id, sketch.thumbnailUrl);
+      runtimeSketch = {
+        id: sketch.id,
+        project,
+        shaderPath: path,
+        indexSource: `static readonly sketchParams = { name: ${JSON.stringify(sketch.title)}, date: ${JSON.stringify(compactDate(sketch.createdAt))}, category: "", draft: false };`,
+        shaderSource: sketch.shader,
+        title: sketch.title,
+        editable: sketch.editable,
+        historical: sketch.historical,
+        thumbnailUrl: sketch.thumbnailUrl,
+        visibility: sketch.visibility,
+        note: sketch.note,
+        category: sketch.category,
+        sectionId: sketch.sectionId,
+      };
+      document.body.classList.add("online-sketch");
+      document.body.classList.toggle("online-readonly", !sketch.editable || sketch.historical);
+      class OnlineSketch extends Experiment {
+        static readonly sketchParams = {
+          ...Experiment.sketchParams,
+          name: sketch.title,
+          date: compactDate(sketch.createdAt),
+          category: "",
+          draft: false,
+        };
+
+        private ctx!: ExperimentContext;
+
+        init(ctx: ExperimentContext): void {
+          this.ctx = ctx;
+          ctx.canvas.loadShader(sketch.shader);
+        }
+
+        update(): void {
+          void this.ctx;
+        }
+      }
+      return OnlineSketch;
+    },
+  };
+}
+
+async function openOnlineSketch(
+  summary: Pick<Online.SketchSummary, "id">,
+  revisionId?: string,
+  shouldPushState = true,
+): Promise<void> {
+  const sketch = await Online.loadSketch(summary.id, revisionId);
+  showEditorPage();
+  await launch(onlineDefinition(sketch, revisionId), shouldPushState, true);
+  const url = urlForSketch(sketch.id, revisionId);
+  history.replaceState({ expId: sketch.id }, "", url.toString());
+}
+
+async function requireOnlineUser(): Promise<Online.OnlineUser> {
+  const scrim = document.getElementById("account-scrim")!;
+  const form = document.getElementById("account-form") as HTMLFormElement;
+  const errorEl = document.getElementById("account-error")!;
+  const usernameEl = document.getElementById("account-username") as HTMLInputElement;
+  const passwordEl = document.getElementById("account-password") as HTMLInputElement;
+  const existing = await Online.me().catch(() => null);
+  if (existing) {
+    scrim.hidden = true;
+    return existing;
+  }
+  scrim.hidden = false;
+  return new Promise((resolve) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      errorEl.textContent = "Signing in…";
+      try {
+        const user = await Online.login(usernameEl.value, passwordEl.value);
+        passwordEl.value = "";
+        errorEl.textContent = "";
+        scrim.hidden = true;
+        resolve(user);
+      } catch (err) {
+        errorEl.textContent = err instanceof Error ? err.message : String(err);
+      }
+    });
+  });
+}
+
+function updateAccountUi(): void {
+  const account = document.getElementById("header-signin")!;
+  account.textContent = onlineUser.displayName;
+  const section = document.getElementById("header-title-class")!;
+  section.textContent = onlineUser.sectionName ? `Fall 2026: ${onlineUser.sectionName}` : "Fall 2026: All Sections";
+  const all = document.getElementById("library-all");
+  if (all) all.hidden = onlineUser.role !== "admin";
+  document.getElementById("header-admin")!.hidden = onlineUser.role !== "admin";
+}
+
+function libraryCard(
+  title: string,
+  detail: string,
+  thumbnail: string | null,
+  open: () => void,
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.className = "library-card";
+  button.type = "button";
+  if (thumbnail) {
+    const image = document.createElement("img");
+    image.src = thumbnail;
+    image.alt = "";
+    image.loading = "lazy";
+    image.addEventListener("error", () => image.replaceWith(Object.assign(document.createElement("div"), { className: "library-card-placeholder" })));
+    button.appendChild(image);
+  } else {
+    const placeholder = document.createElement("div");
+    placeholder.className = "library-card-placeholder";
+    button.appendChild(placeholder);
+  }
+  const copy = document.createElement("span");
+  copy.className = "library-card-copy";
+  const name = document.createElement("strong");
+  name.textContent = title;
+  const meta = document.createElement("small");
+  meta.textContent = detail;
+  copy.append(name, meta);
+  button.appendChild(copy);
+  button.addEventListener("click", open);
+  return button;
+}
+
+function showEditorPage(): void {
+  document.getElementById("app-row")!.hidden = false;
+}
+
+async function openLibrary(list: Online.SketchList, shouldPushState = true): Promise<void> {
+  window.location.href = `/browse?list=${encodeURIComponent(list)}`;
+  return;
+  const browse = document.getElementById("browse-page")!;
+  const title = document.getElementById("library-title")!;
+  const status = document.getElementById("library-status")!;
+  const container = document.getElementById("library-sketches")!;
+  const labels: Record<Online.SketchList, string> = {
+    my: "My Shaders",
+    class: "Class Shaders",
+    professor: "Professor Shaders",
+  };
+  document.getElementById("app-row")!.hidden = true;
+  document.getElementById("admin-page")!.hidden = true;
+  browse.hidden = false;
+  if (shouldPushState) {
+    const url = new URL(window.location.href);
+    url.pathname = "/browse";
+    url.search = `?list=${encodeURIComponent(list)}`;
+    history.pushState({}, "", url);
+  }
+  title.textContent = labels[list];
+  status.textContent = "Loading…";
+  container.replaceChildren();
+  document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.list === list);
+  });
+  try {
+    const remote = await Online.listSketches(list);
+    for (const sketch of remote) {
+      container.appendChild(libraryCard(
+        sketch.title,
+        [sketch.ownerName, sketch.sectionName, new Date(sketch.updatedAt).toLocaleString()].filter(Boolean).join(" · "),
+        sketch.thumbnailUrl,
+        () => {
+          void openOnlineSketch(sketch);
+        },
+      ));
+    }
+    if (list === "professor") {
+      for (const definition of experiments.filter((item) => item.category)) {
+        const thumbnail = await thumbnailUrlFor(definition.id);
+        container.appendChild(libraryCard(
+          displayName(definition),
+          "Professor · built in",
+          thumbnail,
+          () => {
+            showEditorPage();
+            document.body.classList.add("online-readonly");
+            void launch(definition);
+          },
+        ));
+      }
+    }
+    status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+  } catch (err: any) {
+    status.textContent = err instanceof Error ? err.message : String(err);
+  }
+}
+
+function fillAdminForm(user?: Online.AdminUserRecord): void {
+  const form = document.getElementById("admin-form") as HTMLFormElement;
+  const section = document.getElementById("admin-section") as HTMLSelectElement;
+  const role = document.getElementById("admin-role") as HTMLSelectElement;
+  form.hidden = false;
+  (document.getElementById("admin-user-id") as HTMLInputElement).value = user?.id ?? "";
+  (document.getElementById("admin-display-name") as HTMLInputElement).value = user?.display_name ?? "";
+  (document.getElementById("admin-username") as HTMLInputElement).value = user?.username ?? "";
+  role.value = user?.role ?? "student";
+  const password = document.getElementById("admin-password") as HTMLInputElement;
+  password.value = "";
+  password.required = !user;
+  section.replaceChildren();
+  for (const record of availableSections) {
+    const option = document.createElement("option");
+    option.value = record.id;
+    option.textContent = record.name;
+    option.selected = record.id === user?.section_id;
+    section.appendChild(option);
+  }
+  section.disabled = role.value !== "student";
+  section.required = role.value === "student";
+  role.onchange = () => {
+    section.disabled = role.value !== "student";
+    section.required = role.value === "student";
+  };
+}
+
+async function openAdmin(shouldPushState = true): Promise<void> {
+  if (onlineUser.role !== "admin") return;
+  document.getElementById("app-row")!.hidden = true;
+  if (shouldPushState) history.pushState({}, "", "/admin");
+  const container = document.getElementById("admin-users")!;
+  container.textContent = "Loading…";
+  try {
+    const data = await Online.adminData();
+    availableSections = data.sections;
+    container.replaceChildren();
+    for (const user of data.users) {
+      const row = document.createElement("div");
+      row.className = "admin-user-row";
+      const name = document.createElement("strong");
+      name.textContent = user.display_name;
+      const username = document.createElement("span");
+      username.textContent = user.username;
+      const section = document.createElement("span");
+      section.textContent = `${user.role} · ${user.section_name ?? "All Sections"}`;
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.textContent = "Edit";
+      edit.addEventListener("click", () => fillAdminForm(user));
+      row.append(name, username, section, edit);
+      container.appendChild(row);
+    }
+  } catch (err) {
+    container.textContent = err instanceof Error ? err.message : String(err);
+  }
+}
+
+function setupAdminForm(): void {
+  const form = document.getElementById("admin-form") as HTMLFormElement;
+  const errorEl = document.getElementById("admin-error")!;
+  document.getElementById("admin-new")!.addEventListener("click", () => fillAdminForm());
+  document.getElementById("admin-cancel")!.addEventListener("click", () => {
+    form.hidden = true;
+    errorEl.textContent = "";
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const id = (document.getElementById("admin-user-id") as HTMLInputElement).value;
+    const username = (document.getElementById("admin-username") as HTMLInputElement).value.trim();
+    const displayName = (document.getElementById("admin-display-name") as HTMLInputElement).value.trim();
+    const password = (document.getElementById("admin-password") as HTMLInputElement).value;
+    const sectionId = (document.getElementById("admin-section") as HTMLSelectElement).value;
+    const role = (document.getElementById("admin-role") as HTMLSelectElement).value as "student" | "admin";
+    errorEl.textContent = "Saving…";
+    try {
+      if (id) await Online.updateStudent(id, { username, displayName, password: password || undefined, role, sectionId: role === "student" ? sectionId : null });
+      else await Online.createUser({ username, displayName, password, role, sectionId: role === "student" ? sectionId : null });
+      form.hidden = true;
+      errorEl.textContent = "";
+      await openAdmin(false);
+    } catch (err) {
+      errorEl.textContent = err instanceof Error ? err.message : String(err);
+    }
+  });
+}
+
+async function showRevisions(): Promise<void> {
+  if (!runtimeSketch) {
+    window.alert("Bundled professor sketches do not have online revisions.");
+    return;
+  }
+  const sketchId = runtimeSketch.id;
+  const scrim = document.getElementById("revision-scrim")!;
+  const list = document.getElementById("revision-list")!;
+  scrim.hidden = false;
+  list.textContent = "Loading…";
+  try {
+    const revisions = await Online.listRevisions(sketchId);
+    list.replaceChildren();
+    for (const revision of revisions) {
+      const button = document.createElement("button");
+      button.className = "revision-row";
+      button.type = "button";
+      const label = document.createElement("span");
+      label.textContent = new Date(revision.created_at).toLocaleString();
+      const detail = document.createElement("small");
+      detail.textContent = `${revision.kind} · ${revision.created_by_name}`;
+      button.append(label, detail);
+      button.addEventListener("click", () => {
+        scrim.hidden = true;
+        void openOnlineSketch({ id: sketchId }, revision.id);
+      });
+      list.appendChild(button);
+    }
+  } catch (err) {
+    list.textContent = err instanceof Error ? err.message : String(err);
+  }
+}
+
+async function exportActiveSketch(): Promise<void> {
+  if (!activeExperimentId) return;
+  const files = await codePanel?.snapshotFiles() ?? {};
+  let shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
+  if (!shader) {
+    const project = projects.find((candidate) => Object.keys(candidate.sourceLoaders).some((path) => path.endsWith(`/${activeExperimentId}/shader.frag`)));
+    const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(`/${activeExperimentId}/shader.frag`));
+    shader = entry ? await entry[1]() : "";
+  }
+  const archive: Record<string, string | Uint8Array> = {
+    "shader.frag": shader,
+    "tweaks.json": JSON.stringify(tweaks.filePayload(), null, 2),
+  };
+  const thumbnail = await thumbnailUrlFor(activeExperimentId);
+  if (thumbnail) {
+    const response = await fetch(thumbnail);
+    if (response.ok) archive["thumbnail.jpg"] = new Uint8Array(await response.arrayBuffer());
+  }
+  const blob = makeZip(archive);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${(runtimeSketch?.title ?? activeExperimentId).replace(/[^a-z0-9._-]+/gi, "-")}.zip`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void> {
+  if (!fromUrl) return;
+  const response = await fetch(fromUrl);
+  if (!response.ok) return;
+  const blob = await response.blob();
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  await Online.saveThumbnail(toId, dataUrl);
+}
+
+async function saveBundledSketchAs(newId: string, files: Record<string, string>): Promise<void> {
+  if (!activeExperimentId) throw new Error("No sketch is loaded");
+  const shader = files["shader.frag"];
+  if (!shader) throw new Error("shader.frag is missing");
+  const params = activeExperiment
+    ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
+    : Experiment.sketchParams;
+  const title = window.prompt("Name your copy", `Copy of ${params.name}`)?.trim();
+  if (!title) throw new Error("Save As cancelled");
+  await Online.createSketch({
+    id: newId,
+    title,
+    shader,
+    tweaks: tweaks.filePayload(),
+    sourceSketchId: activeExperimentId,
+  });
+  await copyThumbnail(await thumbnailUrlFor(activeExperimentId), newId);
+}
 
 function discardRuntimeSketch(): void {
   if (!runtimeSketch) return;
@@ -579,11 +960,13 @@ function discardRuntimeSketch(): void {
   setRuntimeTweaksFile(runtimeSketch.id, null);
   cachedThumbnailUrls.delete(runtimeSketch.id);
   runtimeSketch = null;
+  document.body.classList.remove("online-sketch");
 }
 
 async function saveRuntimeSketch(
   files: Record<string, string>,
   newId?: string,
+  newTitle?: string,
 ): Promise<boolean> {
   if (!runtimeSketch) return false;
   if (runtimeSave) return runtimeSave;
@@ -592,23 +975,43 @@ async function saveRuntimeSketch(
   const id = newId ?? current.id;
   const previousUrl = window.location.href;
   const previousState = history.state;
-  const url = new URL(previousUrl);
-  url.searchParams.set("exp", id);
-  codePanel?.setNavigatingAway(true);
+  const url = urlForSketch(id);
+  if (newId) codePanel?.setNavigatingAway(true);
   history.replaceState({ expId: id }, "", url.toString());
 
   runtimeSave = (async () => {
     try {
-      await tweaks.saveNewSketch(id, {
-        "index.ts": current.indexSource,
-        "shader.frag": defaultShaderSource,
-        ...files,
-      });
-      window.location.href = url.toString();
+      const shader = files["shader.frag"] ?? current.shaderSource;
+      if (newId) {
+        await Online.createSketch({
+          id,
+          title: newTitle ?? `Copy of ${current.title}`,
+          shader,
+          tweaks: tweaks.filePayload(),
+          sourceSketchId: current.id,
+        });
+        await copyThumbnail(current.thumbnailUrl, id);
+        window.location.href = url.toString();
+      } else {
+        if (!current.editable || current.historical) throw new Error("Use Save As to make an editable copy");
+        localStorage.setItem(
+          Online.emergencyDraftKey(current.id),
+          JSON.stringify({ shader, tweaks: tweaks.filePayload() }),
+        );
+        await Online.saveRevision(current.id, {
+          shader,
+          tweaks: tweaks.filePayload(),
+          kind: "manual",
+        });
+        current.shaderSource = shader;
+        current.project.sourceLoaders[current.shaderPath] = async () => shader;
+        localStorage.removeItem(Online.emergencyDraftKey(current.id));
+        codePanel?.refresh();
+      }
       return true;
     } catch (err) {
       history.replaceState(previousState, "", previousUrl);
-      codePanel?.setNavigatingAway(false);
+      if (newId) codePanel?.setNavigatingAway(false);
       throw err;
     } finally {
       runtimeSave = null;
@@ -621,23 +1024,23 @@ async function autosaveRuntimeSketch(
   files: Record<string, string>,
 ): Promise<boolean> {
   const current = runtimeSketch;
-  if (!current) return false;
+  if (!current || !current.editable || current.historical) return false;
   let saved = false;
   runtimeAutosave = runtimeAutosave
     .catch(() => {})
     .then(async () => {
       if (runtimeSketch !== current) return;
-      const slot = current.autosaveSlot % 5 + 1;
-      const snapshot = {
-        "shader.frag": defaultShaderSource,
-        ...files,
-      };
-      snapshot["index.ts"] = (files["index.ts"] ?? current.indexSource)
-        .replace(/(\bdraft\s*:\s*)false/, "$1true");
-      await tweaks.saveAutosaveSketch(`autosave-${slot}`, snapshot);
+      const shader = files["shader.frag"] ?? current.shaderSource;
+      const tweakData = tweaks.filePayload();
+      localStorage.setItem(
+        Online.emergencyDraftKey(current.id),
+        JSON.stringify({ shader, tweaks: tweakData }),
+      );
+      await Online.saveRevision(current.id, { shader, tweaks: tweakData, kind: "autosave" });
       if (runtimeSketch === current) {
-        current.autosaveSlot = slot;
-        localStorage.setItem(AUTOSAVE_SLOT_KEY, String(slot));
+        current.shaderSource = shader;
+        current.project.sourceLoaders[current.shaderPath] = async () => shader;
+        localStorage.removeItem(Online.emergencyDraftKey(current.id));
       }
       saved = true;
     })
@@ -710,7 +1113,7 @@ function setActiveSortOption(value: string): void {
   });
 }
 
-let sortOptions: NodeListOf<HTMLButtonElement>;
+let sortOptions: NodeListOf<HTMLButtonElement> = document.querySelectorAll(".sort-option");
 let isPaused = false;
 
 function teardownActiveExperiment(): void {
@@ -862,11 +1265,9 @@ function renderMenuSketches(): void {
     parent.appendChild(btn);
   };
 
-  const autosaves = experiments
-    .filter((definition) => /^autosave-[1-5]$/.test(definition.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
+  const autosaves: ExperimentDefinition[] = [];
   const regularExperiments = experiments.filter(
-    (definition) => !/^autosave-[1-5]$/.test(definition.id),
+    (definition) => !!definition.category,
   );
 
   if (autosaves.length > 0) {
@@ -913,6 +1314,7 @@ async function launch(
    *  old instance and the edit would appear to do nothing. */
   force = false,
 ): Promise<void> {
+  showEditorPage();
   if (!force && definition.id === activeExperimentId && activeExperiment) {
     updateLaunchUI(activeExperiment);
     return;
@@ -934,6 +1336,8 @@ async function launch(
     loadingOverlay.classList.remove("hidden");
   }
   const ExperimentCtor = await definition.getExperimentCtor();
+  document.body.classList.toggle("online-sketch", !!runtimeSketch);
+  if (!runtimeSketch) document.body.classList.add("online-readonly");
   activeExperiment = new ExperimentCtor();
   startTime = performance.now() / 1000;
   lastTime = startTime;
@@ -991,8 +1395,7 @@ async function launch(
   codePanel?.refresh();
 
   if (shouldPushState) {
-    const url = new URL(window.location.href);
-    url.searchParams.set("exp", definition.id);
+    const url = urlForSketch(definition.id);
     history.pushState({ expId: definition.id }, "", url.toString());
   }
 
@@ -1036,6 +1439,9 @@ export function applyShaderEdit(
   content: string,
 ): Promise<string | null> {
   return new Promise((resolve) => {
+    if (document.body.classList.contains("online-readonly")) {
+      return resolve("This shader is read only. Fork it to make your own copy.");
+    }
     const expId = activeExperimentId;
     if (!expId) return resolve(null);
 
@@ -1122,6 +1528,9 @@ export function applyShaderEdit(
 
 function updateLaunchUI(exp: Experiment): void {
   const sketchParams: SketchParams = { ...Experiment.sketchParams, ...(exp.constructor as any).sketchParams };
+  const editing = document.getElementById("header-editing")!;
+  editing.hidden = false;
+  document.getElementById("header-editing-name")!.textContent = runtimeSketch?.title ?? sketchParams.name;
 
   // Pause button
   if (sketchParams.showPauseButton) {
@@ -1366,7 +1775,9 @@ function returnToLoader(shouldPushState = true): void {
 
   if (shouldPushState) {
     const url = new URL(window.location.href);
+    url.pathname = "/";
     url.searchParams.delete("exp");
+    url.searchParams.delete("revision");
     history.pushState({}, "", url.toString());
   }
 }
@@ -1544,7 +1955,7 @@ async function captureThumbnail(): Promise<void> {
   ctx.drawImage(canvasEl, sx, sy, sw, sh, 0, 0, W, H);
   const dataUrl = tmp.toDataURL("image/jpeg", 0.85);
   try {
-    const res = { ok: true, text: async () => "" };
+    const res = { ok: true, status: 200, statusText: "OK", text: async () => "" };
     pendingThumbnailDataUrl = dataUrl;
     screenshotRevision++;
     // The endpoint rejects an unsafe id with 400 and an unknown sketch with
@@ -1564,12 +1975,9 @@ async function captureThumbnail(): Promise<void> {
 
 async function savePendingThumbnail(): Promise<void> {
   if (!activeExperimentId || !pendingThumbnailDataUrl) return;
-  const res = await fetch("/api/save-thumbnail", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id: activeExperimentId, dataUrl: pendingThumbnailDataUrl }),
-  });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  if (!runtimeSketch?.editable || runtimeSketch.historical) throw new Error("Use Save As to make an editable copy");
+  await Online.saveThumbnail(activeExperimentId, pendingThumbnailDataUrl);
+  cachedThumbnailUrls.set(activeExperimentId, pendingThumbnailDataUrl);
   pendingThumbnailDataUrl = null;
 }
 
@@ -1601,6 +2009,9 @@ function getVisibleExperiments(
 
 export async function initApp(ctx: MainAppContext): Promise<void> {
   await loadFeatures();
+  onlineUser = await requireOnlineUser();
+  availableSections = await Online.sections();
+  updateAccountUi();
   // Apply the global thumbnail aspect ratio setting to the CSS variable
   document.documentElement.style.setProperty(
     "--thumbnail-aspect-ratio",
@@ -1651,7 +2062,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   tweaks = new Tweaking();
   tweaks.materialize = async () =>
     saveRuntimeSketch((await codePanel?.snapshotFiles()) ?? {});
-  tweaks.unsavedRuntime = () => !!runtimeSketch;
+  tweaks.unsavedRuntime = () => false;
   tweaks.init();
   if (Debug.isKiosk()) {
     const style = document.createElement("style");
@@ -1671,6 +2082,47 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           activeExperimentId: () => activeExperimentId,
           projects,
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
+          onlineMetadata: () => runtimeSketch ? {
+            title: runtimeSketch.title,
+            note: runtimeSketch.note,
+            category: runtimeSketch.category,
+            sectionId: runtimeSketch.sectionId,
+            visibility: runtimeSketch.visibility,
+            editable: runtimeSketch.editable,
+            historical: runtimeSketch.historical,
+            isAdmin: onlineUser.role === "admin",
+            sections: availableSections,
+          } : activeExperiment && document.body.classList.contains("online-readonly") ? (() => {
+            const params = activeExperiment!.constructor as unknown as { sketchParams?: SketchParams };
+            const sketchParams = { ...Experiment.sketchParams, ...(params.sketchParams ?? {}) };
+            return {
+              title: sketchParams.name,
+              note: "",
+              category: sketchParams.category ?? "",
+              sectionId: null,
+              visibility: "professor" as const,
+              editable: false,
+              historical: false,
+              isAdmin: onlineUser.role === "admin",
+              sections: availableSections,
+            };
+          })() : null,
+          saveOnlineMetadata: async (input) => {
+            if (!runtimeSketch || !Object.keys(input).length) return;
+            const updated = await Online.updateSketch(runtimeSketch.id, input);
+            runtimeSketch.title = updated.title;
+            runtimeSketch.note = updated.note;
+            runtimeSketch.category = updated.category;
+            runtimeSketch.sectionId = updated.sectionId;
+            runtimeSketch.visibility = updated.visibility;
+            document.getElementById("header-editing-name")!.textContent = updated.title;
+          },
+          openRevisions: () => void showRevisions(),
+          exportSketch: () => void exportActiveSketch(),
+          forkSketch: () => void (async () => {
+            const files = await codePanel?.snapshotFiles() ?? {};
+            await saveBundledSketchAs(crypto.randomUUID(), files);
+          })(),
           saveRuntimeSketch,
           autosaveRuntimeSketch,
           applyEdit: applyShaderEdit,
@@ -1791,7 +2243,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             pendingThumbnailDataUrl
               ? Promise.resolve(pendingThumbnailDataUrl)
               : thumbnailUrlFor(activeExperimentId ?? ""),
-          saveSketchAs: (newId, files) => tweaks.saveSketchAs(newId, files),
+          saveSketchAs: saveBundledSketchAs,
           sketchParams: () => {
             if (!activeExperiment) return null;
             const ctor = activeExperiment.constructor as unknown as {
@@ -1826,6 +2278,18 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
 
   menuBtn.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
   headerMenu.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
+  document.getElementById("header-browse")!.addEventListener("click", () => void openLibrary("my"));
+  document.getElementById("header-admin")!.addEventListener("click", () => { window.location.href = "/admin"; });
+  document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
+    button.addEventListener("click", () => void openLibrary(button.dataset.list as Online.SketchList));
+  });
+  document.getElementById("revision-close")!.addEventListener("click", () => {
+    document.getElementById("revision-scrim")!.hidden = true;
+  });
+  document.getElementById("menu-signout")!.addEventListener("click", async () => {
+    await Online.logout();
+    window.location.reload();
+  });
   // Anywhere outside the sidebar dismisses it. The scrim covers the viewport,
   // so this is the tap-outside case; the sidebar stops its own clicks below.
   menuScrim.addEventListener("click", () => setMenuOpen(false));
@@ -1862,16 +2326,25 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   });
   // DevPanel removed â€” all tweaking now goes through the Tweaks panel (top-right).
   window.addEventListener("popstate", () => {
-    const expId = new URLSearchParams(window.location.search).get("exp");
+    if (window.location.pathname === "/admin") {
+      window.location.reload();
+      return;
+    }
+    if (window.location.pathname === "/browse" || window.location.pathname === "/") {
+      const requested = new URLSearchParams(window.location.search).get("list");
+      const list: Online.SketchList = requested === "class" || requested === "professor" ? requested : "my";
+      void openLibrary(list, false);
+      return;
+    }
+    const expId = sketchIdFromLocation();
     if (expId) {
       const definition = experiments.find((def) => def.id === expId);
       if (definition) {
         launch(definition, false);
       } else {
-        returnToLoader(false);
+        void openOnlineSketch({ id: expId }, new URLSearchParams(window.location.search).get("revision") ?? undefined, false)
+          .catch(() => openLibrary("my"));
       }
-    } else {
-      returnToLoader(false);
     }
   });
   // Deliberately no teardown on "beforeunload": the tweaks panel's own
@@ -1888,16 +2361,27 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   // via normal browser process teardown â€” so there's nothing this handler
   // needs to do.
 
-  const initialExpId = new URLSearchParams(window.location.search).get("exp");
+  const initialParams = new URLSearchParams(window.location.search);
+  const initialExpId = sketchIdFromLocation();
   const initialDefinition = initialExpId
     ? experiments.find((def) => def.id === initialExpId)
     : undefined;
-  if (initialDefinition) {
+  if (window.location.pathname === "/browse" || !initialExpId) {
+    const requested = initialParams.get("list");
+    const list: Online.SketchList = requested === "class" || requested === "professor" ? requested : "my";
+    void openLibrary(list, false);
+  } else if (initialDefinition) {
     launch(initialDefinition, false);
-  } else {
-    createNewSketch(false);
+  } else if (initialExpId) {
+    void openOnlineSketch({ id: initialExpId }, initialParams.get("revision") ?? undefined, false)
+      .catch(() => openLibrary("my"));
   }
   updateBottomUiOffset();
+  window.setInterval(() => {
+    const current = runtimeSketch;
+    if (!current?.editable || current.historical || !codePanel) return;
+    void codePanel.snapshotFiles().then((files) => autosaveRuntimeSketch(files));
+  }, 5000);
 
   // A sketch's index.ts was hot-swapped (see the Vite plugin's transform).
   // Re-launch from the new class rather than reloading the page, so tweak

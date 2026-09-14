@@ -1,0 +1,26 @@
+name: D1 backup
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Export database
+        run: npx wrangler@4 d1 export restofus-f26 --remote --skip-confirmation --output=restofus-f26.sql
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 86cf8adfd8802e7637a4a5128b9f15de
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Store backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: restofus-f26-${{ github.run_id }}
+          path: restofus-f26.sql
+          retention-days: 90
