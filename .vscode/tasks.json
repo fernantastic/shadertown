@@ -2,17 +2,35 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "dev",
+      "label": "dev:local",
       "type": "shell",
-      "command": "pnpm run dev -- --host",
+      "command": "npm run dev:local",
       "isBackground": true,
-      "problemMatcher": "$tsc-watch",
+      "problemMatcher": [],
     },
     {
       "label": "build",
       "type": "shell",
-      "command": "pnpm run build",
+      "command": "npm run build",
       "problemMatcher": "$tsc",
+    },
+    {
+      "label": "typecheck",
+      "type": "shell",
+      "command": "npm run typecheck",
+      "problemMatcher": "$tsc",
+    },
+    {
+      "label": "migrate local D1",
+      "type": "shell",
+      "command": "npm run db:migrate:local",
+      "problemMatcher": [],
+    },
+    {
+      "label": "deploy",
+      "type": "shell",
+      "command": "npm run deploy",
+      "problemMatcher": [],
     },
     {
       "label": "new experiment",

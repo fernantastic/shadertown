@@ -146,6 +146,11 @@ body {
     font-size: 0.6rem;
 }
 
+.code-fork-tab {
+    color: #111 !important;
+    background-color: var(--button-background) !important;
+}
+
 #header-menu {
 
 }
@@ -2102,6 +2107,14 @@ button {
     transition: none;
     appearance: none;
 }
+
+#dev-panel .panel_actions,
+#dev-panel .panel_footer,
+.gui_root .panel_footer {
+    display: none !important;
+}
+
+#dev-panel .random_bar_legacy { display: none !important; }
 #account-scrim,
 #revision-scrim {
     position: fixed;
@@ -2179,6 +2192,24 @@ button {
     cursor: pointer;
 }
 
+#browse-actions {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+#browse-account {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font: bold 1rem monospace;
+}
+
+#browse-user-settings {
+    padding: 0.75rem 1rem;
+}
+
 #account-error,
 #library-status {
     min-height: 1.2em;
@@ -2187,7 +2218,9 @@ button {
 
 #browse-page,
 #admin-page,
-#revision-scrim {
+#revision-scrim,
+#user-page,
+#home-page {
     overflow: auto;
     min-height: 100vh;
     padding: calc(var(--header-height) + 1rem) 1rem 1rem;
@@ -2195,15 +2228,93 @@ button {
     background: #101010;
 }
 
+#home-panel {
+    width: min(48rem, 100%);
+    margin: 12vh auto 0;
+    text-align: center;
+}
+
+#home-panel h1 {
+    margin-bottom: 3rem;
+    font-size: clamp(2rem, 6vw, 4rem);
+}
+
+#home-panel p {
+    font-size: 1.25rem;
+}
+
+#home-new-shader {
+    display: inline-block;
+    margin-top: 1rem;
+    padding: 1.25rem 2rem;
+    color: var(--button-color);
+    background: var(--button-background);
+    border: 2px solid var(--accent-border);
+    font: bold 1.2rem monospace;
+    text-decoration: none;
+}
+
 #library-panel,
 #admin-panel,
-#revision-panel {
+#revision-panel,
+#user-panel {
     width: min(72rem, 100%);
     min-height: calc(100vh - 2rem);
     margin: 0 auto;
     padding: 1.25rem;
     background: #101010;
     border: 1px solid #555;
+}
+
+#user-panel {
+    max-width: 36rem;
+}
+
+#user-panel h1 {
+    margin-top: 0;
+}
+
+#user-form {
+    display: grid;
+    gap: 0.75rem;
+}
+
+#user-form label {
+    display: grid;
+    gap: 0.35rem;
+}
+
+.user-info {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.65rem 0;
+    border-bottom: 1px solid #444;
+}
+
+#user-form input {
+    padding: 0.65rem;
+    color: var(--text-color);
+    background: #181818;
+    border: 1px solid var(--accent-border);
+}
+
+#user-status {
+    min-height: 1.2em;
+}
+
+#user-logout {
+    margin-top: 2rem;
+}
+
+#user-form > button,
+#user-logout {
+    width: 100%;
+    padding: 0.5rem 0.8rem;
+    color: var(--button-color);
+    background-color: var(--button-background);
+    border: 1px solid currentColor;
+    cursor: pointer;
 }
 
 #library-header,
@@ -2242,6 +2353,7 @@ button {
 }
 
 .library-card {
+    position: relative;
     display: grid;
     grid-template-rows: auto 1fr;
     padding: 0;
@@ -2281,6 +2393,63 @@ button {
     color: #aaa;
 }
 
+.library-card-copy button {
+    align-self: flex-start;
+    margin-top: 0.65rem;
+    padding: 0.3rem;
+    color: var(--button-color);
+    background-color: var(--button-background);
+    border: 1px solid currentColor;
+    font-size: 0.6rem;
+    cursor: pointer;
+}
+
+.library-card-public {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    z-index: 1;
+    padding: 0.25rem 0.4rem;
+    color: #111;
+    background: var(--button-background);
+    font: bold 0.7rem monospace;
+}
+
+.admin-category-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.35rem 0;
+}
+
+.admin-category-row strong {
+    flex: 1;
+}
+
+#admin-categories {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid #555;
+}
+
+#admin-categories-status {
+    min-height: 1.2em;
+}
+
+#admin-category-add {
+    display: flex;
+    gap: 0.5rem;
+    margin: 0.75rem 0;
+}
+
+#admin-category-new {
+    flex: 1;
+    padding: 0.5rem;
+    color: inherit;
+    background: #181818;
+    border: 1px solid var(--accent-border);
+}
+
 #revision-list {
     display: grid;
     gap: 0.5rem;
@@ -2298,6 +2467,14 @@ button {
     color: inherit;
     background: #1b1b1b;
     border: 1px solid #555;
+}
+
+.revision-thumbnail {
+    width: 3rem;
+    height: 3rem;
+    object-fit: cover;
+    vertical-align: middle;
+    margin-right: 0.5rem;
 }
 
 body.online-readonly #code-save,

@@ -221,18 +221,39 @@ export function renderPanel(tweaks: Tweaking): void {
   GUI.VSpace();
   GUI.BeginTabs("settings_tabs");
   const showValues = GUI.Tab("Values");
-  const showPasses = GUI.Tab("Passes");
+  const showPasses = !document.body.classList.contains("hide-passes") && GUI.Tab("Passes");
   const showDebug = GUI.Tab("Debug");
+  const showHelp = GUI.Tab("Help");
   GUI.EndTabs();
 
-  const tabName = showValues ? "Values" : showPasses ? "Passes" : "Debug";
+  const tabName = showValues ? "Values" : showPasses ? "Passes" : showDebug ? "Debug" : "Help";
   saveTabScroll(tweaks, tabName);
   tweaks.activeTab = tabName;
 
   GUI.BeginScrollSection("tweaks_scroll");
-  if (showValues) renderFolders(tweaks.valuesGroup, tweaks.valueFolders);
+  if (showValues) {
+    renderRandomControls(tweaks);
+    const uniformNamespace = (tweaks.valuesGroup?.nameSpace ?? {}) as Record<string, any>;
+    const hasUniforms = Object.values(uniformNamespace).some((prop) => prop?.used !== false);
+    if (!hasUniforms) {
+      GUI.Label("No uniforms in this shader. Add a uniform in the code.");
+      if (GUI.ButtonInput("Add a uniform in the code::width_3")) {
+        document.getElementById("code-editor-button")?.click();
+      }
+    } else {
+      renderFolders(tweaks.valuesGroup, tweaks.valueFolders);
+    }
+  }
   if (showPasses) renderFolders(tweaks.passesGroup, tweaks.passFolders);
   if (showDebug) renderDebugTab(tweaks);
+  if (showHelp) {
+    GUI.Label("Declaring uniforms");
+    GUI.Label("Add values to the panel");
+    GUI.Label("Using a comment");
+    GUI.Label("// default [ minimum, maximum ]");
+    GUI.Label("uniform float myVariable; 0.5 [0.0, 2.0]");
+    GUI.Label("Uniforms declared in shader.frag appear as controls in the Values tab.");
+  }
   GUI.TweaksStatusBar(tweaks.valuesGroup);
   GUI.EndScrollSection();
   if (showValues) renderTimelineRowExtras(tweaks);
@@ -765,10 +786,12 @@ function renderWatched(tweaks: Tweaking): void {
 }
 
 export function renderPresetsGroup(tweaks: Tweaking): void {
+  const hideVariations = document.body.classList.contains("hide-variations");
   const keys = Object.keys(getVersions(tweaks));
 
-  GUI.BeginGroup("preset_bar", "div.row.panel_bar");
-  GUI.Label("Variation::");
+  if (!hideVariations) {
+    GUI.BeginGroup("preset_bar", "div.row.panel_bar");
+    GUI.Label("Variation::");
 
   renderRefSelector("preset_version", {
     target: tweaks,
@@ -804,17 +827,23 @@ export function renderPresetsGroup(tweaks: Tweaking): void {
   ) {
     setAsMain(tweaks);
   }
-  GUI.EndGroup();
+    GUI.EndGroup();
+  }
 
-  GUI.PanelActions();
+  if (!document.body.classList.contains("hide-tweak-actions")) GUI.PanelActions();
 
   // Two ways to move everything at once — see randomize.ts. Neither writes to
   // disk: they change the live values like any slider drag, so an accident is
   // undone by switching variation (or just pressing Randomize again).
-  GUI.BeginGroup("random_bar", "div.row");
+  if (false) {
+    GUI.BeginGroup("random_bar_legacy", "div.row");
+  const hasUniforms = Object.values((tweaks.valuesGroup?.nameSpace ?? {}) as Record<string, any>)
+    .some((prop) => prop?.used !== false);
   if (
     GUI.ButtonInput(
-      "Randomize::width_2[title=Set every unlocked control to a random value in its own range, textures included]",
+      hasUniforms
+        ? "Randomize::width_2[title=Set every unlocked control to a random value in its own range, textures included]"
+        : "Randomize::width_2[disabled][title=Add a uniform in the code first]",
     ) &&
     tweaks.valuesGroup
   ) {
@@ -822,7 +851,9 @@ export function renderPresetsGroup(tweaks: Tweaking): void {
   }
   if (
     GUI.ButtonInput(
-      "Mutate::width_2[title=Nudge every unlocked control a short random distance from where it is now]",
+      hasUniforms
+        ? "Mutate::width_2[width_2][title=Nudge every unlocked control a short random distance from where it is now]"
+        : "Mutate::width_2[disabled][title=Add a uniform in the code first]",
     ) &&
     tweaks.valuesGroup
   ) {
@@ -848,9 +879,26 @@ export function renderPresetsGroup(tweaks: Tweaking): void {
   ) {
     tweaks.lockMode = !tweaks.lockMode;
   }
-  GUI.EndGroup();
+    GUI.EndGroup();
+  }
 
   rememberSelection(tweaks);
+}
+
+function renderRandomControls(tweaks: Tweaking): void {
+  const hasUniforms = Object.values((tweaks.valuesGroup?.nameSpace ?? {}) as Record<string, any>)
+    .some((prop) => prop?.used !== false);
+  GUI.BeginGroup("random_bar_values", "div.row");
+  if (GUI.ButtonInput(hasUniforms ? "Randomize::width_2" : "Randomize::width_2[disabled]") && hasUniforms) {
+    randomizeGroup(tweaks.valuesGroup, tweaks.lockedKeys);
+  }
+  if (GUI.ButtonInput(hasUniforms ? "Mutate::width_2" : "Mutate::width_2[disabled]") && hasUniforms) {
+    mutateGroup(tweaks.valuesGroup, tweaks.lockedKeys);
+  }
+  if (GUI.ButtonInput(`<{lock}>::${tweaks.lockMode ? ".lock-on" : ""}.lock-mode-btn.width_1`)) {
+    tweaks.lockMode = !tweaks.lockMode;
+  }
+  GUI.EndGroup();
 }
 
 // Keyed by refKey, mirrors the same in-place-diffed object across renders

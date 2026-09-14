@@ -87,6 +87,8 @@ async function loadFeatures(): Promise<void> {
       timelines?: boolean;
       showDebugViewOptions?: boolean;
       showDetailedPassSettings?: boolean;
+      hideVariations?: boolean;
+      hidePasses?: boolean;
       codeeditor?: { showUniformValuesInCode?: boolean };
     };
     timelinesEnabled = features.timelines !== false;
@@ -102,12 +104,17 @@ async function loadFeatures(): Promise<void> {
       "codeeditor-show-uniform-values",
       features.codeeditor?.showUniformValuesInCode !== false,
     );
+    document.body.classList.toggle("hide-variations", features.hideVariations !== false);
+    document.body.classList.toggle("hide-passes", features.hidePasses !== false);
   } catch {
     timelinesEnabled = true;
     document.body.classList.add("debug-view-options-disabled");
     document.body.classList.add("detailed-pass-settings-disabled");
+    document.body.classList.add("hide-variations");
+    document.body.classList.add("hide-passes");
   }
   document.body.classList.toggle("timelines-disabled", !timelinesEnabled);
+  document.body.classList.add("hide-tweak-actions");
 }
 
 /** DOM references the app shell (src/main.ts) looks up by id and hands in â€”
@@ -588,7 +595,7 @@ function onlineDefinition(
         id: sketch.id,
         project,
         shaderPath: path,
-        indexSource: `static readonly sketchParams = { name: ${JSON.stringify(sketch.title)}, date: ${JSON.stringify(compactDate(sketch.createdAt))}, category: "", draft: false };`,
+        indexSource: `static readonly sketchParams = { name: ${JSON.stringify(sketch.title)}, category: "", draft: false };`,
         shaderSource: sketch.shader,
         title: sketch.title,
         editable: sketch.editable,
@@ -646,9 +653,10 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
   const passwordEl = document.getElementById("account-password") as HTMLInputElement;
   const existing = await Online.me().catch(() => null);
   if (existing) {
-    scrim.hidden = true;
     return existing;
   }
+  window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  return new Promise(() => {});
   scrim.hidden = false;
   return new Promise((resolve) => {
     form.addEventListener("submit", async (event) => {
@@ -670,6 +678,7 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
 function updateAccountUi(): void {
   const account = document.getElementById("header-signin")!;
   account.textContent = onlineUser.displayName;
+  account.onclick = () => { window.location.href = "/user"; };
   const section = document.getElementById("header-title-class")!;
   section.textContent = onlineUser.sectionName ? `Fall 2026: ${onlineUser.sectionName}` : "Fall 2026: All Sections";
   const all = document.getElementById("library-all");
@@ -883,6 +892,14 @@ async function showRevisions(): Promise<void> {
       label.textContent = new Date(revision.created_at).toLocaleString();
       const detail = document.createElement("small");
       detail.textContent = `${revision.kind} · ${revision.created_by_name}`;
+      const thumb = document.createElement("img");
+      thumb.src = revision.thumbnailUrl;
+      thumb.alt = "";
+      thumb.className = "revision-thumbnail";
+      const status = document.createElement("small");
+      status.textContent = revision.compiled ? "Compiled" : "Compile failed";
+      button.prepend(thumb);
+      button.append(status);
       button.append(label, detail);
       button.addEventListener("click", () => {
         scrim.hidden = true;
@@ -942,8 +959,7 @@ async function saveBundledSketchAs(newId: string, files: Record<string, string>)
   const params = activeExperiment
     ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
     : Experiment.sketchParams;
-  const title = window.prompt("Name your copy", `Copy of ${params.name}`)?.trim();
-  if (!title) throw new Error("Save As cancelled");
+  const title = `Sketch ${newId.slice(0, 8)}`;
   await Online.createSketch({
     id: newId,
     title,
@@ -1057,6 +1073,7 @@ let lastTime = 0;
 let screenshotPending = false;
 let pendingThumbnailDataUrl: string | null = null;
 let screenshotRevision = 0;
+let screenshotWaiters: Array<() => void> = [];
 
 type SortMode = "date" | "name" | "category";
 function loadSort(): SortMode {
@@ -1958,6 +1975,8 @@ async function captureThumbnail(): Promise<void> {
     const res = { ok: true, status: 200, statusText: "OK", text: async () => "" };
     pendingThumbnailDataUrl = dataUrl;
     screenshotRevision++;
+    const waiters = screenshotWaiters.splice(0);
+    for (const resolve of waiters) resolve();
     // The endpoint rejects an unsafe id with 400 and an unknown sketch with
     // 404, and both come back as a perfectly successful fetch â€” so without
     // this the button reports a save that never touched the disk. There is no
@@ -1970,6 +1989,8 @@ async function captureThumbnail(): Promise<void> {
   } catch (err) {
     console.error("Screenshot save failed", err);
     tweaks?.setScreenshotStatus("failed");
+    const waiters = screenshotWaiters.splice(0);
+    for (const resolve of waiters) resolve();
   }
 }
 
@@ -2092,6 +2113,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             historical: runtimeSketch.historical,
             isAdmin: onlineUser.role === "admin",
             sections: availableSections,
+            categories: categoryOrder,
           } : activeExperiment && document.body.classList.contains("online-readonly") ? (() => {
             const params = activeExperiment!.constructor as unknown as { sketchParams?: SketchParams };
             const sketchParams = { ...Experiment.sketchParams, ...(params.sketchParams ?? {}) };
@@ -2105,6 +2127,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               historical: false,
               isAdmin: onlineUser.role === "admin",
               sections: availableSections,
+              categories: categoryOrder,
             };
           })() : null,
           saveOnlineMetadata: async (input) => {
@@ -2121,7 +2144,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           exportSketch: () => void exportActiveSketch(),
           forkSketch: () => void (async () => {
             const files = await codePanel?.snapshotFiles() ?? {};
-            await saveBundledSketchAs(crypto.randomUUID(), files);
+            const forkId = crypto.randomUUID();
+            await saveBundledSketchAs(forkId, files);
+            window.location.href = `/sketch/${encodeURIComponent(forkId)}`;
           })(),
           saveRuntimeSketch,
           autosaveRuntimeSketch,
@@ -2239,6 +2264,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             screenshotPending = true;
             tweaks.setScreenshotStatus("saving");
           },
+          requestScreenshot: () => new Promise<void>((resolve) => {
+            screenshotWaiters.push(resolve);
+            screenshotPending = true;
+            tweaks.setScreenshotStatus("saving");
+          }),
           thumbnailUrl: () =>
             pendingThumbnailDataUrl
               ? Promise.resolve(pendingThumbnailDataUrl)

@@ -4,9 +4,10 @@ async function requireUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
   const scrim = document.getElementById("account-scrim")!;
   if (existing) {
-    scrim.hidden = true;
     return existing;
   }
+  window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  return new Promise(() => {});
   const form = document.getElementById("account-form") as HTMLFormElement;
   const error = document.getElementById("account-error")!;
   scrim.hidden = false;
@@ -30,6 +31,7 @@ async function requireUser(): Promise<Online.OnlineUser> {
 }
 
 let sections: Online.SectionRecord[] = [];
+let categoryNames: string[] = [];
 
 function fillForm(user?: Online.AdminUserRecord): void {
   const form = document.getElementById("admin-form") as HTMLFormElement;
@@ -44,6 +46,7 @@ function fillForm(user?: Online.AdminUserRecord): void {
   password.value = "";
   password.required = !user;
   select.replaceChildren();
+  (document.getElementById("admin-class") as HTMLInputElement).value = user?.class ?? "";
   for (const section of sections) {
     const option = document.createElement("option");
     option.value = section.id;
@@ -65,6 +68,8 @@ async function loadUsers(): Promise<void> {
   list.textContent = "Loading…";
   const data = await Online.adminData();
   sections = data.sections;
+  categoryNames = data.categories;
+  renderCategories();
   list.replaceChildren();
   for (const user of data.users) {
     const row = document.createElement("div");
@@ -74,14 +79,49 @@ async function loadUsers(): Promise<void> {
     const username = document.createElement("span");
     username.textContent = user.username;
     const section = document.createElement("span");
-    section.textContent = `${user.role} · ${user.section_name ?? "All Sections"}`;
+    section.textContent = `${user.role} · ${user.section_name ?? "All Sections"} · ${user.class || "No class"}`;
     const edit = document.createElement("button");
     edit.type = "button";
     edit.textContent = "Edit";
     edit.addEventListener("click", () => fillForm(user));
-    row.append(name, username, section, edit);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`Delete ${user.display_name}? This cannot be undone.`)) return;
+      try { await Online.deleteStudent(user.id); await loadUsers(); }
+      catch (cause) { window.alert(cause instanceof Error ? cause.message : String(cause)); }
+    });
+    row.append(name, username, section, edit, remove);
     list.appendChild(row);
   }
+}
+
+function renderCategories(): void {
+  const list = document.getElementById("admin-category-list")!;
+  list.replaceChildren();
+  categoryNames.forEach((category, index) => {
+    const row = document.createElement("div");
+    row.className = "admin-category-row";
+    const label = document.createElement("strong");
+    label.textContent = category;
+    const up = document.createElement("button");
+    up.type = "button";
+    up.textContent = "↑";
+    up.disabled = index === 0;
+    up.onclick = () => { [categoryNames[index - 1], categoryNames[index]] = [categoryNames[index], categoryNames[index - 1]]; renderCategories(); };
+    const down = document.createElement("button");
+    down.type = "button";
+    down.textContent = "↓";
+    down.disabled = index === categoryNames.length - 1;
+    down.onclick = () => { [categoryNames[index + 1], categoryNames[index]] = [categoryNames[index], categoryNames[index + 1]]; renderCategories(); };
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.onclick = () => { categoryNames.splice(index, 1); renderCategories(); };
+    row.append(label, up, down, remove);
+    list.appendChild(row);
+  });
 }
 
 export async function initAdmin(): Promise<void> {
@@ -91,12 +131,31 @@ export async function initAdmin(): Promise<void> {
     return;
   }
   document.getElementById("header-signin")!.textContent = user.displayName;
+  document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("header-title-class")!.textContent = "Fall 2026: All Sections";
   document.getElementById("header-menu")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-browse")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-new")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-admin")!.hidden = true;
   document.getElementById("admin-new")!.addEventListener("click", () => fillForm());
+  document.getElementById("admin-categories-save")!.addEventListener("click", async () => {
+    const status = document.getElementById("admin-categories-status")!;
+    status.textContent = "Saving…";
+    try {
+      categoryNames = await Online.updateCategoryOrder(categoryNames);
+      status.textContent = "Saved";
+    } catch (cause) {
+      status.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
+  });
+  document.getElementById("admin-category-add-button")!.addEventListener("click", () => {
+    const input = document.getElementById("admin-category-new") as HTMLInputElement;
+    const name = input.value.trim();
+    if (!name || categoryNames.includes(name)) return;
+    categoryNames.push(name);
+    input.value = "";
+    renderCategories();
+  });
   const form = document.getElementById("admin-form") as HTMLFormElement;
   const error = document.getElementById("admin-error")!;
   document.getElementById("admin-cancel")!.addEventListener("click", () => {
@@ -113,6 +172,7 @@ export async function initAdmin(): Promise<void> {
       password: (document.getElementById("admin-password") as HTMLInputElement).value,
       role: (document.getElementById("admin-role") as HTMLSelectElement).value as "student" | "admin",
       sectionId: (document.getElementById("admin-section") as HTMLSelectElement).value || null,
+      className: (document.getElementById("admin-class") as HTMLInputElement).value.trim(),
     };
     try {
       if (id) await Online.updateStudent(id, { ...input, password: input.password || undefined });

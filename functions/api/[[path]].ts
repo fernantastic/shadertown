@@ -9,6 +9,7 @@ interface AppUser {
   role: "student" | "admin";
   sectionId: string | null;
   sectionName: string | null;
+  className: string;
 }
 
 interface SketchRow {
@@ -87,7 +88,7 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
   const token = cookieValue(request, sessionCookie);
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.username, u.display_name, u.role, u.section_id, s.name AS section_name
+    `SELECT u.id, u.username, u.display_name, u.role, u.section_id, u.class, s.name AS section_name
      FROM sessions x
      JOIN users u ON u.id = x.user_id
      LEFT JOIN sections s ON s.id = u.section_id
@@ -101,6 +102,7 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
     role: row.role as AppUser["role"],
     sectionId: row.section_id,
     sectionName: row.section_name,
+    className: String(row.class ?? ""),
   };
 }
 
@@ -111,6 +113,7 @@ function publicUser(user: AppUser): Omit<AppUser, "id"> {
     role: user.role,
     sectionId: user.sectionId,
     sectionName: user.sectionName,
+    className: user.className,
   };
 }
 
@@ -121,7 +124,7 @@ function canRead(user: AppUser, sketch: SketchRow): boolean {
 }
 
 function canWrite(user: AppUser, sketch: SketchRow): boolean {
-  return user.role === "admin" || sketch.owner_id === user.id;
+  return sketch.owner_id === user.id;
 }
 
 async function sketchById(env: Env, id: string): Promise<SketchRow | null> {
@@ -212,7 +215,7 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   const password = String(body.password ?? "");
   const row = await env.DB.prepare(
     `SELECT u.id, u.username, u.display_name, u.password_salt, u.password_hash,
-            u.role, u.section_id, s.name AS section_name
+            u.role, u.section_id, u.class, s.name AS section_name
      FROM users u LEFT JOIN sections s ON s.id = u.section_id
      WHERE u.username = ? COLLATE NOCASE`,
   ).bind(username).first<Record<string, string | null>>();
@@ -233,6 +236,7 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
     role: row.role as AppUser["role"],
     sectionId: row.section_id,
     sectionName: row.section_name,
+    className: String(row.class ?? ""),
   };
   return json({ user: publicUser(user) }, 200, { "Set-Cookie": authCookie(token, request, 14 * 86400) });
 }
@@ -338,6 +342,13 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
       }
       sectionId = candidate;
     }
+    if (category && category !== sketch.category) {
+      const existingCategory = await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first();
+      if (!existingCategory) {
+        const last = await env.DB.prepare("SELECT COALESCE(MAX(position), -1) AS position FROM category_order").first<{ position: number }>();
+        await env.DB.prepare("INSERT INTO category_order (name, position) VALUES (?, ?)").bind(category, Number(last?.position ?? -1) + 1).run();
+      }
+    }
   }
   let visibility = sketch.visibility;
   if (body.visibility !== undefined) {
@@ -365,6 +376,12 @@ async function saveThumbnail(request: Request, env: Env, user: AppUser, sketch: 
   return json({ ok: true });
 }
 
+async function deleteSketch(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
+  if (!canWrite(user, sketch)) return error("Forbidden", 403);
+  await env.DB.prepare("DELETE FROM sketches WHERE id = ?").bind(sketch.id).run();
+  return json({ ok: true });
+}
+
 async function getThumbnail(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canRead(user, sketch)) return error("Sketch not found", 404);
   const row = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM sketches WHERE id = ?")
@@ -382,24 +399,47 @@ async function getThumbnail(env: Env, user: AppUser, sketch: SketchRow): Promise
 async function listRevisions(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canRead(user, sketch)) return error("Sketch not found", 404);
   const result = await env.DB.prepare(
-    `SELECT r.id, r.kind, r.created_at, u.display_name AS created_by_name
+    `SELECT r.id, r.kind, r.created_at, r.compiled, u.display_name AS created_by_name
      FROM sketch_revisions r JOIN users u ON u.id = r.created_by
      WHERE r.sketch_id = ? ORDER BY r.created_at DESC`,
   ).bind(sketch.id).all();
-  return json({ revisions: result.results });
+  return json({ revisions: result.results.map((row) => ({ ...row, thumbnailUrl: `/api/sketches/${sketch.id}/thumbnail` })) });
 }
 
 async function adminData(env: Env, user: AppUser): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
-  const [users, sections] = await Promise.all([
+  const [users, sections, categories] = await Promise.all([
     env.DB.prepare(
-      `SELECT u.id, u.username, u.display_name, u.role, u.section_id, s.name AS section_name, u.created_at
+      `SELECT u.id, u.username, u.display_name, u.role, u.section_id, u.class, s.name AS section_name, u.created_at
        FROM users u LEFT JOIN sections s ON s.id = u.section_id
        ORDER BY u.role, u.display_name`,
     ).all(),
     env.DB.prepare("SELECT id, name FROM sections ORDER BY name").all(),
+    env.DB.prepare("SELECT name FROM category_order ORDER BY position").all(),
   ]);
-  return json({ users: users.results, sections: sections.results });
+  return json({ users: users.results, sections: sections.results, categories: categories.results.map((row) => String((row as { name: string }).name)) });
+}
+
+async function categoryOrder(env: Env): Promise<Response> {
+  const result = await env.DB.prepare("SELECT name FROM category_order ORDER BY position").all();
+  return json({ categories: result.results.map((row) => String((row as { name: string }).name)) });
+}
+
+async function updateCategoryOrder(request: Request, env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const body = await requestBody(request);
+  const categories = Array.isArray(body.categories) ? body.categories.map(String).map((name) => name.trim()).filter(Boolean) : [];
+  if (new Set(categories).size !== categories.length) return error("Categories must be unique");
+  const previous = await env.DB.prepare("SELECT name FROM category_order").all();
+  const next = new Set(categories);
+  for (const row of previous.results as Array<{ name: string }>) {
+    if (!next.has(row.name)) await env.DB.prepare("UPDATE sketches SET category = '' WHERE category = ?").bind(row.name).run();
+  }
+  await env.DB.prepare("DELETE FROM category_order").run();
+  for (const [position, name] of categories.entries()) {
+    await env.DB.prepare("INSERT INTO category_order (name, position) VALUES (?, ?)").bind(name, position).run();
+  }
+  return json({ categories });
 }
 
 async function createUser(request: Request, env: Env, user: AppUser): Promise<Response> {
@@ -410,6 +450,7 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   const password = String(body.password ?? "");
   const role = body.role === "admin" ? "admin" : body.role === "student" ? "student" : "";
   const sectionId = body.sectionId ? String(body.sectionId) : null;
+  const className = String(body.className ?? "").trim().slice(0, 80);
   if (!/^[a-z0-9._-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
   if (!role) return error("Role is required");
@@ -422,9 +463,10 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   const id = crypto.randomUUID();
   await env.DB.prepare(
     `INSERT INTO users
-     (id, username, display_name, password_salt, password_hash, role, section_id, created_at)
+     (id, username, display_name, password_salt, password_hash, role, section_id, class, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(id, username, displayName, salt, await passwordHash(password, salt), role, role === "student" ? sectionId : null, new Date().toISOString()).run();
+  await env.DB.prepare("UPDATE users SET class = ? WHERE id = ?").bind(className, id).run();
   return json({ id }, 201);
 }
 
@@ -437,6 +479,7 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
   const displayName = body.displayName === undefined ? String(existing.display_name) : String(body.displayName).trim().slice(0, 120);
   const role = body.role === undefined ? String(existing.role) : body.role === "admin" ? "admin" : body.role === "student" ? "student" : "";
   const sectionId = body.sectionId === undefined ? existing.section_id : body.sectionId === null ? null : String(body.sectionId);
+  const className = body.className === undefined ? String(existing.class ?? "") : String(body.className).trim().slice(0, 80);
   if (!/^[a-z0-9._-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
   if (!role) return error("Role is required");
@@ -456,6 +499,7 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
     await env.DB.prepare("UPDATE users SET username = ?, display_name = ?, role = ?, section_id = ? WHERE id = ?")
       .bind(username, displayName, role, role === "student" ? sectionId : null, id).run();
   }
+  await env.DB.prepare("UPDATE users SET class = ? WHERE id = ?").bind(className, id).run();
   if (existing.role === "student" && (role !== existing.role || sectionId !== existing.section_id)) {
     await env.DB.prepare("UPDATE sketches SET section_id = ?, updated_at = ? WHERE owner_id = ?")
       .bind(role === "student" ? sectionId : null, new Date().toISOString(), id).run();
@@ -463,9 +507,38 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
   return json({ ok: true });
 }
 
+async function deleteStudent(env: Env, user: AppUser, id: string): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const existing = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
+  if (!existing) return error("User not found", 404);
+  const sketches = await env.DB.prepare("SELECT id FROM sketches WHERE owner_id = ? LIMIT 1").bind(id).first();
+  if (sketches) return error("This user owns sketches; delete or transfer them first", 409);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function updateProfile(request: Request, env: Env, user: AppUser): Promise<Response> {
+  const body = await requestBody(request);
+  const displayName = String(body.displayName ?? "").trim().slice(0, 120);
+  if (!displayName) return error("Display name is required");
+  await env.DB.prepare("UPDATE users SET display_name = ? WHERE id = ?").bind(displayName, user.id).run();
+  return json({ user: { ...publicUser(user), displayName } });
+}
+
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/assets/") && request.method === "GET") {
+    const assetPath = url.pathname.slice("/api/assets/".length);
+    const upstream = await fetch(`https://pub-cd02ffa58e624826855429058fd2fac1.r2.dev/${assetPath}`);
+    const headers = new Headers(upstream.headers);
+    headers.set("Access-Control-Allow-Origin", "*");
+    headers.set("Cache-Control", headers.get("Cache-Control") ?? "public, max-age=86400");
+    return new Response(upstream.body, { status: upstream.status, headers });
+  }
   const parts = url.pathname.split("/").filter(Boolean).slice(1);
   try {
     if (request.method === "POST" && parts.join("/") === "auth/login") return handleLogin(request, env);
@@ -473,13 +546,17 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if (request.method === "GET" && parts.join("/") === "auth/me") return json({ user: publicUser(user) });
+    if (request.method === "PATCH" && parts.join("/") === "auth/profile") return updateProfile(request, env, user);
     if (request.method === "GET" && parts.join("/") === "sections") {
       const result = await env.DB.prepare("SELECT id, name FROM sections ORDER BY name").all();
       return json({ sections: result.results });
     }
+    if (request.method === "GET" && parts.join("/") === "categories") return categoryOrder(env);
+    if (request.method === "PATCH" && parts.join("/") === "admin/categories") return updateCategoryOrder(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "GET") return adminData(env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "POST") return createUser(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "PATCH") return updateStudent(request, env, user, parts[2]);
+    if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "DELETE") return deleteStudent(env, user, parts[2]);
     if (parts[0] !== "sketches") return error("Not found", 404);
     if (parts.length === 1 && request.method === "GET") return listSketches(request, env, user);
     if (parts.length === 1 && request.method === "POST") return createSketch(request, env, user);
@@ -487,6 +564,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (!sketch) return error("Sketch not found", 404);
     if (parts.length === 2 && request.method === "GET") return getSketch(env, user, sketch.id, url.searchParams.get("revision") ?? undefined);
     if (parts.length === 2 && request.method === "PATCH") return updateSketch(request, env, user, sketch);
+    if (parts.length === 2 && request.method === "DELETE") return deleteSketch(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "GET") return listRevisions(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "POST") {
       if (!canWrite(user, sketch)) return error("Forbidden", 403);

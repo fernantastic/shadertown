@@ -1,6 +1,6 @@
 {
   "id": "fernantastic-public",
-  "baseUrl": "https://pub-cd02ffa58e624826855429058fd2fac1.r2.dev/v1",
+  "baseUrl": "/api/assets/v1",
   "public": true,
   "generated": "2026-08-07T15:12:53.888Z",
   "packs": {

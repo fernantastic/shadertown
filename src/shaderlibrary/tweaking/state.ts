@@ -210,8 +210,7 @@ export async function saveSketchAs(
 
   const shader = files["shader.frag"];
   if (!shader) throw new Error("shader.frag is missing");
-  const title = window.prompt("Name your copy", `Copy of ${tweaks.experimentId}`)?.trim();
-  if (!title) throw new Error("Save As cancelled");
+  const title = `Sketch ${newId.slice(0, 8)}`;
   await createSketch({
     id: newId,
     title,

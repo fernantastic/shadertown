@@ -2,21 +2,26 @@
 
 <div class="header">
     <div class="header-left">
-        <button id="header-menu">Menu</button>
-        <button id="header-signin">Sign in</button>
+        <button id="header-menu" hidden>Menu</button>
         <div style="width:1.5rem;"></div>
-        <button id="header-new">New Sketch</button>
+        <button id="header-new">New Shader</button>
         <button id="header-browse">Browse Shaders</button>
+        <button id="header-help" type="button">Help</button>
         <span id="header-editing" hidden>Editing: <span id="header-editing-name"></span></span>
-        <button id="header-admin" hidden>Students</button>
     </div>
     <div class="header-center">
     </div>
     <div class="header-right">
         <span id="header-title">Shaders for the Rest of Us</span>
         <span id="header-title-class">Fall 2026</span>
+        <button id="header-signin">Sign in</button>
+        <button id="header-admin" hidden>Admin</button>
 
         <!--<button id="header-recent">Open Recent...</button>-->
     </div>
 
+</div>
+<div id="header-help-panel" hidden>
+  <strong>Declaring uniforms</strong>
+  <p>Add a GLSL uniform such as <code>uniform float u_amount;</code> to your shader. It will then appear in the Values panel.</p>
 </div>

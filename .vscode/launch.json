@@ -2,10 +2,10 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Vite",
+      "name": "Cloudflare Pages local",
       "type": "chrome",
       "request": "launch",
-      "url": "http://localhost:3001",
+      "url": "http://127.0.0.1:8788",
       "webRoot": "${workspaceFolder}/src",
       "sourceMapPathOverrides": {
         "webpack:///./*": "${webRoot}/*",

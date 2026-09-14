@@ -6,6 +6,7 @@ export interface OnlineUser {
   role: "student" | "admin";
   sectionId: string | null;
   sectionName: string | null;
+  className: string;
 }
 
 export interface SketchSummary {
@@ -39,6 +40,8 @@ export interface SketchRevision {
   kind: "create" | "autosave" | "manual";
   created_at: string;
   created_by_name: string;
+  compiled: number;
+  thumbnailUrl: string;
 }
 
 async function responseJson<T>(response: Response): Promise<T> {
@@ -64,6 +67,15 @@ export async function login(username: string, password: string): Promise<OnlineU
 
 export async function logout(): Promise<void> {
   await responseJson(await fetch("/api/auth/logout", { method: "POST" }));
+}
+
+export async function updateProfile(displayName: string): Promise<OnlineUser> {
+  const response = await fetch("/api/auth/profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ displayName }),
+  });
+  return (await responseJson<{ user: OnlineUser }>(response)).user;
 }
 
 export async function listSketches(list: SketchList): Promise<SketchSummary[]> {
@@ -116,6 +128,10 @@ export async function updateSketch(
   return (await responseJson<{ sketch: SketchSummary }>(response)).sketch;
 }
 
+export async function deleteSketch(id: string): Promise<void> {
+  await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}`, { method: "DELETE" }));
+}
+
 export async function saveThumbnail(id: string, dataUrl: string): Promise<void> {
   await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}/thumbnail`, {
     method: "PUT",
@@ -141,6 +157,7 @@ export interface AdminUserRecord {
   role: "student" | "admin";
   section_id: string | null;
   section_name: string | null;
+  class: string;
   created_at: string;
 }
 
@@ -149,8 +166,20 @@ export async function sections(): Promise<SectionRecord[]> {
   return (await responseJson<{ sections: SectionRecord[] }>(response)).sections;
 }
 
-export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[] }> {
+export async function categories(): Promise<string[]> {
+  return (await responseJson<{ categories: string[] }>(await fetch("/api/categories"))).categories;
+}
+
+export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: string[] }> {
   return responseJson(await fetch("/api/admin/users"));
+}
+
+export async function updateCategoryOrder(categories: string[]): Promise<string[]> {
+  return (await responseJson<{ categories: string[] }>(await fetch("/api/admin/categories", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ categories }),
+  }))).categories;
 }
 
 export async function createUser(input: {
@@ -159,6 +188,7 @@ export async function createUser(input: {
   password: string;
   role: "student" | "admin";
   sectionId: string | null;
+  className?: string;
 }): Promise<void> {
   await responseJson(await fetch("/api/admin/users", {
     method: "POST",
@@ -173,12 +203,17 @@ export async function updateStudent(id: string, input: {
   password?: string;
   role: "student" | "admin";
   sectionId: string | null;
+  className?: string;
 }): Promise<void> {
   await responseJson(await fetch(`/api/admin/users/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   }));
+}
+
+export async function deleteStudent(id: string): Promise<void> {
+  await responseJson(await fetch(`/api/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
 export function emergencyDraftKey(id: string): string {

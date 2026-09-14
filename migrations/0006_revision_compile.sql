@@ -1,0 +1,1 @@
+ALTER TABLE sketch_revisions ADD COLUMN compiled INTEGER NOT NULL DEFAULT 1;

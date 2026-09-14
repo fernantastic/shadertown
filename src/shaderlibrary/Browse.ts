@@ -24,9 +24,10 @@ async function requireUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
   const scrim = document.getElementById("account-scrim")!;
   if (existing) {
-    scrim.hidden = true;
     return existing;
   }
+  window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  return new Promise(() => {});
   const form = document.getElementById("account-form") as HTMLFormElement;
   const error = document.getElementById("account-error")!;
   scrim.hidden = false;
@@ -55,6 +56,8 @@ function card(
   thumbnail: string | null,
   href: string,
   detailTitle = "",
+  onDelete?: () => void,
+  publicLabel = false,
 ): HTMLAnchorElement {
   const link = document.createElement("a");
   link.className = "library-card";
@@ -69,6 +72,12 @@ function card(
   } else {
     link.appendChild(Object.assign(document.createElement("div"), { className: "library-card-placeholder" }));
   }
+  if (publicLabel) {
+    const badge = document.createElement("span");
+    badge.className = "library-card-public";
+    badge.textContent = "PUBLIC";
+    link.appendChild(badge);
+  }
   const copy = document.createElement("span");
   copy.className = "library-card-copy";
   const name = document.createElement("strong");
@@ -77,6 +86,17 @@ function card(
   meta.textContent = detail;
   if (detailTitle) meta.title = detailTitle;
   copy.append(name, meta);
+  if (onDelete) {
+    const del = document.createElement("button");
+    del.type = "button";
+    del.textContent = "Delete shader";
+    del.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (window.confirm(`Delete “${title}”? This cannot be undone.`)) void onDelete();
+    });
+    copy.appendChild(del);
+  }
   link.appendChild(copy);
   return link;
 }
@@ -141,7 +161,9 @@ async function exportAll(): Promise<void> {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+let browseRequest = 0;
 async function render(list: Online.SketchList, push = true): Promise<void> {
+  const requestId = ++browseRequest;
   const title = document.getElementById("library-title")!;
   const status = document.getElementById("library-status")!;
   const container = document.getElementById("library-sketches")!;
@@ -161,7 +183,57 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
   });
   try {
     const sketches = await Online.listSketches(list);
+    const categoryOrder = await Online.categories();
+    if (requestId !== browseRequest) return;
     sketches.sort((a, b) => list === "class" ? a.ownerName.localeCompare(b.ownerName) || b.updatedAt.localeCompare(a.updatedAt) : b.updatedAt.localeCompare(a.updatedAt));
+    sketches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const addGroupedCard = (sketch: Online.SketchSummary) => container.appendChild(card(
+      sketch.title,
+      [sketch.ownerName, sketch.sectionName, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
+      sketch.thumbnailUrl,
+      `/sketch/${encodeURIComponent(sketch.id)}`,
+      new Date(sketch.updatedAt).toLocaleString(),
+      list === "my" ? async () => { await Online.deleteSketch(sketch.id); await render("my", false); } : undefined,
+      list === "my" && sketch.visibility !== "private",
+    ));
+    const recent = list === "my" ? sketches.slice(0, 5) : [];
+    if (recent.length) {
+      const heading = document.createElement("h3");
+      heading.className = "library-category-heading";
+      heading.textContent = "Recent";
+      container.appendChild(heading);
+      recent.forEach(addGroupedCard);
+    }
+    if (list === "my") {
+      const heading = document.createElement("h3");
+      heading.className = "library-category-heading";
+      heading.textContent = "All Shaders";
+      container.appendChild(heading);
+    }
+    const groups = new Map<string, Online.SketchSummary[]>();
+    for (const sketch of sketches) {
+      const category = sketch.category.trim();
+      if (!groups.has(category)) groups.set(category, []);
+      groups.get(category)!.push(sketch);
+    }
+    for (const items of groups.values()) items.sort((a, b) => a.title.localeCompare(b.title));
+    [...groups.entries()].sort(([a], [b]) => {
+      if (!a) return -1;
+      if (!b) return 1;
+      const ai = categoryOrder.indexOf(a);
+      const bi = categoryOrder.indexOf(b);
+      return (ai < 0 ? categoryOrder.length : ai) - (bi < 0 ? categoryOrder.length : bi) || a.localeCompare(b);
+    }).forEach(([category, items]) => {
+      if (category) {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = category;
+        container.appendChild(heading);
+      }
+      items.forEach(addGroupedCard);
+    });
+    status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+    return;
     let owner = "";
     for (const sketch of sketches) {
       if (list === "class" && sketch.ownerName !== owner) {
@@ -176,6 +248,11 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
         [sketch.ownerName, sketch.sectionName, new Date(sketch.updatedAt).toLocaleString()].filter(Boolean).join(" · "),
         sketch.thumbnailUrl,
         `/sketch/${encodeURIComponent(sketch.id)}`,
+        "",
+        list === "my" ? async () => {
+          await Online.deleteSketch(sketch.id);
+          await render("my", false);
+        } : undefined,
       ));
     }
     container.querySelectorAll(".library-card-copy small").forEach((meta, index) => {
@@ -216,6 +293,9 @@ function selectedList(): Online.SketchList {
 export async function initBrowse(): Promise<void> {
   const user = await requireUser();
   document.getElementById("header-signin")!.textContent = user.displayName;
+  document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
+  document.getElementById("browse-user-name")!.textContent = user.displayName;
+  document.getElementById("browse-user-settings")!.addEventListener("click", () => { window.location.href = "/user"; });
   document.getElementById("header-title-class")!.textContent = user.sectionName ? `Fall 2026: ${user.sectionName}` : "Fall 2026: All Sections";
   const exportAllButton = document.createElement("button");
   exportAllButton.id = "library-export-all";
@@ -226,6 +306,10 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-browse")!.addEventListener("click", () => void render("my"));
+  document.getElementById("header-help")?.addEventListener("click", () => {
+    const panel = document.getElementById("header-help-panel");
+    if (panel) panel.hidden = !panel.hidden;
+  });
   document.getElementById("header-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("browse-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("header-admin")!.addEventListener("click", () => {
@@ -236,4 +320,5 @@ export async function initBrowse(): Promise<void> {
   });
   window.addEventListener("popstate", () => void render(selectedList(), false));
   await render(selectedList(), window.location.pathname === "/");
+  if (new URLSearchParams(window.location.search).get("new") === "1") void createSketch();
 }

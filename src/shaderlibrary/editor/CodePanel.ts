@@ -85,6 +85,7 @@ export interface CodePanelHost {
   restoreSketchSnapshot(json: string): void;
   saveSketchSettings(): Promise<void>;
   screenshot(): void;
+  requestScreenshot(): Promise<void>;
   thumbnailUrl(): Promise<string | null>;
   screenshotRevision(): number;
   saveScreenshot(): Promise<void>;
@@ -107,6 +108,7 @@ export interface CodePanelHost {
     historical: boolean;
     isAdmin: boolean;
     sections: Array<{ id: string; name: string }>;
+    categories: string[];
   } | null;
   saveOnlineMetadata(input: {
     title?: string;
@@ -711,6 +713,19 @@ export async function setupCodePanel(
     sketchTab.onclick = () => openSketchView();
     headerTopRow.appendChild(sketchTab);
 
+    let forkTab = document.getElementById("code-fork") as HTMLButtonElement | null;
+    if (!forkTab) {
+      forkTab = document.createElement("button");
+      forkTab.id = "code-fork";
+      forkTab.className = "code-tab code-fork-tab";
+      forkTab.textContent = "fork this shader";
+      forkTab.type = "button";
+    }
+    const currentMetadata = host.onlineMetadata();
+    forkTab.hidden = !currentMetadata || currentMetadata.editable;
+    forkTab.onclick = () => void host.forkSketch();
+    headerTopRow.appendChild(forkTab);
+
     if (saveSketchTab) {
       saveSketchTab.title = "Save shader files, variations, and sketch settings";
       saveSketchTab.onclick = () => void saveSketch();
@@ -810,8 +825,9 @@ export async function setupCodePanel(
       .catch(() => {})
       .then(async () => {
         const error = await host.applyEdit(file.path, content);
+        let autosaved = false;
         if (!error && host.runtimeSketchIndexSource()) {
-          await host.autosaveRuntimeSketch(
+          autosaved = await host.autosaveRuntimeSketch(
             await liveSketchFiles(host.activeExperimentId() ?? ""),
           );
         }
@@ -820,6 +836,7 @@ export async function setupCodePanel(
         setStatus(error ?? `${file.path} — compiled`, error ? "error" : "ok");
         await syncVisibleFiles();
         renderTabs();
+        if (autosaved) setStatus("autosaved", "ok");
       });
     return compileQueue;
   };
@@ -1615,8 +1632,16 @@ export async function setupCodePanel(
     const screenshotMetadata = host.onlineMetadata();
     screenshotBtn.disabled = !!screenshotMetadata && (!screenshotMetadata.editable || screenshotMetadata.historical);
     screenshotBtn.addEventListener("click", () => {
-      host.screenshot();
-      window.setTimeout(renderSketchView, 250);
+      void (async () => {
+        try {
+          await host.requestScreenshot();
+          await host.saveScreenshot();
+          setSketchSaveState("Screenshot updated", "ok");
+        } catch (err) {
+          setSketchSaveState(`screenshot failed: ${err instanceof Error ? err.message : String(err)}`, "error");
+        }
+        renderSketchView();
+      })();
     });
 
     sketchEl.appendChild(bar);
@@ -1706,15 +1731,51 @@ export async function setupCodePanel(
           option.selected = value === currentVisibility;
           visibility.appendChild(option);
         }
+        const visibilityNote = document.createElement("small");
         visibility.addEventListener("change", () => {
           pendingMetadata.visibility = visibility.value as "private" | "class" | "professor";
+          if (visibility.value === "class" && !pendingMetadata.sectionId && !metadata.sectionId && metadata.sections[0]) {
+            pendingMetadata.sectionId = metadata.sections[0].id;
+          }
+          visibilityNote.textContent = visibility.value === "private"
+            ? "The shader will be visible to you only."
+            : "The shader will be visible to others!";
           syncSketchBar();
         });
         metadataRow("visibility", visibility);
+        visibilityNote.textContent = currentVisibility === "private"
+          ? "The shader will be visible to you only."
+          : "The shader will be visible to others!";
+        metadataRow("", visibilityNote);
+        if (currentVisibility === "private") {
+          const publish = document.createElement("button");
+          publish.type = "button";
+          publish.className = "code-sketch-save";
+          publish.textContent = "Publish to the class";
+          publish.addEventListener("click", () => {
+            if (!window.confirm("Publish this shader to your section?")) return;
+            pendingMetadata.visibility = "class";
+            visibility.value = "class";
+            visibilityNote.textContent = "The shader will be visible to others!";
+            syncSketchBar();
+          });
+          metadataRow("", publish);
+        }
       }
 
       if (metadata.isAdmin) {
-        metadataRow("category", textControl("category"));
+        const category = document.createElement("select");
+        category.className = "code-sketch-input";
+        for (const value of ["", ...metadata.categories]) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = value || "Uncategorized";
+          option.selected = value === String(pendingMetadata.category ?? metadata.category);
+          category.appendChild(option);
+        }
+        category.disabled = !editable;
+        category.addEventListener("change", () => { pendingMetadata.category = category.value; syncSketchBar(); });
+        metadataRow("category", category);
         const sectionSelect = document.createElement("select");
         sectionSelect.className = "code-sketch-input";
         const all = document.createElement("option");
@@ -1741,7 +1802,7 @@ export async function setupCodePanel(
 
     // Only the params worth editing by hand. The rest are behavioural flags
     // the sketch's own code is the right place for.
-    const paramKeys = host.runtimeSketchIndexSource() ? [] : ["category", "name", "date", "draft"];
+    const paramKeys = host.runtimeSketchIndexSource() ? [] : ["category", "name", "draft"];
     for (const key of paramKeys) {
       if (!(key in params)) continue;
       const row = document.createElement("label");
@@ -1994,8 +2055,7 @@ export async function setupCodePanel(
     try {
       const liveFiles = await liveSketchFiles(expId);
       if (host.runtimeSketchIndexSource()) {
-        const title = window.prompt("Name your copy", `Copy of ${String(host.sketchParams()?.name ?? "Sketch")}`)?.trim();
-        if (!title) return setStatus("save as cancelled");
+        const title = `Sketch ${name.slice(0, 8)}`;
         await host.saveRuntimeSketch(liveFiles, name, title);
         return;
       }
@@ -2038,6 +2098,7 @@ export async function setupCodePanel(
         await host.saveRuntimeSketch(
           await liveSketchFiles(host.activeExperimentId() ?? ""),
         );
+        await host.requestScreenshot();
         await host.saveScreenshot();
         savedSketch = host.sketchSnapshot();
         savedScreenshotRevision = host.screenshotRevision();
@@ -2063,6 +2124,7 @@ export async function setupCodePanel(
     }
     try {
       await host.saveSketchSettings();
+      await host.requestScreenshot();
       await host.saveScreenshot();
       savedSketch = host.sketchSnapshot();
       savedScreenshotRevision = host.screenshotRevision();

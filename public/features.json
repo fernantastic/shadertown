@@ -2,6 +2,8 @@
   "timelines": false,
   "showDebugViewOptions": false,
   "showDetailedPassSettings": false,
+  "hideVariations": true,
+  "hidePasses": true,
   "codeeditor": {
     "showUniformValuesInCode": false
   }

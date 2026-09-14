@@ -1,12 +1,27 @@
 [
   {
-    "label": "dev",
-    "command": "pnpm run dev -- --host",
+    "label": "dev:local",
+    "command": "npm run dev:local",
     "use_new_terminal": true,
   },
   {
     "label": "build",
-    "command": "pnpm run build",
+    "command": "npm run build",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "typecheck",
+    "command": "npm run typecheck",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "deploy",
+    "command": "npm run deploy",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "migrate local D1",
+    "command": "npm run db:migrate:local",
     "use_new_terminal": true,
   },
   {

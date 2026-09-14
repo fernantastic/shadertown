@@ -3,6 +3,9 @@ import "./style.css";
 import editHtml from "../page/edit.html?raw";
 import browseHtml from "../page/browse.html?raw";
 import adminHtml from "../page/admin.html?raw";
+import loginHtml from "../page/login.html?raw";
+import userHtml from "../page/user.html?raw";
+import homeHtml from "../page/home.html?raw";
 import headerHtml from "../page/header.html?raw";
 
 /**
@@ -14,9 +17,12 @@ class ShaderLibrary extends HTMLElement {
   connectedCallback(): void {
     // Build the entire DOM structure. Actual app initialization is deferred
     // to init() — the caller (e.g. src/main.ts) decides when to start it.
-    const browsing = window.location.pathname === "/" || window.location.pathname === "/browse";
+    const home = window.location.pathname === "/";
+    const browsing = window.location.pathname === "/browse";
     const administering = window.location.pathname === "/admin";
-    this.innerHTML = `${headerHtml}${browsing ? browseHtml : administering ? adminHtml : editHtml}`;
+    const loggingIn = window.location.pathname === "/login";
+    const userSettings = window.location.pathname === "/user";
+    this.innerHTML = loggingIn ? loginHtml : home ? `${headerHtml}${homeHtml}` : userSettings ? `${headerHtml}${userHtml}` : `${headerHtml}${browsing ? browseHtml : administering ? adminHtml : editHtml}`;
 
 
   }
@@ -24,7 +30,22 @@ class ShaderLibrary extends HTMLElement {
   /** Wire up the library and start the app. Call once the element is in the
    *  DOM (e.g. from src/main.ts's initApp()). */
   async init(): Promise<void> {
-    if (window.location.pathname === "/" || window.location.pathname === "/browse") {
+    if (window.location.pathname === "/") {
+      const { initHome } = await import("./Home");
+      await initHome();
+      return;
+    }
+    if (window.location.pathname === "/login") {
+      const { initLogin } = await import("./Login");
+      await initLogin();
+      return;
+    }
+    if (window.location.pathname === "/user") {
+      const { initUser } = await import("./User");
+      await initUser();
+      return;
+    }
+    if (window.location.pathname === "/browse") {
       const { initBrowse } = await import("./Browse");
       await initBrowse();
       return;
