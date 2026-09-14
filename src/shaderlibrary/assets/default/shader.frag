@@ -6,8 +6,8 @@ void main() {
 
     vec3 col = vec3(0.);
 
-    col.r = u.x;
-    col.g = u.y;
+    col.r = uv.x;
+    col.g = uv.y;
 
     fragColor = vec4(col, 1.0);
 }

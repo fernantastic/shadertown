@@ -110,7 +110,6 @@ export interface MainAppContext {
   sortOptions: NodeListOf<HTMLButtonElement>;
   menuBtn: HTMLButtonElement;
   menuScrim: HTMLDivElement;
-  menuBack: HTMLButtonElement;
   menuFullscreen: HTMLButtonElement;
   menuFullscreenSquare: HTMLButtonElement;
   menuPanels: HTMLButtonElement;
@@ -541,7 +540,6 @@ let loaderEl: HTMLDivElement;
 let expListEl: HTMLDivElement;
 let menuBtn: HTMLButtonElement;
 let menuScrim: HTMLDivElement;
-let menuBack: HTMLButtonElement;
 let menuFullscreen: HTMLButtonElement;
 let menuFullscreenSquare: HTMLButtonElement;
 let menuPanels: HTMLButtonElement;
@@ -1690,7 +1688,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     sortOptions,
     menuBtn,
     menuScrim,
-    menuBack,
     menuFullscreen,
     menuFullscreenSquare,
     menuPanels,
@@ -1940,13 +1937,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   menuScrim
     .querySelector("#menu-sidebar")
     ?.addEventListener("click", (e) => e.stopPropagation());
-  // Dismissing by tapping the scrim is not discoverable, and on a phone the
-  // sidebar can cover most of the screen â€” so the way out is an item too.
   menuClose.addEventListener("click", () => setMenuOpen(false));
-  menuBack.addEventListener("click", () => {
-    setMenuOpen(false);
-    returnToLoader(true);
-  });
   menuFullscreen.addEventListener("click", () => {
     setMenuOpen(false);
     void toggleFullscreen();

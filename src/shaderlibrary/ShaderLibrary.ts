@@ -77,7 +77,6 @@ class ShaderLibrary extends HTMLElement {
       <div id="menu-scrim" hidden>
         <nav id="menu-sidebar" aria-label="Sketch menu">
           <button class="menu-item" id="menu-close">Close</button>
-          <button class="menu-item" id="menu-back">Gallery</button>
           <button class="menu-item" id="menu-new-sketch">New Sketch</button>
           <button class="menu-item" id="menu-fullscreen">Fullscreen</button>
           <button class="menu-item" id="menu-panels">Hide panels</button>
@@ -127,7 +126,6 @@ class ShaderLibrary extends HTMLElement {
       sortOptions: this.querySelectorAll<HTMLButtonElement>(".sort-option"),
       menuBtn: getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
       menuScrim: getElementByIdOrThrow<HTMLDivElement>("menu-scrim"),
-      menuBack: getElementByIdOrThrow<HTMLButtonElement>("menu-back"),
       menuFullscreen: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen"),
       menuFullscreenSquare: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen-square"),
       menuPanels: getElementByIdOrThrow<HTMLButtonElement>("menu-panels"),
