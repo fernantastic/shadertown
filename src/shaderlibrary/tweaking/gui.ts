@@ -2,7 +2,7 @@ import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import type { Target } from "../thirdparty/tweaks/tweaks/gui";
 import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
 import type { ShaderCanvas } from "../ShaderCanvas";
-import type { ScreenshotStatus, Tweaking } from "./Tweaking";
+import type { Tweaking } from "./Tweaking";
 import { runtimeKeys, syncAutoRuntimeUniforms } from "./experiment";
 import { BUILTIN_UNIFORMS } from "../UniformParser";
 import { SnapshotTimeline } from "./timeline/SnapshotTimeline";
@@ -759,15 +759,6 @@ function renderWatched(tweaks: Tweaking): void {
   GUI.EndGroup();
 }
 
-/** The Screenshot button's label per state. Keyed rather than built inline
- *  because the label is also the widget's identity — see getOrCreateWidget. */
-const SCREENSHOT_LABELS: Record<ScreenshotStatus, string> = {
-  idle: "Screenshot::width_4[title=Save the next frame as this sketch's thumbnail]",
-  saving: "Saving…::width_4[disabled]",
-  saved: "Saved ✓::width_4[title=Written to this sketch's thumbnail.jpg]",
-  failed: "Save failed::width_4[title=See the console for why]",
-};
-
 export function renderPresetsGroup(tweaks: Tweaking): void {
   const keys = Object.keys(getVersions(tweaks));
 
@@ -811,16 +802,6 @@ export function renderPresetsGroup(tweaks: Tweaking): void {
   GUI.EndGroup();
 
   GUI.PanelActions();
-  GUI.BeginGroup("actions_bar", "div.row");
-  // The label carries the state, the way the variation buttons above do: the
-  // capture waits for the next rendered frame and the write is a round trip to
-  // the dev server, so a press that reports nothing looks like a press that did
-  // nothing. Disabled while one is in flight — a second press would only queue
-  // a duplicate write of the same frame.
-  if (GUI.ButtonInput(SCREENSHOT_LABELS[tweaks.screenshotStatus])) {
-    if (tweaks.screenshotStatus !== "saving") tweaks.screenshot?.();
-  }
-  GUI.EndGroup();
 
   // Two ways to move everything at once — see randomize.ts. Neither writes to
   // disk: they change the live values like any slider drag, so an accident is

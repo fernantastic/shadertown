@@ -84,6 +84,8 @@ export interface CodePanelHost {
   sketchSnapshot(): string;
   restoreSketchSnapshot(json: string): void;
   saveSketchSettings(): Promise<void>;
+  screenshot(): void;
+  thumbnailUrl(): Promise<string | null>;
   /**
    * Copy this sketch to `newId`, carrying its live state. `files` are the
    * editor's current buffers keyed relative to the sketch folder — the panel
@@ -414,6 +416,7 @@ export async function setupCodePanel(
 ): Promise<CodePanelHandle | null> {
   const panel = document.getElementById("code-panel");
   const handle = document.getElementById("code-panel-resize-handle");
+  const headerEl = document.getElementById("code-header");
   const tabsEl = document.getElementById("code-tabs");
   const editorEl = document.getElementById("code-editor");
   // Monaco owns the element it is created in, so it gets its own child of
@@ -421,15 +424,15 @@ export async function setupCodePanel(
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !tabsEl || !editorEl || !editorMountEl || !statusEl) {
+  if (!panel || !handle || !headerEl || !tabsEl || !editorEl || !editorMountEl || !statusEl) {
     return null;
   }
-
-  const monaco = await loadMonaco();
 
   panel.classList.add("visible");
   handle.classList.add("visible");
   setupResize(panel, handle);
+
+  const monaco = await loadMonaco();
 
   const editor = monaco.editor.create(editorMountEl, {
     value: "",
@@ -631,6 +634,7 @@ export async function setupCodePanel(
 
   const renderTabs = () => {
     syncActions();
+    headerEl.replaceChildren();
     tabsEl.replaceChildren();
 
     // Not a view at all: it opens the app's menu sidebar, the same thing the
@@ -641,7 +645,18 @@ export async function setupCodePanel(
     menuTab.textContent = "menu";
     menuTab.title = "Open the menu";
     menuTab.addEventListener("click", () => host.toggleMenu());
-    tabsEl.appendChild(menuTab);
+    headerEl.appendChild(menuTab);
+
+    const codeTab = document.createElement("button");
+    codeTab.className = "code-tab";
+    codeTab.textContent = "code";
+    codeTab.title = "Open the code editor";
+    if (!sketchView && !captureView) codeTab.classList.add("active");
+    codeTab.addEventListener("click", () => {
+      const file = active ?? files[0];
+      if (file) void openFile(file);
+    });
+    headerEl.appendChild(codeTab);
 
     // The sketch tab is a view, not a file — it edits sketchParams and the
     // sketch's timelines rather than a buffer.
@@ -653,7 +668,7 @@ export async function setupCodePanel(
       : "Sketch settings: parameters and timelines";
     if (sketchView) sketchTab.classList.add("active");
     sketchTab.addEventListener("click", () => openSketchView());
-    tabsEl.appendChild(sketchTab);
+    headerEl.appendChild(sketchTab);
 
     const captureTab = document.createElement("button");
     captureTab.className = "code-tab";
@@ -661,7 +676,7 @@ export async function setupCodePanel(
     captureTab.title = "Record this sketch to an MP4";
     if (captureView) captureTab.classList.add("active");
     captureTab.addEventListener("click", () => openCaptureView());
-    tabsEl.appendChild(captureTab);
+    headerEl.appendChild(captureTab);
 
     for (const file of files) {
       const btn = document.createElement("button");
@@ -1458,11 +1473,12 @@ export async function setupCodePanel(
       return;
     }
 
+    let sectionParent: HTMLElement = sketchEl;
     const section = (title: string) => {
       const h = document.createElement("div");
       h.className = "code-sketch-head";
       h.textContent = title;
-      sketchEl.appendChild(h);
+      sectionParent.appendChild(h);
     };
 
     // Same shape as the tweaks panel's bar: a dot when there is something to
@@ -1513,14 +1529,38 @@ export async function setupCodePanel(
         "stands right now — code, panel values, timelines — including edits you " +
         "have not saved. This sketch is left as it is.";
     saveAsBtn.addEventListener("click", () => void saveAs());
+    const screenshotBtn = document.createElement("button");
+    screenshotBtn.className = "code-sketch-save";
+    screenshotBtn.textContent = "Update Screenshot";
+    screenshotBtn.title = "Save the next frame as this sketch's thumbnail";
+    screenshotBtn.addEventListener("click", () => host.screenshot());
 
     bar.append(saveBtn2, revertBtn, saveAsBtn);
     sketchEl.appendChild(bar);
 
+    const settingsRow = document.createElement("div");
+    settingsRow.className = "code-sketch-settings-row";
+    const thumbnailColumn = document.createElement("div");
+    thumbnailColumn.className = "code-sketch-thumbnail-column";
+    const thumbnail = document.createElement("img");
+    thumbnail.className = "code-sketch-thumbnail";
+    thumbnail.alt = "Sketch thumbnail";
+    void host.thumbnailUrl().then((url) => {
+      if (url) thumbnail.src = url;
+    });
+    thumbnailColumn.append(thumbnail, screenshotBtn);
+    const settingsColumn = document.createElement("div");
+    settingsColumn.className = "code-sketch-settings-column";
+    sectionParent = settingsColumn;
+    settingsRow.append(thumbnailColumn, settingsColumn);
+    sketchEl.appendChild(settingsRow);
+
+    const appendSettings = (element: Node) => settingsColumn.appendChild(element);
+
     section("parameters");
     // Only the params worth editing by hand. The rest are behavioural flags
     // the sketch's own code is the right place for.
-    for (const key of ["category", "name", "date", "desc", "draft", "instructions"]) {
+    for (const key of ["category", "name", "date", "draft"]) {
       if (!(key in params)) continue;
       const row = document.createElement("label");
       row.className = "code-sketch-row";
@@ -1553,7 +1593,7 @@ export async function setupCodePanel(
         });
         row.appendChild(field);
       }
-      sketchEl.appendChild(row);
+      appendSettings(row);
     }
 
     const aspectSel = document.createElement("select");
@@ -1587,7 +1627,7 @@ export async function setupCodePanel(
     aspectLabel.className = "code-sketch-label";
     aspectLabel.textContent = "aspect";
     aspectRow.append(aspectLabel, aspectSel);
-    sketchEl.appendChild(aspectRow);
+    appendSettings(aspectRow);
 
     if (document.body.classList.contains("timelines-disabled")) return;
     section("timelines");
@@ -1596,7 +1636,7 @@ export async function setupCodePanel(
       const none = document.createElement("div");
       none.className = "code-sketch-empty";
       none.textContent = "none yet";
-      sketchEl.appendChild(none);
+      settingsColumn.appendChild(none);
     }
     for (const tl of timelines) {
       const row = document.createElement("div");
@@ -1680,7 +1720,7 @@ export async function setupCodePanel(
           "next launch.";
         row.appendChild(lock);
       }
-      sketchEl.appendChild(row);
+      settingsColumn.appendChild(row);
     }
 
     const addRow = document.createElement("div");

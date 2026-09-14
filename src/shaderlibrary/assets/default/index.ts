@@ -9,7 +9,6 @@ export default class Sketch extends Experiment {
     date: "20269999",
     category: "",
     name: "basic",
-    desc: "",
   };
 
   private ctx!: ExperimentContext;

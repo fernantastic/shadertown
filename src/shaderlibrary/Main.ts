@@ -31,7 +31,7 @@ import * as Debug from "./Debug";
 import type { SnapshotTimeline } from "./tweaking/timeline/SnapshotTimeline";
 import { Tweaking } from "./tweaking/Tweaking";
 import { setRuntimeTweaksFile, type TweaksFile } from "./tweaking/utils";
-import type { CodePanelHandle } from "./editor/CodePanel";
+import { setupCodePanel, type CodePanelHandle } from "./editor/CodePanel";
 import DefaultSketch from "./assets/default/index";
 import defaultIndexSource from "./assets/default/index.ts?raw";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
@@ -103,11 +103,6 @@ async function loadFeatures(): Promise<void> {
  *  index.html's element ids directly. */
 export interface MainAppContext {
   canvasEl: HTMLCanvasElement;
-  loaderEl: HTMLDivElement;
-  expListEl: HTMLDivElement;
-  sortTrigger: HTMLButtonElement;
-  sortMenu: HTMLDivElement;
-  sortOptions: NodeListOf<HTMLButtonElement>;
   menuBtn: HTMLButtonElement;
   menuScrim: HTMLDivElement;
   menuFullscreen: HTMLButtonElement;
@@ -116,13 +111,6 @@ export interface MainAppContext {
   menuTimeline: HTMLButtonElement;
   menuSketches: HTMLDivElement;
   menuClose: HTMLButtonElement;
-  draftsBtn: HTMLButtonElement;
-  infoBtn: HTMLButtonElement;
-  infoModal: HTMLDivElement;
-  modalTitle: HTMLHeadingElement;
-  modalBody: HTMLDivElement;
-  modalCloseBtn: HTMLButtonElement;
-  insEl: HTMLDivElement;
   pauseBtn: HTMLButtonElement;
   touchBtn: HTMLButtonElement;
 }
@@ -536,8 +524,6 @@ function setupTimelinePanel(): void {
 }
 
 let canvasEl: HTMLCanvasElement;
-let loaderEl: HTMLDivElement;
-let expListEl: HTMLDivElement;
 let menuBtn: HTMLButtonElement;
 let menuScrim: HTMLDivElement;
 let menuFullscreen: HTMLButtonElement;
@@ -546,13 +532,6 @@ let menuPanels: HTMLButtonElement;
 let menuTimeline: HTMLButtonElement;
 let menuSketches: HTMLDivElement;
 let menuClose: HTMLButtonElement;
-let draftsBtn: HTMLButtonElement;
-let infoBtn: HTMLButtonElement;
-let infoModal: HTMLDivElement;
-let modalTitle: HTMLHeadingElement;
-let modalBody: HTMLDivElement;
-let modalCloseBtn: HTMLButtonElement;
-let insEl: HTMLDivElement;
 let pauseBtn: HTMLButtonElement;
 let touchBtn: HTMLButtonElement;
 
@@ -660,9 +639,6 @@ let lastTime = 0;
 /** Set by the Tweaks panel's Screenshot button; captured after the next render. */
 let screenshotPending = false;
 
-let sortTrigger: HTMLButtonElement;
-let sortMenu: HTMLDivElement;
-let sortOptions: NodeListOf<HTMLButtonElement>;
 type SortMode = "date" | "name" | "category";
 function loadSort(): SortMode {
   const saved = localStorage.getItem("hatchi-sort");
@@ -707,7 +683,6 @@ function sortExperiments(defs: ExperimentDefinition[], mode: string): void {
 
 function reSort(): void {
   sortExperiments(experiments, currentSort);
-  updateDraftsUI();
 }
 
 function setActiveSortOption(value: string): void {
@@ -719,11 +694,11 @@ function setActiveSortOption(value: string): void {
   });
 }
 
+let sortOptions: NodeListOf<HTMLButtonElement>;
 let isPaused = false;
 
 function teardownActiveExperiment(): void {
   const previousId = activeExperimentId;
-  insEl.classList.remove("visible");
   pauseBtn.classList.add("hidden");
   touchBtn.classList.add("hidden");
   isPaused = false;
@@ -913,42 +888,6 @@ function renderMenuSketches(): void {
   }
 }
 
-function renderExperimentList(definitions: ExperimentDefinition[]): void {
-  expListEl.replaceChildren();
-
-  for (const entry of layoutExperiments(definitions)) {
-    if (entry.kind === "separator") {
-      const separator = document.createElement("div");
-      separator.className = "drafts-separator";
-      separator.textContent = entry.label;
-      expListEl.appendChild(separator);
-      continue;
-    }
-
-    const definition = entry.definition;
-    const btn = document.createElement("button");
-    btn.className = "exp-btn";
-
-    const thumbContainer = document.createElement("div");
-    thumbContainer.className = "thumbnail-container";
-
-    const img = document.createElement("img");
-    img.className = "thumbnail";
-    loadThumbnailInto(img, definition);
-
-    thumbContainer.appendChild(img);
-    btn.appendChild(thumbContainer);
-
-    const title = document.createElement("span");
-    title.className = "title";
-    title.textContent = displayName(definition);
-    btn.appendChild(title);
-
-    btn.addEventListener("click", () => launch(definition));
-    expListEl.appendChild(btn);
-  }
-}
-
 async function launch(
   definition: ExperimentDefinition,
   shouldPushState = true,
@@ -967,7 +906,6 @@ async function launch(
   const loadingOverlay = document.getElementById("loading-overlay");
 
   // Hide loader immediately so it doesn't block the thumbnail view
-  loaderEl.classList.add("hidden");
 
   void audio.resume();
 
@@ -1169,21 +1107,6 @@ export function applyShaderEdit(
 function updateLaunchUI(exp: Experiment): void {
   const sketchParams: SketchParams = { ...Experiment.sketchParams, ...(exp.constructor as any).sketchParams };
 
-  if (sketchParams.desc?.trim()) {
-    infoBtn.classList.add("visible");
-    modalTitle.textContent = sketchParams.name;
-    modalBody.textContent = sketchParams.desc;
-  } else {
-    infoBtn.classList.remove("visible");
-  }
-
-  if (sketchParams.instructions) {
-    insEl.textContent = sketchParams.instructions;
-    insEl.classList.add("visible");
-  } else {
-    insEl.classList.remove("visible");
-  }
-
   // Pause button
   if (sketchParams.showPauseButton) {
     pauseBtn.classList.remove("hidden");
@@ -1234,10 +1157,8 @@ function updateLaunchUI(exp: Experiment): void {
   // 4. Defer the transition and loop to the next frame when the main thread is free.
   // This ensures the 300ms fade-out transition runs smoothly at full frame rate.
   requestAnimationFrame(() => {
-    loaderEl.classList.add("hidden");
     loadingOverlay?.classList.add("hidden");
     menuBtn.classList.add("visible");
-    draftsBtn.classList.remove("visible");
     updateBottomUiOffset();
 
     // 5. Start the continuous animation loop
@@ -1421,15 +1342,10 @@ function returnToLoader(shouldPushState = true): void {
     loadingOverlay.style.backgroundImage = "";
   }
 
-  infoBtn.classList.remove("visible");
-  infoModal.classList.remove("visible");
   updateBottomUiOffset();
 
-  loaderEl.classList.remove("hidden");
   menuBtn.classList.remove("visible");
   setMenuOpen(false);
-  draftsBtn.classList.add("visible");
-  updateDraftsUI();
   updateBottomUiOffset();
 
   if (shouldPushState) {
@@ -1653,16 +1569,6 @@ function getVisibleExperiments(
   );
 }
 
-function updateDraftsUI(): void {
-  const isAll = getIsAll();
-  if (isAll) {
-    draftsBtn.innerHTML = "hide drafts";
-  } else {
-    draftsBtn.innerHTML = "see drafts";
-  }
-  renderExperimentList(getVisibleExperiments(experiments));
-}
-
 export async function initApp(ctx: MainAppContext): Promise<void> {
   await loadFeatures();
   // Apply the global thumbnail aspect ratio setting to the CSS variable
@@ -1681,11 +1587,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
 
   ({
     canvasEl,
-    loaderEl,
-    expListEl,
-    sortTrigger,
-    sortMenu,
-    sortOptions,
     menuBtn,
     menuScrim,
     menuFullscreen,
@@ -1694,18 +1595,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     menuTimeline,
     menuSketches,
     menuClose,
-    draftsBtn,
-    infoBtn,
-    infoModal,
-    modalTitle,
-    modalBody,
-    modalCloseBtn,
-    insEl,
     pauseBtn,
     touchBtn,
   } = ctx);
-  setActiveSortOption(currentSort);
-
   touchBtn.style.opacity = "0";
 
 
@@ -1743,9 +1635,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     // ?kiosk check rather than a build flag, so the panel is present in
     // production builds â€” but a kiosk load never downloads a byte of the
     // editor, because this branch is where the import lives.
-    void import("./editor/CodePanel")
-      .then(({ setupCodePanel }) =>
-        setupCodePanel({
+    void setupCodePanel(
+      {
           activeExperimentId: () => activeExperimentId,
           projects,
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
@@ -1858,6 +1749,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             void tweaks.refreshShaderUniforms();
           },
           saveSketchSettings: () => tweaks.commitTweaks(),
+          screenshot: () => {
+            screenshotPending = true;
+            tweaks.setScreenshotStatus("saving");
+          },
+          thumbnailUrl: () => thumbnailUrlFor(activeExperimentId ?? ""),
           saveSketchAs: (newId, files) => tweaks.saveSketchAs(newId, files),
           sketchParams: () => {
             if (!activeExperiment) return null;
@@ -1881,8 +1777,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               values: values.slice(0, meta.components),
             };
           },
-        }),
-      )
+      })
       .then((handle) => {
         codePanel = handle;
       })
@@ -1891,44 +1786,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       });
   }
   window.addEventListener("resize", reapplySketchAspect);
-
-  // The panel's Screenshot button captures the next frame (see loop()).
-  tweaks.screenshot = () => {
-    screenshotPending = true;
-    tweaks.setScreenshotStatus("saving");
-  };
-
-  sortTrigger.addEventListener("click", () => {
-    sortMenu.classList.toggle("open");
-    sortTrigger.classList.toggle("open");
-  });
-
-  document.addEventListener("click", (e) => {
-    if (
-      !sortTrigger.contains(e.target as Node) &&
-      !sortMenu.contains(e.target as Node)
-    ) {
-      sortMenu.classList.remove("open");
-      sortTrigger.classList.remove("open");
-    }
-  });
-
-  sortOptions.forEach((opt) => {
-    opt.addEventListener("click", () => {
-      const value = opt.dataset.value as SortMode;
-      if (value === currentSort) {
-        sortMenu.classList.remove("open");
-        sortTrigger.classList.remove("open");
-        return;
-      }
-      currentSort = value;
-      localStorage.setItem("hatchi-sort", currentSort);
-      setActiveSortOption(currentSort);
-      sortMenu.classList.remove("open");
-      sortTrigger.classList.remove("open");
-      reSort();
-    });
-  });
 
   menuBtn.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
   // Anywhere outside the sidebar dismisses it. The scrim covers the viewport,
@@ -1961,29 +1818,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && isMenuOpen()) setMenuOpen(false);
   });
-  infoBtn.addEventListener("click", () => {
-    infoModal.classList.add("visible");
-  });
-  modalCloseBtn.addEventListener("click", () => {
-    infoModal.classList.remove("visible");
-  });
-  infoModal.addEventListener("click", (e) => {
-    if (e.target === infoModal) {
-      infoModal.classList.remove("visible");
-    }
-  });
-  draftsBtn.addEventListener("click", () => {
-    const url = new URL(window.location.href);
-    if (getIsAll()) {
-      url.searchParams.delete("all");
-      url.searchParams.set("nodrafts", "");
-    } else {
-      url.searchParams.delete("nodrafts");
-      url.searchParams.set("all", "");
-    }
-    history.pushState({}, "", url.toString());
-    updateDraftsUI();
-  });
   window.addEventListener("resize", () => {
     shaderCanvas.resize();
     updateBottomUiOffset();
@@ -2001,7 +1835,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     } else {
       returnToLoader(false);
     }
-    updateDraftsUI();
   });
   // Deliberately no teardown on "beforeunload": the tweaks panel's own
   // beforeunload listener (gui.js's onBeforeUnload) calls preventDefault when
@@ -2060,8 +1893,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
 
       const nextExperiments = newRegistry.experiments as ExperimentDefinition[];
       sortExperiments(nextExperiments, currentSort);
-      const visibleExperiments = getVisibleExperiments(nextExperiments);
-      renderExperimentList(visibleExperiments);
 
       if (!activeExperimentId) {
         return;

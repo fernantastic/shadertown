@@ -66,6 +66,7 @@ body {
 }
 
 :root {
+    --header-height: 1.6rem;
     --sidebar-width: 340px;
 }
 
@@ -89,6 +90,7 @@ body {
    reliably lands on. The strip is the only thing that grows; the editor below
    keeps whatever is left. */
 @media (max-width: 900px) {
+    #code-header .code-tab,
     #code-tabs .code-tab {
         min-height: 40px;
         padding: 6px 14px;
@@ -105,13 +107,54 @@ body {
    lone `flex: 1 1 auto` in each axis, so it always claims whatever's left. */
 #app-row {
     position: fixed;
-    inset: 0;
+    top: var(--header-height, 0px);
+    right: 0;
+    bottom: 0;
+    left: 0;
     display: flex;
     flex-direction: row;
-    width: 100%;
-    height: 100%;
+    height: auto;
 }
 
+.header {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: var(--header-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 100;
+}
+
+.header-left,
+.header-right {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 1cap;
+}
+
+.header button {
+    background-color: white;
+    color: white;
+    padding: .3rem;
+    font-size: 0.6rem;
+}
+
+#header-menu {
+
+}
+#header-title {
+    font-size: 1rem;
+    color: white;
+}
+#header-title-class {
+    font-size: 0.5rem;
+    color: white;
+    padding-left: 0.2rem;
+}
 #viewport-column {
     position: relative;
     display: flex;
@@ -145,6 +188,37 @@ body {
     flex-direction: column;
 }
 
+#code-header {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: stretch;
+    gap: 1px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    background: #181818;
+    border-bottom: 1px solid #000;
+    scrollbar-width: none;
+    touch-action: pan-x;
+}
+#code-header::-webkit-scrollbar {
+    display: none;
+}
+#code-tabs .code-tab {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    font-family: monospace;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: rgba(255, 255, 255, 0.45);
+    background: #222;
+    border: none;
+    cursor: pointer;
+    white-space: nowrap;
+    /* Tap, but no double-tap zoom — which on a strip of small targets fires
+       far more often by accident than on purpose. */
+    touch-action: manipulation;
+}
+
 #code-tabs {
     flex: 0 0 auto;
     display: flex;
@@ -166,7 +240,7 @@ body {
 #code-tabs::-webkit-scrollbar {
     display: none;
 }
-#code-tabs .code-tab {
+#code-header .code-tab {
     flex: 0 0 auto;
     padding: 6px 10px;
     font-family: monospace;
@@ -181,14 +255,17 @@ body {
        far more often by accident than on purpose. */
     touch-action: manipulation;
 }
+#code-header .code-tab:hover,
 #code-tabs .code-tab:hover {
     color: rgba(255, 255, 255, 0.75);
 }
+#code-header .code-tab.active,
 #code-tabs .code-tab.active {
     color: #fff;
     background: #1e1e1e;
 }
 /* Unsaved-changes dot, so an in-memory edit is visibly not yet on disk. */
+#code-header .code-tab.dirty::after,
 #code-tabs .code-tab.dirty::after {
     content: "●";
     margin-left: 6px;
@@ -605,228 +682,6 @@ body {
     /*padding-right: 50%*/
 }
 
-#instructions {
-    position: absolute;
-    top: 1rem;
-    left: 0;
-    right: 0;
-    z-index: 15;
-    background: rgba(0, 0, 0, 0.45);
-    backdrop-filter: blur(8px);
-    color: rgba(255, 255, 255, 0.75);
-    font-family: monospace;
-    font-size: 0.6875rem;
-    letter-spacing: 0.08em;
-    padding: 0.4rem 1rem;
-    border-radius: 0;
-    pointer-events: none;
-    white-space: normal;
-    width: 100%;
-    text-align: center;
-    overflow-wrap: anywhere;
-    opacity: 0;
-    transition: opacity 0.3s ease;
-}
-
-#instructions.visible {
-    opacity: 1;
-}
-
-#loader {
-    position: fixed;
-    inset: 0;
-    background: #181818;
-    color: #fff;
-    display: flex;
-    flex-direction: column;
-    z-index: 10;
-    transition: opacity 0.3s ease;
-    overflow: hidden;
-}
-
-.loader-content {
-    flex: 1;
-    width: 100%;
-    overflow-y: auto;
-    padding: 0.75rem 1rem 1rem;
-    -webkit-overflow-scrolling: touch;
-}
-
-.sort-dropdown {
-    position: relative;
-    display: flex;
-    justify-content: flex-end;
-    margin: 0.75rem 0;
-}
-
-.sort-trigger {
-    background: transparent;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: rgba(255, 255, 255, 0.75);
-    font-family: monospace;
-    font-size: 0.625rem;
-    letter-spacing: 0.1em;
-    padding: 0.3rem 0.5rem;
-    cursor: pointer;
-    outline: none;
-    min-width: 6rem;
-    text-align: center;
-}
-
-.sort-trigger:hover,
-.sort-trigger.open {
-    border-color: rgba(255, 255, 255, 0.4);
-    color: #fff;
-}
-
-.sort-menu {
-    display: none;
-    position: absolute;
-    top: 100%;
-    right: 0;
-    z-index: 50;
-    background: #181818;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    min-width: 6rem;
-}
-
-.sort-menu.open {
-    display: block;
-}
-
-.sort-option {
-    display: block;
-    width: 100%;
-    background: none;
-    border: none;
-    color: rgba(255, 255, 255, 0.6);
-    font-family: monospace;
-    font-size: 0.625rem;
-    letter-spacing: 0.1em;
-    padding: 0.4rem 0.5rem;
-    cursor: pointer;
-    text-align: left;
-    white-space: nowrap;
-}
-
-.sort-option:hover {
-    background: #2a2a2a;
-    color: #fff;
-}
-
-.sort-option.active {
-    color: #fff;
-}
-
-.loader-content {
-    flex: 1;
-    width: 100%;
-    overflow-y: auto;
-    padding: 0 1rem 1rem;
-    -webkit-overflow-scrolling: touch;
-}
-
-.loader-footer {
-    width: 100%;
-    padding: 0.5rem;
-    display: flex;
-    justify-content: center;
-    background: #181818;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-#loader.hidden {
-    opacity: 0;
-    pointer-events: none;
-}
-
-#loader h1 {
-    font-size: 1.125rem;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: #fff;
-    margin-bottom: 0.5rem;
-}
-
-#exp-list {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.25rem;
-    width: 100%;
-    max-width: 450px;
-    margin: 0 auto;
-    padding: 0.5rem 0;
-}
-
-.exp-btn {
-    background: transparent;
-    border: 1px solid transparent;
-    color: rgba(255, 255, 255, 0.7);
-    font-family: monospace;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0.35rem;
-    width: 100%;
-    min-width: 0; /* Prevents long text from stretching the grid column */
-    text-align: center;
-}
-
-.exp-btn:hover,
-.exp-btn:focus-visible {
-    background: #2a2a2a;
-    border-color: rgba(255, 255, 255, 0.2);
-    color: #fff;
-}
-
-.thumbnail-container {
-    width: 100%;
-    aspect-ratio: var(--thumbnail-aspect-ratio, 1 / 3);
-    background: #2a2a2a;
-    overflow: hidden;
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.thumbnail {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    transition: opacity 0.3s ease;
-}
-
-.exp-btn .title {
-    font-size: 0.625rem;
-    font-weight: bold;
-    letter-spacing: 0.02em;
-    color: inherit;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    overflow: hidden;
-    width: 100%;
-    padding: 0 0.125rem;
-}
-
-.drafts-separator {
-    grid-column: 1 / -1;
-    font-family: monospace;
-    font-size: 0.6875rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: rgba(255, 255, 255, 0.35);
-    margin-top: 0.75rem;
-    margin-bottom: 0.5rem;
-    text-align: left;
-    border-bottom: 1px dashed rgba(255, 255, 255, 0.2);
-    padding-bottom: 0.25rem;
-    width: 100%;
-}
-
 #pause-btn {
     position: absolute;
     bottom: 3.75rem;
@@ -899,11 +754,15 @@ body {
     left: 1.5rem;
 }
 
-/* Menu sidebar ------------------------------------------------------------
-   The scrim is the tap-outside target as well as the dimmer, so it covers the
-   viewport rather than sitting behind the sidebar only. */
+#app-content {
+    position: relative;
+    width: 100%;
+    height: calc(100vh - var(--header-height));
+    margin-top: var(--header-height);
+}
+
 #menu-scrim {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 100;
     background: rgba(0, 0, 0, 0.45);
@@ -1174,34 +1033,8 @@ body.panels-forced-hidden #menu-panels {
     display: none;
 }
 
-#drafts-btn {
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: #fff;
-    font-family: monospace;
-    font-size: 0.6875rem;
-    letter-spacing: 0.1em;
-    padding: 0.5rem 1.25rem;
-    cursor: pointer;
-    transition: all 0.2s ease;
-    display: none;
-}
-
-#drafts-btn.visible {
-    display: block;
-}
-
 .icon-btn.visible {
     display: flex;
-}
-
-#drafts-btn:hover {
-    background: rgba(255, 255, 255, 0.2);
-    border-color: #fff;
-}
-
-#info-btn {
-    right: 1.5rem;
 }
 
 #preset-container {
@@ -1345,74 +1178,6 @@ body.panels-forced-hidden #menu-panels {
 
 #touch-btn:active {
     /*transform: translate(-50%, -50%) scale(0.95);*/
-}
-
-/* Modal Styles */
-.modal-overlay {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(0, 0, 0, 0.7);
-    backdrop-filter: blur(5px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s ease;
-}
-
-.modal-overlay.visible {
-    opacity: 1;
-    pointer-events: auto;
-}
-
-.modal-content {
-    background: #1e031a;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    padding: 2rem;
-    max-width: 400px;
-    width: 90%;
-    color: #fff;
-    font-family: monospace;
-}
-
-.modal-title {
-    font-size: 1rem;
-    margin-top: 0;
-    margin-bottom: 1rem;
-    color: #ffffff;
-    border-bottom: 1px dashed rgba(255, 255, 255, 0.2);
-    padding-bottom: 0.5rem;
-}
-
-.modal-body {
-    font-size: 0.8125rem;
-    line-height: 1.5;
-    color: #ccc;
-    margin-bottom: 1.5rem;
-    white-space: pre-wrap;
-}
-
-.modal-close-btn {
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: #fff;
-    font-family: monospace;
-    font-size: 0.6875rem;
-    letter-spacing: 0.1em;
-    padding: 0.375rem 0.875rem;
-    cursor: pointer;
-    float: right;
-    transition: all 0.2s ease;
-}
-
-.modal-close-btn:hover {
-    background: rgba(255, 255, 255, 0.2);
-    border-color: #fff;
 }
 
 #timeline-panel {
@@ -2142,13 +1907,6 @@ body.timeline-collapsed #timeline-panel-resize-handle {
     background: #6bcf7f;
 }
 
-#new-sketch-btn {
-    display: none;
-}
-#new-sketch-btn.visible {
-    display: inline-block;
-}
-
 /* Letterbox. The drawing buffer already has the capture aspect, so the bars
    come for free from object-fit — no layout changes, which is what the first
    attempt got wrong: sizing #canvas-parent from an aspect-ratio alone left it
@@ -2178,6 +1936,28 @@ body.timeline-collapsed #timeline-panel-resize-handle {
     gap: 6px;
     margin-bottom: 8px;
 }
+.code-sketch-settings-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    gap: 10px;
+    align-items: start;
+}
+.code-sketch-thumbnail-column,
+.code-sketch-settings-column {
+    min-width: 0;
+}
+.code-sketch-thumbnail-column {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.code-sketch-thumbnail {
+    display: block;
+    width: 100%;
+    aspect-ratio: var(--thumbnail-aspect-ratio, 1 / 3);
+    object-fit: cover;
+    background: #111;
+}
 .code-sketch-save {
     flex: 1 1 auto;
     padding: 4px 8px;
@@ -2203,47 +1983,6 @@ body.timeline-collapsed #timeline-panel-resize-handle {
     border-color: #5a4520;
 }
 
-#loader {
-    background: #fff;
-    color: #000;
-    font-family: Verdana, sans-serif;
-}
-#loader a,
-#loader a:visited,
-#loader a:hover,
-#loader a:focus {
-    color: #00e;
-    text-decoration: none;
-}
-#loader h1,
-#loader button,
-#loader .sort-option,
-#loader .exp-btn {
-    color: #000;
-    font-family: Verdana, sans-serif;
-    letter-spacing: normal;
-}
-#loader .loader-footer {
-    background: #fff;
-    border-bottom: 1px solid #000;
-}
-#loader .sort-trigger,
-#loader .sort-menu {
-    background: #fff;
-    color: #000;
-    border-color: #000;
-}
-#loader .sort-option:hover,
-#loader .sort-option.active,
-#loader .exp-btn:hover,
-#loader .exp-btn:focus-visible {
-    background: #fff;
-    color: #000;
-}
-#loader .thumbnail-container {
-    background: #fff;
-}
-
 *,
 *::before,
 *::after {
@@ -2260,56 +1999,4 @@ button {
     box-shadow: none !important;
     transition: none !important;
     appearance: none;
-}
-
-#loader {
-    position: static;
-    inset: auto;
-    width: auto;
-    height: auto;
-    min-height: 100%;
-    display: block;
-    overflow: visible;
-}
-#loader .loader-content {
-    width: auto;
-    max-width: none;
-    overflow: visible;
-    padding: 1em;
-}
-#loader .loader-footer {
-    width: auto;
-    justify-content: flex-start;
-    padding: 0.5em 1em;
-}
-#loader .sort-dropdown {
-    justify-content: flex-start;
-    margin: 1em 0;
-}
-#loader .sort-menu {
-    left: 0;
-    right: auto;
-}
-#loader #exp-list {
-    display: block;
-    width: auto;
-    max-width: none;
-    margin: 0;
-    padding: 0;
-}
-#loader .exp-btn {
-    display: block;
-    width: auto;
-    text-align: left;
-    padding: 0.5em 0;
-}
-#loader .thumbnail-container {
-    width: auto;
-    height: auto;
-    aspect-ratio: auto;
-}
-#loader .thumbnail {
-    width: auto;
-    height: auto;
-    max-width: 100%;
 }

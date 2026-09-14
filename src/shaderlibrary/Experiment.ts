@@ -67,8 +67,6 @@ export type SketchParams = {
    *  means the sketch stands on its own name. */
   category?: string;
   draft?: boolean;
-  desc?: string;
-  instructions?: string;
   showPresetsToClient?: boolean;
   showPauseButton?: boolean;
   showTouchHint?: boolean;
@@ -84,7 +82,6 @@ export abstract class Experiment {
     date: "",
     name: "",
     category: "",
-    instructions: "",
     showPresetsToClient: false,
     showPauseButton: false,
     showTouchHint: false,
