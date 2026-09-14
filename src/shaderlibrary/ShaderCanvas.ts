@@ -1677,8 +1677,10 @@ export class ShaderCanvas {
       const f: Record<string, TweakRegister> = {
         enabled: Bool(ps.enabled),
         downsample: Float(ps.downsample, 0.1, 1, 0.05),
-        mipmaps: Bool(ps.mipmaps ?? false),
       };
+      if (!document.body.classList.contains("detailed-pass-settings-disabled")) {
+        f.mipmaps = Bool(ps.mipmaps ?? false);
+      }
       if (def.follows) {
         f.overrideResolution = Bool(ps.overrideResolution ?? false);
       }
@@ -1687,7 +1689,9 @@ export class ShaderCanvas {
         def.key === "mainData" ||
         def.key === "second"
       ) {
-        f.capResolution = Bool(ps.capResolution ?? true);
+        if (!document.body.classList.contains("detailed-pass-settings-disabled")) {
+          f.capResolution = Bool(ps.capResolution ?? true);
+        }
       }
       out[def.label] = f;
     }

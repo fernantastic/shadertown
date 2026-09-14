@@ -85,15 +85,27 @@ async function loadFeatures(): Promise<void> {
     if (!response.ok) return;
     const features = (await response.json()) as {
       timelines?: boolean;
+      showDebugViewOptions?: boolean;
+      showDetailedPassSettings?: boolean;
       codeeditor?: { showUniformValuesInCode?: boolean };
     };
     timelinesEnabled = features.timelines !== false;
+    document.body.classList.toggle(
+      "debug-view-options-disabled",
+      features.showDebugViewOptions !== true,
+    );
+    document.body.classList.toggle(
+      "detailed-pass-settings-disabled",
+      features.showDetailedPassSettings !== true,
+    );
     document.body.classList.toggle(
       "codeeditor-show-uniform-values",
       features.codeeditor?.showUniformValuesInCode !== false,
     );
   } catch {
     timelinesEnabled = true;
+    document.body.classList.add("debug-view-options-disabled");
+    document.body.classList.add("detailed-pass-settings-disabled");
   }
   document.body.classList.toggle("timelines-disabled", !timelinesEnabled);
 }
@@ -103,6 +115,7 @@ async function loadFeatures(): Promise<void> {
  *  index.html's element ids directly. */
 export interface MainAppContext {
   canvasEl: HTMLCanvasElement;
+  headerMenu: HTMLButtonElement;
   menuBtn: HTMLButtonElement;
   menuScrim: HTMLDivElement;
   menuFullscreen: HTMLButtonElement;
@@ -524,6 +537,7 @@ function setupTimelinePanel(): void {
 }
 
 let canvasEl: HTMLCanvasElement;
+let headerMenu: HTMLButtonElement;
 let menuBtn: HTMLButtonElement;
 let menuScrim: HTMLDivElement;
 let menuFullscreen: HTMLButtonElement;
@@ -638,6 +652,8 @@ let startTime = 0;
 let lastTime = 0;
 /** Set by the Tweaks panel's Screenshot button; captured after the next render. */
 let screenshotPending = false;
+let pendingThumbnailDataUrl: string | null = null;
+let screenshotRevision = 0;
 
 type SortMode = "date" | "name" | "category";
 function loadSort(): SortMode {
@@ -1528,11 +1544,9 @@ async function captureThumbnail(): Promise<void> {
   ctx.drawImage(canvasEl, sx, sy, sw, sh, 0, 0, W, H);
   const dataUrl = tmp.toDataURL("image/jpeg", 0.85);
   try {
-    const res = await fetch("/api/save-thumbnail", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: activeExperimentId, dataUrl }),
-    });
+    const res = { ok: true, text: async () => "" };
+    pendingThumbnailDataUrl = dataUrl;
+    screenshotRevision++;
     // The endpoint rejects an unsafe id with 400 and an unknown sketch with
     // 404, and both come back as a perfectly successful fetch â€” so without
     // this the button reports a save that never touched the disk. There is no
@@ -1546,6 +1560,22 @@ async function captureThumbnail(): Promise<void> {
     console.error("Screenshot save failed", err);
     tweaks?.setScreenshotStatus("failed");
   }
+}
+
+async function savePendingThumbnail(): Promise<void> {
+  if (!activeExperimentId || !pendingThumbnailDataUrl) return;
+  const res = await fetch("/api/save-thumbnail", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: activeExperimentId, dataUrl: pendingThumbnailDataUrl }),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  pendingThumbnailDataUrl = null;
+}
+
+function restorePendingThumbnail(): void {
+  pendingThumbnailDataUrl = null;
+  screenshotRevision++;
 }
 
 /** Restore all pass settings to their defaults (enabled, default downsample). */
@@ -1587,6 +1617,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
 
   ({
     canvasEl,
+    headerMenu,
     menuBtn,
     menuScrim,
     menuFullscreen,
@@ -1749,11 +1780,17 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             void tweaks.refreshShaderUniforms();
           },
           saveSketchSettings: () => tweaks.commitTweaks(),
+          screenshotRevision: () => screenshotRevision,
+          saveScreenshot: savePendingThumbnail,
+          restoreScreenshot: restorePendingThumbnail,
           screenshot: () => {
             screenshotPending = true;
             tweaks.setScreenshotStatus("saving");
           },
-          thumbnailUrl: () => thumbnailUrlFor(activeExperimentId ?? ""),
+          thumbnailUrl: () =>
+            pendingThumbnailDataUrl
+              ? Promise.resolve(pendingThumbnailDataUrl)
+              : thumbnailUrlFor(activeExperimentId ?? ""),
           saveSketchAs: (newId, files) => tweaks.saveSketchAs(newId, files),
           sketchParams: () => {
             if (!activeExperiment) return null;
@@ -1788,6 +1825,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   window.addEventListener("resize", reapplySketchAspect);
 
   menuBtn.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
+  headerMenu.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
   // Anywhere outside the sidebar dismisses it. The scrim covers the viewport,
   // so this is the tap-outside case; the sidebar stops its own clicks below.
   menuScrim.addEventListener("click", () => setMenuOpen(false));

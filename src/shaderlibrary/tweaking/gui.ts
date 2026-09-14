@@ -696,6 +696,11 @@ function renderBuiltinUniforms(tweaks: Tweaking): void {
 }
 
 export function renderDebugControls(tweaks: Tweaking, canvas: ShaderCanvas): void {
+  if (document.body.classList.contains("debug-view-options-disabled")) {
+    canvas.debugView = 0;
+    canvas.showDebugThumbnails = false;
+    return;
+  }
   const views = canvas.getDebugViews();
   const options = tweaks.debugViewOptions;
   for (const k in options) if (!views.some((v) => v.label === k)) delete options[k];

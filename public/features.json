@@ -1,5 +1,7 @@
 {
   "timelines": false,
+  "showDebugViewOptions": false,
+  "showDetailedPassSettings": false,
   "codeeditor": {
     "showUniformValuesInCode": false
   }

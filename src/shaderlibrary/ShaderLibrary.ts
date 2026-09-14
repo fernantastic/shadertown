@@ -30,6 +30,7 @@ class ShaderLibrary extends HTMLElement {
 
     const ctx: MainAppContext = {
       canvasEl: getElementByIdOrThrow<HTMLCanvasElement>("canvas"),
+      headerMenu: getElementByIdOrThrow<HTMLButtonElement>("header-menu"),
       menuBtn: getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
       menuScrim: getElementByIdOrThrow<HTMLDivElement>("menu-scrim"),
       menuFullscreen: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen"),

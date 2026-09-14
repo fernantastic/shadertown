@@ -68,6 +68,8 @@ body {
 :root {
     --header-height: 1.6rem;
     --sidebar-width: 340px;
+    --accent-color: #e0a33e;
+    --accent-border: #5a4520;
 }
 
 /* Phone in landscape. The desktop defaults come to 460 + 340 = 800px, against
@@ -106,14 +108,11 @@ body {
    sibling that owns the space. The canvas itself never sets a size: it's the
    lone `flex: 1 1 auto` in each axis, so it always claims whatever's left. */
 #app-row {
-    position: fixed;
-    top: var(--header-height, 0px);
-    right: 0;
-    bottom: 0;
-    left: 0;
+    position: relative;
     display: flex;
     flex-direction: row;
-    height: auto;
+    flex: 1 1 auto;
+    min-height: 0;
 }
 
 .header {
@@ -126,6 +125,8 @@ body {
     align-items: center;
     justify-content: space-between;
     z-index: 100;
+    background: #833AB4;
+    background: linear-gradient(90deg,rgba(131, 58, 180, 1) 0%, rgba(253, 29, 29, 1) 50%, rgba(252, 176, 69, 1) 100%);
 }
 
 .header-left,
@@ -148,11 +149,11 @@ body {
 }
 #header-title {
     font-size: 1rem;
-    color: white;
+    color: black;
 }
 #header-title-class {
     font-size: 0.5rem;
-    color: white;
+    color: black;
     padding-left: 0.2rem;
 }
 #viewport-column {
@@ -189,19 +190,76 @@ body {
 }
 
 #code-header {
+    position: relative;
     flex: 0 0 auto;
     display: flex;
+    flex-direction: column;
     align-items: stretch;
+    justify-content: flex-end;
     gap: 1px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    overflow: visible;
     background: #181818;
     border-bottom: 1px solid #000;
     scrollbar-width: none;
     touch-action: pan-x;
 }
+#code-more-menu {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    min-width: 110px;
+    padding: 4px;
+    background: #1e1e1e;
+    border: 1px solid #444;
+}
+#code-more {
+    display: none;
+}
+#code-more-menu[hidden] {
+    display: none;
+}
+#code-more-menu button {
+    text-align: left;
+}
+.code-header-row {
+    display: flex;
+    align-items: stretch;
+    justify-content: flex-end;
+    min-height: 0;
+}
+#code-header > .code-header-row {
+    flex-direction: column;
+}
+.code-header-row[hidden] {
+    display: none;
+}
+#code-editor-row,
+#code-settings-row {
+    width: 100%;
+}
+#code-editor-row .code-tab-edit {
+    flex: 1 1 auto;
+    width: 100%;
+}
 #code-header::-webkit-scrollbar {
     display: none;
+}
+#code-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+#code-editor-parent {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 #code-tabs .code-tab {
     flex: 0 0 auto;
@@ -255,6 +313,20 @@ body {
        far more often by accident than on purpose. */
     touch-action: manipulation;
 }
+#code-header .code-tab-edit {
+    flex: 1 1 auto;
+    width: 100%;
+    color: var(--accent-color);
+    border-color: var(--accent-border);
+}
+#code-header .code-tab-save-sketch {
+    color: var(--accent-color);
+    border-color: var(--accent-border);
+}
+#code-header .code-tab-edit:hover,
+#code-header .code-tab-edit.active {
+    color: var(--accent-color);
+}
 #code-header .code-tab:hover,
 #code-tabs .code-tab:hover {
     color: rgba(255, 255, 255, 0.75);
@@ -263,6 +335,16 @@ body {
 #code-tabs .code-tab.active {
     color: #fff;
     background: #1e1e1e;
+}
+#code-header .code-tab.dirty {
+    color: var(--accent-color);
+    border-color: var(--accent-border);
+}
+#code-header .code-tab.code-tab-edit,
+#code-header .code-tab.code-tab-edit:hover,
+#code-header .code-tab.code-tab-edit.active {
+    color: var(--accent-color);
+    border-color: var(--accent-border);
 }
 /* Unsaved-changes dot, so an in-memory edit is visibly not yet on disk. */
 #code-header .code-tab.dirty::after,
@@ -755,10 +837,16 @@ body {
 }
 
 #app-content {
-    position: relative;
+    position: fixed;
+    top: var(--header-height);
+    right: 0;
+    bottom: 0;
+    left: 0;
     width: 100%;
-    height: calc(100vh - var(--header-height));
-    margin-top: var(--header-height);
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
 }
 
 #menu-scrim {
@@ -1938,7 +2026,7 @@ body.timeline-collapsed #timeline-panel-resize-handle {
 }
 .code-sketch-settings-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    grid-template-columns: 100px minmax(0, 1fr);
     gap: 10px;
     align-items: start;
 }
@@ -1953,10 +2041,15 @@ body.timeline-collapsed #timeline-panel-resize-handle {
 }
 .code-sketch-thumbnail {
     display: block;
-    width: 100%;
+    width: 100px;
     aspect-ratio: var(--thumbnail-aspect-ratio, 1 / 3);
     object-fit: cover;
     background: #111;
+}
+.code-sketch-settings-actions {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
 }
 .code-sketch-save {
     flex: 1 1 auto;
@@ -1979,8 +2072,8 @@ body.timeline-collapsed #timeline-panel-resize-handle {
     cursor: default;
 }
 .code-sketch-save.dirty {
-    color: #e0a33e;
-    border-color: #5a4520;
+    color: var(--accent-color);
+    border-color: var(--accent-border);
 }
 
 *,

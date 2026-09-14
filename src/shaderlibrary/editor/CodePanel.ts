@@ -86,6 +86,9 @@ export interface CodePanelHost {
   saveSketchSettings(): Promise<void>;
   screenshot(): void;
   thumbnailUrl(): Promise<string | null>;
+  screenshotRevision(): number;
+  saveScreenshot(): Promise<void>;
+  restoreScreenshot(): void;
   /**
    * Copy this sketch to `newId`, carrying its live state. `files` are the
    * editor's current buffers keyed relative to the sketch folder — the panel
@@ -417,6 +420,8 @@ export async function setupCodePanel(
   const panel = document.getElementById("code-panel");
   const handle = document.getElementById("code-panel-resize-handle");
   const headerEl = document.getElementById("code-header");
+  const contentEl = document.getElementById("code-content");
+  const editorParentEl = document.getElementById("code-editor-parent");
   const tabsEl = document.getElementById("code-tabs");
   const editorEl = document.getElementById("code-editor");
   // Monaco owns the element it is created in, so it gets its own child of
@@ -424,9 +429,16 @@ export async function setupCodePanel(
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !tabsEl || !editorEl || !editorMountEl || !statusEl) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl) {
     return null;
   }
+
+  const moreMenu = document.getElementById("code-more-menu");
+  document.addEventListener("click", (event) => {
+    if (moreMenu && !(event.target as Node).parentElement?.closest("#code-more-menu, #code-more")) {
+      moreMenu.hidden = true;
+    }
+  });
 
   panel.classList.add("visible");
   handle.classList.add("visible");
@@ -577,6 +589,7 @@ export async function setupCodePanel(
   // Reset: throw the buffer away and take what is on disk.
   resetBtn.addEventListener("click", () => {
     if (!active) return;
+    if (active.dirty && !window.confirm("Discard unsaved changes?")) return;
     void resetFile(active);
   });
 
@@ -634,49 +647,68 @@ export async function setupCodePanel(
 
   const renderTabs = () => {
     syncActions();
-    headerEl.replaceChildren();
+    const saveSketchTab = document.getElementById("code-save-sketch");
+    const moreButton = document.getElementById("code-more");
+    const moreMenu = document.getElementById("code-more-menu");
+    const saveAsButton = document.getElementById("code-save-as");
+    const captureButton = document.getElementById("code-capture");
     tabsEl.replaceChildren();
+    const headerTopRow = document.getElementById("code-settings-row") as HTMLElement;
+    const headerBottomRow = document.getElementById("code-editor-row") as HTMLElement;
+    headerTopRow.hidden = false;
+    headerBottomRow.hidden = !sketchView && !captureView;
 
     // Not a view at all: it opens the app's menu sidebar, the same thing the
     // canvas's menu button does. It leads the strip because it is the way out
     // of the panel rather than something within it.
-    const menuTab = document.createElement("button");
-    menuTab.className = "code-tab";
-    menuTab.textContent = "menu";
-    menuTab.title = "Open the menu";
-    menuTab.addEventListener("click", () => host.toggleMenu());
-    headerEl.appendChild(menuTab);
-
-    const codeTab = document.createElement("button");
+    const codeTab = document.getElementById("code-editor-button") as HTMLButtonElement;
     codeTab.className = "code-tab";
-    codeTab.textContent = "code";
+    codeTab.classList.add("code-tab-edit");
+    codeTab.textContent = "back to editor";
     codeTab.title = "Open the code editor";
-    if (!sketchView && !captureView) codeTab.classList.add("active");
-    codeTab.addEventListener("click", () => {
+    if (sketchView || captureView) codeTab.classList.add("active");
+    codeTab.onclick = () => {
       const file = active ?? files[0];
       if (file) void openFile(file);
-    });
-    headerEl.appendChild(codeTab);
+    };
+    headerBottomRow.appendChild(codeTab);
 
     // The sketch tab is a view, not a file — it edits sketchParams and the
     // sketch's timelines rather than a buffer.
-    const sketchTab = document.createElement("button");
+    const sketchTab = document.getElementById("code-sketch") as HTMLButtonElement;
     sketchTab.className = "code-tab";
-    sketchTab.textContent = "sketch";
+    sketchTab.textContent = "sketch settings";
     sketchTab.title = document.body.classList.contains("timelines-disabled")
       ? "Sketch settings: parameters"
       : "Sketch settings: parameters and timelines";
     if (sketchView) sketchTab.classList.add("active");
-    sketchTab.addEventListener("click", () => openSketchView());
-    headerEl.appendChild(sketchTab);
+    sketchTab.onclick = () => openSketchView();
+    headerTopRow.appendChild(sketchTab);
 
-    const captureTab = document.createElement("button");
-    captureTab.className = "code-tab";
-    captureTab.textContent = "capture";
-    captureTab.title = "Record this sketch to an MP4";
-    if (captureView) captureTab.classList.add("active");
-    captureTab.addEventListener("click", () => openCaptureView());
-    headerEl.appendChild(captureTab);
+    if (saveSketchTab) {
+      saveSketchTab.title = "Save shader files, variations, and sketch settings";
+      saveSketchTab.onclick = () => void saveSketch();
+      headerTopRow.appendChild(saveSketchTab);
+    }
+    if (moreButton && moreMenu && saveAsButton && captureButton) {
+      moreButton.style.display = "inline-block";
+      moreButton.onclick = (event) => {
+        event.stopPropagation();
+        moreMenu.hidden = !moreMenu.hidden;
+      };
+      saveAsButton.onclick = () => {
+        moreMenu.hidden = true;
+        void saveAs();
+      };
+      captureButton.onclick = () => {
+        moreMenu.hidden = true;
+        openCaptureView();
+      };
+      (sketchView || captureView ? headerBottomRow : headerTopRow).append(
+        moreButton,
+        moreMenu,
+      );
+    }
 
     for (const file of files) {
       const btn = document.createElement("button");
@@ -731,7 +763,7 @@ export async function setupCodePanel(
     captureView = false;
     sketchEl.style.display = "none";
     captureEl.style.display = "none";
-    editorEl.style.display = "";
+    editorParentEl.style.display = "";
     active = file;
     editor.setModel(file.model);
     renderTabs();
@@ -867,14 +899,14 @@ export async function setupCodePanel(
   const sketchEl = document.createElement("div");
   sketchEl.id = "code-sketch";
   sketchEl.style.display = "none";
-  editorEl.parentElement?.insertBefore(sketchEl, editorEl.nextSibling);
+  contentEl.appendChild(sketchEl);
 
   // Capture
 
   const captureEl = document.createElement("div");
   captureEl.id = "code-capture";
   captureEl.style.display = "none";
-  editorEl.parentElement?.insertBefore(captureEl, editorEl.nextSibling);
+  contentEl.appendChild(captureEl);
 
   let settings: CaptureSettings = loadSettings();
   let autoLength = true;
@@ -897,7 +929,7 @@ export async function setupCodePanel(
     captureView = true;
     sketchView = false;
     sketchEl.style.display = "none";
-    editorEl.style.display = "none";
+    editorParentEl.style.display = "none";
     captureEl.style.display = "";
     renderTabs();
     // The preview clock is this tab's, so it is taken here and given back in
@@ -1431,6 +1463,7 @@ export async function setupCodePanel(
   /** Settings as they were at the last save — what revert goes back to, and
    *  what "changed" is measured against. */
   let savedSketch = "";
+  let savedScreenshotRevision = 0;
   /** sketchParams edited but not yet written to index.ts. */
   let pendingParams: Record<string, string | boolean> = {};
   /** Which sketch the staged params belong to. A refresh for the same sketch
@@ -1438,8 +1471,8 @@ export async function setupCodePanel(
   let pendingParamsFor: string | null = null;
 
   const sketchDirty = () =>
-    !!host.runtimeSketchIndexSource() ||
     host.sketchSnapshot() !== savedSketch ||
+    host.screenshotRevision() !== savedScreenshotRevision ||
     Object.keys(pendingParams).length > 0;
 
   /** Re-read the SAVE/REVERT bar's enabled state without rebuilding the view.
@@ -1455,7 +1488,7 @@ export async function setupCodePanel(
     sketchView = true;
     captureView = false;
     captureEl.style.display = "none";
-    editorEl.style.display = "none";
+    editorParentEl.style.display = "none";
     sketchEl.style.display = "";
     renderTabs();
     renderSketchView();
@@ -1491,7 +1524,7 @@ export async function setupCodePanel(
     saveBtn2.addEventListener("click", () => void saveSketchSettings());
     const revertBtn = document.createElement("button");
     revertBtn.className = "code-sketch-save";
-    revertBtn.textContent = "REVERT";
+    revertBtn.textContent = "REVERT SETTINGS";
     // Retarget the two buttons in place rather than re-rendering the view.
     // A full re-render from a field's handler would detach this very button
     // between the mousedown and the mouseup of the click that is landing on
@@ -1501,6 +1534,8 @@ export async function setupCodePanel(
       const dirty = sketchDirty();
       saveBtn2.textContent = dirty ? "● SAVE" : "SAVE";
       saveBtn2.classList.toggle("dirty", dirty);
+      revertBtn.classList.toggle("dirty", dirty);
+      saveBtn2.textContent = dirty ? "SAVE SETTINGS" : "SAVE SETTINGS";
       saveBtn2.disabled = !dirty;
       revertBtn.disabled = !dirty;
       revertBtn.title = dirty
@@ -1511,31 +1546,21 @@ export async function setupCodePanel(
     revertBtn.addEventListener("click", () => {
       pendingParams = {};
       host.restoreSketchSnapshot(savedSketch);
+      host.restoreScreenshot();
+      savedScreenshotRevision = host.screenshotRevision();
       host.capture.setSketchAspect(host.sketchAspect());
       window.setTimeout(renderSketchView, 250);
       setStatus("reverted sketch settings");
     });
-    // Always live, unlike SAVE and REVERT: a save-as is worth doing whether or
-    // not anything is currently unsaved — branching off a sketch you like is
-    // the usual reason to reach for it.
-    const saveAsBtn = document.createElement("button");
-    saveAsBtn.className = "code-sketch-save";
-    saveAsBtn.textContent = "SAVE AS…";
-    saveAsBtn.title = document.body.classList.contains("timelines-disabled")
-      ? "Copy this sketch under a new name and open it. Takes everything as it " +
-        "stands right now — code and panel values — including edits you have " +
-        "not saved. This sketch is left as it is."
-      : "Copy this sketch under a new name and open it. Takes everything as it " +
-        "stands right now — code, panel values, timelines — including edits you " +
-        "have not saved. This sketch is left as it is.";
-    saveAsBtn.addEventListener("click", () => void saveAs());
     const screenshotBtn = document.createElement("button");
     screenshotBtn.className = "code-sketch-save";
     screenshotBtn.textContent = "Update Screenshot";
     screenshotBtn.title = "Save the next frame as this sketch's thumbnail";
-    screenshotBtn.addEventListener("click", () => host.screenshot());
+    screenshotBtn.addEventListener("click", () => {
+      host.screenshot();
+      window.setTimeout(renderSketchView, 250);
+    });
 
-    bar.append(saveBtn2, revertBtn, saveAsBtn);
     sketchEl.appendChild(bar);
 
     const settingsRow = document.createElement("div");
@@ -1551,13 +1576,16 @@ export async function setupCodePanel(
     thumbnailColumn.append(thumbnail, screenshotBtn);
     const settingsColumn = document.createElement("div");
     settingsColumn.className = "code-sketch-settings-column";
+    const settingsActions = document.createElement("div");
+    settingsActions.className = "code-sketch-settings-actions";
+    settingsActions.append(saveBtn2, revertBtn);
+    settingsColumn.appendChild(settingsActions);
     sectionParent = settingsColumn;
     settingsRow.append(thumbnailColumn, settingsColumn);
     sketchEl.appendChild(settingsRow);
 
     const appendSettings = (element: Node) => settingsColumn.appendChild(element);
 
-    section("parameters");
     // Only the params worth editing by hand. The rest are behavioural flags
     // the sketch's own code is the right place for.
     for (const key of ["category", "name", "date", "draft"]) {
@@ -1806,12 +1834,7 @@ export async function setupCodePanel(
     const expId = host.activeExperimentId();
     if (!expId) return setStatus("no sketch launched", "error");
 
-    const name = window.prompt("Save this sketch as:", `${expId}-copy`)?.trim();
-    if (!name) return;
-    if (!/^[\w.-]+$/.test(name) || name === "." || name === "..") {
-      return setStatus("a name can only use letters, numbers, . _ and -", "error");
-    }
-    if (name === expId) return setStatus("that is its name already", "error");
+    const name = crypto.randomUUID();
 
     setStatus(`saving as ${name}…`);
     try {
@@ -1846,6 +1869,7 @@ export async function setupCodePanel(
         await host.saveRuntimeSketch(
           await liveSketchFiles(host.activeExperimentId() ?? ""),
         );
+        await host.saveScreenshot();
       } catch (err) {
         setStatus(
           `save failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -1864,7 +1888,9 @@ export async function setupCodePanel(
     }
     try {
       await host.saveSketchSettings();
+      await host.saveScreenshot();
       savedSketch = host.sketchSnapshot();
+      savedScreenshotRevision = host.screenshotRevision();
       setStatus("saved sketch settings", "ok");
     } catch (err) {
       setStatus(
@@ -1873,6 +1899,14 @@ export async function setupCodePanel(
       );
     }
     renderSketchView();
+  };
+
+  const saveSketch = async () => {
+    for (const file of files) {
+      if (file.dirty) await save(file);
+    }
+    await saveSketchSettings();
+    setStatus("saved sketch", "ok");
   };
 
   /**
@@ -1993,6 +2027,7 @@ export async function setupCodePanel(
   const liveTimer = window.setInterval(() => {
     updateLiveValues();
     updateTimeMarkers();
+    syncSketchBar();
   }, 120);
   window.addEventListener("beforeunload", () => window.clearInterval(liveTimer));
 
@@ -2014,6 +2049,7 @@ export async function setupCodePanel(
     // part of how the sketch looks, not something you re-apply each time.
     if (!captureView) host.capture.setSketchAspect(host.sketchAspect());
     savedSketch = host.sketchSnapshot();
+    savedScreenshotRevision = host.screenshotRevision();
     const expId = host.activeExperimentId();
     // A refresh is not only a sketch change: every hot-swap of the running
     // sketch comes through here, and one happens whenever any of its files is

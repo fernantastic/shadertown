@@ -1,29 +1,50 @@
 <div id="app-content">
 <div id="app-row">
   <div id="code-panel">
-    <div id="code-header"></div>
-    <div id="code-tabs"></div>
-    <div id="code-editor">
-      <!-- Monaco mounts into its own element rather than #code-editor,
-           so the actions row can be a sibling below it: Monaco sizes
-           itself to its container and would otherwise lay the code out
-           underneath the buttons. -->
-      <div id="code-editor-mount"></div>
-      <div id="code-actions">
-        <label id="code-auto" title="Recompile as you type">
-          <input type="checkbox" id="code-auto-input" />
-          <span>auto</span>
-        </label>
-        <button id="code-compile" title="Recompile now (Cmd/Ctrl+Enter)">compile</button>
-        <button id="code-save" title="Write this file to disk (Cmd/Ctrl+S)">save</button>
-        <button id="code-reset" title="Discard edits and reload this file from disk">reset</button>
-        <div id="code-font">
-          <button id="code-font-dec" title="Smaller editor font" aria-label="Smaller editor font">−</button>
-          <button id="code-font-inc" title="Larger editor font" aria-label="Larger editor font">+</button>
+    <div id="code-header">
+        <div class="code-header-row">
+            <div class="code-header-row" id="code-editor-row">
+                <button class="code-tab code-tab-edit" id="code-editor-button" type="button">back to editor</button>
+            </div>
+            <div class="code-header-row" id="code-settings-row" hidden>
+                <button class="code-tab" id="code-sketch" type="button">sketch settings</button>
+                <button class="code-tab code-tab-save-sketch" id="code-save-sketch" type="button">save sketch</button>
+            </div>
+        <button class="code-tab" id="code-more" type="button" aria-label="More actions">…</button>
+        <div id="code-more-menu" hidden>
+          <button class="code-tab" type="button" id="code-save-as">save as...</button>
+          <button class="code-tab" type="button" id="code-capture">capture</button>
         </div>
       </div>
+      <div class="code-header-row" hidden>
+      </div>
     </div>
-    <div id="code-status"></div>
+    <div id="code-content">
+        <div id="code-editor-parent">
+            <div id="code-tabs"></div>
+            <div id="code-editor">
+            <!-- Monaco mounts into its own element rather than #code-editor,
+                so the actions row can be a sibling below it: Monaco sizes
+                itself to its container and would otherwise lay the code out
+                underneath the buttons. -->
+            <div id="code-actions">
+                <label id="code-auto" title="Recompile as you type">
+                <input type="checkbox" id="code-auto-input" />
+                <span>auto</span>
+                </label>
+                <button id="code-compile" title="Recompile now (Cmd/Ctrl+Enter)">compile</button>
+                <button id="code-save" title="Write this file to disk (Cmd/Ctrl+S)">save code</button>
+                <button id="code-reset" title="Discard edits and reload this file from disk">reset</button>
+                <div id="code-font">
+                <button id="code-font-dec" title="Smaller editor font" aria-label="Smaller editor font">−</button>
+                <button id="code-font-inc" title="Larger editor font" aria-label="Larger editor font">+</button>
+                </div>
+            </div>
+            <div id="code-editor-mount"></div>
+            </div>
+            <div id="code-status"></div>
+        </div>
+    </div>
   </div>
   <div id="code-panel-resize-handle"></div>
   <div id="viewport-column">
