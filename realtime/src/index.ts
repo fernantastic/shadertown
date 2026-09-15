@@ -170,6 +170,38 @@ export class MultiuserRoom {
     if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + SNAPSHOT_INTERVAL);
   }
 
+  private async snapshot(kind: "autosave" | "manual" = "autosave"): Promise<void> {
+    await this.persist();
+    if (!this.dirty || !this.roomId) return;
+    const shader = this.doc.getText("shader").toString();
+    const tweaks = String(this.doc.getMap("room").get("tweaks") ?? "{}");
+    const contentHash = await sha256(`${shader}\u0000${tweaks}`);
+    const current = await this.env.DB.prepare(
+      `SELECT k.id AS sketch_id, k.owner_id, k.current_revision_id, x.content_hash
+       FROM multiuser_rooms r
+       JOIN sketches k ON k.id = r.sketch_id
+       JOIN sketch_revisions x ON x.id = k.current_revision_id
+       WHERE r.id = ? AND r.archived_at IS NULL`,
+    ).bind(this.roomId).first<{ sketch_id: string; owner_id: string; current_revision_id: string; content_hash: string }>();
+    if (!current || contentHash === current.content_hash) return;
+    const revisionId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const editor = this.lastEditorId || current.owner_id;
+    await this.env.DB.batch([
+      this.env.DB.prepare(
+        `INSERT INTO sketch_revisions
+         (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(revisionId, current.sketch_id, shader, tweaks, contentHash, kind, editor, now),
+      this.env.DB.prepare("UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?")
+        .bind(revisionId, now, current.sketch_id),
+      this.env.DB.prepare("UPDATE multiuser_rooms SET updated_at = ? WHERE id = ?").bind(now, this.roomId),
+    ]);
+    this.dirty = false;
+    this.version++;
+    await this.ctx.storage.put({ dirty: false, version: this.version, lastEditorId: this.lastEditorId });
+  }
+
   async fetch(request: Request): Promise<Response> {
     await this.ready;
     if (request.method === "POST" && new URL(request.url).pathname === "/close") {
@@ -179,6 +211,10 @@ export class MultiuserRoom {
       this.dirty = false;
       await this.ctx.storage.deleteAll();
       this.doc.destroy();
+      return new Response(null, { status: 204 });
+    }
+    if (request.method === "POST" && new URL(request.url).pathname === "/snapshot") {
+      await this.snapshot(request.headers.get("x-snapshot-kind") === "manual" ? "manual" : "autosave");
       return new Response(null, { status: 204 });
     }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("Expected WebSocket", { status: 426 });

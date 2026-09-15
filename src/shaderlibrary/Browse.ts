@@ -198,8 +198,8 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
   const labels: Record<Online.SketchList, string> = {
     my: "My Shaders",
     class: "Class Shaders",
-    professor: "Professor Shaders",
-    rooms: "Multiuser Rooms",
+    professor: "Teacher Shaders",
+    rooms: "Party Shaders",
   };
   if (push) history.pushState({}, "", `/browse?list=${encodeURIComponent(list)}`);
   title.textContent = labels[list];
@@ -209,6 +209,9 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
   container.replaceChildren();
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.classList.toggle("active", button.dataset.list === list);
+  });
+  document.querySelectorAll<HTMLElement>("[data-list-description]").forEach((description) => {
+    description.hidden = description.dataset.listDescription !== list;
   });
   try {
     const sketches = await Online.listSketches(list);
@@ -251,7 +254,7 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
       if (visible.length) {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
-        heading.textContent = shared.length ? "Multiuser Rooms" : "";
+        heading.textContent = shared.length ? "Party Shaders" : "";
         if (heading.textContent) container.appendChild(heading);
         visible.forEach(addRoomCard);
       }
@@ -387,6 +390,7 @@ export async function initBrowse(): Promise<void> {
   exportAllButton.addEventListener("click", () => void exportAll());
   document.getElementById("library-header")!.appendChild(exportAllButton);
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
+  document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-browse")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-help")?.addEventListener("click", () => {

@@ -1,7 +1,7 @@
 <main id="browse-page">
   <section id="library-panel">
     <div id="browse-actions">
-      <div id="browse-create-actions"><button id="browse-new" type="button">New Shader</button><button id="browse-new-room" type="button">New Multiuser Room</button></div>
+      <div id="browse-create-actions"><button id="browse-new" type="button">New Shader</button><button id="browse-new-room" type="button">New Party Shader</button></div>
       <div id="browse-account"><span id="browse-user-name"></span><button id="browse-user-settings" type="button">User Settings</button></div>
     </div>
     <div id="library-header">
@@ -10,8 +10,14 @@
     <div id="library-tabs">
       <button type="button" data-list="my">My Shaders</button>
       <button type="button" data-list="class">Class Showcase</button>
-      <button type="button" data-list="professor">Lessons Shaders</button>
-      <button type="button" data-list="rooms">Multiuser Rooms</button>
+      <button type="button" data-list="professor">Teacher Shaders</button>
+      <button type="button" data-list="rooms">Party Shaders</button>
+    </div>
+    <div id="library-descriptions">
+      <p data-list-description="my">Shaders you created or own.</p>
+      <p data-list-description="class" hidden>Shaders shared with your section.</p>
+      <p data-list-description="professor" hidden>Shaders shared by teachers.</p>
+      <p data-list-description="rooms" hidden>Shaders people can edit together.</p>
     </div>
     <div id="library-status"></div>
     <div id="library-sketches"></div>

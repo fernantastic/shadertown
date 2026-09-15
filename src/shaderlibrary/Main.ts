@@ -784,8 +784,8 @@ async function openLibrary(list: Online.SketchList, shouldPushState = true): Pro
   const labels: Record<Online.SketchList, string> = {
     my: "My Shaders",
     class: "Class Shaders",
-    professor: "Professor Shaders",
-    rooms: "Multiuser Rooms",
+    professor: "Teacher Shaders",
+    rooms: "Party Shaders",
   };
   document.getElementById("app-row")!.hidden = true;
   document.getElementById("admin-page")!.hidden = true;
@@ -1206,6 +1206,7 @@ async function saveRuntimeSketch(
       } else {
         if (current.room && collaboration) {
           collaboration.setTweaks(tweaks.filePayload());
+          await Online.saveRevision(current.id, { kind: "manual" });
           return true;
         }
         if (!current.editable || current.historical) throw new Error("Use Save As to make an editable copy");

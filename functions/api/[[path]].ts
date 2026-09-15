@@ -432,10 +432,17 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
   const now = new Date().toISOString();
   const updates = [env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, class = ?, visibility = ?, editable_by = ?, updated_at = ? WHERE id = ?")
     .bind(title || sketch.title, note, category, sectionId, className, visibility, editableBy, now, sketch.id)];
-  if (sketch.room_id) {
+  if (roomActive(sketch)) {
     updates.push(env.DB.prepare("UPDATE multiuser_rooms SET section_id = ?, updated_at = ? WHERE id = ?")
       .bind(sketch.room_type === "section" ? sectionId : null, now, sketch.room_id));
-    if (editableBy === "only_me") updates.push(env.DB.prepare("UPDATE multiuser_rooms SET archived_at = ? WHERE id = ?").bind(now, sketch.room_id));
+    if (editableBy === "only_me") {
+      const room = env.ROOMS.get(env.ROOMS.idFromName(sketch.room_id!));
+      await room.fetch(new Request("https://room.internal/snapshot", {
+        method: "POST",
+        headers: { "x-room-user-id": user.id, "x-room-user-name": user.displayName },
+      }));
+      updates.push(env.DB.prepare("UPDATE multiuser_rooms SET archived_at = ? WHERE id = ?").bind(now, sketch.room_id));
+    }
   } else if (editableBy === "everyone") {
     const roomId = crypto.randomUUID();
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -811,7 +818,19 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (parts.length === 2 && request.method === "DELETE") return deleteSketch(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "GET") return listRevisions(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "POST") {
-      if (roomActive(sketch) || !canManage(user, sketch)) return error("Forbidden", 403);
+      if (!canManage(user, sketch)) return error("Forbidden", 403);
+      if (roomActive(sketch)) {
+        const body = await requestBody(request);
+        if (body.kind !== "manual") return error("Collaborative sketches only support manual snapshots", 403);
+        const object = env.ROOMS.get(env.ROOMS.idFromName(sketch.room_id!));
+        const snapshot = await object.fetch(new Request("https://room.internal/snapshot", {
+          method: "POST",
+          headers: { "x-room-user-id": user.id, "x-room-user-name": user.displayName, "x-snapshot-kind": "manual" },
+        }));
+        if (!snapshot.ok) return error("Could not snapshot the collaborative sketch", 503);
+        const current = await sketchById(env, sketch.id, user);
+        return json({ id: current?.current_revision_id ?? sketch.current_revision_id, unchanged: false });
+      }
       return json(await addRevision(env, user, sketch, await requestBody(request)));
     }
     if (parts[2] === "revisions" && parts[3] && request.method === "GET") return getSketch(env, user, sketch.id, parts[3]);
