@@ -3,6 +3,15 @@
   "name": "restofus-tool",
   "compatibility_date": "2026-09-14",
   "pages_build_output_dir": "./dist",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "MultiuserRoom",
+        "script_name": "restofus-tool-realtime"
+      }
+    ]
+  },
   "d1_databases": [
     {
       "binding": "DB",

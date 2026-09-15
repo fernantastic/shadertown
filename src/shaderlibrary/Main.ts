@@ -37,6 +37,7 @@ import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import * as Online from "../online";
 import { makeZip } from "../zip";
+import { SketchCollaboration } from "../collaboration/SketchCollaboration";
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
  *  Screenshot button to `<experiment-dir>/thumbnail.jpg`.
@@ -533,7 +534,14 @@ let runtimeSketch: {
   note: string;
   category: string;
   sectionId: string | null;
+  manageable: boolean;
+  room: Online.MultiuserRoomSummary | null;
 } | null = null;
+let collaboration: SketchCollaboration | null = null;
+let stopUniformObserver: (() => void) | null = null;
+let stopTweaksObserver: (() => void) | null = null;
+let collaborationUniformTimer: number | undefined;
+let collaborationTweaksTimer: number | undefined;
 let runtimeSave: Promise<boolean> | null = null;
 let runtimeAutosave: Promise<void> = Promise.resolve();
 let rafId = 0;
@@ -567,6 +575,7 @@ function urlForSketch(id: string, revisionId?: string): URL {
 function onlineDefinition(
   sketch: Online.SketchPackage,
   revisionId?: string,
+  roomClient?: SketchCollaboration | null,
 ): ExperimentDefinition {
   const project = onlineProject();
   const path = `${project.experimentsRootPath}/${sketch.id}/shader.frag`;
@@ -577,7 +586,7 @@ function onlineDefinition(
     date: compactDate(sketch.createdAt),
     draft: false,
     getExperimentCtor: async () => {
-      const emergency = !revisionId && sketch.editable
+      const emergency = !revisionId && sketch.editable && !sketch.room
         ? localStorage.getItem(Online.emergencyDraftKey(sketch.id))
         : null;
       if (emergency) {
@@ -588,6 +597,7 @@ function onlineDefinition(
         } catch {}
       }
       discardRuntimeSketch();
+      collaboration = roomClient ?? null;
       project.sourceLoaders[path] = async () => sketch.shader;
       setRuntimeTweaksFile(sketch.id, sketch.tweaks as TweaksFile);
       cachedThumbnailUrls.set(sketch.id, sketch.thumbnailUrl);
@@ -605,6 +615,8 @@ function onlineDefinition(
         note: sketch.note,
         category: sketch.category,
         sectionId: sketch.sectionId,
+        manageable: sketch.manageable,
+        room: sketch.room,
       };
       document.body.classList.add("online-sketch");
       document.body.classList.toggle("online-readonly", !sketch.editable || sketch.historical);
@@ -639,8 +651,21 @@ async function openOnlineSketch(
   shouldPushState = true,
 ): Promise<void> {
   const sketch = await Online.loadSketch(summary.id, revisionId);
+  let roomClient: SketchCollaboration | null = null;
+  if (sketch.room && !sketch.historical) {
+    roomClient = new SketchCollaboration(sketch.room, onlineUser);
+    try {
+      await roomClient.connect();
+    } catch (cause) {
+      roomClient.destroy();
+      throw cause;
+    }
+    sketch.shader = roomClient.shader.toString();
+    const sharedTweaks = roomClient.getTweaks();
+    if (sharedTweaks) sketch.tweaks = sharedTweaks;
+  }
   showEditorPage();
-  await launch(onlineDefinition(sketch, revisionId), shouldPushState, true);
+  await launch(onlineDefinition(sketch, revisionId, roomClient), shouldPushState, true);
   const url = urlForSketch(sketch.id, revisionId);
   history.replaceState({ expId: sketch.id }, "", url.toString());
 }
@@ -734,6 +759,7 @@ async function openLibrary(list: Online.SketchList, shouldPushState = true): Pro
     my: "My Shaders",
     class: "Class Shaders",
     professor: "Professor Shaders",
+    rooms: "Multiuser Rooms",
   };
   document.getElementById("app-row")!.hidden = true;
   document.getElementById("admin-page")!.hidden = true;
@@ -972,11 +998,88 @@ async function saveBundledSketchAs(newId: string, files: Record<string, string>)
 
 function discardRuntimeSketch(): void {
   if (!runtimeSketch) return;
+  stopUniformObserver?.();
+  stopUniformObserver = null;
+  stopTweaksObserver?.();
+  stopTweaksObserver = null;
+  window.clearInterval(collaborationUniformTimer);
+  window.clearTimeout(collaborationTweaksTimer);
+  collaborationUniformTimer = undefined;
+  collaborationTweaksTimer = undefined;
+  collaboration?.destroy();
+  collaboration = null;
   delete runtimeSketch.project.sourceLoaders[runtimeSketch.shaderPath];
   setRuntimeTweaksFile(runtimeSketch.id, null);
   cachedThumbnailUrls.delete(runtimeSketch.id);
   runtimeSketch = null;
   document.body.classList.remove("online-sketch");
+}
+
+function sameSharedValue(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function markCollaborativeUniformSaved(name: string): void {
+  const meta = activeExperiment?.uniformParser?.metas.find((item) => item.name === name);
+  if (!meta) return;
+  const namespace = tweaks.valuesGroup.nameSpace as Record<string, { value: unknown; saved: unknown }>;
+  const base = `${meta.folder} / ${meta.name}`;
+  const keys = meta.components > 1 && !meta.isColor
+    ? ["x", "y", "z", "w"].slice(0, meta.components).map((axis) => `${base}.${axis}`)
+    : [base];
+  for (const key of keys) {
+    const prop = namespace[key];
+    if (prop) prop.saved = Array.isArray(prop.value) ? prop.value.slice() : prop.value;
+  }
+}
+
+function applyCollaborativeUniforms(names: Iterable<string>): void {
+  if (!collaboration || !activeExperiment) return;
+  for (const name of names) {
+    const value = collaboration.uniforms.get(name);
+    if (typeof value === "number" || Array.isArray(value)) {
+      activeExperiment.setUniform(name, value);
+      markCollaborativeUniformSaved(name);
+    }
+  }
+}
+
+function scheduleCollaborativeTweaks(): void {
+  if (!collaboration || collaborationTweaksTimer !== undefined) return;
+  collaborationTweaksTimer = window.setTimeout(() => {
+    collaborationTweaksTimer = undefined;
+    collaboration?.setTweaks(tweaks.filePayload());
+  }, 1000);
+}
+
+function startCollaborativeRuntime(): void {
+  if (!collaboration || !activeExperiment || !runtimeSketch?.room) return;
+  const presence = document.getElementById("room-presence");
+  const pointers = document.getElementById("room-pointers");
+  if (presence && pointers) collaboration.attachPresence(presence, pointers, canvasEl);
+  applyCollaborativeUniforms(collaboration.uniforms.keys());
+  stopUniformObserver = collaboration.onUniforms((names) => applyCollaborativeUniforms(names));
+  stopTweaksObserver = collaboration.onTweaks((value) => {
+    if (!runtimeSketch || !collaboration) return;
+    setRuntimeTweaksFile(runtimeSketch.id, value);
+    void tweaks.loadTweaksFile(runtimeSketch.id).then(() => {
+      if (collaboration) applyCollaborativeUniforms(collaboration.uniforms.keys());
+    });
+  });
+  collaborationUniformTimer = window.setInterval(() => {
+    if (!collaboration || !activeExperiment) return;
+    let changed = false;
+    for (const meta of activeExperiment.uniformParser?.metas ?? []) {
+      if (meta.runtime) continue;
+      const value = activeExperiment.getUniform(meta.name);
+      if (typeof value !== "number" && !Array.isArray(value)) continue;
+      if (sameSharedValue(value, collaboration.uniforms.get(meta.name))) continue;
+      collaboration.setUniform(meta.name, value);
+      markCollaborativeUniformSaved(meta.name);
+      changed = true;
+    }
+    if (changed) scheduleCollaborativeTweaks();
+  }, 120);
 }
 
 async function saveRuntimeSketch(
@@ -1009,6 +1112,10 @@ async function saveRuntimeSketch(
         await copyThumbnail(current.thumbnailUrl, id);
         window.location.href = url.toString();
       } else {
+        if (current.room && collaboration) {
+          collaboration.setTweaks(tweaks.filePayload());
+          return true;
+        }
         if (!current.editable || current.historical) throw new Error("Use Save As to make an editable copy");
         localStorage.setItem(
           Online.emergencyDraftKey(current.id),
@@ -1040,7 +1147,7 @@ async function autosaveRuntimeSketch(
   files: Record<string, string>,
 ): Promise<boolean> {
   const current = runtimeSketch;
-  if (!current || !current.editable || current.historical) return false;
+  if (!current || !current.editable || current.historical || current.room) return false;
   let saved = false;
   runtimeAutosave = runtimeAutosave
     .catch(() => {})
@@ -1382,6 +1489,7 @@ async function launch(
     // the experiment's destroy() expects may not exist yet.
     activeExperiment = null;
     activeExperimentId = null;
+    if (runtimeSketch?.room) discardRuntimeSketch();
     loadingOverlay?.classList.add("hidden");
     return;
   }
@@ -1390,6 +1498,7 @@ async function launch(
   // sketch tweaks() + sources), loads the committed tweaks.json, and the loop's
   // applyTweaks() drives uniforms/passes/textures/extensions from there.
   await tweaks?.launch(activeExperiment, shaderCanvas, activeExperimentId);
+  startCollaborativeRuntime();
 
   // Toggled, not added: switching from a sketch with timelines to one without
   // used to leave the class behind, which showed an empty panel â€” and now
@@ -1425,7 +1534,7 @@ async function launch(
     if (activeExperiment !== launched) return; // superseded while we waited
 
     // 3. Render the very first frame so the canvas has the new content
-    shaderCanvas.time = 0;
+    shaderCanvas.time = runtimeSketch?.room ? (Date.now() / 1000) % 4096 : 0;
     launched.applyTweaks();
     // This first update() also reconciles each particle system's amount against
     // the settings tweaks.launch() just applied, swapping in each system's real
@@ -1888,7 +1997,11 @@ function loop(): void {
   const delta = now - lastTime;
   lastTime = now;
   // The capture tab's scrub stands in for elapsed time while it is open.
-  const time = preview ? tickPreview(delta) : now - startTime;
+  const time = preview
+    ? tickPreview(delta)
+    : runtimeSketch?.room
+      ? (Date.now() / 1000) % 4096
+      : now - startTime;
 
   shaderCanvas.time = time;
   shaderCanvas.mouseX = input.pointer(0).pos.x;
@@ -2103,6 +2216,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           activeExperimentId: () => activeExperimentId,
           projects,
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
+          collaborative: () => !!runtimeSketch?.room && !runtimeSketch.historical,
+          bindCollaborativeModel: (model, editor) => collaboration
+            ? collaboration.bindModel(model, editor)
+            : Promise.resolve(),
           onlineMetadata: () => runtimeSketch ? {
             title: runtimeSketch.title,
             note: runtimeSketch.note,
@@ -2110,6 +2227,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             sectionId: runtimeSketch.sectionId,
             visibility: runtimeSketch.visibility,
             editable: runtimeSketch.editable,
+            manageable: runtimeSketch.manageable,
+            collaborative: !!runtimeSketch.room,
             historical: runtimeSketch.historical,
             isAdmin: onlineUser.role === "admin",
             sections: availableSections,
@@ -2124,6 +2243,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               sectionId: null,
               visibility: "professor" as const,
               editable: false,
+              manageable: false,
+              collaborative: false,
               historical: false,
               isAdmin: onlineUser.role === "admin",
               sections: availableSections,
@@ -2362,7 +2483,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     }
     if (window.location.pathname === "/browse" || window.location.pathname === "/") {
       const requested = new URLSearchParams(window.location.search).get("list");
-      const list: Online.SketchList = requested === "class" || requested === "professor" ? requested : "my";
+      const list: Online.SketchList = requested === "class" || requested === "professor" || requested === "rooms" ? requested : "my";
       void openLibrary(list, false);
       return;
     }
@@ -2398,7 +2519,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     : undefined;
   if (window.location.pathname === "/browse" || !initialExpId) {
     const requested = initialParams.get("list");
-    const list: Online.SketchList = requested === "class" || requested === "professor" ? requested : "my";
+    const list: Online.SketchList = requested === "class" || requested === "professor" || requested === "rooms" ? requested : "my";
     void openLibrary(list, false);
   } else if (initialDefinition) {
     launch(initialDefinition, false);

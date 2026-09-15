@@ -2134,6 +2134,90 @@ button {
     display: none;
 }
 
+#room-presence {
+    position: absolute;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 8;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    max-width: calc(100% - 1.5rem);
+    padding: 0.45rem 0.6rem;
+    color: #f7f7f2;
+    font: 0.72rem monospace;
+    background: rgba(16, 16, 16, 0.82);
+    border: 1px solid #555;
+}
+
+#room-presence[hidden] {
+    display: none;
+}
+
+.room-person::before {
+    display: inline-block;
+    width: 0.55rem;
+    height: 0.55rem;
+    margin-right: 0.25rem;
+    content: "";
+    background: var(--room-person-color);
+    border-radius: 50%;
+}
+
+#room-presence button {
+    padding: 0.1rem 0.35rem;
+    color: inherit;
+    font: inherit;
+    background: #242424;
+    border: 1px solid #666;
+}
+
+#room-pointers {
+    position: absolute;
+    inset: 0;
+    z-index: 7;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.room-pointer {
+    position: absolute;
+    width: 0;
+    height: 0;
+    color: var(--room-person-color);
+    border-top: 0.8rem solid currentColor;
+    border-right: 0.5rem solid transparent;
+    transform: translate(-0.15rem, -0.15rem) rotate(-35deg);
+    transition: left 180ms linear, top 180ms linear;
+}
+
+.room-pointer span {
+    position: absolute;
+    top: 0.2rem;
+    left: 0.45rem;
+    padding: 0.15rem 0.3rem;
+    color: #111;
+    white-space: nowrap;
+    font: 0.65rem monospace;
+    background: var(--room-person-color);
+    transform: rotate(35deg);
+}
+
+.yRemoteSelectionHead {
+    position: relative;
+}
+
+.yRemoteSelectionHead::after {
+    position: absolute;
+    bottom: 100%;
+    left: -2px;
+    z-index: 20;
+    padding: 1px 4px;
+    color: #111;
+    white-space: nowrap;
+    font: 10px monospace;
+}
+
 #account-scrim {
     display: grid;
     place-items: center;
@@ -2179,10 +2263,17 @@ button {
     border-color: var(--accent-border);
 }
 
-#browse-new {
-    display: block;
+#browse-create-actions {
+    display: grid;
+    gap: 0.6rem;
     width: min(28rem, 100%);
     margin: 0 0 1.25rem;
+}
+
+#browse-new,
+#browse-new-room {
+    display: block;
+    width: 100%;
     padding: 1rem 1.25rem;
     color: var(--button-color);
     background: var(--button-background);
@@ -2190,6 +2281,10 @@ button {
     font: bold 1rem monospace;
     text-align: left;
     cursor: pointer;
+}
+
+#browse-new-room {
+    border-width: 1px;
 }
 
 #browse-actions {
@@ -2430,6 +2525,42 @@ button {
     margin-top: 2rem;
     padding-top: 1rem;
     border-top: 1px solid #555;
+}
+
+#admin-rooms {
+    margin-top: 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid #555;
+}
+
+#admin-section-rooms,
+#admin-room-list {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.admin-room-row {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1fr) minmax(8rem, 1fr) auto auto auto;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.7rem;
+    border: 1px solid #444;
+}
+
+.admin-room-row button,
+#admin-room-new {
+    padding: 0.65rem;
+    color: inherit;
+    background: #181818;
+    border: 1px solid #666;
+}
+
+#admin-room-status {
+    min-height: 1.2em;
+    margin-top: 0.75rem;
+    color: #ff8d8d;
 }
 
 #admin-categories-status {

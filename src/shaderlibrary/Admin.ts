@@ -1,4 +1,6 @@
 import * as Online from "../online";
+import defaultShaderSource from "./assets/default/shader.frag?raw";
+import defaultTweaks from "./assets/default/tweaks.json";
 
 async function requireUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
@@ -72,6 +74,7 @@ async function loadUsers(): Promise<void> {
   sections = data.sections;
   categoryNames = data.categories;
   renderCategories();
+  await renderRooms();
   list.replaceChildren();
   for (const user of data.users) {
     const row = document.createElement("div");
@@ -89,6 +92,93 @@ async function loadUsers(): Promise<void> {
     row.append(name, username, section, edit);
     list.appendChild(row);
   }
+}
+
+async function createRoom(type: "section" | "invite", sectionId?: string): Promise<void> {
+  const status = document.getElementById("admin-room-status")!;
+  status.textContent = "Creating…";
+  try {
+    const { sketch } = await Online.createRoom({ type, sectionId, shader: defaultShaderSource, tweaks: defaultTweaks });
+    window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
+  } catch (cause) {
+    status.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+async function copyInvite(roomId: string, button: HTMLButtonElement): Promise<void> {
+  try {
+    const token = await Online.newRoomInvite(roomId);
+    const url = `${window.location.origin}/browse#join=${encodeURIComponent(roomId)}.${encodeURIComponent(token)}`;
+    await navigator.clipboard.writeText(url);
+    button.textContent = "Copied";
+    window.setTimeout(() => { button.textContent = "New invite link"; }, 1800);
+  } catch (cause) {
+    document.getElementById("admin-room-status")!.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+async function renderRooms(): Promise<void> {
+  const sectionList = document.getElementById("admin-section-rooms")!;
+  const roomList = document.getElementById("admin-room-list")!;
+  const status = document.getElementById("admin-room-status")!;
+  const rooms = await Online.listRooms();
+  sectionList.replaceChildren();
+  roomList.replaceChildren();
+  const sectionRooms = new Map(rooms.filter((room) => room.room?.type === "section").map((room) => [room.room!.sectionId, room]));
+  for (const section of sections) {
+    const row = document.createElement("div");
+    row.className = "admin-room-row";
+    const name = document.createElement("strong");
+    name.textContent = section.name;
+    const state = document.createElement("span");
+    const existing = sectionRooms.get(section.id);
+    state.textContent = existing ? existing.title : "No section room";
+    const action = document.createElement("button");
+    action.type = "button";
+    action.textContent = existing ? "Open" : "Create section room";
+    action.onclick = () => existing
+      ? window.location.assign(`/sketch/${encodeURIComponent(existing.id)}`)
+      : void createRoom("section", section.id);
+    row.append(name, state, action);
+    sectionList.appendChild(row);
+  }
+  for (const room of rooms) {
+    const row = document.createElement("div");
+    row.className = "admin-room-row";
+    const name = document.createElement("strong");
+    name.textContent = room.title;
+    const detail = document.createElement("span");
+    detail.textContent = room.room?.type === "section"
+      ? `${room.sectionName ?? "Section"} · ${room.room.memberCount} members`
+      : `${room.ownerName} · ${room.room?.memberCount ?? 0} members`;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.textContent = "Open";
+    open.onclick = () => window.location.assign(`/sketch/${encodeURIComponent(room.id)}`);
+    row.append(name, detail, open);
+    if (room.room?.canInvite) {
+      const invite = document.createElement("button");
+      invite.type = "button";
+      invite.textContent = "New invite link";
+      invite.onclick = () => void copyInvite(room.room!.id, invite);
+      row.appendChild(invite);
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.onclick = async () => {
+      if (!room.room || !window.confirm(`Delete ${room.title}? This cannot be undone.`)) return;
+      try {
+        await Online.deleteRoom(room.room.id);
+        await renderRooms();
+      } catch (cause) {
+        status.textContent = cause instanceof Error ? cause.message : String(cause);
+      }
+    };
+    row.appendChild(remove);
+    roomList.appendChild(row);
+  }
+  status.textContent = "";
 }
 
 function renderCategories(): void {
@@ -132,6 +222,7 @@ export async function initAdmin(): Promise<void> {
   document.getElementById("header-new")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-admin")!.hidden = true;
   document.getElementById("admin-new")!.addEventListener("click", () => fillForm());
+  document.getElementById("admin-room-new")!.addEventListener("click", () => void createRoom("invite"));
   document.getElementById("admin-categories-save")!.addEventListener("click", async () => {
     const status = document.getElementById("admin-categories-status")!;
     status.textContent = "Saving…";

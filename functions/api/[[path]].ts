@@ -1,5 +1,6 @@
 interface Env {
   DB: D1Database;
+  ROOMS: DurableObjectNamespace;
 }
 
 interface AppUser {
@@ -26,6 +27,21 @@ interface SketchRow {
   category: string;
   owner_name?: string;
   section_name?: string | null;
+  room_id?: string | null;
+  room_type?: "section" | "invite" | null;
+  room_section_id?: string | null;
+  room_created_by?: string | null;
+  room_invite_enabled?: number | null;
+  room_archived_at?: string | null;
+  room_member?: number | null;
+}
+
+interface RoomRow extends SketchRow {
+  room_id: string;
+  room_type: "section" | "invite";
+  room_created_by: string;
+  room_invite_enabled: number;
+  member_count?: number;
 }
 
 const encoder = new TextEncoder();
@@ -117,24 +133,49 @@ function publicUser(user: AppUser): Omit<AppUser, "id"> {
   };
 }
 
+function roomActive(sketch: SketchRow): boolean {
+  return !!sketch.room_id && !sketch.room_archived_at;
+}
+
 function canRead(user: AppUser, sketch: SketchRow): boolean {
+  if (roomActive(sketch)) {
+    if (user.role === "admin") return true;
+    if (sketch.room_type === "section") return !!user.sectionId && sketch.room_section_id === user.sectionId;
+    return sketch.room_created_by === user.id || sketch.room_member === 1;
+  }
   if (user.role === "admin" || sketch.owner_id === user.id) return true;
   if (sketch.visibility === "professor") return true;
   return sketch.visibility === "class" && sketch.section_id === user.sectionId;
 }
 
-function canWrite(user: AppUser, sketch: SketchRow): boolean {
+function canEditContent(user: AppUser, sketch: SketchRow): boolean {
+  if (roomActive(sketch)) return canRead(user, sketch);
   return sketch.owner_id === user.id;
 }
 
-async function sketchById(env: Env, id: string): Promise<SketchRow | null> {
+function canManage(user: AppUser, sketch: SketchRow): boolean {
+  if (roomActive(sketch)) return user.role === "admin";
+  return sketch.owner_id === user.id;
+}
+
+function canInvite(user: AppUser, sketch: SketchRow): boolean {
+  return roomActive(sketch) && sketch.room_type === "invite" &&
+    (user.role === "admin" || sketch.room_created_by === user.id);
+}
+
+async function sketchById(env: Env, id: string, user?: AppUser): Promise<SketchRow | null> {
   return env.DB.prepare(
-    `SELECT k.*, u.display_name AS owner_name, s.name AS section_name
+    `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
+            r.id AS room_id, r.room_type, r.section_id AS room_section_id,
+            r.created_by AS room_created_by, r.invite_enabled AS room_invite_enabled,
+            r.archived_at AS room_archived_at,
+            EXISTS(SELECT 1 FROM multiuser_room_members rm WHERE rm.room_id = r.id AND rm.user_id = ?) AS room_member
      FROM sketches k
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = k.section_id
+     LEFT JOIN multiuser_rooms r ON r.sketch_id = k.id
      WHERE k.id = ?`,
-  ).bind(id).first<SketchRow>();
+  ).bind(user?.id ?? "", id).first<SketchRow>();
 }
 
 function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
@@ -151,7 +192,15 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     updatedAt: row.updated_at,
     note: row.note,
     category: row.category,
-    editable: canWrite(user, row),
+    editable: canEditContent(user, row),
+    manageable: canManage(user, row),
+    room: roomActive(row) ? {
+      id: row.room_id,
+      type: row.room_type,
+      sectionId: row.room_section_id,
+      canInvite: canInvite(user, row),
+      memberCount: Number((row as RoomRow).member_count ?? 0),
+    } : null,
     thumbnailUrl: `/api/sketches/${row.id}/thumbnail?v=${encodeURIComponent(row.updated_at)}`,
   };
 }
@@ -264,6 +313,7 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   } else if (list !== "my") {
     return error("Unknown sketch list");
   }
+  where = `(${where}) AND NOT EXISTS (SELECT 1 FROM multiuser_rooms mr WHERE mr.sketch_id = k.id AND mr.archived_at IS NULL)`;
   const result = await env.DB.prepare(
     `SELECT k.*, u.display_name AS owner_name, s.name AS section_name
      FROM sketches k
@@ -299,12 +349,12 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
        VALUES (?, ?, ?, ?, ?, 'create', ?, ?)`,
     ).bind(revisionId, id, shader, tweaks, contentHash, user.id, now),
   ]);
-  const sketch = await sketchById(env, id);
+  const sketch = await sketchById(env, id, user);
   return json({ sketch: sketchSummary(user, sketch!) }, 201);
 }
 
 async function getSketch(env: Env, user: AppUser, id: string, revisionId?: string): Promise<Response> {
-  const sketch = await sketchById(env, id);
+  const sketch = await sketchById(env, id, user);
   if (!sketch || !canRead(user, sketch)) return error("Sketch not found", 404);
   const requestedRevision = revisionId ?? sketch.current_revision_id;
   const revision = await env.DB.prepare(
@@ -326,7 +376,7 @@ async function getSketch(env: Env, user: AppUser, id: string, revisionId?: strin
 }
 
 async function updateSketch(request: Request, env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
-  if (!canWrite(user, sketch)) return error("Forbidden", 403);
+  if (!canManage(user, sketch)) return error("Forbidden", 403);
   const body = await requestBody(request);
   const title = body.title === undefined ? sketch.title : String(body.title).trim().slice(0, 120);
   const note = body.note === undefined ? sketch.note : String(body.note).slice(0, 4000);
@@ -336,9 +386,16 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
     if (body.category !== undefined) category = String(body.category).trim().slice(0, 120);
     if (body.sectionId !== undefined) {
       const candidate = body.sectionId === null ? null : String(body.sectionId);
+      if (sketch.room_type === "section" && !candidate) return error("A section room must have a section");
       if (candidate) {
         const section = await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(candidate).first();
         if (!section) return error("Section not found");
+        if (sketch.room_type === "section") {
+          const occupied = await env.DB.prepare(
+            "SELECT id FROM multiuser_rooms WHERE room_type = 'section' AND section_id = ? AND archived_at IS NULL AND id <> ?",
+          ).bind(candidate, sketch.room_id).first();
+          if (occupied) return error("This section already has a multiuser room", 409);
+        }
       }
       sectionId = candidate;
     }
@@ -358,13 +415,18 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
     if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   }
   const now = new Date().toISOString();
-  await env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, visibility = ?, updated_at = ? WHERE id = ?")
-    .bind(title || sketch.title, note, category, sectionId, visibility, now, sketch.id).run();
-  return json({ sketch: sketchSummary(user, (await sketchById(env, sketch.id))!) });
+  const updates = [env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, visibility = ?, updated_at = ? WHERE id = ?")
+    .bind(title || sketch.title, note, category, sectionId, visibility, now, sketch.id)];
+  if (sketch.room_id) {
+    updates.push(env.DB.prepare("UPDATE multiuser_rooms SET section_id = ?, updated_at = ? WHERE id = ?")
+      .bind(sketch.room_type === "section" ? sectionId : null, now, sketch.room_id));
+  }
+  await env.DB.batch(updates);
+  return json({ sketch: sketchSummary(user, (await sketchById(env, sketch.id, user))!) });
 }
 
 async function saveThumbnail(request: Request, env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
-  if (!canWrite(user, sketch)) return error("Forbidden", 403);
+  if (!canManage(user, sketch)) return error("Forbidden", 403);
   const body = await requestBody(request);
   const match = String(body.dataUrl ?? "").match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
   if (!match) return error("Invalid thumbnail");
@@ -377,7 +439,11 @@ async function saveThumbnail(request: Request, env: Env, user: AppUser, sketch: 
 }
 
 async function deleteSketch(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
-  if (!canWrite(user, sketch)) return error("Forbidden", 403);
+  if (!canManage(user, sketch)) return error("Forbidden", 403);
+  if (roomActive(sketch)) {
+    const object = env.ROOMS.get(env.ROOMS.idFromName(sketch.room_id!));
+    await object.fetch(new Request("https://room.internal/close", { method: "POST" }));
+  }
   await env.DB.prepare("DELETE FROM sketches WHERE id = ?").bind(sketch.id).run();
   return json({ ok: true });
 }
@@ -404,6 +470,141 @@ async function listRevisions(env: Env, user: AppUser, sketch: SketchRow): Promis
      WHERE r.sketch_id = ? ORDER BY r.created_at DESC`,
   ).bind(sketch.id).all();
   return json({ revisions: result.results.map((row) => ({ ...row, thumbnailUrl: `/api/sketches/${sketch.id}/thumbnail` })) });
+}
+
+async function roomSketchById(env: Env, roomId: string, user: AppUser): Promise<SketchRow | null> {
+  const room = await env.DB.prepare("SELECT sketch_id FROM multiuser_rooms WHERE id = ? AND archived_at IS NULL")
+    .bind(roomId).first<{ sketch_id: string }>();
+  return room ? sketchById(env, room.sketch_id, user) : null;
+}
+
+async function listRooms(env: Env, user: AppUser): Promise<Response> {
+  const access = user.role === "admin"
+    ? "1 = 1"
+    : `(r.room_type = 'section' AND r.section_id = ?)
+       OR r.created_by = ?
+       OR EXISTS(SELECT 1 FROM multiuser_room_members mx WHERE mx.room_id = r.id AND mx.user_id = ?)`;
+  const args = user.role === "admin" ? [] : [user.sectionId, user.id, user.id];
+  const result = await env.DB.prepare(
+    `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
+            r.id AS room_id, r.room_type, r.section_id AS room_section_id,
+            r.created_by AS room_created_by, r.invite_enabled AS room_invite_enabled,
+            r.archived_at AS room_archived_at,
+            EXISTS(SELECT 1 FROM multiuser_room_members rm WHERE rm.room_id = r.id AND rm.user_id = ?) AS room_member,
+            CASE WHEN r.room_type = 'section'
+              THEN (SELECT COUNT(*) FROM users su WHERE su.role = 'student' AND su.section_id = r.section_id)
+              ELSE (SELECT COUNT(*) FROM multiuser_room_members rc WHERE rc.room_id = r.id)
+            END AS member_count
+     FROM multiuser_rooms r
+     JOIN sketches k ON k.id = r.sketch_id
+     JOIN users u ON u.id = k.owner_id
+     LEFT JOIN sections s ON s.id = r.section_id
+     WHERE r.archived_at IS NULL AND (${access})
+     ORDER BY CASE WHEN r.room_type = 'section' THEN 0 ELSE 1 END, r.updated_at DESC`,
+  ).bind(user.id, ...args).all<RoomRow>();
+  return json({ rooms: result.results.map((room) => sketchSummary(user, room)) });
+}
+
+async function createRoom(request: Request, env: Env, user: AppUser): Promise<Response> {
+  const body = await requestBody(request);
+  const { shader, tweaks } = packageFields(body);
+  const roomType = user.role === "admin" && body.type === "section" ? "section" : "invite";
+  const sectionId = roomType === "section" ? String(body.sectionId ?? "") : null;
+  let title = "";
+  if (roomType === "section") {
+    const section = await env.DB.prepare("SELECT name FROM sections WHERE id = ?").bind(sectionId).first<{ name: string }>();
+    if (!section) return error("Section not found", 404);
+    const existing = await env.DB.prepare(
+      "SELECT id FROM multiuser_rooms WHERE room_type = 'section' AND section_id = ? AND archived_at IS NULL",
+    ).bind(sectionId).first();
+    if (existing) return error("This section already has a multiuser room", 409);
+    title = `${section.name} Room`;
+  } else {
+    const count = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM multiuser_rooms WHERE room_type = 'invite' AND created_by = ? AND archived_at IS NULL",
+    ).bind(user.id).first<{ count: number }>();
+    if (user.role !== "admin" && Number(count?.count ?? 0) >= 3) return error("You can have up to three active rooms", 409);
+  }
+  const roomId = crypto.randomUUID();
+  const sketchId = crypto.randomUUID();
+  const revisionId = crypto.randomUUID();
+  const inviteToken = roomType === "invite" ? hex(crypto.getRandomValues(new Uint8Array(32))) : null;
+  const now = new Date().toISOString();
+  title ||= `Room ${roomId.slice(0, 8)}`;
+  const contentHash = await sha256(`${shader}\u0000${tweaks}`);
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO sketches
+       (id, owner_id, section_id, title, visibility, current_revision_id, source_sketch_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'private', ?, NULL, ?, ?)`,
+    ).bind(sketchId, user.id, sectionId, title, revisionId, now, now),
+    env.DB.prepare(
+      `INSERT INTO sketch_revisions
+       (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, 'create', ?, ?)`,
+    ).bind(revisionId, sketchId, shader, tweaks, contentHash, user.id, now),
+    env.DB.prepare(
+      `INSERT INTO multiuser_rooms
+       (id, sketch_id, room_type, section_id, created_by, invite_token_hash, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(roomId, sketchId, roomType, sectionId, user.id, inviteToken ? await sha256(inviteToken) : null, now, now),
+  ];
+  if (roomType === "invite") {
+    statements.push(env.DB.prepare(
+      "INSERT INTO multiuser_room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)",
+    ).bind(roomId, user.id, now));
+  }
+  await env.DB.batch(statements);
+  const sketch = await sketchById(env, sketchId, user);
+  return json({ sketch: sketchSummary(user, sketch!), inviteToken }, 201);
+}
+
+async function joinRoom(request: Request, env: Env, user: AppUser, roomId: string): Promise<Response> {
+  const body = await requestBody(request);
+  const token = String(body.token ?? "");
+  const room = await env.DB.prepare(
+    "SELECT invite_token_hash, invite_enabled, room_type FROM multiuser_rooms WHERE id = ? AND archived_at IS NULL",
+  ).bind(roomId).first<{ invite_token_hash: string | null; invite_enabled: number; room_type: string }>();
+  if (!room || room.room_type !== "invite" || !room.invite_enabled || !room.invite_token_hash) return error("Invite not found", 404);
+  if (!constantTimeEqual(await sha256(token), room.invite_token_hash)) return error("Invite not found", 404);
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO multiuser_room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)",
+  ).bind(roomId, user.id, new Date().toISOString()).run();
+  const sketch = await roomSketchById(env, roomId, user);
+  return json({ sketch: sketchSummary(user, sketch!) });
+}
+
+async function rotateRoomInvite(env: Env, user: AppUser, roomId: string): Promise<Response> {
+  const sketch = await roomSketchById(env, roomId, user);
+  if (!sketch || !canInvite(user, sketch)) return error("Forbidden", 403);
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare(
+    "UPDATE multiuser_rooms SET invite_token_hash = ?, invite_enabled = 1, updated_at = ? WHERE id = ?",
+  ).bind(await sha256(token), new Date().toISOString(), roomId).run();
+  return json({ token });
+}
+
+async function deleteRoom(env: Env, user: AppUser, roomId: string): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const room = await env.DB.prepare("SELECT sketch_id FROM multiuser_rooms WHERE id = ?").bind(roomId).first<{ sketch_id: string }>();
+  if (!room) return error("Room not found", 404);
+  const object = env.ROOMS.get(env.ROOMS.idFromName(roomId));
+  await object.fetch(new Request("https://room.internal/close", { method: "POST" }));
+  await env.DB.prepare("DELETE FROM sketches WHERE id = ?").bind(room.sketch_id).run();
+  return json({ ok: true });
+}
+
+async function openRoomSocket(request: Request, env: Env, user: AppUser, roomId: string): Promise<Response> {
+  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return error("Expected WebSocket", 426);
+  const sketch = await roomSketchById(env, roomId, user);
+  if (!sketch || !canRead(user, sketch)) return error("Room not found", 404);
+  const headers = new Headers(request.headers);
+  headers.set("x-room-id", roomId);
+  headers.set("x-room-user-id", user.id);
+  headers.set("x-room-user-name", user.displayName);
+  const forwarded = new Request(request, { headers });
+  const room = env.ROOMS.get(env.ROOMS.idFromName(roomId));
+  return room.fetch(forwarded);
 }
 
 async function adminData(env: Env, user: AppUser): Promise<Response> {
@@ -557,17 +758,23 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "POST") return createUser(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "PATCH") return updateStudent(request, env, user, parts[2]);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "DELETE") return deleteStudent(env, user, parts[2]);
+    if (parts[0] === "rooms" && parts.length === 1 && request.method === "GET") return listRooms(env, user);
+    if (parts[0] === "rooms" && parts.length === 1 && request.method === "POST") return createRoom(request, env, user);
+    if (parts[0] === "rooms" && parts[1] === "live" && parts[2] && request.method === "GET") return openRoomSocket(request, env, user, parts[2]);
+    if (parts[0] === "rooms" && parts[1] && parts[2] === "join" && request.method === "POST") return joinRoom(request, env, user, parts[1]);
+    if (parts[0] === "rooms" && parts[1] && parts[2] === "invite" && request.method === "POST") return rotateRoomInvite(env, user, parts[1]);
+    if (parts[0] === "rooms" && parts[1] && parts.length === 2 && request.method === "DELETE") return deleteRoom(env, user, parts[1]);
     if (parts[0] !== "sketches") return error("Not found", 404);
     if (parts.length === 1 && request.method === "GET") return listSketches(request, env, user);
     if (parts.length === 1 && request.method === "POST") return createSketch(request, env, user);
-    const sketch = parts[1] ? await sketchById(env, parts[1]) : null;
+    const sketch = parts[1] ? await sketchById(env, parts[1], user) : null;
     if (!sketch) return error("Sketch not found", 404);
     if (parts.length === 2 && request.method === "GET") return getSketch(env, user, sketch.id, url.searchParams.get("revision") ?? undefined);
     if (parts.length === 2 && request.method === "PATCH") return updateSketch(request, env, user, sketch);
     if (parts.length === 2 && request.method === "DELETE") return deleteSketch(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "GET") return listRevisions(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "POST") {
-      if (!canWrite(user, sketch)) return error("Forbidden", 403);
+      if (roomActive(sketch) || !canManage(user, sketch)) return error("Forbidden", 403);
       return json(await addRevision(env, user, sketch, await requestBody(request)));
     }
     if (parts[2] === "revisions" && parts[3] && request.method === "GET") return getSketch(env, user, sketch.id, parts[3]);

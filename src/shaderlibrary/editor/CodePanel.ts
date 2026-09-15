@@ -98,6 +98,11 @@ export interface CodePanelHost {
    */
   saveSketchAs(newId: string, files: Record<string, string>): Promise<void>;
   runtimeSketchIndexSource(): string | null;
+  collaborative(): boolean;
+  bindCollaborativeModel(
+    model: Monaco.editor.ITextModel,
+    editor: Monaco.editor.IStandaloneCodeEditor,
+  ): Promise<void>;
   onlineMetadata(): {
     title: string;
     note: string;
@@ -105,6 +110,8 @@ export interface CodePanelHost {
     sectionId: string | null;
     visibility: "private" | "class" | "professor";
     editable: boolean;
+    manageable: boolean;
+    collaborative: boolean;
     historical: boolean;
     isAdmin: boolean;
     sections: Array<{ id: string; name: string }>;
@@ -722,11 +729,14 @@ export async function setupCodePanel(
       forkTab.type = "button";
     }
     const currentMetadata = host.onlineMetadata();
+    const canManageSettings = !currentMetadata?.collaborative || currentMetadata.manageable;
+    sketchTab.hidden = !canManageSettings;
     forkTab.hidden = !currentMetadata || currentMetadata.editable;
     forkTab.onclick = () => void host.forkSketch();
     headerTopRow.appendChild(forkTab);
 
     if (saveSketchTab) {
+      saveSketchTab.hidden = !canManageSettings;
       saveSketchTab.title = "Save shader files, variations, and sketch settings";
       saveSketchTab.onclick = () => void saveSketch();
       headerTopRow.appendChild(saveSketchTab);
@@ -787,8 +797,14 @@ export async function setupCodePanel(
       );
       file.model.onDidChangeContent(() => {
         const value = file.model!.getValue();
-        file.dirty = value !== file.diskText;
-        writeDraft(file.path, file.dirty ? value : null);
+        if (host.collaborative() && file.kind === "sketch") {
+          file.diskText = value;
+          file.dirty = false;
+          writeDraft(file.path, null);
+        } else {
+          file.dirty = value !== file.diskText;
+          writeDraft(file.path, file.dirty ? value : null);
+        }
         lastEditAt = Date.now();
         renderTabs();
         // An open scrubber follows the number being typed. The caret watcher
@@ -799,6 +815,9 @@ export async function setupCodePanel(
         const scrubbing = scrubber.onBufferChanged();
         if (!quietEdit && !scrubbing) scheduleRecompile(file);
       });
+      if (host.collaborative() && file.kind === "sketch") {
+        await host.bindCollaborativeModel(file.model, editor);
+      }
       // A restored draft hasn't been compiled into the running shader yet.
       if (file.dirty) scheduleRecompile(file);
     }
@@ -2083,7 +2102,7 @@ export async function setupCodePanel(
   /** Write every staged change: params into index.ts, the rest into tweaks.json. */
   const saveSketchSettings = async () => {
     const metadata = host.onlineMetadata();
-    if (metadata && (!metadata.editable || metadata.historical)) {
+    if (metadata && (!metadata.manageable || metadata.historical)) {
       setSketchSaveState("This shader is read only. Fork it to save changes.", "error");
       return;
     }

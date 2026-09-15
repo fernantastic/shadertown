@@ -1,0 +1,283 @@
+import * as Y from "yjs";
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
+import * as syncProtocol from "y-protocols/sync";
+
+interface Env {
+  DB: D1Database;
+}
+
+interface SocketInfo {
+  userId: string;
+  name: string;
+  color: string;
+  clients: Record<string, number>;
+}
+
+const MESSAGE_SYNC = 0;
+const MESSAGE_AWARENESS = 1;
+const MESSAGE_QUERY_AWARENESS = 3;
+const SNAPSHOT_INTERVAL = 5 * 60 * 1000;
+
+function colorFor(value: string): string {
+  let hash = 0;
+  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+  const hue = Math.abs(hash) % 360;
+  return `hsl(${hue} 72% 62%)`;
+}
+
+function broadcast(ctx: DurableObjectState, message: ArrayBuffer | Uint8Array, except?: WebSocket): void {
+  for (const socket of ctx.getWebSockets()) {
+    if (socket !== except && socket.readyState === WebSocket.OPEN) socket.send(message);
+  }
+}
+
+function awarenessMessage(update: Uint8Array): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
+  encoding.writeVarUint8Array(encoder, update);
+  return encoding.toUint8Array(encoder);
+}
+
+function trustedAwareness(update: Uint8Array, info: SocketInfo): Uint8Array {
+  const decoder = decoding.createDecoder(update);
+  const encoder = encoding.createEncoder();
+  const count = decoding.readVarUint(decoder);
+  encoding.writeVarUint(encoder, count);
+  for (let i = 0; i < count; i++) {
+    const clientId = decoding.readVarUint(decoder);
+    const clock = decoding.readVarUint(decoder);
+    const encodedState = decoding.readVarString(decoder);
+    let state = JSON.parse(encodedState) as Record<string, unknown> | null;
+    if (state) state = { ...state, user: { id: info.userId, name: info.name, color: info.color } };
+    encoding.writeVarUint(encoder, clientId);
+    encoding.writeVarUint(encoder, clock);
+    encoding.writeVarString(encoder, JSON.stringify(state));
+    info.clients[String(clientId)] = clock;
+  }
+  return encoding.toUint8Array(encoder);
+}
+
+function removedAwareness(info: SocketInfo): Uint8Array | null {
+  const entries = Object.entries(info.clients);
+  if (!entries.length) return null;
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, entries.length);
+  for (const [clientId, clock] of entries) {
+    encoding.writeVarUint(encoder, Number(clientId));
+    encoding.writeVarUint(encoder, clock + 1);
+    encoding.writeVarString(encoder, "null");
+  }
+  return awarenessMessage(encoding.toUint8Array(encoder));
+}
+
+async function sha256(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export class MultiuserRoom {
+  private doc = new Y.Doc();
+  private roomId = "";
+  private version = 0;
+  private lastEditorId = "";
+  private dirty = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private ready: Promise<void>;
+
+  constructor(private ctx: DurableObjectState, private env: Env) {
+    this.ready = this.ctx.blockConcurrencyWhile(async () => {
+      const stored = await this.ctx.storage.get(["roomId", "ydoc", "dirty", "version", "lastEditorId"]);
+      this.roomId = String(stored.get("roomId") ?? "");
+      this.version = Number(stored.get("version") ?? 0);
+      this.lastEditorId = String(stored.get("lastEditorId") ?? "");
+      this.dirty = stored.get("dirty") === true;
+      const state = stored.get("ydoc");
+      if (state instanceof ArrayBuffer) Y.applyUpdate(this.doc, new Uint8Array(state), this);
+      this.doc.on("update", (update: Uint8Array, origin: unknown) => this.onDocumentUpdate(update, origin));
+    });
+  }
+
+  private async initialize(roomId: string): Promise<void> {
+    if (this.roomId) {
+      if (this.roomId !== roomId) throw new Error("Room mismatch");
+      return;
+    }
+    const revision = await this.env.DB.prepare(
+      `SELECT k.current_revision_id, x.shader_frag, x.tweaks_json
+       FROM multiuser_rooms r
+       JOIN sketches k ON k.id = r.sketch_id
+       JOIN sketch_revisions x ON x.id = k.current_revision_id
+       WHERE r.id = ? AND r.archived_at IS NULL`,
+    ).bind(roomId).first<{ shader_frag: string; tweaks_json: string }>();
+    if (!revision) throw new Error("Room not found");
+    this.roomId = roomId;
+    this.doc.transact(() => {
+      this.doc.getText("shader").insert(0, revision.shader_frag);
+      this.doc.getMap("room").set("tweaks", revision.tweaks_json);
+    }, this);
+    await this.ctx.storage.put({
+      roomId,
+      ydoc: Y.encodeStateAsUpdate(this.doc).buffer,
+      dirty: false,
+      version: this.version,
+      lastEditorId: "",
+    });
+  }
+
+  private onDocumentUpdate(update: Uint8Array, origin: unknown): void {
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, MESSAGE_SYNC);
+    syncProtocol.writeUpdate(encoder, update);
+    broadcast(this.ctx, encoding.toUint8Array(encoder), origin instanceof WebSocket ? origin : undefined);
+    if (origin === this) return;
+    this.version++;
+    this.dirty = true;
+    if (origin instanceof WebSocket) this.lastEditorId = (origin.deserializeAttachment() as SocketInfo | null)?.userId ?? this.lastEditorId;
+    if (this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.ctx.waitUntil(this.persist());
+    }, 1000);
+  }
+
+  private async persist(): Promise<void> {
+    if (!this.dirty) return;
+    await this.ctx.storage.put({
+      ydoc: Y.encodeStateAsUpdate(this.doc).buffer,
+      dirty: true,
+      version: this.version,
+      lastEditorId: this.lastEditorId,
+    });
+    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + SNAPSHOT_INTERVAL);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    await this.ready;
+    if (request.method === "POST" && new URL(request.url).pathname === "/close") {
+      for (const socket of this.ctx.getWebSockets()) socket.close(4404, "Room deleted");
+      if (this.persistTimer) clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      this.dirty = false;
+      await this.ctx.storage.deleteAll();
+      this.doc.destroy();
+      return new Response(null, { status: 204 });
+    }
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("Expected WebSocket", { status: 426 });
+    const roomId = request.headers.get("x-room-id") ?? "";
+    const userId = request.headers.get("x-room-user-id") ?? "";
+    const name = request.headers.get("x-room-user-name") ?? "";
+    if (!roomId || !userId || !name) return new Response("Forbidden", { status: 403 });
+    await this.initialize(roomId);
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    const info: SocketInfo = { userId, name, color: colorFor(userId), clients: {} };
+    server.serializeAttachment(info);
+    this.ctx.acceptWebSocket(server);
+    const sync = encoding.createEncoder();
+    encoding.writeVarUint(sync, MESSAGE_SYNC);
+    syncProtocol.writeSyncStep1(sync, this.doc);
+    server.send(encoding.toUint8Array(sync));
+    const query = encoding.createEncoder();
+    encoding.writeVarUint(query, MESSAGE_QUERY_AWARENESS);
+    broadcast(this.ctx, encoding.toUint8Array(query), server);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    await this.ready;
+    if (!(message instanceof ArrayBuffer) || message.byteLength > 2_000_000) {
+      socket.close(4400, "Invalid message");
+      return;
+    }
+    try {
+      const decoder = decoding.createDecoder(new Uint8Array(message));
+      const type = decoding.readVarUint(decoder);
+      if (type === MESSAGE_SYNC) {
+        const encoder = encoding.createEncoder();
+        encoding.writeVarUint(encoder, MESSAGE_SYNC);
+        syncProtocol.readSyncMessage(decoder, encoder, this.doc, socket);
+        if (encoding.length(encoder) > 1) socket.send(encoding.toUint8Array(encoder));
+        return;
+      }
+      if (type === MESSAGE_AWARENESS) {
+        const info = socket.deserializeAttachment() as SocketInfo;
+        const update = trustedAwareness(decoding.readVarUint8Array(decoder), info);
+        socket.serializeAttachment(info);
+        broadcast(this.ctx, awarenessMessage(update), socket);
+        return;
+      }
+      if (type === MESSAGE_QUERY_AWARENESS) broadcast(this.ctx, new Uint8Array(message), socket);
+    } catch {
+      socket.close(4400, "Invalid message");
+    }
+  }
+
+  async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
+    const info = socket.deserializeAttachment() as SocketInfo | null;
+    const removed = info ? removedAwareness(info) : null;
+    if (removed) broadcast(this.ctx, removed, socket);
+    socket.close(code, reason);
+    if (this.ctx.getWebSockets().length === 0 && this.dirty) {
+      if (this.persistTimer) clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      await this.persist();
+      await this.ctx.storage.setAlarm(Date.now() + 15_000);
+    }
+  }
+
+  async webSocketError(socket: WebSocket): Promise<void> {
+    socket.close(1011, "Connection error");
+  }
+
+  async alarm(): Promise<void> {
+    await this.ready;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      await this.persist();
+    }
+    const dirty = await this.ctx.storage.get<boolean>("dirty");
+    if (!dirty || !this.roomId) return;
+    const snapshotVersion = this.version;
+    const shader = this.doc.getText("shader").toString();
+    const tweaks = String(this.doc.getMap("room").get("tweaks") ?? "{}");
+    const contentHash = await sha256(`${shader}\u0000${tweaks}`);
+    const current = await this.env.DB.prepare(
+      `SELECT k.id AS sketch_id, k.owner_id, k.current_revision_id, x.content_hash
+       FROM multiuser_rooms r
+       JOIN sketches k ON k.id = r.sketch_id
+       JOIN sketch_revisions x ON x.id = k.current_revision_id
+       WHERE r.id = ? AND r.archived_at IS NULL`,
+    ).bind(this.roomId).first<{ sketch_id: string; owner_id: string; current_revision_id: string; content_hash: string }>();
+    if (!current) return;
+    if (current.content_hash !== contentHash) {
+      const editor = this.lastEditorId
+        ? await this.env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(this.lastEditorId).first<{ id: string }>()
+        : null;
+      const revisionId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      await this.env.DB.batch([
+        this.env.DB.prepare(
+          `INSERT INTO sketch_revisions
+           (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, 'autosave', ?, ?)`,
+        ).bind(revisionId, current.sketch_id, shader, tweaks, contentHash, editor?.id ?? current.owner_id, now),
+        this.env.DB.prepare("UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?")
+          .bind(revisionId, now, current.sketch_id),
+        this.env.DB.prepare("UPDATE multiuser_rooms SET updated_at = ? WHERE id = ?").bind(now, this.roomId),
+      ]);
+    }
+    const changedAgain = this.version !== snapshotVersion;
+    this.dirty = changedAgain;
+    await this.ctx.storage.put("dirty", changedAgain);
+    if (changedAgain) await this.ctx.storage.setAlarm(Date.now() + SNAPSHOT_INTERVAL);
+  }
+}
+
+export default {
+  fetch(): Response {
+    return new Response("Not found", { status: 404 });
+  },
+};

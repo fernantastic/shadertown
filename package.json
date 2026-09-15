@@ -9,13 +9,15 @@
   "scripts": {
     "dev": "vite",
     "dev:cloudflare": "npx wrangler pages dev dist",
+    "dev:realtime": "npx wrangler dev --config realtime/wrangler.jsonc",
     "dev:local": "npm run db:migrate:local && npm run build && npx wrangler pages dev dist",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "db:migrate:local": "npx wrangler d1 migrations apply restofus-f26 --local",
     "db:migrate:remote": "npx wrangler d1 migrations apply restofus-f26 --remote",
-    "deploy": "npx wrangler pages deploy dist --project-name restofus-tool"
+    "deploy": "npx wrangler pages deploy dist --project-name restofus-tool",
+    "deploy:realtime": "npx wrangler deploy --config realtime/wrangler.jsonc"
   },
   "devDependencies": {
     "@types/node": "^25.9.5",
@@ -27,8 +29,13 @@
   "dependencies": {
     "delaunator": "^5.1.0",
     "gifenc": "^1.0.3",
+    "lib0": "^0.2.117",
     "mediabunny": "^1.51.0",
-    "monaco-editor": "^0.55.0"
+    "monaco-editor": "^0.55.0",
+    "y-monaco": "^0.1.6",
+    "y-protocols": "^1.0.7",
+    "y-websocket": "^3.1.0",
+    "yjs": "^13.6.32"
   },
   "peerDependencies": {
     "three": "^0.184.0"

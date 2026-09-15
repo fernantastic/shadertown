@@ -26,7 +26,7 @@ async function requireUser(): Promise<Online.OnlineUser> {
   if (existing) {
     return existing;
   }
-  window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search + window.location.hash)}`);
   return new Promise(() => {});
   const form = document.getElementById("account-form") as HTMLFormElement;
   const error = document.getElementById("account-error")!;
@@ -140,6 +140,34 @@ async function createSketch(): Promise<void> {
   window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
 }
 
+async function createMultiuserRoom(): Promise<void> {
+  const status = document.getElementById("library-status")!;
+  status.textContent = "Creating room…";
+  try {
+    const { sketch } = await Online.createRoom({
+      type: "invite",
+      shader: defaultShaderSource,
+      tweaks: defaultTweaks,
+    });
+    window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
+  } catch (cause) {
+    status.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+async function copyRoomInvite(sketch: Online.SketchSummary, button: HTMLButtonElement): Promise<void> {
+  if (!sketch.room) return;
+  try {
+    const token = await Online.newRoomInvite(sketch.room.id);
+    const url = `${window.location.origin}/browse#join=${encodeURIComponent(sketch.room.id)}.${encodeURIComponent(token)}`;
+    await navigator.clipboard.writeText(url);
+    button.textContent = "Invite link copied";
+    window.setTimeout(() => { button.textContent = "Copy new invite link"; }, 1800);
+  } catch (cause) {
+    button.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
 async function exportAll(): Promise<void> {
   const sketches = await Online.listSketches("my");
   const archive: Record<string, string | Uint8Array> = {};
@@ -171,6 +199,7 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
     my: "My Shaders",
     class: "Class Shaders",
     professor: "Professor Shaders",
+    rooms: "Multiuser Rooms",
   };
   if (push) history.pushState({}, "", `/browse?list=${encodeURIComponent(list)}`);
   title.textContent = labels[list];
@@ -183,10 +212,35 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
   });
   try {
     const sketches = await Online.listSketches(list);
-    const categoryOrder = await Online.categories();
+    const categoryOrder = list === "rooms" ? [] : await Online.categories();
     if (requestId !== browseRequest) return;
     sketches.sort((a, b) => list === "class" ? a.ownerName.localeCompare(b.ownerName) || b.updatedAt.localeCompare(a.updatedAt) : b.updatedAt.localeCompare(a.updatedAt));
     sketches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    if (list === "rooms") {
+      for (const sketch of sketches) {
+        const entry = card(
+          sketch.title,
+          [sketch.room?.type === "section" ? sketch.sectionName : `Created by ${sketch.ownerName}`, `${sketch.room?.memberCount ?? 0} members`, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
+          sketch.thumbnailUrl,
+          `/sketch/${encodeURIComponent(sketch.id)}`,
+          new Date(sketch.updatedAt).toLocaleString(),
+        );
+        if (sketch.room?.canInvite) {
+          const inviteButton = document.createElement("button");
+          inviteButton.type = "button";
+          inviteButton.textContent = "Copy new invite link";
+          inviteButton.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            void copyRoomInvite(sketch, inviteButton);
+          });
+          entry.querySelector(".library-card-copy")?.appendChild(inviteButton);
+        }
+        container.appendChild(entry);
+      }
+      status.textContent = sketches.length ? "" : "No multiuser rooms yet.";
+      return;
+    }
     const addGroupedCard = (sketch: Online.SketchSummary) => container.appendChild(card(
       sketch.title,
       [sketch.ownerName, sketch.sectionName, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
@@ -287,11 +341,23 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
 
 function selectedList(): Online.SketchList {
   const value = new URLSearchParams(window.location.search).get("list");
-  return value === "class" || value === "professor" ? value : "my";
+  return value === "class" || value === "professor" || value === "rooms" ? value : "my";
 }
 
 export async function initBrowse(): Promise<void> {
   const user = await requireUser();
+  let invitationError = "";
+  const invitation = window.location.hash.match(/^#join=([^.]+)\.(.+)$/);
+  if (invitation) {
+    try {
+      const sketch = await Online.joinRoom(decodeURIComponent(invitation[1]), decodeURIComponent(invitation[2]));
+      window.location.replace(`/sketch/${encodeURIComponent(sketch.id)}`);
+      return;
+    } catch (cause) {
+      history.replaceState(history.state, "", `${window.location.pathname}${window.location.search}`);
+      invitationError = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
   document.getElementById("header-signin")!.textContent = user.displayName;
   document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("browse-user-name")!.textContent = user.displayName;
@@ -312,6 +378,7 @@ export async function initBrowse(): Promise<void> {
   });
   document.getElementById("header-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("browse-new")!.addEventListener("click", () => void createSketch());
+  document.getElementById("browse-new-room")!.addEventListener("click", () => void createMultiuserRoom());
   document.getElementById("header-admin")!.addEventListener("click", () => {
     window.location.href = "/admin";
   });
@@ -320,5 +387,6 @@ export async function initBrowse(): Promise<void> {
   });
   window.addEventListener("popstate", () => void render(selectedList(), false));
   await render(selectedList(), window.location.pathname === "/");
+  if (invitationError) document.getElementById("library-status")!.textContent = invitationError;
   if (new URLSearchParams(window.location.search).get("new") === "1") void createSketch();
 }
