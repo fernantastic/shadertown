@@ -35,8 +35,8 @@
                 <span>auto</span>
                 </label>
                 <button id="code-compile" title="Recompile now (Cmd/Ctrl+Enter)">compile</button>
-                <button id="code-save" title="Write this file to disk (Cmd/Ctrl+S)">save code</button>
-                <button id="code-reset" title="Discard edits and reload this file from disk">reset</button>
+                <button id="code-save" title="Write this file to disk (Cmd/Ctrl+S)" hidden>save code</button>
+                <button id="code-reset" title="Discard edits and reload this file from disk" hidden>reset</button>
                 <div id="code-font">
                 <button id="code-font-dec" title="Smaller editor font" aria-label="Smaller editor font">−</button>
                 <button id="code-font-inc" title="Larger editor font" aria-label="Larger editor font">+</button>
@@ -57,7 +57,7 @@
         <button id="touch-btn"></button>
         <button id="replay-btn">replay</button>
         <button id="pause-btn" class="hidden">⏸</button>
-        <button id="menu-btn" class="icon-btn" title="Menu" aria-label="Menu"
+        <button id="menu-btn" class="icon-btn" title="Menu" aria-label="Menu" hidden
                 aria-haspopup="menu" aria-expanded="false" aria-controls="menu-sidebar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
         </button>

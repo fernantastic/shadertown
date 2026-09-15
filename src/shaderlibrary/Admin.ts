@@ -35,10 +35,12 @@ let categoryNames: string[] = [];
 
 function fillForm(user?: Online.AdminUserRecord): void {
   const form = document.getElementById("admin-form") as HTMLFormElement;
+  const deleteButton = document.getElementById("admin-delete") as HTMLButtonElement;
   const password = document.getElementById("admin-password") as HTMLInputElement;
   const role = document.getElementById("admin-role") as HTMLSelectElement;
   const select = document.getElementById("admin-section") as HTMLSelectElement;
   form.hidden = false;
+  deleteButton.hidden = !user;
   (document.getElementById("admin-user-id") as HTMLInputElement).value = user?.id ?? "";
   (document.getElementById("admin-display-name") as HTMLInputElement).value = user?.display_name ?? "";
   (document.getElementById("admin-username") as HTMLInputElement).value = user?.username ?? "";
@@ -84,15 +86,7 @@ async function loadUsers(): Promise<void> {
     edit.type = "button";
     edit.textContent = "Edit";
     edit.addEventListener("click", () => fillForm(user));
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "Delete";
-    remove.addEventListener("click", async () => {
-      if (!window.confirm(`Delete ${user.display_name}? This cannot be undone.`)) return;
-      try { await Online.deleteStudent(user.id); await loadUsers(); }
-      catch (cause) { window.alert(cause instanceof Error ? cause.message : String(cause)); }
-    });
-    row.append(name, username, section, edit, remove);
+    row.append(name, username, section, edit);
     list.appendChild(row);
   }
 }
@@ -161,6 +155,19 @@ export async function initAdmin(): Promise<void> {
   document.getElementById("admin-cancel")!.addEventListener("click", () => {
     form.hidden = true;
     error.textContent = "";
+  });
+  document.getElementById("admin-delete")!.addEventListener("click", async () => {
+    const id = (document.getElementById("admin-user-id") as HTMLInputElement).value;
+    const name = (document.getElementById("admin-display-name") as HTMLInputElement).value;
+    if (!id || !window.confirm(`Delete ${name}? This cannot be undone.`)) return;
+    try {
+      await Online.deleteStudent(id);
+      form.hidden = true;
+      error.textContent = "";
+      await loadUsers();
+    } catch (cause) {
+      error.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
