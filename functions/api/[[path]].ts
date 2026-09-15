@@ -19,6 +19,8 @@ interface SketchRow {
   section_id: string | null;
   title: string;
   visibility: "private" | "class" | "professor";
+  editable_by: "only_me" | "everyone";
+  class: string;
   current_revision_id: string;
   source_sketch_id: string | null;
   created_at: string;
@@ -150,11 +152,12 @@ function canRead(user: AppUser, sketch: SketchRow): boolean {
 
 function canEditContent(user: AppUser, sketch: SketchRow): boolean {
   if (roomActive(sketch)) return canRead(user, sketch);
-  return sketch.owner_id === user.id;
+  return sketch.owner_id === user.id || (sketch.editable_by === "everyone" && canRead(user, sketch));
 }
 
 function canManage(user: AppUser, sketch: SketchRow): boolean {
-  if (roomActive(sketch)) return user.role === "admin";
+  if (roomActive(sketch)) return user.role === "admin" ||
+    (sketch.room_type === "invite" && sketch.room_created_by === user.id);
   return sketch.owner_id === user.id;
 }
 
@@ -183,6 +186,8 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     id: row.id,
     title: row.title,
     visibility: row.visibility,
+    className: row.class,
+    editableBy: row.editable_by,
     ownerName: row.owner_name,
     sectionId: row.section_id,
     sectionName: row.section_name,
@@ -340,9 +345,9 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO sketches
-       (id, owner_id, section_id, title, visibility, current_revision_id, source_sketch_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'private', ?, ?, ?, ?)`,
-    ).bind(id, user.id, user.sectionId, title, revisionId, sourceSketchId, now, now),
+       (id, owner_id, section_id, class, title, visibility, editable_by, current_revision_id, source_sketch_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'private', 'everyone', ?, ?, ?, ?)`,
+    ).bind(id, user.id, user.sectionId, user.className, title, revisionId, sourceSketchId, now, now),
     env.DB.prepare(
       `INSERT INTO sketch_revisions
        (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
@@ -382,8 +387,18 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
   const note = body.note === undefined ? sketch.note : String(body.note).slice(0, 4000);
   let category = sketch.category;
   let sectionId = sketch.section_id;
+  let className = sketch.class;
+  let editableBy = sketch.editable_by;
   if (user.role === "admin") {
+    if (body.editableBy !== undefined) {
+      if (body.editableBy !== "only_me" && body.editableBy !== "everyone") return error("Invalid editable by value");
+      editableBy = body.editableBy;
+    }
     if (body.category !== undefined) category = String(body.category).trim().slice(0, 120);
+    if (body.className !== undefined) {
+      className = String(body.className).trim().slice(0, 80);
+      if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
+    }
     if (body.sectionId !== undefined) {
       const candidate = body.sectionId === null ? null : String(body.sectionId);
       if (sketch.room_type === "section" && !candidate) return error("A section room must have a section");
@@ -415,11 +430,19 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
     if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   }
   const now = new Date().toISOString();
-  const updates = [env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, visibility = ?, updated_at = ? WHERE id = ?")
-    .bind(title || sketch.title, note, category, sectionId, visibility, now, sketch.id)];
+  const updates = [env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, class = ?, visibility = ?, editable_by = ?, updated_at = ? WHERE id = ?")
+    .bind(title || sketch.title, note, category, sectionId, className, visibility, editableBy, now, sketch.id)];
   if (sketch.room_id) {
     updates.push(env.DB.prepare("UPDATE multiuser_rooms SET section_id = ?, updated_at = ? WHERE id = ?")
       .bind(sketch.room_type === "section" ? sectionId : null, now, sketch.room_id));
+    if (editableBy === "only_me") updates.push(env.DB.prepare("UPDATE multiuser_rooms SET archived_at = ? WHERE id = ?").bind(now, sketch.room_id));
+  } else if (editableBy === "everyone") {
+    const roomId = crypto.randomUUID();
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    updates.push(env.DB.prepare(
+      "INSERT INTO multiuser_rooms (id, sketch_id, room_type, section_id, created_by, invite_token_hash, created_at, updated_at) VALUES (?, ?, 'invite', NULL, ?, ?, ?, ?)",
+    ).bind(roomId, sketch.id, sketch.owner_id, await sha256(token), now, now));
+    updates.push(env.DB.prepare("INSERT INTO multiuser_room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)").bind(roomId, sketch.owner_id, now));
   }
   await env.DB.batch(updates);
   return json({ sketch: sketchSummary(user, (await sketchById(env, sketch.id, user))!) });
@@ -483,8 +506,12 @@ async function listRooms(env: Env, user: AppUser): Promise<Response> {
     ? "1 = 1"
     : `(r.room_type = 'section' AND r.section_id = ?)
        OR r.created_by = ?
-       OR EXISTS(SELECT 1 FROM multiuser_room_members mx WHERE mx.room_id = r.id AND mx.user_id = ?)`;
-  const args = user.role === "admin" ? [] : [user.sectionId, user.id, user.id];
+       OR EXISTS(SELECT 1 FROM multiuser_room_members mx WHERE mx.room_id = r.id AND mx.user_id = ?)
+       OR (r.room_type = 'invite' AND (
+         k.visibility = 'professor'
+         OR (k.visibility = 'class' AND (k.section_id = ? OR k.section_id IS NULL))
+       ))`;
+  const args = user.role === "admin" ? [] : [user.sectionId, user.id, user.id, user.sectionId];
   const result = await env.DB.prepare(
     `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
             r.id AS room_id, r.room_type, r.section_id AS room_section_id,
@@ -508,23 +535,13 @@ async function listRooms(env: Env, user: AppUser): Promise<Response> {
 async function createRoom(request: Request, env: Env, user: AppUser): Promise<Response> {
   const body = await requestBody(request);
   const { shader, tweaks } = packageFields(body);
-  const roomType = user.role === "admin" && body.type === "section" ? "section" : "invite";
-  const sectionId = roomType === "section" ? String(body.sectionId ?? "") : null;
+  const roomType = "invite";
+  const sectionId = user.role === "admin" && body.sectionId ? String(body.sectionId) : null;
   let title = "";
-  if (roomType === "section") {
-    const section = await env.DB.prepare("SELECT name FROM sections WHERE id = ?").bind(sectionId).first<{ name: string }>();
-    if (!section) return error("Section not found", 404);
-    const existing = await env.DB.prepare(
-      "SELECT id FROM multiuser_rooms WHERE room_type = 'section' AND section_id = ? AND archived_at IS NULL",
-    ).bind(sectionId).first();
-    if (existing) return error("This section already has a multiuser room", 409);
-    title = `${section.name} Room`;
-  } else {
-    const count = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM multiuser_rooms WHERE room_type = 'invite' AND created_by = ? AND archived_at IS NULL",
-    ).bind(user.id).first<{ count: number }>();
-    if (user.role !== "admin" && Number(count?.count ?? 0) >= 3) return error("You can have up to three active rooms", 409);
-  }
+  const count = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM multiuser_rooms WHERE room_type = 'invite' AND created_by = ? AND archived_at IS NULL",
+  ).bind(user.id).first<{ count: number }>();
+  if (user.role !== "admin" && Number(count?.count ?? 0) >= 3) return error("You can have up to three active rooms", 409);
   const roomId = crypto.randomUUID();
   const sketchId = crypto.randomUUID();
   const revisionId = crypto.randomUUID();
@@ -609,7 +626,7 @@ async function openRoomSocket(request: Request, env: Env, user: AppUser, roomId:
 
 async function adminData(env: Env, user: AppUser): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
-  const [users, sections, categories] = await Promise.all([
+  const [users, sections, categories, classes] = await Promise.all([
     env.DB.prepare(
       `SELECT u.id, u.username, u.display_name, u.role, u.section_id, u.class, s.name AS section_name, u.created_at
        FROM users u LEFT JOIN sections s ON s.id = u.section_id
@@ -617,8 +634,26 @@ async function adminData(env: Env, user: AppUser): Promise<Response> {
     ).all(),
     env.DB.prepare("SELECT id, name FROM sections ORDER BY name").all(),
     env.DB.prepare("SELECT name FROM category_order ORDER BY position").all(),
+    env.DB.prepare("SELECT name FROM class_values ORDER BY position").all(),
   ]);
-  return json({ users: users.results, sections: sections.results, categories: categories.results.map((row) => String((row as { name: string }).name)) });
+  return json({ users: users.results, sections: sections.results, categories: categories.results.map((row) => String((row as { name: string }).name)), classes: classes.results.map((row) => String((row as { name: string }).name)) });
+}
+
+async function classValues(env: Env): Promise<Response> {
+  const result = await env.DB.prepare("SELECT name FROM class_values ORDER BY position").all();
+  return json({ classes: result.results.map((row) => String((row as { name: string }).name)) });
+}
+
+async function updateClassValues(request: Request, env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const body = await requestBody(request);
+  const classes = Array.isArray(body.classes) ? body.classes.map(String).map((name) => name.trim()).filter(Boolean) : [];
+  if (new Set(classes).size !== classes.length) return error("Classes must be unique");
+  await env.DB.prepare("UPDATE users SET class = '' WHERE class NOT IN (SELECT name FROM json_each(?))").bind(JSON.stringify(classes)).run();
+  await env.DB.prepare("UPDATE sketches SET class = '' WHERE class NOT IN (SELECT name FROM json_each(?))").bind(JSON.stringify(classes)).run();
+  await env.DB.prepare("DELETE FROM class_values").run();
+  for (const [position, name] of classes.entries()) await env.DB.prepare("INSERT INTO class_values (name, position) VALUES (?, ?)").bind(name, position).run();
+  return json({ classes });
 }
 
 async function categoryOrder(env: Env): Promise<Response> {
@@ -753,7 +788,9 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return json({ sections: result.results });
     }
     if (request.method === "GET" && parts.join("/") === "categories") return categoryOrder(env);
+    if (request.method === "GET" && parts.join("/") === "classes") return classValues(env);
     if (request.method === "PATCH" && parts.join("/") === "admin/categories") return updateCategoryOrder(request, env, user);
+    if (request.method === "PATCH" && parts.join("/") === "admin/classes") return updateClassValues(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "GET") return adminData(env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "POST") return createUser(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "PATCH") return updateStudent(request, env, user, parts[2]);

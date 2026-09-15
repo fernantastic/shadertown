@@ -107,6 +107,8 @@ export interface CodePanelHost {
     title: string;
     note: string;
     category: string;
+    className: string;
+    editableBy: "only_me" | "everyone";
     sectionId: string | null;
     visibility: "private" | "class" | "professor";
     editable: boolean;
@@ -116,11 +118,14 @@ export interface CodePanelHost {
     isAdmin: boolean;
     sections: Array<{ id: string; name: string }>;
     categories: string[];
+    classes: string[];
   } | null;
   saveOnlineMetadata(input: {
     title?: string;
     note?: string;
     category?: string;
+    className?: string;
+    editableBy?: "only_me" | "everyone";
     sectionId?: string | null;
     visibility?: "private" | "class" | "professor";
   }): Promise<void>;
@@ -1539,6 +1544,8 @@ export async function setupCodePanel(
     title: string;
     note: string;
     category: string;
+    className?: string;
+    editableBy: "only_me" | "everyone";
     sectionId: string | null;
     visibility: "private" | "class" | "professor";
   }> = {};
@@ -1795,6 +1802,37 @@ export async function setupCodePanel(
         category.disabled = !editable;
         category.addEventListener("change", () => { pendingMetadata.category = category.value; syncSketchBar(); });
         metadataRow("category", category);
+        const classSelect = document.createElement("select");
+        classSelect.className = "code-sketch-input";
+        for (const value of ["", ...metadata.classes]) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = value || "No class";
+          option.selected = value === String(pendingMetadata.className ?? metadata.className);
+          classSelect.appendChild(option);
+        }
+        classSelect.disabled = !editable;
+        classSelect.addEventListener("change", () => { pendingMetadata.className = classSelect.value; syncSketchBar(); });
+        metadataRow("class", classSelect);
+        const editableBy = document.createElement("select");
+        editableBy.className = "code-sketch-input";
+        for (const [value, label] of [["only_me", "Only me"], ["everyone", "Everyone"]] as const) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = label;
+          option.selected = value === String(pendingMetadata.editableBy ?? metadata.editableBy);
+          editableBy.appendChild(option);
+        }
+        editableBy.disabled = !editable;
+        editableBy.addEventListener("change", () => { pendingMetadata.editableBy = editableBy.value as "only_me" | "everyone"; syncSketchBar(); });
+        metadataRow("editable by", editableBy);
+        const editableByWarning = document.createElement("small");
+        editableByWarning.textContent = "anyone can edit this!";
+        editableByWarning.hidden = String(pendingMetadata.editableBy ?? metadata.editableBy) !== "everyone";
+        metadataRow("", editableByWarning);
+        editableBy.addEventListener("change", () => {
+          editableByWarning.hidden = editableBy.value !== "everyone";
+        });
         const sectionSelect = document.createElement("select");
         sectionSelect.className = "code-sketch-input";
         const all = document.createElement("option");
@@ -2354,6 +2392,10 @@ export async function setupCodePanel(
     renderTabs();
   };
 
+  window.addEventListener("room-settings-change", () => {
+    renderTabs();
+    if (sketchView) renderSketchView();
+  });
   void refresh();
   return {
     refresh,

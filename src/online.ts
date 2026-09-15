@@ -21,6 +21,8 @@ export interface SketchSummary {
   id: string;
   title: string;
   visibility: "private" | "class" | "professor";
+  className: string;
+  editableBy: "only_me" | "everyone";
   ownerName: string;
   sectionId: string | null;
   sectionName: string | null;
@@ -166,7 +168,7 @@ export async function saveRevision(
 
 export async function updateSketch(
   id: string,
-  input: { title?: string; note?: string; category?: string; sectionId?: string | null; visibility?: SketchSummary["visibility"] },
+  input: { title?: string; note?: string; category?: string; className?: string; editableBy?: "only_me" | "everyone"; sectionId?: string | null; visibility?: SketchSummary["visibility"] },
 ): Promise<SketchSummary> {
   const response = await fetch(`/api/sketches/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -218,8 +220,20 @@ export async function categories(): Promise<string[]> {
   return (await responseJson<{ categories: string[] }>(await fetch("/api/categories"))).categories;
 }
 
-export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: string[] }> {
+export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: string[]; classes: string[] }> {
   return responseJson(await fetch("/api/admin/users"));
+}
+
+export async function classes(): Promise<string[]> {
+  return (await responseJson<{ classes: string[] }>(await fetch("/api/classes"))).classes;
+}
+
+export async function updateClassOrder(classes: string[]): Promise<string[]> {
+  return (await responseJson<{ classes: string[] }>(await fetch("/api/admin/classes", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ classes }),
+  }))).classes;
 }
 
 export async function updateCategoryOrder(categories: string[]): Promise<string[]> {

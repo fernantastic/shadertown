@@ -104,17 +104,35 @@ export class MultiuserRoom {
       return;
     }
     const revision = await this.env.DB.prepare(
-      `SELECT k.current_revision_id, x.shader_frag, x.tweaks_json
+      `SELECT k.current_revision_id, k.title, k.note, k.category, k.class, k.section_id, k.visibility,
+              x.shader_frag, x.tweaks_json
        FROM multiuser_rooms r
        JOIN sketches k ON k.id = r.sketch_id
        JOIN sketch_revisions x ON x.id = k.current_revision_id
        WHERE r.id = ? AND r.archived_at IS NULL`,
-    ).bind(roomId).first<{ shader_frag: string; tweaks_json: string }>();
+    ).bind(roomId).first<{
+      title: string;
+      note: string;
+      category: string;
+      class: string;
+      section_id: string | null;
+      visibility: string;
+      shader_frag: string;
+      tweaks_json: string;
+    }>();
     if (!revision) throw new Error("Room not found");
     this.roomId = roomId;
     this.doc.transact(() => {
       this.doc.getText("shader").insert(0, revision.shader_frag);
       this.doc.getMap("room").set("tweaks", revision.tweaks_json);
+      this.doc.getMap("room").set("metadata", JSON.stringify({
+        title: revision.title,
+        note: revision.note,
+        category: revision.category,
+        className: revision.class,
+        sectionId: revision.section_id,
+        visibility: revision.visibility,
+      }));
     }, this);
     await this.ctx.storage.put({
       roomId,

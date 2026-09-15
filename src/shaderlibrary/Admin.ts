@@ -34,6 +34,7 @@ async function requireUser(): Promise<Online.OnlineUser> {
 
 let sections: Online.SectionRecord[] = [];
 let categoryNames: string[] = [];
+let classNames: string[] = [];
 
 function fillForm(user?: Online.AdminUserRecord): void {
   const form = document.getElementById("admin-form") as HTMLFormElement;
@@ -50,7 +51,9 @@ function fillForm(user?: Online.AdminUserRecord): void {
   password.value = "";
   password.required = !user;
   select.replaceChildren();
-  (document.getElementById("admin-class") as HTMLInputElement).value = user?.class ?? "";
+  const classSelect = document.getElementById("admin-class") as HTMLSelectElement;
+  classSelect.replaceChildren(new Option("No class", ""), ...classNames.map((value) => new Option(value, value)));
+  classSelect.value = user?.class ?? "";
   for (const section of sections) {
     const option = document.createElement("option");
     option.value = section.id;
@@ -73,7 +76,9 @@ async function loadUsers(): Promise<void> {
   const data = await Online.adminData();
   sections = data.sections;
   categoryNames = data.categories;
+  classNames = data.classes;
   renderCategories();
+  renderClasses();
   await renderRooms();
   list.replaceChildren();
   for (const user of data.users) {
@@ -118,39 +123,17 @@ async function copyInvite(roomId: string, button: HTMLButtonElement): Promise<vo
 }
 
 async function renderRooms(): Promise<void> {
-  const sectionList = document.getElementById("admin-section-rooms")!;
   const roomList = document.getElementById("admin-room-list")!;
   const status = document.getElementById("admin-room-status")!;
   const rooms = await Online.listRooms();
-  sectionList.replaceChildren();
   roomList.replaceChildren();
-  const sectionRooms = new Map(rooms.filter((room) => room.room?.type === "section").map((room) => [room.room!.sectionId, room]));
-  for (const section of sections) {
-    const row = document.createElement("div");
-    row.className = "admin-room-row";
-    const name = document.createElement("strong");
-    name.textContent = section.name;
-    const state = document.createElement("span");
-    const existing = sectionRooms.get(section.id);
-    state.textContent = existing ? existing.title : "No section room";
-    const action = document.createElement("button");
-    action.type = "button";
-    action.textContent = existing ? "Open" : "Create section room";
-    action.onclick = () => existing
-      ? window.location.assign(`/sketch/${encodeURIComponent(existing.id)}`)
-      : void createRoom("section", section.id);
-    row.append(name, state, action);
-    sectionList.appendChild(row);
-  }
   for (const room of rooms) {
     const row = document.createElement("div");
     row.className = "admin-room-row";
     const name = document.createElement("strong");
     name.textContent = room.title;
     const detail = document.createElement("span");
-    detail.textContent = room.room?.type === "section"
-      ? `${room.sectionName ?? "Section"} · ${room.room.memberCount} members`
-      : `${room.ownerName} · ${room.room?.memberCount ?? 0} members`;
+    detail.textContent = `${room.sectionName ?? "All sections"} · ${room.room?.memberCount ?? 0} members`;
     const open = document.createElement("button");
     open.type = "button";
     open.textContent = "Open";
@@ -208,6 +191,23 @@ function renderCategories(): void {
   });
 }
 
+function renderClasses(): void {
+  const list = document.getElementById("admin-class-list")!;
+  list.replaceChildren();
+  classNames.forEach((value, index) => {
+    const row = document.createElement("div");
+    row.className = "admin-category-row";
+    const label = document.createElement("strong");
+    label.textContent = value;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.onclick = () => { classNames.splice(index, 1); renderClasses(); };
+    row.append(label, remove);
+    list.appendChild(row);
+  });
+}
+
 export async function initAdmin(): Promise<void> {
   const user = await requireUser();
   if (user.role !== "admin") {
@@ -241,6 +241,24 @@ export async function initAdmin(): Promise<void> {
     input.value = "";
     renderCategories();
   });
+  document.getElementById("admin-classes-save")!.addEventListener("click", async () => {
+    const status = document.getElementById("admin-classes-status")!;
+    status.textContent = "Saving…";
+    try {
+      classNames = await Online.updateClassOrder(classNames);
+      status.textContent = "Saved";
+    } catch (cause) {
+      status.textContent = cause instanceof Error ? cause.message : String(cause);
+    }
+  });
+  document.getElementById("admin-class-add-button")!.addEventListener("click", () => {
+    const input = document.getElementById("admin-class-new") as HTMLInputElement;
+    const name = input.value.trim();
+    if (!name || classNames.includes(name)) return;
+    classNames.push(name);
+    input.value = "";
+    renderClasses();
+  });
   const form = document.getElementById("admin-form") as HTMLFormElement;
   const error = document.getElementById("admin-error")!;
   document.getElementById("admin-cancel")!.addEventListener("click", () => {
@@ -270,7 +288,7 @@ export async function initAdmin(): Promise<void> {
       password: (document.getElementById("admin-password") as HTMLInputElement).value,
       role: (document.getElementById("admin-role") as HTMLSelectElement).value as "student" | "admin",
       sectionId: (document.getElementById("admin-section") as HTMLSelectElement).value || null,
-      className: (document.getElementById("admin-class") as HTMLInputElement).value.trim(),
+      className: (document.getElementById("admin-class") as HTMLSelectElement).value,
     };
     try {
       if (id) await Online.updateStudent(id, { ...input, password: input.password || undefined });

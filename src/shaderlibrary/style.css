@@ -2138,7 +2138,7 @@ button {
     position: absolute;
     top: 0.75rem;
     left: 0.75rem;
-    z-index: 8;
+    z-index: 111;
     display: flex;
     flex-wrap: wrap;
     gap: 0.45rem;
@@ -2173,9 +2173,9 @@ button {
 }
 
 #room-pointers {
-    position: absolute;
+    position: fixed;
     inset: 0;
-    z-index: 7;
+    z-index: 110;
     overflow: hidden;
     pointer-events: none;
 }
@@ -2201,6 +2201,11 @@ button {
     font: 0.65rem monospace;
     background: var(--room-person-color);
     transform: rotate(35deg);
+}
+
+.room-active-other {
+    outline: 2px solid var(--room-person-color);
+    outline-offset: 2px;
 }
 
 .yRemoteSelectionHead {

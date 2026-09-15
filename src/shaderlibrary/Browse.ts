@@ -217,13 +217,16 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
     sketches.sort((a, b) => list === "class" ? a.ownerName.localeCompare(b.ownerName) || b.updatedAt.localeCompare(a.updatedAt) : b.updatedAt.localeCompare(a.updatedAt));
     sketches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (list === "rooms") {
-      for (const sketch of sketches) {
+      const shared = sketches.filter((sketch) => sketch.visibility === "private" && !sketch.manageable);
+      const visible = sketches.filter((sketch) => !shared.includes(sketch));
+      const addRoomCard = (sketch: Online.SketchSummary) => {
         const entry = card(
           sketch.title,
           [sketch.room?.type === "section" ? sketch.sectionName : `Created by ${sketch.ownerName}`, `${sketch.room?.memberCount ?? 0} members`, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
           sketch.thumbnailUrl,
           `/sketch/${encodeURIComponent(sketch.id)}`,
           new Date(sketch.updatedAt).toLocaleString(),
+          sketch.manageable ? async () => { await Online.deleteSketch(sketch.id); await render("rooms", false); } : undefined,
         );
         if (sketch.room?.canInvite) {
           const inviteButton = document.createElement("button");
@@ -237,13 +240,27 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
           entry.querySelector(".library-card-copy")?.appendChild(inviteButton);
         }
         container.appendChild(entry);
+      };
+      if (shared.length) {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = "Shared with me";
+        container.appendChild(heading);
+        shared.forEach(addRoomCard);
+      }
+      if (visible.length) {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = shared.length ? "Multiuser Rooms" : "";
+        if (heading.textContent) container.appendChild(heading);
+        visible.forEach(addRoomCard);
       }
       status.textContent = sketches.length ? "" : "No multiuser rooms yet.";
       return;
     }
     const addGroupedCard = (sketch: Online.SketchSummary) => container.appendChild(card(
       sketch.title,
-      [sketch.ownerName, sketch.sectionName, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
+      [sketch.ownerName, sketch.sectionName, sketch.room ? `${sketch.room.memberCount} connected` : "", relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
       `/sketch/${encodeURIComponent(sketch.id)}`,
       new Date(sketch.updatedAt).toLocaleString(),

@@ -7,7 +7,7 @@
       <label>Username<input id="admin-username" required maxlength="80"></label>
       <label>Role<select id="admin-role" required><option value="student">Student</option><option value="admin">Admin</option></select></label>
       <label>Section<select id="admin-section"></select></label>
-      <label>Class<input id="admin-class" maxlength="80" placeholder="e.g. f26_s1"></label>
+      <label>Class<select id="admin-class"></select></label>
       <label>New password<input id="admin-password" type="password" minlength="10" autocomplete="new-password"><small>Leave blank to keep the current password.</small></label>
       <div class="admin-form-actions"><button type="submit">Save User</button><button id="admin-cancel" type="button">Cancel</button><button id="admin-delete" type="button">Delete</button></div>
       <div id="admin-error" role="alert"></div>
@@ -15,7 +15,6 @@
     <div id="admin-users"></div>
     <section id="admin-rooms">
       <div class="admin-header"><h2>Multiuser Rooms</h2><button id="admin-room-new" type="button">Create Room</button></div>
-      <div id="admin-section-rooms"></div>
       <div id="admin-room-list"></div>
       <div id="admin-room-status" role="status"></div>
     </section>
@@ -26,6 +25,13 @@
       <div id="admin-category-add"><input id="admin-category-new" placeholder="New category"><button id="admin-category-add-button" type="button">Add category</button></div>
       <button id="admin-categories-save" type="button">Save category order</button>
       <div id="admin-categories-status" role="status"></div>
+    </section>
+    <section id="admin-classes">
+      <h2>Classes</h2>
+      <div id="admin-class-list"></div>
+      <div id="admin-class-add"><input id="admin-class-new" placeholder="New class"><button id="admin-class-add-button" type="button">Add class</button></div>
+      <button id="admin-classes-save" type="button">Save classes</button>
+      <div id="admin-classes-status" role="status"></div>
     </section>
   </section>
 </main>

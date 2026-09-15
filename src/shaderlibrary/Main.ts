@@ -37,7 +37,7 @@ import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import * as Online from "../online";
 import { makeZip } from "../zip";
-import { SketchCollaboration } from "../collaboration/SketchCollaboration";
+import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
  *  Screenshot button to `<experiment-dir>/thumbnail.jpg`.
@@ -533,20 +533,26 @@ let runtimeSketch: {
   visibility: Online.SketchSummary["visibility"];
   note: string;
   category: string;
+  className: string;
+  editableBy: "only_me" | "everyone";
   sectionId: string | null;
   manageable: boolean;
   room: Online.MultiuserRoomSummary | null;
 } | null = null;
 let collaboration: SketchCollaboration | null = null;
 let stopUniformObserver: (() => void) | null = null;
+let stopControlObserver: (() => void) | null = null;
 let stopTweaksObserver: (() => void) | null = null;
+let stopMetadataObserver: (() => void) | null = null;
 let collaborationUniformTimer: number | undefined;
 let collaborationTweaksTimer: number | undefined;
+let lastCollaborativeDragAt = 0;
 let runtimeSave: Promise<boolean> | null = null;
 let runtimeAutosave: Promise<void> = Promise.resolve();
 let rafId = 0;
 let onlineUser: Online.OnlineUser;
 let availableSections: Online.SectionRecord[] = [];
+let availableClasses: string[] = [];
 
 function onlineProject(): (typeof projects)[number] {
   const project = projects.find((candidate) => !candidate.experimentsRootPath.startsWith("node_modules/"));
@@ -614,6 +620,8 @@ function onlineDefinition(
         visibility: sketch.visibility,
         note: sketch.note,
         category: sketch.category,
+        className: sketch.className,
+        editableBy: sketch.editableBy,
         sectionId: sketch.sectionId,
         manageable: sketch.manageable,
         room: sketch.room,
@@ -659,6 +667,24 @@ async function openOnlineSketch(
     } catch (cause) {
       roomClient.destroy();
       throw cause;
+    }
+    const sharedMetadata = roomClient.getMetadata();
+    if (sharedMetadata) {
+      sketch.title = sharedMetadata.title;
+      sketch.note = sharedMetadata.note;
+      sketch.category = sharedMetadata.category;
+      sketch.className = sharedMetadata.className;
+      sketch.sectionId = sharedMetadata.sectionId;
+      sketch.visibility = sharedMetadata.visibility;
+    } else {
+      roomClient.setMetadata({
+        title: sketch.title,
+        note: sketch.note,
+        category: sketch.category,
+        className: sketch.className,
+        sectionId: sketch.sectionId,
+        visibility: sketch.visibility,
+      });
     }
     sketch.shader = roomClient.shader.toString();
     const sharedTweaks = roomClient.getTweaks();
@@ -1000,8 +1026,12 @@ function discardRuntimeSketch(): void {
   if (!runtimeSketch) return;
   stopUniformObserver?.();
   stopUniformObserver = null;
+  stopControlObserver?.();
+  stopControlObserver = null;
   stopTweaksObserver?.();
   stopTweaksObserver = null;
+  stopMetadataObserver?.();
+  stopMetadataObserver = null;
   window.clearInterval(collaborationUniformTimer);
   window.clearTimeout(collaborationTweaksTimer);
   collaborationUniformTimer = undefined;
@@ -1040,7 +1070,45 @@ function applyCollaborativeUniforms(names: Iterable<string>): void {
     if (typeof value === "number" || Array.isArray(value)) {
       activeExperiment.setUniform(name, value);
       markCollaborativeUniformSaved(name);
+      if (name === "u_drag" && Array.isArray(value) && value.length >= 2) {
+        shaderCanvas.dragX = Number(value[0]) || 0;
+        shaderCanvas.dragY = Number(value[1]) || 0;
+      }
     }
+  }
+}
+
+function collaborativeValue(value: unknown): value is CollaborativeValue {
+  return typeof value === "number" || typeof value === "string" || typeof value === "boolean" ||
+    (Array.isArray(value) && value.every((item) => typeof item === "number"));
+}
+
+function applyCollaborativeMetadata(value: CollaborativeRoomMetadata): void {
+  if (!runtimeSketch) return;
+  runtimeSketch.title = value.title;
+  runtimeSketch.note = value.note;
+  runtimeSketch.category = value.category;
+  runtimeSketch.className = value.className;
+  runtimeSketch.sectionId = value.sectionId;
+  runtimeSketch.visibility = value.visibility;
+  document.getElementById("header-editing-name")!.textContent = value.title;
+  window.dispatchEvent(new Event("room-settings-change"));
+}
+
+function markCollaborativeControlSaved(name: string, value: CollaborativeValue): void {
+  const prop = (tweaks.valuesGroup.nameSpace as Record<string, { value: unknown; saved: unknown }>)[name];
+  if (prop) prop.saved = Array.isArray(value) ? value.slice() : value;
+}
+
+function applyCollaborativeControls(names: Iterable<string>): void {
+  if (!collaboration) return;
+  const namespace = tweaks.valuesGroup.nameSpace as Record<string, { value: unknown; saved: unknown }>;
+  for (const name of names) {
+    const value = collaboration.controls.get(name);
+    const prop = namespace[name];
+    if (!prop || !collaborativeValue(value)) continue;
+    prop.value = Array.isArray(value) ? value.slice() : value;
+    markCollaborativeControlSaved(name, value);
   }
 }
 
@@ -1056,16 +1124,22 @@ function startCollaborativeRuntime(): void {
   if (!collaboration || !activeExperiment || !runtimeSketch?.room) return;
   const presence = document.getElementById("room-presence");
   const pointers = document.getElementById("room-pointers");
-  if (presence && pointers) collaboration.attachPresence(presence, pointers, canvasEl);
+  if (presence && pointers) collaboration.attachPresence(presence, pointers);
   applyCollaborativeUniforms(collaboration.uniforms.keys());
   stopUniformObserver = collaboration.onUniforms((names) => applyCollaborativeUniforms(names));
+  applyCollaborativeControls(collaboration.controls.keys());
+  stopControlObserver = collaboration.onControls((names) => applyCollaborativeControls(names));
   stopTweaksObserver = collaboration.onTweaks((value) => {
     if (!runtimeSketch || !collaboration) return;
     setRuntimeTweaksFile(runtimeSketch.id, value);
     void tweaks.loadTweaksFile(runtimeSketch.id).then(() => {
-      if (collaboration) applyCollaborativeUniforms(collaboration.uniforms.keys());
+      if (collaboration) {
+        applyCollaborativeUniforms(collaboration.uniforms.keys());
+        applyCollaborativeControls(collaboration.controls.keys());
+      }
     });
   });
+  stopMetadataObserver = collaboration.onMetadata(applyCollaborativeMetadata);
   collaborationUniformTimer = window.setInterval(() => {
     if (!collaboration || !activeExperiment) return;
     let changed = false;
@@ -1076,6 +1150,24 @@ function startCollaborativeRuntime(): void {
       if (sameSharedValue(value, collaboration.uniforms.get(meta.name))) continue;
       collaboration.setUniform(meta.name, value);
       markCollaborativeUniformSaved(meta.name);
+      changed = true;
+    }
+    if (runtimeSketch?.room) {
+      const now = performance.now();
+      if (now - lastCollaborativeDragAt >= 250) {
+        const drag = [input.pointer(0).dragOffset.x, input.pointer(0).dragOffset.y];
+        if (!sameSharedValue(drag, collaboration.uniforms.get("u_drag"))) {
+          collaboration.setUniform("u_drag", drag);
+        }
+        lastCollaborativeDragAt = now;
+      }
+    }
+    const namespace = tweaks.valuesGroup.nameSpace as Record<string, { value: unknown }>;
+    for (const [name, prop] of Object.entries(namespace)) {
+      if (!collaborativeValue(prop.value)) continue;
+      if (sameSharedValue(prop.value, collaboration.controls.get(name))) continue;
+      collaboration.setControl(name, prop.value);
+      markCollaborativeControlSaved(name, prop.value);
       changed = true;
     }
     if (changed) scheduleCollaborativeTweaks();
@@ -2007,8 +2099,10 @@ function loop(): void {
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;
   shaderCanvas.mouseButton = input.pointer(0).isDown ? 1 : 0;
-  shaderCanvas.dragX = input.pointer(0).dragOffset.x;
-  shaderCanvas.dragY = input.pointer(0).dragOffset.y;
+  if (!runtimeSketch?.room) {
+    shaderCanvas.dragX = input.pointer(0).dragOffset.x;
+    shaderCanvas.dragY = input.pointer(0).dragOffset.y;
+  }
   if (delta > 0) {
     shaderCanvas.fps += (1 / delta - shaderCanvas.fps) * 0.05;
   }
@@ -2145,6 +2239,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   await loadFeatures();
   onlineUser = await requireOnlineUser();
   availableSections = await Online.sections();
+  availableClasses = await Online.classes();
+  const serverCategories = await Online.categories();
+  categoryOrder.splice(0, categoryOrder.length, ...serverCategories);
   updateAccountUi();
   // Apply the global thumbnail aspect ratio setting to the CSS variable
   document.documentElement.style.setProperty(
@@ -2224,6 +2321,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             title: runtimeSketch.title,
             note: runtimeSketch.note,
             category: runtimeSketch.category,
+            className: runtimeSketch.className,
+            editableBy: runtimeSketch.editableBy,
             sectionId: runtimeSketch.sectionId,
             visibility: runtimeSketch.visibility,
             editable: runtimeSketch.editable,
@@ -2233,6 +2332,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             isAdmin: onlineUser.role === "admin",
             sections: availableSections,
             categories: categoryOrder,
+            classes: availableClasses,
           } : activeExperiment && document.body.classList.contains("online-readonly") ? (() => {
             const params = activeExperiment!.constructor as unknown as { sketchParams?: SketchParams };
             const sketchParams = { ...Experiment.sketchParams, ...(params.sketchParams ?? {}) };
@@ -2240,6 +2340,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               title: sketchParams.name,
               note: "",
               category: sketchParams.category ?? "",
+              className: "",
+              editableBy: "only_me" as const,
               sectionId: null,
               visibility: "professor" as const,
               editable: false,
@@ -2249,17 +2351,33 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               isAdmin: onlineUser.role === "admin",
               sections: availableSections,
               categories: categoryOrder,
+              classes: availableClasses,
             };
           })() : null,
           saveOnlineMetadata: async (input) => {
             if (!runtimeSketch || !Object.keys(input).length) return;
+            const roomModeChanged = input.editableBy !== undefined && input.editableBy !== runtimeSketch.editableBy;
             const updated = await Online.updateSketch(runtimeSketch.id, input);
             runtimeSketch.title = updated.title;
             runtimeSketch.note = updated.note;
             runtimeSketch.category = updated.category;
+            runtimeSketch.className = updated.className;
+            runtimeSketch.editableBy = updated.editableBy;
             runtimeSketch.sectionId = updated.sectionId;
             runtimeSketch.visibility = updated.visibility;
             document.getElementById("header-editing-name")!.textContent = updated.title;
+            if (collaboration && runtimeSketch.room) {
+              collaboration.setMetadata({
+                title: runtimeSketch.title,
+                note: runtimeSketch.note,
+                category: runtimeSketch.category,
+                className: runtimeSketch.className,
+                sectionId: runtimeSketch.sectionId,
+                visibility: runtimeSketch.visibility,
+              });
+            }
+            window.dispatchEvent(new Event("room-settings-change"));
+            if (roomModeChanged) window.location.reload();
           },
           openRevisions: () => void showRevisions(),
           exportSketch: () => void exportActiveSketch(),
