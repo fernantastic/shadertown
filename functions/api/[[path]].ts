@@ -426,6 +426,7 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
   if (body.visibility !== undefined) {
     if (!["private", "class", "professor"].includes(String(body.visibility))) return error("Invalid visibility");
     visibility = String(body.visibility) as SketchRow["visibility"];
+    if (visibility === "class" && user.role !== "admin") sectionId = user.sectionId;
     if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
     if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   }

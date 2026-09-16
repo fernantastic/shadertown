@@ -111,6 +111,7 @@ export interface CodePanelHost {
     editableBy: "only_me" | "everyone";
     sectionId: string | null;
     visibility: "private" | "class" | "professor";
+    userSectionId: string | null;
     editable: boolean;
     manageable: boolean;
     collaborative: boolean;
@@ -1691,9 +1692,27 @@ export async function setupCodePanel(
     thumbnailColumn.append(thumbnail, screenshotBtn);
     const settingsColumn = document.createElement("div");
     settingsColumn.className = "code-sketch-settings-column";
+    const metadata = host.onlineMetadata();
     const settingsActions = document.createElement("div");
     settingsActions.className = "code-sketch-settings-actions";
     settingsActions.append(saveBtn2, revertBtn);
+    if (metadata) {
+      const copyLink = document.createElement("button");
+      copyLink.className = "code-sketch-save";
+      copyLink.type = "button";
+      copyLink.textContent = "COPY LINK";
+      copyLink.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(window.location.href);
+          copyLink.textContent = "LINK COPIED";
+          window.setTimeout(() => { copyLink.textContent = "COPY LINK"; }, 1800);
+        } catch {
+          copyLink.textContent = "COPY FAILED";
+          window.setTimeout(() => { copyLink.textContent = "COPY LINK"; }, 1800);
+        }
+      });
+      settingsActions.appendChild(copyLink);
+    }
     settingsColumn.appendChild(settingsActions);
     sectionParent = settingsColumn;
     settingsRow.append(thumbnailColumn, settingsColumn);
@@ -1701,7 +1720,6 @@ export async function setupCodePanel(
 
     const appendSettings = (element: Node) => settingsColumn.appendChild(element);
 
-    const metadata = host.onlineMetadata();
     if (metadata) {
       const editable = metadata.editable && !metadata.historical;
       if (!editable) {
@@ -1781,8 +1799,9 @@ export async function setupCodePanel(
           publish.addEventListener("click", () => {
             if (!window.confirm("Publish this shader to your section?")) return;
             pendingMetadata.visibility = "class";
+            pendingMetadata.editableBy = "only_me";
             visibility.value = "class";
-            visibilityNote.textContent = "The shader will be visible to others!";
+            visibilityNote.textContent = "Published to the class.";
             syncSketchBar();
           });
           metadataRow("", publish);
