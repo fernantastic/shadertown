@@ -1159,6 +1159,12 @@
     background: var(--surface-color);
 }
 
+#help-panel {
+    background: var(--surface-color);
+    border: 1px solid var(--border-color);
+    padding: var(--component-padding);
+}
+
 #user-form input {
     color: var(--text-color);
     background: var(--panel-color);

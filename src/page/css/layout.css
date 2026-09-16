@@ -1444,6 +1444,23 @@ button[hidden] {
     margin: 0 auto;
 }
 
+main {
+    position: relative;
+}
+
+#help-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    overflow: auto;
+}
+
+#help-close {
+    position: absolute;
+    top: var(--control-margin);
+    right: var(--control-margin);
+}
+
 #user-panel {
     max-width: 36rem;
 }

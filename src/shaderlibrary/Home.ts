@@ -17,6 +17,7 @@ function initializeHeader(user: Online.OnlineUser): void {
   const admin = document.getElementById("header-admin");
   if (admin) { admin.hidden = user.role !== "admin"; admin.onclick = () => { window.location.href = "/admin"; }; }
   document.getElementById("header-help")?.addEventListener("click", () => {
-    const panel = document.getElementById("header-help-panel"); if (panel) panel.hidden = !panel.hidden;
+    const panel = document.getElementById("help-panel"); if (panel) panel.hidden = !panel.hidden;
   });
+  document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
 }

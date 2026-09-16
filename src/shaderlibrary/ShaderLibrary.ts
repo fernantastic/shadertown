@@ -6,6 +6,7 @@ import adminHtml from "../page/admin.html?raw";
 import loginHtml from "../page/login.html?raw";
 import userHtml from "../page/user.html?raw";
 import headerHtml from "../page/header.html?raw";
+import helpHtml from "../page/help.html?raw";
 
 /**
  * ShaderLibrary — a self-contained Web Component that provides a complete
@@ -21,7 +22,8 @@ class ShaderLibrary extends HTMLElement {
     const loggingIn = window.location.pathname === "/login";
     const userSettings = window.location.pathname === "/user";
     const page = loggingIn ? loginHtml : userSettings ? userHtml : browsing ? browseHtml : administering ? adminHtml : editHtml;
-    this.innerHTML = loggingIn ? page : `<div class="page-shell">${headerHtml}${page}</div>`;
+    const pageWithHelp = page.replace("</main>", `${helpHtml}</main>`);
+    this.innerHTML = loggingIn ? page : `<div class="page-shell">${headerHtml}${pageWithHelp}</div>`;
 
 
   }

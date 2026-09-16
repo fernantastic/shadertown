@@ -334,9 +334,10 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-browse")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-help")?.addEventListener("click", () => {
-    const panel = document.getElementById("header-help-panel");
+    const panel = document.getElementById("help-panel");
     if (panel) panel.hidden = !panel.hidden;
   });
+  document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   document.getElementById("header-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("browse-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("browse-new-room")!.addEventListener("click", () => void createMultiuserRoom());

@@ -729,6 +729,8 @@ function updateAccountUi(): void {
   const account = document.getElementById("header-signin")!;
   document.getElementById("header-signin-name")!.textContent = onlineUser.displayName;
   account.onclick = () => { window.location.href = "/user"; };
+  document.getElementById("header-help")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = false; });
+  document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
   if (all) all.hidden = onlineUser.role !== "admin";

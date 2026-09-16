@@ -2448,11 +2448,16 @@ function setupResize(panel: HTMLElement, handle: HTMLElement): void {
   const MIN_WIDTH = 260;
   const clampWidth = (w: number) =>
     Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - 200));
+  let resizeFrame = 0;
 
   const applyWidth = (w: number) => {
     document.documentElement.dataset.codeWidth = `${w}px`;
-    // The canvas is a flex sibling, so it needs to re-read its own box.
-    window.dispatchEvent(new Event("resize"));
+    if (!resizeFrame) {
+      resizeFrame = window.requestAnimationFrame(() => {
+        resizeFrame = 0;
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
   };
 
   const stored = parseFloat(localStorage.getItem("code_panel_width") || "");
