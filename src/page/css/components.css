@@ -1210,18 +1210,6 @@
     color: var(--accent-color);
 }
 
-.code-sketch-save-state {
-    font-size: var(--font-size-medium);
-}
-
-.code-sketch-save-state.ok {
-    color: var(--muted-color);
-}
-
-.code-sketch-save-state.error {
-    color: var(--error-color);
-}
-
 button {
     color: var(--button-bright-color) !important;
     background: var(--button-bright-background) !important;
@@ -1264,38 +1252,22 @@ button {
     border-color: var(--button-dark-border) !important;
 }
 
-
 #code-more-menu button {
     text-align: left;
 }
 
-#code-tabs .code-tab,
-#code-header .code-tab,
-#code-actions button {
+#code-panel button {
     font-family: var(--font-monospace);
     font-size: var(--font-size-medium);
-    white-space: nowrap;
     touch-action: manipulation;
-}
-
-#code-tabs .code-tab,
-#code-header .code-tab {
     letter-spacing: 0.04em;
 }
 
-#code-actions button {
-    letter-spacing: 0.08em;
-}
-
-#code-actions #code-font button {
-    line-height: 1;
-}
 
 #code-actions button:disabled {
     opacity: 0.35;
     cursor: default;
 }
-
 
 .library-card-copy button {
     font-size: var(--font-size-small);

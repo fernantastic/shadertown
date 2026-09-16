@@ -709,6 +709,7 @@ export async function setupCodePanel(
     codeTab.classList.add("code-tab-edit");
     codeTab.textContent = "back to editor";
     codeTab.title = "Open the code editor";
+    codeTab.hidden = !sketchView && !captureView;
     if (sketchView || captureView) codeTab.classList.add("active");
     codeTab.onclick = () => {
       const file = active ?? files[0];
@@ -1545,18 +1546,9 @@ export async function setupCodePanel(
    *  Replaced each time the view renders; a no-op until it first has. */
   let syncSketchBar: () => void = () => {};
   let sketchSaving = false;
-  let sketchSaveMessage = "";
-  let sketchSaveKind: "" | "ok" | "error" = "";
 
   const setSketchSaveState = (message: string, kind: "" | "ok" | "error" = "") => {
-    sketchSaveMessage = message;
-    sketchSaveKind = kind;
     setStatus(message, kind);
-    const state = sketchEl.querySelector<HTMLElement>(".code-sketch-save-state");
-    if (state) {
-      state.textContent = message;
-      state.className = `code-sketch-save-state${kind ? ` ${kind}` : ""}`;
-    }
   };
 
   const openSketchView = () => {
@@ -1653,13 +1645,6 @@ export async function setupCodePanel(
     });
 
     sketchEl.appendChild(bar);
-    const saveState = document.createElement("div");
-    saveState.className = `code-sketch-save-state${sketchSaveKind ? ` ${sketchSaveKind}` : ""}`;
-    saveState.textContent = sketchSaveMessage;
-    saveState.setAttribute("role", "status");
-    saveState.setAttribute("aria-live", "polite");
-    sketchEl.appendChild(saveState);
-
     const settingsRow = document.createElement("div");
     settingsRow.className = "code-sketch-settings-row";
     const thumbnailColumn = document.createElement("div");
