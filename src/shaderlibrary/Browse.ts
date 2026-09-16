@@ -1,24 +1,9 @@
 import * as Online from "../online";
+import { randomUUID } from "../uuid";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
-import { hostProjects } from "./HostProjects";
-import { experiments } from "./Registry";
 import { makeZip } from "../zip";
-
-const thumbnailLoaders: Record<string, () => Promise<string>> = {
-  ...import.meta.glob<string>("../projects/*/**/thumbnail.jpg", {
-    eager: false,
-    query: "?url",
-    import: "default",
-  }),
-  ...hostProjects().thumbnails,
-};
-
-async function bundledThumbnail(id: string): Promise<string | null> {
-  const entry = Object.entries(thumbnailLoaders).find(([path]) => path.endsWith(`/${id}/thumbnail.jpg`));
-  return entry ? entry[1]() : null;
-}
 
 async function requireUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
@@ -58,9 +43,10 @@ function card(
   detailTitle = "",
   onDelete?: () => void,
   publicLabel = false,
+  smaller = false,
 ): HTMLAnchorElement {
   const link = document.createElement("a");
-  link.className = "library-card";
+  link.className = smaller ? "library-card library-card-smaller" : "library-card";
   link.href = href;
   if (thumbnail) {
     const image = document.createElement("img");
@@ -81,7 +67,7 @@ function card(
   const copy = document.createElement("span");
   copy.className = "library-card-copy";
   const name = document.createElement("strong");
-  name.textContent = title;
+  name.textContent = title.length > 24 ? `${title.slice(0, 24)}...` : title;
   const meta = document.createElement("small");
   meta.textContent = detail;
   if (detailTitle) meta.title = detailTitle;
@@ -89,7 +75,10 @@ function card(
   if (onDelete) {
     const del = document.createElement("button");
     del.type = "button";
-    del.textContent = "Delete shader";
+    const deleteIcon = document.createElement("span");
+    deleteIcon.className = "icon";
+    deleteIcon.dataset.icon = "symbol cross delete remove multiply";
+    del.append(deleteIcon, "delete");
     del.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -129,7 +118,7 @@ async function copyThumbnail(toId: string): Promise<void> {
 }
 
 async function createSketch(): Promise<void> {
-  const id = crypto.randomUUID();
+  const id = randomUUID();
   const sketch = await Online.createSketch({
     id,
     title: id,
@@ -261,22 +250,26 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
       status.textContent = sketches.length ? "" : "No multiuser rooms yet.";
       return;
     }
-    const addGroupedCard = (sketch: Online.SketchSummary) => container.appendChild(card(
+    const addGroupedCard = (sketch: Online.SketchSummary, smaller = false) => card(
       sketch.title,
       [sketch.ownerName, sketch.sectionName, sketch.room ? `${sketch.room.memberCount} connected` : "", relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
       `/sketch/${encodeURIComponent(sketch.id)}`,
       new Date(sketch.updatedAt).toLocaleString(),
-      list === "my" ? async () => { await Online.deleteSketch(sketch.id); await render("my", false); } : undefined,
+      !smaller && list === "my" ? async () => { await Online.deleteSketch(sketch.id); await render("my", false); } : undefined,
       list === "my" && sketch.visibility !== "private",
-    ));
+      smaller,
+    );
     const recent = list === "my" ? sketches.slice(0, 5) : [];
     if (recent.length) {
       const heading = document.createElement("h3");
       heading.className = "library-category-heading";
       heading.textContent = "Recent";
       container.appendChild(heading);
-      recent.forEach(addGroupedCard);
+      const recentCards = document.createElement("div");
+      recentCards.className = "library-recent";
+      container.appendChild(recentCards);
+      recent.forEach((sketch) => recentCards.appendChild(addGroupedCard(sketch, true)));
     }
     if (list === "my") {
       const heading = document.createElement("h3");
@@ -304,55 +297,8 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
         heading.textContent = category;
         container.appendChild(heading);
       }
-      items.forEach(addGroupedCard);
+      items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
     });
-    status.textContent = container.childElementCount ? "" : "No sketches here yet.";
-    return;
-    let owner = "";
-    for (const sketch of sketches) {
-      if (list === "class" && sketch.ownerName !== owner) {
-        owner = sketch.ownerName;
-        const heading = document.createElement("h3");
-        heading.className = "library-category-heading";
-        heading.textContent = owner;
-        container.appendChild(heading);
-      }
-      container.appendChild(card(
-        sketch.title,
-        [sketch.ownerName, sketch.sectionName, new Date(sketch.updatedAt).toLocaleString()].filter(Boolean).join(" · "),
-        sketch.thumbnailUrl,
-        `/sketch/${encodeURIComponent(sketch.id)}`,
-        "",
-        list === "my" ? async () => {
-          await Online.deleteSketch(sketch.id);
-          await render("my", false);
-        } : undefined,
-      ));
-    }
-    container.querySelectorAll(".library-card-copy small").forEach((meta, index) => {
-      const sketch = sketches[index];
-      if (!sketch) return;
-      meta.textContent = [sketch.ownerName, sketch.sectionName, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · ");
-      meta.setAttribute("title", new Date(sketch.updatedAt).toLocaleString());
-    });
-    if (list === "professor") {
-      let category = "";
-      for (const definition of experiments.filter((item) => item.category)) {
-        if (definition.category !== category) {
-          category = definition.category;
-          const heading = document.createElement("h3");
-          heading.className = "library-category-heading";
-          heading.textContent = category;
-          container.appendChild(heading);
-        }
-        container.appendChild(card(
-          `${definition.category} / ${definition.name}`,
-          "Professor · built in",
-          await bundledThumbnail(definition.id),
-          `/sketch/${encodeURIComponent(definition.id)}`,
-        ));
-      }
-    }
     status.textContent = container.childElementCount ? "" : "No sketches here yet.";
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
@@ -378,16 +324,11 @@ export async function initBrowse(): Promise<void> {
       invitationError = cause instanceof Error ? cause.message : String(cause);
     }
   }
-  document.getElementById("header-signin")!.textContent = user.displayName;
+  document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("browse-user-name")!.textContent = user.displayName;
   document.getElementById("browse-user-settings")!.addEventListener("click", () => { window.location.href = "/user"; });
-  const exportAllButton = document.createElement("button");
-  exportAllButton.id = "library-export-all";
-  exportAllButton.type = "button";
-  exportAllButton.textContent = "Export All…";
-  exportAllButton.addEventListener("click", () => void exportAll());
-  document.getElementById("library-header")!.appendChild(exportAllButton);
+  document.getElementById("library-export-all")!.addEventListener("click", () => void exportAll());
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));

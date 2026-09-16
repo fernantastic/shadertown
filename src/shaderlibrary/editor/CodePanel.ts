@@ -16,6 +16,7 @@
 import type * as Monaco from "monaco-editor";
 import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
+import { randomUUID } from "../../uuid";
 import { ScrubberWidget } from "./ScrubberWidget";
 import { formatFloat, uniformDeclSites } from "./scrubber";
 import {
@@ -720,7 +721,7 @@ export async function setupCodePanel(
     // sketch's timelines rather than a buffer.
     const sketchTab = document.getElementById("code-sketch") as HTMLButtonElement;
     sketchTab.className = "code-tab";
-    sketchTab.textContent = "sketch settings";
+    document.getElementById("code-sketch-label")!.textContent = "settings";
     sketchTab.title = document.body.classList.contains("timelines-disabled")
       ? "Sketch settings: parameters"
       : "Sketch settings: parameters and timelines";
@@ -1627,7 +1628,10 @@ export async function setupCodePanel(
     });
     const screenshotBtn = document.createElement("button");
     screenshotBtn.className = "code-sketch-save";
-    screenshotBtn.textContent = "Update Screenshot";
+    const screenshotIcon = document.createElement("span");
+    screenshotIcon.className = "icon";
+    screenshotIcon.dataset.icon = "symbol reload reload refresh";
+    screenshotBtn.append(screenshotIcon, "Refresh Cover");
     screenshotBtn.title = "Save the next frame as this sketch's thumbnail";
     const screenshotMetadata = host.onlineMetadata();
     screenshotBtn.disabled = !!screenshotMetadata && (!screenshotMetadata.editable || screenshotMetadata.historical);
@@ -2091,7 +2095,7 @@ export async function setupCodePanel(
     const expId = host.activeExperimentId();
     if (!expId) return setStatus("no sketch launched", "error");
 
-    const name = crypto.randomUUID();
+  const name = randomUUID();
 
     setStatus(`saving as ${name}…`);
     try {

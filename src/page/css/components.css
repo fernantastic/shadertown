@@ -4,6 +4,7 @@
     -ms-user-select: none;
     user-select: none;
 }
+
 #loading-overlay {
     background: var(--page-background);
     opacity: 1;
@@ -1177,6 +1178,10 @@
     color: var(--muted-color);
 }
 
+.library-card-copy strong {
+    font-family: var(--font-monospace);
+}
+
 .library-card-public {
     color: var(--surface-color);
     background: var(--button-background);
@@ -1230,6 +1235,7 @@ button {
 #browse-new,
 #browse-new-room,
 #home-new-shader,
+#browse-user-settings,
 #code-save-sketch,
 #code-fork,
 #code-header #code-editor-button,
@@ -1244,9 +1250,38 @@ button {
     border-color: var(--button-accent-border) !important;
 }
 
+#browse-user-settings .icon {
+    background-color: var(--button-accent-border);
+}
+
 #library-tabs button.active,
 #code-tabs .code-tab.active,
 #code-header .code-tab.active {
+    color: var(--button-dark-color) !important;
+    background: var(--button-dark-background) !important;
+    border-color: var(--button-dark-border) !important;
+}
+
+#dev-panel .gui_root .tabs_row > .toggle_button_input {
+    font-family: var(--font-monospace) !important;
+    font-size: var(--font-size-medium) !important;
+    padding: var(--control-padding) !important;
+    margin: var(--control-margin) !important;
+    border-radius: var(--radius) !important;
+    letter-spacing: 0.04em;
+    color: var(--button-bright-color) !important;
+    background: var(--button-bright-background) !important;
+    border-color: var(--button-bright-border) !important;
+}
+
+#dev-panel button {
+    font-family: var(--font-monospace) !important;
+    color: var(--button-bright-color) !important;
+    background: var(--button-bright-background) !important;
+    border-color: var(--button-bright-border-border) !important;
+}
+
+#dev-panel .gui_root .tabs_row > .toggle_button_input.is_active {
     color: var(--button-dark-color) !important;
     background: var(--button-dark-background) !important;
     border-color: var(--button-dark-border) !important;

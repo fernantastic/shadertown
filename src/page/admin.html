@@ -1,6 +1,6 @@
 <main id="admin-page">
   <section id="admin-panel">
-    <div class="admin-header"><h2>Users</h2><button id="admin-new" type="button">Add User</button></div>
+    <div class="admin-header"><h2><span class="icon-label" data-icon="human person"></span>Users</h2><button id="admin-new" type="button"><span class="icon-label" data-icon="symbol plus add addition maths operators"></span>Add User</button></div>
     <form id="admin-form" hidden>
       <input id="admin-user-id" type="hidden">
       <label>Display name<input id="admin-display-name" required maxlength="120"></label>
@@ -9,30 +9,30 @@
       <label>Section<select id="admin-section"></select></label>
       <label>Class<select id="admin-class"></select></label>
       <label>New password<input id="admin-password" type="password" minlength="10" autocomplete="new-password"><small>Leave blank to keep the current password.</small></label>
-      <div class="admin-form-actions"><button type="submit">Save User</button><button id="admin-cancel" type="button">Cancel</button><button id="admin-delete" type="button">Delete</button></div>
+      <div class="admin-form-actions"><button type="submit"><span class="icon-label" data-icon="symbol check tick checkmark punctuation correct grade"></span>Save User</button><button id="admin-cancel" type="button"><span class="icon-label" data-icon="symbol cross delete remove multiply"></span>Cancel</button><button id="admin-delete" type="button"><span class="icon-label" data-icon="object trashcan"></span>Delete</button></div>
       <div id="admin-error" role="alert"></div>
     </form>
     <div id="admin-users"></div>
     <div class="separator"></div>
     <section id="admin-rooms">
-      <div class="admin-header"><h2>Party Shaders</h2><button id="admin-room-new" type="button">Create Room</button></div>
+      <div class="admin-header"><h2><span class="icon-label" data-icon="building barn alt"></span>Party Shaders</h2><button id="admin-room-new" type="button"><span class="icon-label" data-icon="symbol plus add addition maths operators"></span>Create Room</button></div>
       <div id="admin-room-list"></div>
       <div id="admin-room-status" role="status"></div>
     </section>
     <div class="separator"></div>
     <section id="admin-categories">
-      <h2>Categories</h2>
+      <h2><span class="icon-label" data-icon="symbol folders"></span>Categories</h2>
       <p>Drag categories into the order used by shader lists.</p>
       <div id="admin-category-list"></div>
-      <div id="admin-category-add"><input id="admin-category-new" placeholder="New category"><button id="admin-category-add-button" type="button">Add category</button></div>
-      <button id="admin-categories-save" type="button">Save category order</button>
+      <div id="admin-category-add"><input id="admin-category-new" placeholder="New category"><button id="admin-category-add-button" type="button"><span class="icon-label" data-icon="symbol plus add addition maths operators"></span>Add category</button></div>
+      <button id="admin-categories-save" type="button"><span class="icon-label" data-icon="symbol check tick checkmark punctuation correct grade"></span>Save category order</button>
       <div id="admin-categories-status" role="status"></div>
     </section>
     <section id="admin-classes">
-      <h2>Classes</h2>
+      <h2><span class="icon-label" data-icon="human people"></span>Classes</h2>
       <div id="admin-class-list"></div>
-      <div id="admin-class-add"><input id="admin-class-new" placeholder="New class"><button id="admin-class-add-button" type="button">Add class</button></div>
-      <button id="admin-classes-save" type="button">Save classes</button>
+      <div id="admin-class-add"><input id="admin-class-new" placeholder="New class"><button id="admin-class-add-button" type="button"><span class="icon-label" data-icon="symbol plus add addition maths operators"></span>Add class</button></div>
+      <button id="admin-classes-save" type="button"><span class="icon-label" data-icon="symbol check tick checkmark punctuation correct grade"></span>Save classes</button>
       <div id="admin-classes-status" role="status"></div>
     </section>
   </section>

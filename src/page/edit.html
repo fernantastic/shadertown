@@ -4,21 +4,21 @@
     <div id="code-header">
         <div class="code-header-row">
             <div class="code-header-row" id="code-settings-row" hidden>
-                <button class="code-tab code-tab-edit" id="code-editor-button" type="button" hidden>back to editor</button>
-                <button class="code-tab code-tab-save-sketch" id="code-save-sketch" type="button">save sketch</button>
+                <button class="code-tab code-tab-edit" id="code-editor-button" type="button" hidden><span class="icon-label" data-icon="symbol arrow left arrow arrow left direction"></span>back to editor</button>
+                <button class="code-tab code-tab-save-sketch" id="code-save-sketch" type="button"><span class="icon-label" data-icon="symbol check tick checkmark punctuation correct grade"></span>save</button>
                 <button class="code-tab code-fork-tab" id="code-fork" type="button" hidden>fork this shader</button>
-                <button class="code-tab" id="code-sketch" type="button">sketch settings</button>
-                <button class="code-tab" id="code-more" type="button" aria-label="More actions">…</button>
+                <button class="code-tab" id="code-sketch" type="button"><span class="icon-label" data-icon="symbol gear settings preferences"></span><span id="code-sketch-label">settings</span></button>
+            <button class="code-tab" id="code-more" type="button" aria-label="More actions">...</button>
             </div>
             <div class="code-header-row" id="code-editor-row">
 
             </div>
 
         <div id="code-more-menu" hidden>
-          <button class="code-tab" type="button" id="code-save-as">save as...</button>
-          <button class="code-tab" type="button" id="code-capture">capture</button>
-          <button class="code-tab" type="button" id="code-revisions">revisions</button>
-          <button class="code-tab" type="button" id="code-export">export zip</button>
+          <button class="code-tab" type="button" id="code-save-as"><span class="icon-label" data-icon="symbol folder container file open"></span>save as...</button>
+          <button class="code-tab" type="button" id="code-capture"><span class="icon-label" data-icon="object camera photo picture film"></span>capture</button>
+          <button class="code-tab" type="button" id="code-revisions"><span class="icon-label" data-icon="symbol reload reload refresh"></span>revisions</button>
+          <button class="code-tab" type="button" id="code-export"><span class="icon-label" data-icon="symbol download enter emergency"></span>export zip</button>
         </div>
         <div class="separator"></div>
         <div id="code-status"></div>
@@ -39,13 +39,13 @@
             <div id="code-actions">
                 <label id="code-auto" title="Recompile as you type">
                 <input type="checkbox" id="code-auto-input" />
-                <span>auto</span>
+                <small>auto-compile</small>
                 </label>
                 <button id="code-compile" title="Recompile now (Cmd/Ctrl+Enter)">compile</button>
-                <button id="code-save" title="Write this file to disk (Cmd/Ctrl+S)" hidden>save code</button>
+                <button id="code-save" title="Write this file to disk (Cmd/Ctrl+S)" hidden><span class="icon-label" data-icon="symbol check tick checkmark punctuation correct grade"></span>save code</button>
                 <button id="code-reset" title="Discard edits and reload this file from disk" hidden>reset</button>
                 <div id="code-font">
-                <button id="code-font-dec" title="Smaller editor font" aria-label="Smaller editor font">−</button>
+                <button id="code-font-dec" title="Smaller editor font" aria-label="Smaller editor font">-</button>
                 <button id="code-font-inc" title="Larger editor font" aria-label="Larger editor font">+</button>
                 </div>
             </div>
@@ -66,15 +66,15 @@
         <div id="loading-overlay" class="hidden"><img alt=""></div>
         <button id="touch-btn"></button>
         <button id="replay-btn">replay</button>
-        <button id="pause-btn" class="hidden">⏸</button>
+        <button id="pause-btn" class="hidden">â¸</button>
         <button id="menu-btn" class="icon-btn" title="Menu" aria-label="Menu" hidden
                 aria-haspopup="menu" aria-expanded="false" aria-controls="menu-sidebar">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
         </button>
         <div id="preset-container">
-          <button id="preset-prev">◀</button>
+          <button id="preset-prev">â—€</button>
           <button id="preset-name">variation: default</button>
-          <button id="preset-next">▶</button>
+          <button id="preset-next">â–¶</button>
         </div>
         <div id="debug-error" hidden><p>Error</p></div>
       </div>

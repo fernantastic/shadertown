@@ -13,6 +13,20 @@ textarea {
     border: 1px solid var(--border-color);
 }
 
+span.icon,
+span.icon-label {
+    width: 0.85em;
+    height: 0.85em;
+    display: inline-block;
+    position: relative;
+    /*top: 0.08em;*/
+    /*margin-right: 0.45em;*/
+    opacity: 0.8;
+}
+span.icon-label {
+    margin-right: 0.45em;
+}
+
 button {
     padding: var(--control-padding);
     margin: var(--control-margin);
@@ -23,6 +37,10 @@ button {
     transition: none;
     appearance: none;
     cursor: pointer;
+}
+
+button:hover {
+    filter: invert(25%);
 }
 
 a {
@@ -36,6 +54,10 @@ button.button-accent {
     color: var(--button-accent-color);
     background: var(--button-accent-background);
     border-color: var(--button-accent-border);
+}
+
+button.button-accent .icon {
+    background-color: var(--button-accent-border);
 }
 
 button.button-dark {

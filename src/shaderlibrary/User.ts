@@ -7,7 +7,7 @@ export async function initUser(): Promise<void> {
     return;
   }
   const signin = document.getElementById("header-signin");
-  if (signin) { signin.textContent = user.displayName; signin.onclick = () => { window.location.href = "/user"; }; }
+  if (signin) { document.getElementById("header-signin-name")!.textContent = user.displayName; signin.onclick = () => { window.location.href = "/user"; }; }
   document.getElementById("header-browse")?.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-new")?.addEventListener("click", () => { window.location.href = "/browse?new=1"; });
   const admin = document.getElementById("header-admin");

@@ -214,7 +214,7 @@ export async function initAdmin(): Promise<void> {
     window.location.href = "/browse";
     return;
   }
-  document.getElementById("header-signin")!.textContent = user.displayName;
+  document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("header-menu")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-browse")!.addEventListener("click", () => { window.location.href = "/browse"; });

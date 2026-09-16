@@ -20,7 +20,7 @@
     "preview": "vite preview",
     "db:migrate:local": "pnpm exec wrangler d1 migrations apply restofus-f26 --local",
     "db:migrate:remote": "pnpm exec wrangler d1 migrations apply restofus-f26 --remote",
-    "deploy": "pnpm exec wrangler pages deploy dist --project-name restofus-tool",
+    "deploy": "pnpm run build && pnpm exec wrangler pages deploy dist --project-name restofus-tool",
     "deploy:realtime": "pnpm exec wrangler deploy --config realtime/wrangler.jsonc"
   },
   "devDependencies": {

@@ -17,7 +17,7 @@ body {
 }
 
 main {
-    padding-top: var(--page-padding);
+    padding: var(--page-padding);
 }
 
 #canvas-parent {
@@ -1404,6 +1404,12 @@ button[hidden] {
     gap: 0.75rem;
 }
 
+#browse-user-settings {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
 
 #account-error,
 #library-status {
@@ -1434,7 +1440,6 @@ button[hidden] {
 #admin-panel,
 #revision-panel,
 #user-panel {
-    width: min(72rem, 100%);
     min-height: calc(100vh - 2rem);
     margin: 0 auto;
 }
@@ -1499,6 +1504,7 @@ button[hidden] {
     display: grid;
     grid-template-rows: auto 1fr;
     overflow: hidden;
+    min-width: 0;
 }
 
 .library-card img,
@@ -1516,6 +1522,30 @@ button[hidden] {
 .library-card-copy {
     display: grid;
     gap: 0.25rem;
+    min-width: 0;
+}
+
+.library-card-copy strong {
+    overflow-wrap: anywhere;
+}
+
+.library-card-smaller {
+    width: 9rem;
+    justify-self: start;
+}
+
+.library-card-smaller img,
+.library-card-smaller .library-card-placeholder {
+    height: auto;
+    aspect-ratio: 1;
+}
+
+.library-recent {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+    justify-content: flex-start;
 }
 
 .library-card-copy button {

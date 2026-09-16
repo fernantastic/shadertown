@@ -36,6 +36,7 @@ import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import * as Online from "../online";
+import { randomUUID } from "../uuid";
 import { makeZip } from "../zip";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 
@@ -162,7 +163,7 @@ async function createNewSketch(shouldPushState = true): Promise<void> {
   }
 
   try {
-    const id = crypto.randomUUID();
+    const id = randomUUID();
     const sketch = await Online.createSketch({
       id,
       title: id,
@@ -726,7 +727,7 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
 
 function updateAccountUi(): void {
   const account = document.getElementById("header-signin")!;
-  account.textContent = onlineUser.displayName;
+  document.getElementById("header-signin-name")!.textContent = onlineUser.displayName;
   account.onclick = () => { window.location.href = "/user"; };
   const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
@@ -2374,7 +2375,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           exportSketch: () => void exportActiveSketch(),
           forkSketch: () => void (async () => {
             const files = await codePanel?.snapshotFiles() ?? {};
-            const forkId = crypto.randomUUID();
+            const forkId = randomUUID();
             await saveBundledSketchAs(forkId, files);
             window.location.href = `/sketch/${encodeURIComponent(forkId)}`;
           })(),
