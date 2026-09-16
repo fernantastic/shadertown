@@ -8,6 +8,9 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:frontend": "vite",
+    "dev:backend": "pnpm exec wrangler pages dev dist --port 8788",
+    "dev:full": "pnpm run db:migrate:local && pnpm run build && pnpm run --parallel \"/^dev:(frontend|backend)$/\"",
     "dev:cloudflare": "pnpm exec wrangler pages dev dist",
     "dev:realtime": "pnpm exec wrangler dev --config realtime/wrangler.jsonc",
     "dev:local": "pnpm run db:migrate:local && pnpm run build && pnpm exec wrangler pages dev dist",

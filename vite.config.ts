@@ -73,6 +73,13 @@ export default defineConfig({
     host: true,
     allowedHosts: true,
     port: 3001,
+    proxy: {
+      "/api": {
+        target: "http://127.0.0.1:8788",
+        changeOrigin: true,
+        ws: true,
+      },
+    },
     // No auto-open: `pnpm dev` prints the URL and leaves the browser alone.
     open: false,
   },
