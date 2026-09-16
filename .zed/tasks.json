@@ -1,27 +1,32 @@
 [
   {
     "label": "dev:local",
-    "command": "npm run dev:local",
+    "command": "pnpm run dev:local",
     "use_new_terminal": true,
   },
   {
     "label": "build",
-    "command": "npm run build",
+    "command": "pnpm run build",
     "use_new_terminal": true,
   },
   {
     "label": "typecheck",
-    "command": "npm run typecheck",
+    "command": "pnpm run typecheck",
     "use_new_terminal": true,
   },
   {
     "label": "deploy",
-    "command": "npm run deploy",
+    "command": "pnpm run deploy",
     "use_new_terminal": true,
   },
   {
     "label": "migrate local D1",
-    "command": "npm run db:migrate:local",
+    "command": "pnpm run db:migrate:local",
+    "use_new_terminal": true,
+  },
+  {
+    "label": "reset local password",
+    "command": "pnpm run reset:local-password",
     "use_new_terminal": true,
   },
   {

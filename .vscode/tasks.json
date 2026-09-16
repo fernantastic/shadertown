@@ -4,32 +4,38 @@
     {
       "label": "dev:local",
       "type": "shell",
-      "command": "npm run dev:local",
+      "command": "pnpm run dev:local",
       "isBackground": true,
       "problemMatcher": [],
     },
     {
       "label": "build",
       "type": "shell",
-      "command": "npm run build",
+      "command": "pnpm run build",
       "problemMatcher": "$tsc",
     },
     {
       "label": "typecheck",
       "type": "shell",
-      "command": "npm run typecheck",
+      "command": "pnpm run typecheck",
       "problemMatcher": "$tsc",
     },
     {
       "label": "migrate local D1",
       "type": "shell",
-      "command": "npm run db:migrate:local",
+      "command": "pnpm run db:migrate:local",
+      "problemMatcher": [],
+    },
+    {
+      "label": "reset local password",
+      "type": "shell",
+      "command": "pnpm run reset:local-password",
       "problemMatcher": [],
     },
     {
       "label": "deploy",
       "type": "shell",
-      "command": "npm run deploy",
+      "command": "pnpm run deploy",
       "problemMatcher": [],
     },
     {
