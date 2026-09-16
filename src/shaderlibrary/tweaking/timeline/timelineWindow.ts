@@ -230,7 +230,7 @@ function varHeight(): number {
 let lastTweaks: Tweaking | null = null;
 
 function applyChrome(tweaks: Tweaking | null): void {
-  document.documentElement.style.setProperty("--timeline-height", `${chromeHeight()}px`);
+  document.documentElement.dataset.timelineHeight = `${chromeHeight()}px`;
   tweaks?.canvas?.resize();
 }
 
@@ -391,19 +391,19 @@ function renderTransport(tweaks: Tweaking, tl: SnapshotTimeline | null, ed: Edit
   GUI.BeginGroup("tl_transport", "div.row.tl-transport");
 
     GUI.ToggleButtonInput(
-      (disabled ? "ENABLE" : "DISABLE") + "::.width_3[style=--gui-color-toggle-active-bg:var(--gui-color-3)][title=Disable the whole snapshot system — see the raw sketch]",
+      (disabled ? "ENABLE" : "DISABLE") + "::.width_3.tl-toggle-disable[title=Disable the whole snapshot system — see the raw sketch]",
       toggleRef(() => disabled, (on) => (disabled = on)),
     );
 
   if (tl && ed && chrome !== "min") {
 
     GUI.ToggleButtonInput(
-      (ed.editing ? "EDITING" : "EDIT" ) + "::.width_3[style=--gui-color-toggle-active-bg:var(--gui-color-4)]",
+      (ed.editing ? "EDITING" : "EDIT" ) + "::.width_3.tl-toggle-edit",
       toggleRef(() => ed.editing, (v) => ed.editing = v),
     );
 
     GUI.ToggleButtonInput(
-      "S::.width_1[style=--gui-color-toggle-active-bg:var(--gui-color-5)][title=Apply only this timeline — mutes the rest]",
+      "S::.width_1.tl-toggle-solo[title=Apply only this timeline — mutes the rest]",
       toggleRef(() => soloId === tl.id, (on) => (soloId = on ? tl.id : null)),
     );
 
@@ -423,7 +423,7 @@ function renderTransport(tweaks: Tweaking, tl: SnapshotTimeline | null, ed: Edit
   // InvalidCharacterError and takes the rest of this function with it. The
   // suffix still has to differ per spacer — elType feeds the widget-identity
   // hash, so three identical ones would collapse into a single widget.
-  GUI.Html("div.tl-tspacer0[style=flex:1]", "");
+  GUI.Html("div.tl-tspacer0.tl-spacer", "");
 
 
   if (tl && ed) {
@@ -442,11 +442,11 @@ function renderTransport(tweaks: Tweaking, tl: SnapshotTimeline | null, ed: Edit
 
 
 
-      GUI.Html("div.tl-tspacer2[style=flex:1]", "");
+      GUI.Html("div.tl-tspacer2.tl-spacer", "");
 
       if (
         GUI.ToggleButtonInput(
-          "AUTO-ADD::.width_3[style=--gui-color-toggle-active-bg:var(--gui-color-3)]",
+          "AUTO-ADD::.width_3.tl-toggle-disable",
           toggleRef(() => ed.recording, (v) => (ed.recording = v)),
         ) && ed.recording
       ) {
@@ -475,7 +475,7 @@ function renderTransport(tweaks: Tweaking, tl: SnapshotTimeline | null, ed: Edit
         toggleRef(() => tl.mode === "relative", (v) => tl.setMode(group, v ? "relative" : "absolute")),
       );
 
-      GUI.Html("div.tl-tspacer3[style=flex:1]", "");
+      GUI.Html("div.tl-tspacer3.tl-spacer", "");
       GUI.HSpace();
 
       const dur = tl.duration;
@@ -630,7 +630,7 @@ function renderKeyframeDiamondsRow(tl: SnapshotTimeline, ed: EditorState): void 
   let bounds = "";
   for (const s of tl.sectionKeyframes) {
     const x = xPct(view, s.time);
-    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline" style="left:${x.toFixed(3)}%"></div>`;
+    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline" data-left="${x.toFixed(3)}%"></div>`;
   }
 
   GUI.BeginGroup("tl_kfd_row", "div.tl-track.tl-track-header");
@@ -660,7 +660,7 @@ function rulerHtml(tl: SnapshotTimeline, view: View, selectedId: string | null):
   for (let t = Math.ceil(view.start / step) * step; t <= view.start + view.span + 1e-9; t += step) {
     const x = xPct(view, t);
     if (x < 0 || x > 100) continue;
-    parts.push(`<div class="tl-tick" style="left:${x.toFixed(3)}%"><span>${t.toFixed(decimals)}</span></div>`);
+    parts.push(`<div class="tl-tick" data-left="${x.toFixed(3)}%"><span>${t.toFixed(decimals)}</span></div>`);
   }
 
   parts.push(keyframeDiamondsHtml(tl, view));
@@ -682,19 +682,16 @@ function sectionBandsHtml(tl: SnapshotTimeline, view: View, selectedId: string |
     const l = xPct(view, from);
     const w = xPct(view, to) - l;
     if (l > 100 || l + w < 0) continue;
-    const hue = (i * 63) % 360;
     const selected = secs[i].id === selectedId;
-    const lightness = selected ? 55 : 30;
-    const alpha = selected ? 0.6 : 0.35;
     out +=
-      `<div class="tl-section-band" style="left:${l.toFixed(3)}%;width:${w.toFixed(3)}%;background:hsl(${hue} 45% ${lightness}% / ${alpha});border-left:1px solid hsl(${hue} 60% 55% / .8)">` +
+      `<div class="tl-section-band tl-section-color-${i % 6}${selected ? " selected" : ""}" data-left="${l.toFixed(3)}%" data-width="${w.toFixed(3)}%">` +
       `<span>${secs[i].id}</span>${playbackIconHtml(secs[i].playback)}</div>`;
     if (l >= -1 && l <= 101) {
-      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="start" style="left:${l.toFixed(3)}%" title="Drag to move ${secs[i].id}'s start"></div>`;
+      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="start" data-left="${l.toFixed(3)}%" title="Drag to move ${secs[i].id}'s start"></div>`;
     }
     const r = xPct(view, to);
     if (r >= -1 && r <= 101) {
-      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="end" style="left:${r.toFixed(3)}%" title="Drag to move ${secs[i].id}'s end"></div>`;
+      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="end" data-left="${r.toFixed(3)}%" title="Drag to move ${secs[i].id}'s end"></div>`;
     }
   }
   return out;
@@ -710,7 +707,7 @@ function keyframeDiamondsHtml(tl: SnapshotTimeline, view: View): string {
     const x = xPct(view, kf.time);
     if (x < -1 || x > 101) continue;
     const active = nearest && kf.time === nearest.time ? " tl-active" : "";
-    out += `<div class="tl-kfd${active}" data-time="${kf.time}" style="left:${x.toFixed(3)}%"></div>`;
+    out += `<div class="tl-kfd${active}" data-time="${kf.time}" data-left="${x.toFixed(3)}%"></div>`;
   }
   return out;
 }
@@ -723,7 +720,7 @@ function tracksHtml(tl: SnapshotTimeline, ed: EditorState, ns: NS): string {
   let bounds = "";
   for (const s of tl.sectionKeyframes) {
     const x = xPct(view, s.time);
-    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline" style="left:${x.toFixed(3)}%"></div>`;
+    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline" data-left="${x.toFixed(3)}%"></div>`;
   }
 
   const playhead = playheadSegment(tl, view, false);
@@ -798,14 +795,14 @@ function playheadSegment(tl: SnapshotTimeline, view: View, withHead: boolean): s
   const snapped = tl.snapTime(tl.t);
   if (snapped !== tl.t) {
     const sx = xPct(view, snapped);
-    if (sx >= 0 && sx <= 100) out += `<div class="tl-playhead tl-playhead-snapped" style="left:${sx.toFixed(3)}%"></div>`;
+    if (sx >= 0 && sx <= 100) out += `<div class="tl-playhead tl-playhead-snapped" data-left="${sx.toFixed(3)}%"></div>`;
   }
 
   const x = xPct(view, tl.t);
   if (x < 0 || x > 100) return out;
   const cls = withHead ? "tl-playhead tl-playhead-ruler" : "tl-playhead";
   const head = withHead ? "<i></i>" : "";
-  return out + `<div class="${cls}" style="left:${x.toFixed(3)}%">${head}</div>`;
+  return out + `<div class="${cls}" data-left="${x.toFixed(3)}%">${head}</div>`;
 }
 
 /** Pick a tick step (in timeline units) giving a readable tick density. */
@@ -827,7 +824,7 @@ function markersWithLeft(tl: SnapshotTimeline, key: string, view: View, ed: Edit
     // the equivalent track-row omission in tracksHtml.
     const keyEase = kf.ease?.[key];
     const eased = keyEase?.easeIn || keyEase?.easeOut ? " tl-eased" : "";
-    out += `<div class="tl-marker${eased}" data-key="${key}" data-time="${kf.time}" style="left:${x.toFixed(3)}%" title="${shortKey(key)} @ ${kf.time}"></div>`;
+    out += `<div class="tl-marker${eased}" data-key="${key}" data-time="${kf.time}" data-left="${x.toFixed(3)}%" title="${shortKey(key)} @ ${kf.time}"></div>`;
   }
   return out;
 }
@@ -984,7 +981,7 @@ function renderSelectionEditor(tl: SnapshotTimeline, ed: EditorState, ns: NS, gr
     GUI.SelectInput(keyEase, "easeOut::.width_3", EASE_OPTIONS);
   }
 
-  GUI.Html("div.tl-selrow-spacer[style=flex:1]", "");
+  GUI.Html("div.tl-selrow-spacer.tl-spacer", "");
 
   GUI.BeginGroup("tl_selrow_actions", "div.row.tl-selrow-actions");
   if (GUI.ButtonInput("ADD::.width_1[title=Add a keyframe of this uniform at the playhead]")) {

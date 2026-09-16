@@ -463,12 +463,14 @@ export async function setupCodePanel(
   const editorParentEl = document.getElementById("code-editor-parent");
   const tabsEl = document.getElementById("code-tabs");
   const editorEl = document.getElementById("code-editor");
+  const sketchEl = document.getElementById("code-sketch-view");
+  const captureEl = document.getElementById("code-capture-view");
   // Monaco owns the element it is created in, so it gets its own child of
   // #code-editor and the actions row sits below it inside the same box —
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl) {
     return null;
   }
 
@@ -712,7 +714,6 @@ export async function setupCodePanel(
       const file = active ?? files[0];
       if (file) void openFile(file);
     };
-    headerBottomRow.appendChild(codeTab);
 
     // The sketch tab is a view, not a file — it edits sketchParams and the
     // sketch's timelines rather than a buffer.
@@ -724,31 +725,21 @@ export async function setupCodePanel(
       : "Sketch settings: parameters and timelines";
     if (sketchView) sketchTab.classList.add("active");
     sketchTab.onclick = () => openSketchView();
-    headerTopRow.appendChild(sketchTab);
 
-    let forkTab = document.getElementById("code-fork") as HTMLButtonElement | null;
-    if (!forkTab) {
-      forkTab = document.createElement("button");
-      forkTab.id = "code-fork";
-      forkTab.className = "code-tab code-fork-tab";
-      forkTab.textContent = "fork this shader";
-      forkTab.type = "button";
-    }
+    const forkTab = document.getElementById("code-fork") as HTMLButtonElement;
     const currentMetadata = host.onlineMetadata();
     const canManageSettings = !currentMetadata?.collaborative || currentMetadata.manageable;
     sketchTab.hidden = !canManageSettings;
     forkTab.hidden = !currentMetadata || currentMetadata.editable;
     forkTab.onclick = () => void host.forkSketch();
-    headerTopRow.appendChild(forkTab);
 
     if (saveSketchTab) {
       saveSketchTab.hidden = !canManageSettings;
       saveSketchTab.title = "Save shader files, variations, and sketch settings";
       saveSketchTab.onclick = () => void saveSketch();
-      headerTopRow.appendChild(saveSketchTab);
     }
     if (moreButton && moreMenu && saveAsButton && captureButton && revisionsButton && exportButton) {
-      moreButton.style.display = "inline-block";
+      moreButton.hidden = false;
       moreButton.onclick = (event) => {
         event.stopPropagation();
         moreMenu.hidden = !moreMenu.hidden;
@@ -769,10 +760,6 @@ export async function setupCodePanel(
         moreMenu.hidden = true;
         host.exportSketch();
       };
-      (sketchView || captureView ? headerBottomRow : headerTopRow).append(
-        moreButton,
-        moreMenu,
-      );
     }
 
     for (const file of files) {
@@ -834,9 +821,9 @@ export async function setupCodePanel(
     }
     sketchView = false;
     captureView = false;
-    sketchEl.style.display = "none";
-    captureEl.style.display = "none";
-    editorParentEl.style.display = "";
+    sketchEl.hidden = true;
+    captureEl.hidden = true;
+    editorParentEl.hidden = false;
     active = file;
     editor.setModel(file.model);
     renderTabs();
@@ -971,17 +958,11 @@ export async function setupCodePanel(
 
   // Sketch settings view
 
-  const sketchEl = document.createElement("div");
-  sketchEl.id = "code-sketch";
-  sketchEl.style.display = "none";
-  contentEl.appendChild(sketchEl);
+  sketchEl.hidden = true;
 
   // Capture
 
-  const captureEl = document.createElement("div");
-  captureEl.id = "code-capture";
-  captureEl.style.display = "none";
-  contentEl.appendChild(captureEl);
+  captureEl.hidden = true;
 
   let settings: CaptureSettings = loadSettings();
   let autoLength = true;
@@ -1003,9 +984,9 @@ export async function setupCodePanel(
     scrubber.hide();
     captureView = true;
     sketchView = false;
-    sketchEl.style.display = "none";
-    editorParentEl.style.display = "none";
-    captureEl.style.display = "";
+    sketchEl.hidden = true;
+    editorParentEl.hidden = true;
+    captureEl.hidden = false;
     renderTabs();
     // The preview clock is this tab's, so it is taken here and given back in
     // closeCaptureView — outside the tab u_time is the ordinary path.
@@ -1586,9 +1567,9 @@ export async function setupCodePanel(
     }
     sketchView = true;
     captureView = false;
-    captureEl.style.display = "none";
-    editorParentEl.style.display = "none";
-    sketchEl.style.display = "";
+    captureEl.hidden = true;
+    editorParentEl.hidden = true;
+    sketchEl.hidden = false;
     renderTabs();
     renderSketchView();
     setStatus("sketch settings");
@@ -2331,7 +2312,7 @@ export async function setupCodePanel(
       );
       const bar = el?.firstElementChild as HTMLElement | null;
       if (!el || !bar) continue;
-      bar.style.left = `${Math.max(0, Math.min(1, tl.t)) * 100}%`;
+      bar.dataset.left = `${Math.max(0, Math.min(1, tl.t)) * 100}%`;
       el.classList.toggle("playing", tl.playing);
       el.title = `t ${tl.t.toFixed(3)}${tl.playing ? " · playing" : ""}`;
     }
@@ -2480,7 +2461,7 @@ function setupResize(panel: HTMLElement, handle: HTMLElement): void {
     Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - 200));
 
   const applyWidth = (w: number) => {
-    document.documentElement.style.setProperty("--code-width", `${w}px`);
+    document.documentElement.dataset.codeWidth = `${w}px`;
     // The canvas is a flex sibling, so it needs to re-read its own box.
     window.dispatchEvent(new Event("resize"));
   };

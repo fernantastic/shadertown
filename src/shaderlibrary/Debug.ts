@@ -30,25 +30,8 @@ function ensureElement(): HTMLDivElement | null {
   if (!el) {
     el = document.createElement("div");
     el.id = "debug-error";
-    Object.assign(el.style, {
-      position: "fixed",
-      top: "0",
-      left: "0",
-      right: "0",
-      zIndex: "9999",
-      background: "rgba(0,0,0,0.88)",
-      color: "#ff6b6b",
-      fontFamily: "monospace",
-      fontSize: "13px",
-      lineHeight: "1.5",
-      padding: "12px 16px",
-      whiteSpace: "pre-wrap",
-      wordBreak: "break-all",
-      maxHeight: "240px",
-      overflowY: "auto",
-      borderBottom: "2px solid #ff3333",
-      display: "none",
-    });
+    el.hidden = true;
+    el.appendChild(document.createElement("p"));
     document.body.prepend(el);
   }
   return el;
@@ -72,15 +55,17 @@ export function showError(message: string): void {
       return line;
     })
     .join("<br/>");
-  el.innerHTML = formatted;
-  el.style.display = "block";
+  const text = el.querySelector("p") ?? el.appendChild(document.createElement("p"));
+  text.innerHTML = formatted;
+  el.hidden = false;
 }
 
 /** Hide and clear the error bar. */
 export function clear(): void {
   const el = document.getElementById("debug-error");
   if (el) {
-    el.style.display = "none";
-    el.textContent = "";
+    el.hidden = true;
+    const text = el.querySelector("p");
+    if (text) text.textContent = "";
   }
 }

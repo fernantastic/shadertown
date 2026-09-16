@@ -3,27 +3,32 @@
   <div id="code-panel">
     <div id="code-header">
         <div class="code-header-row">
-            <div class="code-header-row" id="code-editor-row">
-                <button class="code-tab code-tab-edit" id="code-editor-button" type="button">back to editor</button>
-            </div>
             <div class="code-header-row" id="code-settings-row" hidden>
                 <button class="code-tab" id="code-sketch" type="button">sketch settings</button>
                 <button class="code-tab code-tab-save-sketch" id="code-save-sketch" type="button">save sketch</button>
+                <button class="code-tab code-fork-tab" id="code-fork" type="button" hidden>fork this shader</button>
+                <button class="code-tab" id="code-more" type="button" aria-label="More actions">…</button>
             </div>
-        <button class="code-tab" id="code-more" type="button" aria-label="More actions">…</button>
+            <div class="code-header-row" id="code-editor-row">
+                <button class="code-tab code-tab-edit" id="code-editor-button" type="button">back to editor</button>
+            </div>
+
         <div id="code-more-menu" hidden>
           <button class="code-tab" type="button" id="code-save-as">save as...</button>
           <button class="code-tab" type="button" id="code-capture">capture</button>
           <button class="code-tab" type="button" id="code-revisions">revisions</button>
           <button class="code-tab" type="button" id="code-export">export zip</button>
         </div>
+        <div id="code-status"></div>
       </div>
+      <div class="separator"></div>
       <div class="code-header-row" hidden>
       </div>
     </div>
     <div id="code-content">
         <div id="code-editor-parent">
             <div id="code-tabs"></div>
+            <div class="separator"></div>
             <div id="code-editor">
             <!-- Monaco mounts into its own element rather than #code-editor,
                 so the actions row can be a sibling below it: Monaco sizes
@@ -44,8 +49,10 @@
             </div>
             <div id="code-editor-mount"></div>
             </div>
-            <div id="code-status"></div>
+            <div class="separator"></div>
         </div>
+        <div id="code-sketch-view" hidden></div>
+        <div id="code-capture-view" hidden></div>
     </div>
   </div>
   <div id="code-panel-resize-handle"></div>
@@ -54,7 +61,7 @@
       <div id="canvas-parent">
         <canvas id="canvas"></canvas>
         <div id="room-presence" hidden></div>
-        <div id="loading-overlay" class="hidden"></div>
+        <div id="loading-overlay" class="hidden"><img alt=""></div>
         <button id="touch-btn"></button>
         <button id="replay-btn">replay</button>
         <button id="pause-btn" class="hidden">⏸</button>
@@ -67,7 +74,7 @@
           <button id="preset-name">variation: default</button>
           <button id="preset-next">▶</button>
         </div>
-        <div id="debug-error"><p>Error</p></div>
+        <div id="debug-error" hidden><p>Error</p></div>
       </div>
   </div>
   <div id="timeline-panel-resize-handle"></div>

@@ -21,6 +21,10 @@ function colorFor(value: string): string {
   return `hsl(${Math.abs(hash) % 360} 72% 62%)`;
 }
 
+function roomColorClass(value: number): string {
+  return `room-color-${Math.abs(value) % 6}`;
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -37,7 +41,6 @@ export class SketchCollaboration {
   private pendingPointer: string | null | undefined;
   private presenceRoot: HTMLElement | null = null;
   private pointersRoot: HTMLElement | null = null;
-  private cursorStyles: HTMLStyleElement | null = null;
   private pointerMove: ((event: PointerEvent) => void) | null = null;
   private pointerDown: ((event: PointerEvent) => void) | null = null;
   private pointerUp: (() => void) | null = null;
@@ -162,8 +165,6 @@ export class SketchCollaboration {
   attachPresence(presenceRoot: HTMLElement, pointersRoot: HTMLElement): void {
     this.presenceRoot = presenceRoot;
     this.pointersRoot = pointersRoot;
-    this.cursorStyles = document.createElement("style");
-    document.head.appendChild(this.cursorStyles);
     const render = () => this.renderPresence();
     this.provider.awareness.on("change", render);
     this.pointerMove = (event) => {
@@ -258,7 +259,7 @@ export class SketchCollaboration {
     this.pointersRoot.replaceChildren();
     for (const target of this.activeTargets.values()) {
       target.classList.remove("room-active-other");
-      target.style.removeProperty("--room-person-color");
+      for (let i = 0; i < 6; i++) target.classList.remove(`room-color-${i}`);
     }
     this.activeTargets.clear();
     this.presenceRoot.hidden = states.length < 2 && !this.room.canInvite;
@@ -283,23 +284,19 @@ export class SketchCollaboration {
         });
         this.presenceRoot.appendChild(share);
       }
-      for (const [, state] of others) {
+      for (const [id, state] of others) {
         const user = state.user as { name?: string; color?: string } | undefined;
         if (!user?.name) continue;
         const person = document.createElement("span");
-        person.className = "room-person";
+        person.className = `room-person ${roomColorClass(id)}`;
         person.textContent = user.name;
-        person.style.setProperty("--room-person-color", user.color ?? "#fff");
         this.presenceRoot.appendChild(person);
       }
     }
-    const styles: string[] = [];
     for (const [id, state] of others) {
       const user = state.user as { name?: string; color?: string } | undefined;
       const pointer = state.pointer as { selector?: string } | null | undefined;
-      const color = user?.color ?? "#fff";
       const name = user?.name ?? "Student";
-      styles.push(`.yRemoteSelection-${id}{background:color-mix(in srgb, ${color} 22%, transparent)}.yRemoteSelectionHead-${id}{border-left:2px solid ${color}}.yRemoteSelectionHead-${id}::after{content:${JSON.stringify(name)};background:${color}}`);
       if (!pointer?.selector) continue;
       let target: Element | null = null;
       try {
@@ -310,12 +307,11 @@ export class SketchCollaboration {
       if (!target) continue;
       target.classList.add("room-active-other");
       const targetElement = target as HTMLElement;
-      targetElement.style.setProperty("--room-person-color", color);
+      targetElement.classList.add(roomColorClass(id));
       this.activeTargets.set(id, targetElement);
       const rect = target.getBoundingClientRect();
       const element = document.createElement("div");
-      element.className = "room-pointer";
-      element.style.setProperty("--room-person-color", color);
+      element.className = `room-pointer ${roomColorClass(id)}`;
       const label = document.createElement("span");
       label.textContent = name;
       element.appendChild(label);
@@ -327,10 +323,9 @@ export class SketchCollaboration {
       const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
       const below = rect.bottom + margin;
       const top = below + height <= window.innerHeight - margin ? below : Math.max(margin, rect.top - height - margin);
-      element.style.left = `${left}px`;
-      element.style.top = `${top}px`;
+      element.dataset.left = `${left}px`;
+      element.dataset.top = `${top}px`;
     }
-    if (this.cursorStyles) this.cursorStyles.textContent = styles.join("");
   }
 
   destroy(): void {
@@ -350,14 +345,13 @@ export class SketchCollaboration {
     }
     for (const target of this.activeTargets.values()) {
       target.classList.remove("room-active-other");
-      target.style.removeProperty("--room-person-color");
+      for (let i = 0; i < 6; i++) target.classList.remove(`room-color-${i}`);
     }
     this.activeTargets.clear();
     for (const binding of this.bindings) binding.destroy();
     this.bindings.clear();
     this.provider.destroy();
     this.doc.destroy();
-    this.cursorStyles?.remove();
     this.presenceRoot?.replaceChildren();
     this.pointersRoot?.replaceChildren();
   }

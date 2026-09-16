@@ -216,7 +216,6 @@ export async function initAdmin(): Promise<void> {
   }
   document.getElementById("header-signin")!.textContent = user.displayName;
   document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
-  document.getElementById("header-title-class")!.textContent = "Fall 2026: All Sections";
   document.getElementById("header-menu")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-browse")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-new")!.addEventListener("click", () => { window.location.href = "/browse"; });

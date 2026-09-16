@@ -18,9 +18,7 @@ export function inlineButtons(
 
   // Create a flex container that will hold the button rows
   const container = document.createElement("div");
-  container.style.display = "flex";
-  container.style.gap = "1px";
-  container.style.padding = "1px";
+  container.className = "inline-buttons";
 
   // Find the parent element (the rack inside the folder's shadow DOM)
   const firstRow = rows[0];
@@ -39,7 +37,6 @@ export function inlineButtons(
 
   // Make each tp-row share space equally inside the flex container
   for (const row of rows) {
-    row.style.flex = "1";
-    row.style.minWidth = "0";
+    row.classList.add("inline-button-row");
   }
 }

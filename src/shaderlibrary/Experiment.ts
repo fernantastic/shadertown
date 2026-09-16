@@ -137,48 +137,11 @@ export abstract class Experiment {
     this._hideTimelineBar();
 
     const container = document.createElement("div");
-    Object.assign(container.style, {
-      position: "fixed",
-      bottom: "10px",
-      left: "50%",
-      transform: "translateX(-50%)",
-      width: "50%",
-      zIndex: "30",
-      background: "rgba(0,0,0,0.55)",
-      backdropFilter: "blur(8px)",
-      height: "36px",
-      display: "flex",
-      alignItems: "center",
-      padding: "0 8px",
-      gap: "6px",
-      fontFamily: "monospace",
-      fontSize: "11px",
-      color: "#ccc",
-      boxSizing: "border-box",
-      borderRadius: "6px",
-    });
-
-    // Shared button style helper
-    const btnStyle: Record<string, string> = {
-      background: "none",
-      border: "1px solid #555",
-      color: "#ccc",
-      cursor: "pointer",
-      fontSize: "12px",
-      width: "26px",
-      height: "26px",
-      borderRadius: "3px",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      flexShrink: "0",
-      lineHeight: "1",
-      padding: "0",
-    };
+    container.className = "experiment-timeline";
 
     // Play/Pause button
     const playBtn = document.createElement("button");
-    Object.assign(playBtn.style, btnStyle);
+    playBtn.className = "experiment-timeline-button";
     playBtn.textContent = "▶";
     playBtn.onclick = () => {
       timeline.togglePause();
@@ -189,7 +152,7 @@ export abstract class Experiment {
 
     // Replay button
     const replayBtn = document.createElement("button");
-    Object.assign(replayBtn.style, btnStyle);
+    replayBtn.className = "experiment-timeline-button";
     replayBtn.textContent = "↺";
     replayBtn.title = "Replay from start";
     replayBtn.onclick = () => {
@@ -204,45 +167,18 @@ export abstract class Experiment {
 
     // Clickable track
     const track = document.createElement("div");
-    Object.assign(track.style, {
-      flex: "1",
-      height: "28px",
-      display: "flex",
-      alignItems: "center",
-      cursor: "pointer",
-      position: "relative",
-    });
+    track.className = "experiment-timeline-track";
 
     const trackBg = document.createElement("div");
-    Object.assign(trackBg.style, {
-      width: "100%",
-      height: "6px",
-      background: "rgba(255,255,255,0.15)",
-      borderRadius: "3px",
-      position: "relative",
-      overflow: "hidden",
-    });
+    trackBg.className = "experiment-timeline-track-background";
 
     const trackFill = document.createElement("div");
-    Object.assign(trackFill.style, {
-      height: "100%",
-      background: "#aaa",
-      borderRadius: "3px",
-      width: "0%",
-    });
+    trackFill.className = "experiment-timeline-track-fill";
+    trackFill.dataset.width = "0%";
 
     const thumb = document.createElement("div");
-    Object.assign(thumb.style, {
-      position: "absolute",
-      top: "50%",
-      width: "12px",
-      height: "12px",
-      background: "#ddd",
-      borderRadius: "50%",
-      transform: "translate(-50%, -50%)",
-      pointerEvents: "none",
-      left: "0%",
-    });
+    thumb.className = "experiment-timeline-thumb";
+    thumb.dataset.left = "0%";
 
     trackBg.appendChild(trackFill);
     trackBg.appendChild(thumb);
@@ -294,8 +230,8 @@ export abstract class Experiment {
         timeline.duration > 0
           ? (timeline.currentTime / timeline.duration) * 100
           : 0;
-      trackFill.style.width = `${pct}%`;
-      thumb.style.left = `${pct}%`;
+      trackFill.dataset.width = `${pct}%`;
+      thumb.dataset.left = `${pct}%`;
       playBtn.textContent = timeline.paused ? "▶" : "⏸";
     };
 

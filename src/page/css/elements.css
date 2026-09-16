@@ -1,0 +1,123 @@
+button,
+input,
+select,
+textarea {
+    color: inherit;
+    font: inherit;
+}
+
+.separator {
+    flex: 0 0 1px;
+    width: 100%;
+    background: var(--border-color);
+    border: 1px solid var(--border-color);
+}
+
+button {
+    padding: var(--control-padding);
+    margin: var(--control-margin);
+    border: 1px solid currentColor;
+    border-radius: var(--radius);
+    outline: none;
+    box-shadow: none;
+    transition: none;
+    appearance: none;
+    cursor: pointer;
+}
+
+a {
+    text-decoration: none;
+}
+a:hover {
+    text-decoration: underline;
+}
+
+button.button-accent {
+    color: var(--button-accent-color);
+    background: var(--button-accent-background);
+    border-color: var(--button-accent-border);
+}
+
+button.button-dark {
+    color: var(--button-dark-color);
+    background: var(--button-dark-background);
+    border-color: var(--button-dark-border);
+}
+
+button.button-bright {
+    color: var(--button-bright-color);
+    background: var(--button-bright-background);
+    border-color: var(--button-bright-border);
+}
+
+button[hidden],
+[hidden] {
+    display: none !important;
+}
+
+input,
+select,
+textarea {
+    background: var(--panel-color);
+    border: 1px solid var(--border-color);
+    padding: var(--control-padding) !important;
+    margin: var(--control-margin);
+    border-radius: var(--radius);
+}
+
+label {
+    margin-top: var(--control-margin);
+    margin-bottom: var(--control-margin);
+}
+
+h1,
+h2,
+h3,
+h4 {
+    color: var(--text-color);
+    font-weight: 500;
+}
+
+h1 {
+    font-size: var(--font-size-larger);
+    margin: 1.2rem 0;
+}
+
+h2 {
+    font-size: var(--font-size-large);
+    margin: 0.9rem 0;
+}
+
+h3 {
+    font-size: var(--font-size-large);
+    margin: 0.3rem 0;
+}
+
+h4 {
+    font-size: var(--font-size-large);
+    margin: 0.6rem 0;
+    font-weight: 300;
+}
+
+p {
+    font-size: var(--font-size-main);
+    line-height: var(--font-size-larger);
+}
+small {
+    font-size: var(--font-size-small);
+}
+
+html {
+    font-size: var(--font-size-main);
+    overscroll-behavior: none;
+}
+
+html,
+body {
+    background: var(--page-background);
+    font-family: var(--font-main);
+    -webkit-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    touch-action: none;
+}

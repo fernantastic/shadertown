@@ -25,13 +25,7 @@ export class ThreeScene {
       this.ownsCanvas = false;
     } else {
       this.canvas = document.createElement("canvas");
-      Object.assign(this.canvas.style, {
-        position: "fixed",
-        top: "-9999px",
-        left: "-9999px",
-        width: "0",
-        height: "0",
-      });
+      this.canvas.className = "three-scene-offscreen";
       document.body.appendChild(this.canvas);
       this.ownsCanvas = true;
     }

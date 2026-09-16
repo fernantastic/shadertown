@@ -104,14 +104,13 @@ let sig = "";
 
 function canvas(h: number): [HTMLCanvasElement, HTMLElement, HTMLElement] {
   const wrap = document.createElement("div");
-  wrap.style.cssText = "position:relative;margin-top:4px";
+  wrap.className = "color-picker-canvas-wrap";
   const c = document.createElement("canvas");
   c.width = W;
   c.height = h;
-  c.style.cssText = "display:block;border-radius:3px";
+  c.className = "color-picker-canvas";
   const mk = document.createElement("div");
-  mk.style.cssText =
-    "position:absolute;width:10px;height:10px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 2px #000;transform:translate(-50%,-50%);pointer-events:none";
+  mk.className = "color-picker-marker";
   wrap.append(c, mk);
   return [c, wrap, mk];
 }
@@ -121,8 +120,8 @@ function ensurePicker(): void {
   pickerEl = document.createElement("div");
   // z-index above the tweaks panel (it goes up to ~1e8), or the picker opens
   // behind the sidebar and looks like nothing happened.
-  pickerEl.style.cssText =
-    "position:fixed;z-index:2147483647;display:none;padding:6px;border-radius:4px;background:#222;box-shadow:0 4px 16px rgba(0,0,0,.5)";
+  pickerEl.className = "color-picker-popup";
+  pickerEl.hidden = true;
   let wrap: HTMLElement;
   [sv, wrap, svMk] = canvas(110);
   pickerEl.appendChild(wrap);
@@ -159,9 +158,9 @@ function ensurePicker(): void {
   // Click outside (and not on a swatch) closes the picker.
   document.addEventListener("pointerdown", (e) => {
     const t = e.target as HTMLElement;
-    if (pickerEl!.style.display === "none") return;
+    if (pickerEl!.hidden) return;
     if (pickerEl!.contains(t) || t.closest("[data-cp]")) return;
-    pickerEl!.style.display = "none";
+    pickerEl!.hidden = true;
     current = null;
   });
 }
@@ -209,7 +208,7 @@ function drawAlpha(c: HTMLCanvasElement, rgb: number[]): void {
 }
 
 function render(): void {
-  if (!current || !pickerEl || pickerEl.style.display === "none") return;
+  if (!current || !pickerEl || pickerEl.hidden) return;
   const [r, g, b, a] = toRGBA(current.value ?? current.default);
   const key = `${r},${g},${b},${a}`;
   if (key === sig) return;
@@ -219,26 +218,24 @@ function render(): void {
   drawSV(sv, hue);
   drawHue(hueC);
   drawAlpha(alphaC, [r, g, b]);
-  svMk.style.left = `${s * W}px`;
-  svMk.style.top = `${(1 - v) * 110}px`;
-  hueMk.style.left = `${(hue / 360) * W}px`;
-  hueMk.style.top = "6px";
-  alphaMk.style.left = `${a * W}px`;
-  alphaMk.style.top = "6px";
+  svMk.dataset.left = `${s * W}px`;
+  svMk.dataset.top = `${(1 - v) * 110}px`;
+  hueMk.dataset.left = `${(hue / 360) * W}px`;
+  alphaMk.dataset.left = `${a * W}px`;
 }
 
 function openPicker(prop: Prop, anchor: HTMLElement): void {
   ensurePicker();
-  if (current === prop && pickerEl!.style.display !== "none") {
-    pickerEl!.style.display = "none";
+  if (current === prop && !pickerEl!.hidden) {
+    pickerEl!.hidden = true;
     current = null;
     return;
   }
   current = prop;
   const r = anchor.getBoundingClientRect();
-  pickerEl!.style.left = `${Math.min(r.left, innerWidth - W - 16)}px`;
-  pickerEl!.style.top = `${r.bottom + 4}px`;
-  pickerEl!.style.display = "block";
+  pickerEl!.dataset.left = `${Math.min(r.left, innerWidth - W - 16)}px`;
+  pickerEl!.dataset.top = `${r.bottom + 4}px`;
+  pickerEl!.hidden = false;
   sig = "";
   render();
 }

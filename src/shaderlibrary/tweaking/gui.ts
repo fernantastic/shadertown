@@ -365,9 +365,7 @@ function decoratePassResolutions(tweaks: Tweaking): void {
       span.className = "pass_res";
       // Sit just after the pass name (not flushed right) so it doesn't collide
       // with the folder's unsaved/edited dot at the far right of the header.
-      span.style.marginLeft = "10px";
-      span.style.opacity = "0.5";
-      span.style.fontVariantNumeric = "tabular-nums";
+      span.className = "gui-value-indicator";
       btn.appendChild(span);
     }
     if (span.textContent !== size) span.textContent = size;

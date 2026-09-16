@@ -1,5 +1,5 @@
 import type { MainAppContext } from "./Main";
-import "./style.css";
+import "../page/css/style.css";
 import editHtml from "../page/edit.html?raw";
 import browseHtml from "../page/browse.html?raw";
 import adminHtml from "../page/admin.html?raw";
@@ -22,7 +22,8 @@ class ShaderLibrary extends HTMLElement {
     const administering = window.location.pathname === "/admin";
     const loggingIn = window.location.pathname === "/login";
     const userSettings = window.location.pathname === "/user";
-    this.innerHTML = loggingIn ? loginHtml : home ? `${headerHtml}${homeHtml}` : userSettings ? `${headerHtml}${userHtml}` : `${headerHtml}${browsing ? browseHtml : administering ? adminHtml : editHtml}`;
+    const page = loggingIn ? loginHtml : home ? homeHtml : userSettings ? userHtml : browsing ? browseHtml : administering ? adminHtml : editHtml;
+    this.innerHTML = loggingIn ? page : `<div class="page-shell">${headerHtml}${page}</div>`;
 
 
   }

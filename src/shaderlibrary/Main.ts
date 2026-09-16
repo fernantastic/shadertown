@@ -1,4 +1,4 @@
-import "./style.css";
+import "../page/css/style.css";
 import { Audio } from "./Audio";
 import { Input } from "./Input";
 import { Experiment } from "./Experiment";
@@ -264,10 +264,12 @@ function makeCaptureController() {
       mirror = window.open("", "shaderlibrary-mirror", "width=960,height=540");
       if (!mirror) return;
       mirror.document.title = "sketch";
-      mirror.document.body.style.cssText =
-        "margin:0;background:#000;display:flex;align-items:center;justify-content:center;height:100vh";
+      mirror.document.body.className = "mirror-body";
+      document.querySelectorAll("style, link[rel=stylesheet]").forEach((node) => {
+        mirror!.document.head.appendChild(node.cloneNode(true));
+      });
       const view = mirror.document.createElement("canvas");
-      view.style.cssText = "max-width:100%;max-height:100%;object-fit:contain";
+      view.className = "mirror-canvas";
       mirror.document.body.appendChild(view);
 
       // Blit rather than move the sketch: a WebGL context cannot travel
@@ -399,7 +401,7 @@ function setupDevPanel(): void {
     Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - 120));
 
   const applyWidth = (w: number) => {
-    document.documentElement.style.setProperty("--sidebar-width", `${w}px`);
+    document.documentElement.dataset.sidebarWidth = `${w}px`;
     shaderCanvas?.resize();
   };
 
@@ -450,7 +452,7 @@ function setupTimelinePanel(): void {
     Math.max(MIN_HEIGHT, Math.min(h, window.innerHeight * 0.6));
 
   const applyHeight = (h: number) => {
-    document.documentElement.style.setProperty("--timeline-height", `${h}px`);
+    document.documentElement.dataset.timelineHeight = `${h}px`;
     shaderCanvas?.resize();
   };
 
@@ -506,10 +508,6 @@ let menuSketches: HTMLDivElement;
 let menuClose: HTMLButtonElement;
 let pauseBtn: HTMLButtonElement;
 let touchBtn: HTMLButtonElement;
-
-function updateBottomUiOffset(): void {
-  document.documentElement.style.setProperty("--bottom-ui-offset", "0px");
-}
 
 let shaderCanvas: ShaderCanvas;
 let input: Input;
@@ -731,7 +729,6 @@ function updateAccountUi(): void {
   account.textContent = onlineUser.displayName;
   account.onclick = () => { window.location.href = "/user"; };
   const section = document.getElementById("header-title-class")!;
-  section.textContent = onlineUser.sectionName ? `Fall 2026: ${onlineUser.sectionName}` : "Fall 2026: All Sections";
   const all = document.getElementById("library-all");
   if (all) all.hidden = onlineUser.role !== "admin";
   document.getElementById("header-admin")!.hidden = onlineUser.role !== "admin";
@@ -1378,10 +1375,10 @@ function loadThumbnailInto(
   definition: ExperimentDefinition,
 ): void {
   img.alt = "";
-  img.style.opacity = "0";
+  img.classList.add("thumbnail-loading");
   img.decoding = "async";
   img.onload = () => {
-    img.style.opacity = "1";
+    img.classList.remove("thumbnail-loading");
   };
   void thumbnailUrlFor(definition.id).then((thumbUrl) => {
     if (thumbUrl) img.src = thumbUrl;
@@ -1549,7 +1546,11 @@ async function launch(
   // Show thumbnail immediately when sketch is selected
   if (loadingOverlay) {
     const thumbnailUrl = await thumbnailUrlFor(definition.id);
-    loadingOverlay.style.backgroundImage = thumbnailUrl ? `url('${thumbnailUrl}')` : "";
+    const loadingImage = loadingOverlay.querySelector("img");
+    if (loadingImage) {
+      if (thumbnailUrl) loadingImage.src = thumbnailUrl;
+      else loadingImage.removeAttribute("src");
+    }
     loadingOverlay.classList.remove("hidden");
   }
   const ExperimentCtor = await definition.getExperimentCtor();
@@ -1770,7 +1771,6 @@ function updateLaunchUI(exp: Experiment): void {
   } else {
     touchBtn.classList.add("hidden");
   }
-  touchBtn.style.opacity = sketchParams.showTouchHint ? "1" : "0";
 
   // Client-facing preset navigation
   const presetContainer = document.getElementById("preset-container")!;
@@ -1803,7 +1803,6 @@ function updateLaunchUI(exp: Experiment): void {
   requestAnimationFrame(() => {
     loadingOverlay?.classList.add("hidden");
     menuBtn.classList.add("visible");
-    updateBottomUiOffset();
 
     // 5. Start the continuous animation loop
     cancelAnimationFrame(rafId);
@@ -1822,7 +1821,6 @@ function setTimelineCollapsed(collapsed: boolean): void {
   localStorage.setItem(TIMELINE_COLLAPSED_KEY, collapsed ? "1" : "0");
   updateTimelineLabel();
   shaderCanvas.resize();
-  updateBottomUiOffset();
 }
 
 function updateTimelineLabel(): void {
@@ -1910,7 +1908,6 @@ function updateFullscreenLabel(): void {
 function onFullscreenChange(): void {
   updateFullscreenLabel();
   shaderCanvas.resize();
-  updateBottomUiOffset();
 }
 
 /**
@@ -1946,7 +1943,6 @@ function applyPanelsVisibility(): void {
   document.body.classList.toggle("panels-forced-hidden", forced);
   updatePanelsLabel();
   shaderCanvas.resize();
-  updateBottomUiOffset();
 }
 
 function setPanelsHiddenPref(hidden: boolean): void {
@@ -1983,14 +1979,12 @@ function returnToLoader(shouldPushState = true): void {
   const loadingOverlay = document.getElementById("loading-overlay");
   if (loadingOverlay) {
     delete loadingOverlay.dataset.hideQueued;
-    loadingOverlay.style.backgroundImage = "";
+    loadingOverlay.querySelector("img")?.removeAttribute("src");
   }
 
-  updateBottomUiOffset();
 
   menuBtn.classList.remove("visible");
   setMenuOpen(false);
-  updateBottomUiOffset();
 
   if (shouldPushState) {
     const url = new URL(window.location.href);
@@ -2244,12 +2238,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   const serverCategories = await Online.categories();
   categoryOrder.splice(0, categoryOrder.length, ...serverCategories);
   updateAccountUi();
-  // Apply the global thumbnail aspect ratio setting to the CSS variable
-  document.documentElement.style.setProperty(
-    "--thumbnail-aspect-ratio",
-    `${THUMBNAIL_ASPECT_RATIO.width} / ${THUMBNAIL_ASPECT_RATIO.height}`,
-  );
-
   // Register project includes and textures from the repository manifests
   for (const project of projects) {
     await registerProjectIncludes(project.includesLoaders);
@@ -2272,7 +2260,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     pauseBtn,
     touchBtn,
   } = ctx);
-  touchBtn.style.opacity = "0";
+  touchBtn.classList.add("hidden");
 
 
   shaderCanvas = new ShaderCanvas(canvasEl, { preserveDrawingBuffer: true });
@@ -2594,7 +2582,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   });
   window.addEventListener("resize", () => {
     shaderCanvas.resize();
-    updateBottomUiOffset();
   });
   // DevPanel removed â€” all tweaking now goes through the Tweaks panel (top-right).
   window.addEventListener("popstate", () => {
@@ -2648,7 +2635,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     void openOnlineSketch({ id: initialExpId }, initialParams.get("revision") ?? undefined, false)
       .catch(() => openLibrary("my"));
   }
-  updateBottomUiOffset();
   window.setInterval(() => {
     const current = runtimeSketch;
     if (!current?.editable || current.historical || !codePanel) return;

@@ -382,7 +382,6 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("browse-user-name")!.textContent = user.displayName;
   document.getElementById("browse-user-settings")!.addEventListener("click", () => { window.location.href = "/user"; });
-  document.getElementById("header-title-class")!.textContent = user.sectionName ? `Fall 2026: ${user.sectionName}` : "Fall 2026: All Sections";
   const exportAllButton = document.createElement("button");
   exportAllButton.id = "library-export-all";
   exportAllButton.type = "button";
