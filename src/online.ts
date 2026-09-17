@@ -23,6 +23,7 @@ export interface SketchSummary {
   visibility: "private" | "class" | "professor";
   className: string;
   editableBy: "only_me" | "everyone";
+  isDraft: boolean;
   ownerName: string;
   sectionId: string | null;
   sectionName: string | null;

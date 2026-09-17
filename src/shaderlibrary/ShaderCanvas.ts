@@ -406,6 +406,7 @@ export class ShaderCanvas {
   public dragY = 0;
   public fps = 0;
   public simulateTilt = false;
+  public fixedPassResolution: number | null = null;
 
   /**
    * Per-pass render settings. Each pass has an `enabled` toggle (skip
@@ -619,6 +620,11 @@ export class ShaderCanvas {
     const s = this.captureFullRes ? 1 : this.effectiveDownsample(key);
     let width = Math.max(1, Math.floor(base.width * s));
     let height = Math.max(1, Math.floor(base.height * s));
+    if (!this.captureFullRes && this.fixedPassResolution !== null) {
+      const aspectRatio = width / height;
+      height = this.fixedPassResolution;
+      width = Math.max(1, Math.floor(height * aspectRatio));
+    }
 
     // Cap main-pipeline pass texture height (aspect preserved) to prevent
     // excessive memory usage on high-DPI displays. Per-pass toggle, default on.

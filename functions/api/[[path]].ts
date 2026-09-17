@@ -20,6 +20,7 @@ interface SketchRow {
   title: string;
   visibility: "private" | "class" | "professor";
   editable_by: "only_me" | "everyone";
+  is_draft: number;
   class: string;
   current_revision_id: string;
   source_sketch_id: string | null;
@@ -180,6 +181,7 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     visibility: row.visibility,
     className: row.class,
     editableBy: row.editable_by,
+    isDraft: row.is_draft === 1,
     ownerName: row.owner_name,
     sectionId: row.section_id,
     sectionName: row.section_name,
@@ -251,7 +253,9 @@ async function addRevision(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(revisionId, sketch.id, shader, tweaks, contentHash, kind, user.id, now),
     env.DB.prepare(
-      "UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?",
+      kind === "manual"
+        ? "UPDATE sketches SET current_revision_id = ?, updated_at = ?, is_draft = 0 WHERE id = ?"
+        : "UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?",
     ).bind(revisionId, now, sketch.id),
   ]);
   return { id: revisionId, unchanged: false };
@@ -339,8 +343,8 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   const statements = [
     env.DB.prepare(
       `INSERT INTO sketches
-       (id, owner_id, section_id, class, title, visibility, editable_by, current_revision_id, source_sketch_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'private', ?, ?, ?, ?, ?)`,
+       (id, owner_id, section_id, class, title, visibility, editable_by, is_draft, current_revision_id, source_sketch_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'private', ?, 1, ?, ?, ?, ?)`,
     ).bind(id, user.id, user.sectionId, user.className, title, editableBy, revisionId, sourceSketchId, now, now),
     env.DB.prepare(
       `INSERT INTO sketch_revisions
@@ -585,8 +589,8 @@ async function createRoom(request: Request, env: Env, user: AppUser): Promise<Re
   const statements = [
     env.DB.prepare(
       `INSERT INTO sketches
-       (id, owner_id, section_id, title, visibility, current_revision_id, source_sketch_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'private', ?, NULL, ?, ?)`,
+       (id, owner_id, section_id, title, visibility, editable_by, is_draft, current_revision_id, source_sketch_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'private', 'everyone', 1, ?, NULL, ?, ?)`,
     ).bind(sketchId, user.id, sectionId, title, revisionId, now, now),
     env.DB.prepare(
       `INSERT INTO sketch_revisions

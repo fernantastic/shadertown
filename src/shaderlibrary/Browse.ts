@@ -255,7 +255,19 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
       list === "my" && sketch.visibility !== "private",
       smaller,
     );
-    const recent = list === "my" ? sketches.slice(0, 5) : [];
+    const drafts = list === "my" ? sketches.filter((sketch) => sketch.isDraft) : [];
+    const savedSketches = list === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
+    if (drafts.length) {
+      const heading = document.createElement("h3");
+      heading.className = "library-category-heading";
+      heading.textContent = "Drafts";
+      container.appendChild(heading);
+      const draftCards = document.createElement("div");
+      draftCards.className = "library-recent";
+      container.appendChild(draftCards);
+      drafts.forEach((sketch) => draftCards.appendChild(addGroupedCard(sketch, true)));
+    }
+    const recent = list === "my" ? sketches.slice(0, 10) : [];
     if (recent.length) {
       const heading = document.createElement("h3");
       heading.className = "library-category-heading";
@@ -273,7 +285,7 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
       container.appendChild(heading);
     }
     const groups = new Map<string, Online.SketchSummary[]>();
-    for (const sketch of sketches) {
+    for (const sketch of savedSketches) {
       const category = sketch.category.trim();
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category)!.push(sketch);

@@ -193,8 +193,11 @@ export class MultiuserRoom {
          (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(revisionId, current.sketch_id, shader, tweaks, contentHash, kind, editor, now),
-      this.env.DB.prepare("UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?")
-        .bind(revisionId, now, current.sketch_id),
+      this.env.DB.prepare(
+        kind === "manual"
+          ? "UPDATE sketches SET current_revision_id = ?, updated_at = ?, is_draft = 0 WHERE id = ?"
+          : "UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?",
+      ).bind(revisionId, now, current.sketch_id),
       this.env.DB.prepare("UPDATE multiuser_rooms SET updated_at = ? WHERE id = ?").bind(now, this.roomId),
     ]);
     this.dirty = false;

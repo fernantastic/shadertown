@@ -142,6 +142,8 @@ export interface CodePanelHost {
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
   setSketchAspect(ratio: number | null): void;
+  renderSettings(): { mainDownsample: number; fixedResolution: number | null };
+  setRenderSettings(settings: { mainDownsample?: number; fixedResolution?: number | null }): void;
   /** Capture: render size, mirror window and recording. */
   capture: {
     setSize(
@@ -467,12 +469,13 @@ export async function setupCodePanel(
   const editorEl = document.getElementById("code-editor");
   const sketchEl = document.getElementById("code-sketch-view");
   const captureEl = document.getElementById("code-capture-view");
+  const renderSettingsEl = document.getElementById("code-render-settings");
   // Monaco owns the element it is created in, so it gets its own child of
   // #code-editor and the actions row sits below it inside the same box —
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !renderSettingsEl) {
     return null;
   }
 
@@ -850,6 +853,7 @@ export async function setupCodePanel(
     sketchView = false;
     captureView = false;
     sketchEl.hidden = true;
+    renderSettingsEl.hidden = true;
     captureEl.hidden = true;
     editorParentEl.hidden = false;
     active = file;
@@ -1020,6 +1024,7 @@ export async function setupCodePanel(
   // Sketch settings view
 
   sketchEl.hidden = true;
+  renderSettingsEl.hidden = true;
 
   // Capture
 
@@ -1046,6 +1051,7 @@ export async function setupCodePanel(
     captureView = true;
     sketchView = false;
     sketchEl.hidden = true;
+    renderSettingsEl.hidden = true;
     editorParentEl.hidden = true;
     captureEl.hidden = false;
     renderTabs();
@@ -1622,12 +1628,25 @@ export async function setupCodePanel(
     captureEl.hidden = true;
     editorParentEl.hidden = true;
     sketchEl.hidden = false;
+    renderSettingsEl.hidden = false;
     renderTabs();
     renderSketchView();
     setStatus("sketch settings");
   };
 
   const renderSketchView = () => {
+    const state = host.renderSettings();
+    const main = document.getElementById("code-main-downsample") as HTMLInputElement;
+    const enabled = document.getElementById("code-fixed-resolution-enabled") as HTMLInputElement;
+    const row = document.getElementById("code-fixed-resolution-row") as HTMLElement;
+    const resolution = document.getElementById("code-fixed-resolution") as HTMLSelectElement;
+    main.value = String(state.mainDownsample);
+    enabled.checked = state.fixedResolution !== null;
+    row.hidden = !enabled.checked;
+    resolution.value = String(state.fixedResolution ?? 512);
+    main.oninput = () => host.setRenderSettings({ mainDownsample: Number(main.value) });
+    enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); };
+    resolution.onchange = () => host.setRenderSettings({ fixedResolution: Number(resolution.value) });
     sketchEl.replaceChildren();
     const params = host.sketchParams();
     if (!params) {

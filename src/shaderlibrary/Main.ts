@@ -2486,6 +2486,16 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           setSketchAspect: (ratio) => {
             tweaks.sketchAspect = ratio;
           },
+          renderSettings: () => ({
+            mainDownsample: shaderCanvas?.passSettings.main.downsample ?? 1,
+            fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
+          }),
+          setRenderSettings: (settings) => {
+            if (!shaderCanvas) return;
+            if (settings.mainDownsample !== undefined) shaderCanvas.passSettings.main.downsample = settings.mainDownsample;
+            if (settings.fixedResolution !== undefined) shaderCanvas.fixedPassResolution = settings.fixedResolution;
+            shaderCanvas.resize();
+          },
           /**
            * The sketch's settings as data, for the tab's save/revert. Only
            * what the tab owns: the timelines it declared and the framing.
