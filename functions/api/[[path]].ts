@@ -246,10 +246,12 @@ async function addRevision(
   if (tweaks.length > 1000000) throw new Error("Invalid tweaks.json");
   JSON.parse(tweaks);
   const contentHash = await sha256(`${shader}\u0000${tweaks}`);
-  if (contentHash === current.content_hash) return { id: sketch.current_revision_id, unchanged: true };
+  const kind = body.kind === "manual" ? "manual" : "autosave";
+  if (kind === "autosave" && contentHash === current.content_hash) {
+    return { id: sketch.current_revision_id, unchanged: true };
+  }
   const revisionId = crypto.randomUUID();
   const now = new Date().toISOString();
-  const kind = body.kind === "manual" ? "manual" : "autosave";
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO sketch_revisions
@@ -346,7 +348,7 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
     env.DB.prepare(
       `INSERT INTO sketches
        (id, owner_id, section_id, class, title, visibility, editable_by, current_revision_id, source_sketch_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'private', 'everyone', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 'private', 'only_me', ?, ?, ?, ?)`,
     ).bind(id, user.id, user.sectionId, user.className, title, revisionId, sourceSketchId, now, now),
     env.DB.prepare(
       `INSERT INTO sketch_revisions
@@ -464,8 +466,22 @@ async function saveThumbnail(request: Request, env: Env, user: AppUser, sketch: 
   const binary = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
   if (binary.byteLength > 1000000) return error("Thumbnail is too large", 413);
   const now = new Date().toISOString();
-  await env.DB.prepare("UPDATE sketches SET thumbnail = ?, thumbnail_type = ?, updated_at = ? WHERE id = ?")
-    .bind(binary.buffer, match[1], now, sketch.id).run();
+  const updates = [
+    env.DB.prepare("UPDATE sketches SET thumbnail = ?, thumbnail_type = ?, updated_at = ? WHERE id = ?")
+      .bind(binary.buffer, match[1], now, sketch.id),
+  ];
+  if (body.revisionDataUrl !== undefined) {
+    const revisionMatch = String(body.revisionDataUrl).match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+    if (!revisionMatch) return error("Invalid revision thumbnail");
+    const revisionBinary = Uint8Array.from(atob(revisionMatch[2]), (character) => character.charCodeAt(0));
+    if (revisionBinary.byteLength > 100000) return error("Revision thumbnail is too large", 413);
+    const revisionId = typeof body.revisionId === "string" ? body.revisionId : sketch.current_revision_id;
+    updates.push(
+      env.DB.prepare("UPDATE sketch_revisions SET thumbnail = ?, thumbnail_type = ? WHERE id = ? AND sketch_id = ?")
+        .bind(revisionBinary.buffer, revisionMatch[1], revisionId, sketch.id),
+    );
+  }
+  await env.DB.batch(updates);
   return json({ ok: true });
 }
 
@@ -493,6 +509,21 @@ async function getThumbnail(env: Env, user: AppUser, sketch: SketchRow): Promise
   });
 }
 
+async function getRevisionThumbnail(env: Env, user: AppUser, sketch: SketchRow, revisionId: string): Promise<Response> {
+  if (!canRead(user, sketch)) return error("Sketch not found", 404);
+  const row = await env.DB.prepare(
+    "SELECT thumbnail, thumbnail_type FROM sketch_revisions WHERE id = ? AND sketch_id = ?",
+  ).bind(revisionId, sketch.id).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
+  if (!row?.thumbnail) return getThumbnail(env, user, sketch);
+  const bytes = Array.isArray(row.thumbnail) ? Uint8Array.from(row.thumbnail) : row.thumbnail;
+  return new Response(bytes, {
+    headers: {
+      "Content-Type": row.thumbnail_type ?? "image/jpeg",
+      "Cache-Control": "private, max-age=300",
+    },
+  });
+}
+
 async function listRevisions(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canRead(user, sketch)) return error("Sketch not found", 404);
   const result = await env.DB.prepare(
@@ -500,7 +531,7 @@ async function listRevisions(env: Env, user: AppUser, sketch: SketchRow): Promis
      FROM sketch_revisions r JOIN users u ON u.id = r.created_by
      WHERE r.sketch_id = ? ORDER BY r.created_at DESC`,
   ).bind(sketch.id).all();
-  return json({ revisions: result.results.map((row) => ({ ...row, thumbnailUrl: `/api/sketches/${sketch.id}/thumbnail` })) });
+  return json({ revisions: result.results.map((row) => ({ ...row, thumbnailUrl: `/api/sketches/${sketch.id}/revisions/${row.id}/thumbnail` })) });
 }
 
 async function roomSketchById(env: Env, roomId: string, user: AppUser): Promise<SketchRow | null> {
@@ -834,7 +865,12 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       }
       return json(await addRevision(env, user, sketch, await requestBody(request)));
     }
-    if (parts[2] === "revisions" && parts[3] && request.method === "GET") return getSketch(env, user, sketch.id, parts[3]);
+    if (parts[2] === "revisions" && parts[3] && parts[4] === "thumbnail" && request.method === "GET") {
+      return getRevisionThumbnail(env, user, sketch, parts[3]);
+    }
+    if (parts[2] === "revisions" && parts[3] && parts.length === 4 && request.method === "GET") {
+      return getSketch(env, user, sketch.id, parts[3]);
+    }
     if (parts[2] === "thumbnail" && request.method === "GET") return getThumbnail(env, user, sketch);
     if (parts[2] === "thumbnail" && request.method === "PUT") return saveThumbnail(request, env, user, sketch);
     return error("Not found", 404);

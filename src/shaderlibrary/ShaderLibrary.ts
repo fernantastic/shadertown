@@ -26,6 +26,7 @@ class ShaderLibrary extends HTMLElement {
     const page = loggingIn ? loginHtml : userSettings ? userHtml : browsing ? browseHtml : administering ? adminHtml : kiosk ? kioskHtml : editHtml;
     const pageWithHelp = page.replace("</main>", `${helpHtml}</main>`);
     this.innerHTML = loggingIn ? page : kiosk ? pageWithHelp : `<div class="page-shell">${headerHtml}${pageWithHelp}</div>`;
+    this.hidden = browsing;
 
 
   }

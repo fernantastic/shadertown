@@ -493,6 +493,8 @@ let runtimeSketch: {
   shaderPath: string;
   indexSource: string;
   shaderSource: string;
+  loadedShaderSource: string;
+  loadedTweaks: TweaksFile;
   title: string;
   editable: boolean;
   historical: boolean;
@@ -552,6 +554,8 @@ function onlineDefinition(
 ): ExperimentDefinition {
   const project = onlineProject();
   const path = `${project.experimentsRootPath}/${sketch.id}/shader.frag`;
+  const loadedShaderSource = sketch.shader;
+  const loadedTweaks = structuredClone(sketch.tweaks) as TweaksFile;
   return {
     id: sketch.id,
     name: sketch.title,
@@ -565,7 +569,6 @@ function onlineDefinition(
       if (emergency) {
         try {
           const saved = JSON.parse(emergency) as { shader?: string; tweaks?: TweaksFile };
-          if (saved.shader) sketch.shader = saved.shader;
           if (saved.tweaks) sketch.tweaks = saved.tweaks;
         } catch {}
       }
@@ -580,6 +583,8 @@ function onlineDefinition(
         shaderPath: path,
         indexSource: `static readonly sketchParams = { name: ${JSON.stringify(sketch.title)}, category: "", draft: false };`,
         shaderSource: sketch.shader,
+        loadedShaderSource,
+        loadedTweaks,
         title: sketch.title,
         editable: sketch.editable,
         historical: sketch.historical,
@@ -1185,7 +1190,9 @@ async function saveRuntimeSketch(
         } else {
           if (current.room && collaboration) {
             collaboration.setTweaks(tweaks.filePayload());
-            await Online.saveRevision(current.id, { kind: "manual" });
+            const revision = await Online.saveRevision(current.id, { kind: "manual" });
+            await requestScreenshot();
+            await savePendingThumbnail(revision.id);
             return true;
           }
           if (!current.editable || current.historical) throw new Error("Use Save As to make an editable copy");
@@ -1193,15 +1200,18 @@ async function saveRuntimeSketch(
             Online.emergencyDraftKey(current.id),
             JSON.stringify({ shader, tweaks: tweaks.filePayload() }),
           );
-          await Online.saveRevision(current.id, {
+          const revision = await Online.saveRevision(current.id, {
             shader,
             tweaks: tweaks.filePayload(),
             kind: "manual",
           });
+          await requestScreenshot();
+          await savePendingThumbnail(revision.id);
           current.shaderSource = shader;
+          current.loadedShaderSource = shader;
+          current.loadedTweaks = structuredClone(tweaks.filePayload());
           current.project.sourceLoaders[current.shaderPath] = async () => shader;
           localStorage.removeItem(Online.emergencyDraftKey(current.id));
-          codePanel?.refresh();
         }
         return true;
       } catch (err) {
@@ -1235,15 +1245,22 @@ async function autosaveRuntimeSketch(
       if (runtimeSketch !== current || runtimeSave) return;
       const shader = files["shader.frag"] ?? current.shaderSource;
       const tweakData = tweaks.filePayload();
-      localStorage.setItem(
-        Online.emergencyDraftKey(current.id),
-        JSON.stringify({ shader, tweaks: tweakData }),
-      );
-      await Online.saveRevision(current.id, { shader, tweaks: tweakData, kind: "autosave" });
+      const draftKey = Online.emergencyDraftKey(current.id);
+      const unchanged = shader === current.loadedShaderSource &&
+        JSON.stringify(tweakData) === JSON.stringify(current.loadedTweaks);
+      if (unchanged) {
+        localStorage.removeItem(draftKey);
+        return;
+      }
+      localStorage.setItem(draftKey, JSON.stringify({ shader, tweaks: tweakData }));
+      const revision = await Online.saveRevision(current.id, { shader, tweaks: tweakData, kind: "autosave" });
+      if (!revision.unchanged) {
+        await requestScreenshot();
+        await savePendingThumbnail(revision.id);
+      }
       if (runtimeSketch === current) {
         current.shaderSource = shader;
         current.project.sourceLoaders[current.shaderPath] = async () => shader;
-        localStorage.removeItem(Online.emergencyDraftKey(current.id));
       }
       saved = true;
     });
@@ -1259,7 +1276,13 @@ let startTime = 0;
 let lastTime = 0;
 /** Set by the Tweaks panel's Screenshot button; captured after the next render. */
 let screenshotPending = false;
+const requestScreenshot = () => new Promise<void>((resolve) => {
+  screenshotWaiters.push(resolve);
+  screenshotPending = true;
+  tweaks.setScreenshotStatus("saving");
+});
 let pendingThumbnailDataUrl: string | null = null;
+let pendingRevisionThumbnailDataUrl: string | null = null;
 let screenshotRevision = 0;
 let screenshotWaiters: Array<() => void> = [];
 
@@ -2180,9 +2203,22 @@ async function captureThumbnail(): Promise<void> {
   const sy = Math.round((ch - sh) / 2);
   ctx.drawImage(canvasEl, sx, sy, sw, sh, 0, 0, W, H);
   const dataUrl = tmp.toDataURL("image/jpeg", 0.85);
+  const revisionCanvas = document.createElement("canvas");
+  revisionCanvas.width = 180;
+  revisionCanvas.height = Math.round(
+    (revisionCanvas.width * THUMBNAIL_ASPECT_RATIO.height) / THUMBNAIL_ASPECT_RATIO.width,
+  );
+  const revisionContext = revisionCanvas.getContext("2d");
+  if (!revisionContext) {
+    tweaks?.setScreenshotStatus("failed");
+    return;
+  }
+  revisionContext.drawImage(tmp, 0, 0, revisionCanvas.width, revisionCanvas.height);
+  const revisionDataUrl = revisionCanvas.toDataURL("image/webp", 0.6);
   try {
     const res = { ok: true, status: 200, statusText: "OK", text: async () => "" };
     pendingThumbnailDataUrl = dataUrl;
+    pendingRevisionThumbnailDataUrl = revisionDataUrl;
     screenshotRevision++;
     const waiters = screenshotWaiters.splice(0);
     for (const resolve of waiters) resolve();
@@ -2203,16 +2239,23 @@ async function captureThumbnail(): Promise<void> {
   }
 }
 
-async function savePendingThumbnail(): Promise<void> {
+async function savePendingThumbnail(revisionId?: string): Promise<void> {
   if (!activeExperimentId || !pendingThumbnailDataUrl) return;
   if (!runtimeSketch?.editable || runtimeSketch.historical) throw new Error("Use Save As to make an editable copy");
-  await Online.saveThumbnail(activeExperimentId, pendingThumbnailDataUrl);
+  await Online.saveThumbnail(
+    activeExperimentId,
+    pendingThumbnailDataUrl,
+    pendingRevisionThumbnailDataUrl ?? undefined,
+    revisionId,
+  );
   cachedThumbnailUrls.set(activeExperimentId, pendingThumbnailDataUrl);
   pendingThumbnailDataUrl = null;
+  pendingRevisionThumbnailDataUrl = null;
 }
 
 function restorePendingThumbnail(): void {
   pendingThumbnailDataUrl = null;
+  pendingRevisionThumbnailDataUrl = null;
   screenshotRevision++;
 }
 
@@ -2495,6 +2538,33 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             void tweaks.refreshShaderUniforms();
           },
           saveSketchSettings: () => tweaks.commitTweaks(),
+          hasUnsavedTweaks: () => runtimeSketch
+            ? JSON.stringify(tweaks.filePayload()) !== JSON.stringify(runtimeSketch.loadedTweaks)
+            : tweaks.hasUnsaved(),
+          revertUnsavedTweaks: () => tweaks.revertUnsaved(),
+          restoreSavedSketch: async () => {
+            if (!runtimeSketch) return;
+            await runtimeRevisionQueue.catch(() => {});
+            if (!runtimeSketch) return;
+            const current = runtimeSketch;
+            const shader = current.loadedShaderSource;
+            const savedTweaks = structuredClone(current.loadedTweaks);
+            localStorage.removeItem(Online.emergencyDraftKey(current.id));
+            current.shaderSource = shader;
+            current.project.sourceLoaders[current.shaderPath] = async () => shader;
+            setRuntimeTweaksFile(current.id, savedTweaks);
+            await tweaks.loadTweaksFile(current.id);
+            await applyShaderEdit(current.shaderPath, shader);
+            const restoreRevision = Online.saveRevision(current.id, {
+              shader,
+              tweaks: savedTweaks,
+              kind: "manual",
+            });
+            runtimeRevisionQueue = restoreRevision.then(() => {}, () => {});
+            const revision = await restoreRevision;
+            await requestScreenshot();
+            await savePendingThumbnail(revision.id);
+          },
           screenshotRevision: () => screenshotRevision,
           saveScreenshot: savePendingThumbnail,
           restoreScreenshot: restorePendingThumbnail,

@@ -172,7 +172,7 @@ export class MultiuserRoom {
 
   private async snapshot(kind: "autosave" | "manual" = "autosave"): Promise<void> {
     await this.persist();
-    if (!this.dirty || !this.roomId) return;
+    if (!this.roomId || (kind === "autosave" && !this.dirty)) return;
     const shader = this.doc.getText("shader").toString();
     const tweaks = String(this.doc.getMap("room").get("tweaks") ?? "{}");
     const contentHash = await sha256(`${shader}\u0000${tweaks}`);
@@ -183,7 +183,7 @@ export class MultiuserRoom {
        JOIN sketch_revisions x ON x.id = k.current_revision_id
        WHERE r.id = ? AND r.archived_at IS NULL`,
     ).bind(this.roomId).first<{ sketch_id: string; owner_id: string; current_revision_id: string; content_hash: string }>();
-    if (!current || contentHash === current.content_hash) return;
+    if (!current || (kind === "autosave" && contentHash === current.content_hash)) return;
     const revisionId = crypto.randomUUID();
     const now = new Date().toISOString();
     const editor = this.lastEditorId || current.owner_id;

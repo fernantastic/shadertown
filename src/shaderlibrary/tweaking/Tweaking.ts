@@ -76,6 +76,23 @@ export class Tweaking {
   materialize: (() => Promise<boolean>) | null = null;
   unsavedRuntime: (() => boolean) | null = null;
 
+  hasUnsaved(): boolean {
+    const dirtyGroup = (group: TweakGroup | undefined) => !!group?.hasUnsaved();
+    return dirtyGroup(this.valuesGroup) || dirtyGroup(this.passesGroup) || locksDirty(this) > 0;
+  }
+
+  revertUnsaved(): void {
+    for (const group of [this.valuesGroup, this.passesGroup]) {
+      if (!group) continue;
+      for (const prop of Object.values(group.nameSpace) as Array<{ value: unknown; saved: unknown }>) {
+        prop.value = Array.isArray(prop.saved) ? prop.saved.slice() : prop.saved;
+      }
+    }
+    revertLocks(this);
+    void this.refreshShaderUniforms();
+    GUI.requestRender();
+  }
+
   dynamicUniforms: Map<string, boolean> = new Map();
   debugPlotTargets = new Map<string, Record<string, any>>();
   debugFunctions: DebugFunctionInfo[] = [];

@@ -1120,13 +1120,11 @@
 
 #account-form {
     background: var(--panel-color);
-    border: 1px solid var(--border-color);
 }
 
 #account-form input {
     color: var(--text-color);
     background: var(--surface-color);
-    border: 1px solid var(--border-color);
 }
 
 

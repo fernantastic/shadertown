@@ -1,3 +1,11 @@
+let activeWebcam: Webcam | null = null;
+
+export function askForWebcam(): void {
+  void activeWebcam?.ask().catch((error) => {
+    console.warn("[Webcam] Could not change camera.", error);
+  });
+}
+
 export class Webcam {
   private uniforms = new Set<string>();
   private texture: WebGLTexture | null = null;
@@ -8,11 +16,42 @@ export class Webcam {
   private unavailable = false;
   private frameReady = false;
   private generation = 0;
+  private requestedDeviceId: string | undefined;
+  private switching = false;
 
   constructor(
     private gl: WebGL2RenderingContext,
     private reserveTextureUnit: () => number,
-  ) {}
+  ) {
+    activeWebcam = this;
+  }
+
+  async ask(): Promise<void> {
+    if (this.request) return;
+    let nextDeviceId: string | undefined;
+    if (this.stream && navigator.mediaDevices?.enumerateDevices) {
+      const currentDeviceId = this.stream.getVideoTracks()[0]?.getSettings().deviceId;
+      const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (device) => device.kind === "videoinput",
+      );
+      if (cameras.length <= 1) return;
+      if (cameras.length > 1) {
+        const currentIndex = cameras.findIndex(
+          (device) => device.deviceId === currentDeviceId,
+        );
+        nextDeviceId = cameras[(currentIndex + 1) % cameras.length]?.deviceId;
+      }
+    }
+    const replacingActiveStream = this.stream !== null;
+    this.switching = replacingActiveStream;
+    this.release(true);
+    this.requestedDeviceId = nextDeviceId;
+    if (replacingActiveStream) {
+      await new Promise((resolve) => window.setTimeout(resolve, 300));
+      this.switching = false;
+    }
+    this.start(true);
+  }
 
   activate(uniformName: string): void {
     this.uniforms.add(uniformName);
@@ -35,6 +74,8 @@ export class Webcam {
       return;
     }
 
+    this.syncPreviews();
+
     const video = this.video;
     if (
       !this.stream ||
@@ -44,7 +85,9 @@ export class Webcam {
 
     this.ensureTexture();
     if (!this.texture) return;
+    const flipY = this.gl.getParameter(this.gl.UNPACK_FLIP_Y_WEBGL) as boolean;
     try {
+      this.gl.pixelStorei(this.gl.UNPACK_FLIP_Y_WEBGL, true);
       this.gl.bindTexture(this.gl.TEXTURE_2D, this.texture);
       this.gl.texImage2D(
         this.gl.TEXTURE_2D,
@@ -59,6 +102,8 @@ export class Webcam {
       console.warn("[Webcam] Could not upload a camera frame.", error);
       this.unavailable = true;
       this.release(false);
+    } finally {
+      this.gl.pixelStorei(this.gl.UNPACK_FLIP_Y_WEBGL, flipY);
     }
   }
 
@@ -78,12 +123,13 @@ export class Webcam {
     }
   }
 
-  private start(): void {
+  private start(force = false): void {
     if (
       this.stream ||
       this.request ||
+      this.switching ||
       this.unavailable ||
-      this.uniforms.size === 0
+      (!force && this.uniforms.size === 0)
     ) return;
 
     const mediaDevices = navigator.mediaDevices;
@@ -97,8 +143,11 @@ export class Webcam {
 
     console.info("[Webcam] Requesting camera access.");
     const generation = this.generation;
+    const videoConstraints: boolean | MediaTrackConstraints = this.requestedDeviceId
+      ? { deviceId: { exact: this.requestedDeviceId } }
+      : true;
     const request: Promise<void> = mediaDevices
-      .getUserMedia({ video: true, audio: false })
+      .getUserMedia({ video: videoConstraints, audio: false })
       .then(async (stream) => {
         if (generation !== this.generation || this.uniforms.size === 0) {
           for (const track of stream.getTracks()) track.stop();
@@ -128,6 +177,7 @@ export class Webcam {
         this.stream = stream;
         this.video = video;
         this.frameReady = false;
+        this.requestedDeviceId = stream.getVideoTracks()[0]?.getSettings().deviceId;
         for (const track of stream.getVideoTracks()) {
           track.addEventListener(
             "ended",
@@ -142,6 +192,7 @@ export class Webcam {
           );
         }
         this.ensureTexture();
+        this.syncPreviews();
         console.info("[Webcam] Camera initialized.");
       })
       .catch((error) => {
@@ -190,15 +241,28 @@ export class Webcam {
     this.gl.texParameteri(
       this.gl.TEXTURE_2D,
       this.gl.TEXTURE_WRAP_S,
-      this.gl.CLAMP_TO_EDGE,
+      this.gl.REPEAT,
     );
     this.gl.texParameteri(
       this.gl.TEXTURE_2D,
       this.gl.TEXTURE_WRAP_T,
-      this.gl.CLAMP_TO_EDGE,
+      this.gl.REPEAT,
     );
     this.texture = texture;
     this.textureUnit = this.reserveTextureUnit();
+  }
+
+  private syncPreviews(): void {
+    for (const preview of document.querySelectorAll<HTMLVideoElement>(
+      "video[data-webcam-preview]",
+    )) {
+      if (preview.srcObject === this.stream) continue;
+      preview.muted = true;
+      preview.playsInline = true;
+      preview.srcObject = this.stream;
+      if (this.stream) void preview.play().catch(() => {});
+      else preview.load();
+    }
   }
 
   private release(resetAvailability: boolean): void {
@@ -214,6 +278,7 @@ export class Webcam {
       for (const track of this.stream.getTracks()) track.stop();
       this.stream = null;
     }
+    this.syncPreviews();
     if (resetAvailability) this.unavailable = false;
   }
 }

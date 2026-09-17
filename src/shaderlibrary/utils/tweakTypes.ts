@@ -1,7 +1,13 @@
 import { registerTypeGUI, TweakRegister } from "../thirdparty/tweaks/tweaks/tweaks";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
-import { allKeys, categories, previewUrl } from "./textures";
+import {
+  allKeys,
+  categories,
+  previewUrl,
+  WEBCAM_TEXTURE_KEY,
+} from "./textures";
 import { registerColorPicker } from "./colorPicker";
+import { askForWebcam } from "../Webcam";
 
 export { Color } from "./colorPicker";
 
@@ -76,8 +82,16 @@ registerTypeGUI("Texture", (prop, labelKey) => {
     changed = true;
   }
   GUI.EndGroup();
+  if (prop.value === WEBCAM_TEXTURE_KEY && GUI.Button("Ask for webcam")) {
+    askForWebcam();
+  }
   GUI.EndGroup();
-  GUI.Html("div.texture_preview", `<img src="${previewUrl(prop.value)}" alt="${prop.value}">`);
+  GUI.Html(
+    "div.texture_preview",
+    prop.value === WEBCAM_TEXTURE_KEY
+      ? `<video data-webcam-preview autoplay muted playsinline poster="${previewUrl(prop.value)}"></video>`
+      : `<img src="${previewUrl(prop.value)}" alt="${prop.value}">`,
+  );
   GUI.EndGroup();
   GUI.EndGroup();
   GUI.PopId();

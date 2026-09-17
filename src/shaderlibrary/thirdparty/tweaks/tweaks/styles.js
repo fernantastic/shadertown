@@ -351,7 +351,8 @@ styles.textContent = /*css*/`
     overflow: hidden;
     background: var(--gui-color-input-bg);
   }
-  .gui_root .texture_preview img {
+  .gui_root .texture_preview img,
+  .gui_root .texture_preview video {
     width: 100%;
     height: 100%;
     object-fit: cover;

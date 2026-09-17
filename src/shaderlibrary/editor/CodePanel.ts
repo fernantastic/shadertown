@@ -85,6 +85,9 @@ export interface CodePanelHost {
   sketchSnapshot(): string;
   restoreSketchSnapshot(json: string): void;
   saveSketchSettings(): Promise<void>;
+  hasUnsavedTweaks(): boolean;
+  revertUnsavedTweaks(): void;
+  restoreSavedSketch(): Promise<void>;
   screenshot(): void;
   requestScreenshot(): Promise<void>;
   thumbnailUrl(): Promise<string | null>;
@@ -233,16 +236,14 @@ function initialFontSize(): number {
 /** How long after a keystroke the caret watcher stays quiet. */
 const TYPING_QUIET_MS = 400;
 
-/** Where unsaved buffers survive a reload. sessionStorage rather than
- *  localStorage: an unsaved edit should outlive a refresh (Vite reloads the
- *  page for all sorts of reasons) but not linger invisibly for days. */
+/** Where unsaved buffers survive reloads and browser restarts. */
 const DRAFT_KEY = "shaderlibrary_drafts";
 
 type Drafts = Record<string, string>;
 
 function readDrafts(): Drafts {
   try {
-    return JSON.parse(sessionStorage.getItem(DRAFT_KEY) ?? "{}") as Drafts;
+    return JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "{}") as Drafts;
   } catch {
     return {};
   }
@@ -253,7 +254,7 @@ function writeDraft(path: string, content: string | null): void {
   if (content === null) delete drafts[path];
   else drafts[path] = content;
   try {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
   } catch {
     // Quota exceeded on a huge shader — losing the draft beats throwing.
   }
@@ -687,9 +688,22 @@ export async function setupCodePanel(
       : "No changes to discard";
   };
 
+  const syncSketchActions = () => {
+    const saveSketchTab = document.getElementById("code-save-sketch") as HTMLButtonElement | null;
+    const revertSketchTab = document.getElementById("code-revert-sketch") as HTMLButtonElement | null;
+    const dirty = allFiles.some((file) => file.dirty) || host.hasUnsavedTweaks() || sketchDirty();
+    saveSketchTab?.classList.toggle("dirty", dirty);
+    revertSketchTab?.classList.toggle("dirty", dirty);
+    if (revertSketchTab) {
+      revertSketchTab.disabled = !dirty;
+      revertSketchTab.title = dirty ? "Discard all unsaved changes" : "No changes to revert";
+    }
+  };
+
   const renderTabs = () => {
     syncActions();
     const saveSketchTab = document.getElementById("code-save-sketch");
+    const revertSketchTab = document.getElementById("code-revert-sketch") as HTMLButtonElement | null;
     const moreButton = document.getElementById("code-more");
     const moreMenu = document.getElementById("code-more-menu");
     const saveAsButton = document.getElementById("code-save-as");
@@ -741,6 +755,10 @@ export async function setupCodePanel(
       saveSketchTab.title = "Save shader files, variations, and sketch settings";
       saveSketchTab.onclick = () => void saveSketch();
     }
+    if (revertSketchTab) {
+      revertSketchTab.onclick = () => void revertAll();
+    }
+    syncSketchActions();
     if (moreButton && moreMenu && saveAsButton && captureButton && popOutButton && revisionsButton && exportButton) {
       moreButton.hidden = false;
       moreButton.onclick = (event) => {
@@ -786,7 +804,10 @@ export async function setupCodePanel(
       const onDisk = await readSource(file.path, loaderFor(file.path));
       // A draft from before a reload wins over the file, so a refresh never
       // silently throws away what you were writing.
-      const draft = readDrafts()[file.path];
+      const metadata = host.onlineMetadata();
+      const draft = metadata?.historical || metadata?.collaborative
+        ? undefined
+        : readDrafts()[file.path];
       const text = draft ?? onDisk;
       file.diskText = onDisk;
       file.dirty = draft !== undefined && draft !== onDisk;
@@ -834,7 +855,8 @@ export async function setupCodePanel(
     active = file;
     editor.setModel(file.model);
     renderTabs();
-    setStatus(file.path);
+    const name = host.onlineMetadata()?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
+    setStatus(`opened ${String(name)}`);
   };
 
   const compileNow = (file: OpenFile): Promise<void> => {
@@ -880,7 +902,16 @@ export async function setupCodePanel(
     const content = file.model?.getValue() ?? "";
     try {
       if (host.runtimeSketchIndexSource()) {
-        await host.saveRuntimeSketch(await liveSketchFiles(host.activeExperimentId() ?? ""));
+        const saved = await host.saveRuntimeSketch(await liveSketchFiles(host.activeExperimentId() ?? ""));
+        if (saved) {
+          for (const current of allFiles) {
+            if (current.kind !== "sketch") continue;
+            current.diskText = current.model?.getValue() ?? current.diskText;
+            current.dirty = false;
+            writeDraft(current.path, null);
+          }
+          renderTabs();
+        }
         return;
       }
       const res = await fetch("/api/save-source", {
@@ -921,6 +952,29 @@ export async function setupCodePanel(
     await compileNow(file);
     setStatus(`reset ${file.path} to disk`, "ok");
   };
+
+  async function revertAll(): Promise<void> {
+    if (!allFiles.some((file) => file.dirty) && !host.hasUnsavedTweaks() && !sketchDirty()) return;
+    if (!window.confirm("Discard all unsaved changes?")) return;
+    for (const file of allFiles) writeDraft(file.path, null);
+    const id = host.activeExperimentId();
+    if (id) localStorage.removeItem(`restofus_emergency_${id}`);
+    await host.restoreSavedSketch();
+    for (const file of allFiles) {
+      const text = await readSource(file.path, loaderFor(file.path));
+      file.diskText = text;
+      file.model?.setValue(text);
+      file.dirty = false;
+    }
+    host.revertUnsavedTweaks();
+    pendingParams = {};
+    pendingMetadata = {};
+    host.restoreSketchSnapshot(savedSketch);
+    host.restoreScreenshot();
+    savedScreenshotRevision = host.screenshotRevision();
+    renderTabs();
+    setStatus("reverted all unsaved changes", "ok");
+  }
 
   // addAction rather than addCommand: it registers a real editor action, which
   // binds the keystroke reliably and shows up in the command palette.
@@ -2149,8 +2203,6 @@ export async function setupCodePanel(
         await host.saveRuntimeSketch(
           await liveSketchFiles(host.activeExperimentId() ?? ""),
         );
-        await host.requestScreenshot();
-        await host.saveScreenshot();
         savedSketch = host.sketchSnapshot();
         savedScreenshotRevision = host.screenshotRevision();
         setSketchSaveState("Saved sketch settings", "ok");
@@ -2192,6 +2244,11 @@ export async function setupCodePanel(
   };
 
   const saveSketch = async () => {
+    if (host.runtimeSketchIndexSource()) {
+      await saveSketchSettings();
+      setStatus("saved sketch", "ok");
+      return;
+    }
     for (const file of files) {
       if (file.dirty) await save(file);
     }
@@ -2318,12 +2375,12 @@ export async function setupCodePanel(
     updateLiveValues();
     updateTimeMarkers();
     syncSketchBar();
+    syncSketchActions();
   }, 120);
   window.addEventListener("beforeunload", () => window.clearInterval(liveTimer));
 
   // Don't let the window go while a buffer differs from disk. Drafts survive a
-  // *reload* in sessionStorage, but closing the tab takes them with it, and an
-  // edited shader you never saved is gone for good.
+  // reload in localStorage, but warn while the current page still owns edits.
   window.addEventListener("beforeunload", (e) => {
     if (navigatingAway) return;
     const unsaved = files.filter((f) => f.dirty);

@@ -6,6 +6,13 @@ textarea {
     font: inherit;
 }
 
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+    opacity: 0.2;
+    pointer-events: none;
+}
 .separator {
     flex: 0 0 1px;
     width: 100%;
@@ -142,4 +149,17 @@ body {
     -ms-user-select: none;
     user-select: none;
     touch-action: none;
+}
+
+a {
+    color: var(--text-color);
+    text-decoration: underline;
+}
+a:hover {
+    color: var(--button-accent-background);
+    text-decoration: underline;
+}
+
+.modal {
+    padding: var(--control-padding);
 }

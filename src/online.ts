@@ -63,9 +63,15 @@ async function responseJson<T>(response: Response): Promise<T> {
 }
 
 export async function me(): Promise<OnlineUser | null> {
-  const response = await fetch("/api/auth/me");
-  if (response.status === 401) return null;
-  return (await responseJson<{ user: OnlineUser }>(response)).user;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch("/api/auth/me", { signal: controller.signal });
+    if (response.status === 401) return null;
+    return (await responseJson<{ user: OnlineUser }>(response)).user;
+  } finally {
+    window.clearTimeout(timeout);
+  }
 }
 
 export async function login(username: string, password: string): Promise<OnlineUser> {
@@ -182,11 +188,16 @@ export async function deleteSketch(id: string): Promise<void> {
   await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
-export async function saveThumbnail(id: string, dataUrl: string): Promise<void> {
+export async function saveThumbnail(
+  id: string,
+  dataUrl: string,
+  revisionDataUrl?: string,
+  revisionId?: string,
+): Promise<void> {
   await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}/thumbnail`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dataUrl }),
+    body: JSON.stringify({ dataUrl, revisionDataUrl, revisionId }),
   }));
 }
 

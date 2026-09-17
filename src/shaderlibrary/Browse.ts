@@ -9,32 +9,11 @@ import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
 
 async function requireUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
-  const scrim = document.getElementById("account-scrim")!;
   if (existing) {
     return existing;
   }
   window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search + window.location.hash)}`);
   return new Promise(() => {});
-  const form = document.getElementById("account-form") as HTMLFormElement;
-  const error = document.getElementById("account-error")!;
-  scrim.hidden = false;
-  return new Promise((resolve) => {
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      error.textContent = "Signing in…";
-      try {
-        const user = await Online.login(
-          (document.getElementById("account-username") as HTMLInputElement).value,
-          (document.getElementById("account-password") as HTMLInputElement).value,
-        );
-        error.textContent = "";
-        scrim.hidden = true;
-        resolve(user);
-      } catch (cause) {
-        error.textContent = cause instanceof Error ? cause.message : String(cause);
-      }
-    });
-  });
 }
 
 function card(
@@ -324,6 +303,7 @@ function selectedList(): Online.SketchList {
 
 export async function initBrowse(): Promise<void> {
   const user = await requireUser();
+  document.querySelector("shader-library")?.removeAttribute("hidden");
   let invitationError = "";
   const invitation = window.location.hash.match(/^#join=([^.]+)\.(.+)$/);
   if (invitation) {
