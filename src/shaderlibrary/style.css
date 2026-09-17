@@ -2140,6 +2140,10 @@ button[hidden] {
     border-radius: 50%;
 }
 
+#room-presence .room-person {
+    flex-basis: 100%;
+}
+
 #room-presence button {
     padding: 0.1rem 0.35rem;
     color: inherit;
@@ -2471,6 +2475,13 @@ button[hidden] {
 
 .library-card-copy small {
     color: #aaa;
+}
+
+.library-card-note {
+    color: #aaa;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .library-card-copy button {

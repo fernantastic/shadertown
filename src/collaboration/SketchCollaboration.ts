@@ -262,7 +262,7 @@ export class SketchCollaboration {
       for (let i = 0; i < 6; i++) target.classList.remove(`room-color-${i}`);
     }
     this.activeTargets.clear();
-    this.presenceRoot.hidden = states.length < 2 && !this.room.canInvite;
+    this.presenceRoot.hidden = states.length === 0 && !this.room.canInvite;
     if (!this.presenceRoot.hidden) {
       const count = document.createElement("span");
       count.textContent = `${states.length} people here`;
@@ -284,7 +284,7 @@ export class SketchCollaboration {
         });
         this.presenceRoot.appendChild(share);
       }
-      for (const [id, state] of others) {
+      for (const [id, state] of states) {
         const user = state.user as { name?: string; color?: string } | undefined;
         if (!user?.name) continue;
         const person = document.createElement("span");

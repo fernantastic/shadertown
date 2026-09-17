@@ -46,21 +46,11 @@ export async function initUser(): Promise<void> {
   document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   const form = document.getElementById("user-form") as HTMLFormElement;
   const name = document.getElementById("user-display-name") as HTMLInputElement;
-  const shaderResolution = document.getElementById("user-shader-resolution") as HTMLInputElement;
-  const shaderResolutionValue = document.getElementById("user-shader-resolution-value") as HTMLOutputElement;
   document.getElementById("user-username")!.textContent = user.username;
   document.getElementById("user-section")!.textContent = user.sectionName ?? "";
   document.getElementById("user-class")!.textContent = user.className ?? "";
   const status = document.getElementById("user-status")!;
   name.value = user.displayName;
-  const storedResolution = Number(localStorage.getItem("shader_resolution"));
-  const defaultResolution = window.matchMedia("(max-width: 700px)").matches ? 50 : 80;
-  shaderResolution.value = String(Number.isFinite(storedResolution) ? storedResolution : defaultResolution);
-  shaderResolutionValue.value = `${shaderResolution.value}%`;
-  shaderResolution.addEventListener("input", () => {
-    localStorage.setItem("shader_resolution", shaderResolution.value);
-    shaderResolutionValue.value = `${shaderResolution.value}%`;
-  });
   document.getElementById("user-logout")!.addEventListener("click", async () => {
     status.textContent = "Logging out…";
     await Online.logout();

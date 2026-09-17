@@ -25,6 +25,7 @@ function card(
   onDelete?: () => void,
   publicLabel = false,
   smaller = false,
+  note = "",
 ): HTMLAnchorElement {
   const link = document.createElement("a");
   link.className = smaller ? "library-card library-card-smaller" : "library-card";
@@ -53,6 +54,12 @@ function card(
   meta.textContent = detail;
   if (detailTitle) meta.title = detailTitle;
   copy.append(name, meta);
+  if (note && !smaller) {
+    const noteEl = document.createElement("span");
+    noteEl.className = "library-card-note";
+    noteEl.textContent = note;
+    copy.appendChild(noteEl);
+  }
   if (onDelete) {
     const del = document.createElement("button");
     del.type = "button";
@@ -254,6 +261,7 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
       !smaller && list === "my" ? async () => { await Online.deleteSketch(sketch.id); await render("my", false); } : undefined,
       list === "my" && sketch.visibility !== "private",
       smaller,
+      sketch.note,
     );
     const drafts = list === "my" ? sketches.filter((sketch) => sketch.isDraft) : [];
     const savedSketches = list === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;

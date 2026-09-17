@@ -1587,6 +1587,7 @@ export async function setupCodePanel(
    *  what "changed" is measured against. */
   let savedSketch = "";
   let savedScreenshotRevision = 0;
+  let renderSettingsDirty = false;
   /** sketchParams edited but not yet written to index.ts. */
   let pendingParams: Record<string, string | boolean> = {};
   let pendingMetadata: Partial<{
@@ -1605,6 +1606,7 @@ export async function setupCodePanel(
   const sketchDirty = () =>
     host.sketchSnapshot() !== savedSketch ||
     host.screenshotRevision() !== savedScreenshotRevision ||
+    renderSettingsDirty ||
     Object.keys(pendingParams).length > 0 ||
     Object.keys(pendingMetadata).length > 0;
 
@@ -1644,9 +1646,9 @@ export async function setupCodePanel(
     enabled.checked = state.fixedResolution !== null;
     row.hidden = !enabled.checked;
     resolution.value = String(state.fixedResolution ?? 512);
-    main.oninput = () => { host.setRenderSettings({ mainDownsample: Number(main.value) }); syncSketchBar(); };
-    enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); syncSketchBar(); };
-    resolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(resolution.value) }); syncSketchBar(); };
+    main.oninput = () => { host.setRenderSettings({ mainDownsample: Number(main.value) }); renderSettingsDirty = true; syncSketchBar(); };
+    enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); renderSettingsDirty = true; syncSketchBar(); };
+    resolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(resolution.value) }); renderSettingsDirty = true; syncSketchBar(); };
     sketchEl.replaceChildren();
     const params = host.sketchParams();
     if (!params) {
@@ -1697,6 +1699,7 @@ export async function setupCodePanel(
     revertBtn.addEventListener("click", () => {
       pendingParams = {};
       pendingMetadata = {};
+      renderSettingsDirty = false;
       host.restoreSketchSnapshot(savedSketch);
       host.restoreScreenshot();
       savedScreenshotRevision = host.screenshotRevision();
@@ -2224,6 +2227,7 @@ export async function setupCodePanel(
           await liveSketchFiles(host.activeExperimentId() ?? ""),
         );
         savedSketch = host.sketchSnapshot();
+        renderSettingsDirty = false;
         savedScreenshotRevision = host.screenshotRevision();
         setSketchSaveState("Saved sketch settings", "ok");
       } catch (err) {
@@ -2250,6 +2254,7 @@ export async function setupCodePanel(
       await host.requestScreenshot();
       await host.saveScreenshot();
       savedSketch = host.sketchSnapshot();
+      renderSettingsDirty = false;
       savedScreenshotRevision = host.screenshotRevision();
       setSketchSaveState("Saved sketch settings", "ok");
     } catch (err) {
@@ -2416,6 +2421,7 @@ export async function setupCodePanel(
     // part of how the sketch looks, not something you re-apply each time.
     if (!captureView) host.capture.setSketchAspect(host.sketchAspect());
     savedSketch = host.sketchSnapshot();
+    renderSettingsDirty = false;
     savedScreenshotRevision = host.screenshotRevision();
     const expId = host.activeExperimentId();
     // A refresh is not only a sketch change: every hot-swap of the running
