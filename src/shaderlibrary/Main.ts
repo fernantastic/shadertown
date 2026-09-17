@@ -520,6 +520,8 @@ let collaborationTweaksTimer: number | undefined;
 let lastCollaborativeDragAt = 0;
 let runtimeSave: Promise<boolean> | null = null;
 let runtimeRevisionQueue: Promise<void> = Promise.resolve();
+let runtimeTweaksAutosaveTimer: number | undefined;
+let runtimeTweaksAutosaveKey: string | undefined;
 let rafId = 0;
 let onlineUser: Online.OnlineUser;
 let availableSections: Online.SectionRecord[] = [];
@@ -1276,6 +1278,16 @@ async function autosaveRuntimeSketch(
   runtimeRevisionQueue = handled;
   await handled;
   return saved;
+}
+
+function scheduleRuntimeTweaksAutosave(): void {
+  window.clearTimeout(runtimeTweaksAutosaveTimer);
+  runtimeTweaksAutosaveTimer = window.setTimeout(() => {
+    runtimeTweaksAutosaveTimer = undefined;
+    const current = runtimeSketch;
+    if (!current?.editable || current.historical || current.room || !codePanel) return;
+    void codePanel.snapshotFiles().then((files) => autosaveRuntimeSketch(files));
+  }, 1500);
 }
 
 let startTime = 0;
@@ -2762,7 +2774,25 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     const current = runtimeSketch;
     if (!current?.editable || current.historical || !codePanel) return;
     void codePanel.snapshotFiles().then((files) => autosaveRuntimeSketch(files));
-  }, 5000);
+  }, 30000);
+  window.setInterval(() => {
+    const current = runtimeSketch;
+    if (!current?.editable || current.historical || current.room) {
+      runtimeTweaksAutosaveKey = undefined;
+      window.clearTimeout(runtimeTweaksAutosaveTimer);
+      runtimeTweaksAutosaveTimer = undefined;
+      return;
+    }
+    const key = JSON.stringify(tweaks.filePayload());
+    if (runtimeTweaksAutosaveKey === undefined) {
+      runtimeTweaksAutosaveKey = key;
+      return;
+    }
+    if (runtimeTweaksAutosaveKey !== key) {
+      runtimeTweaksAutosaveKey = key;
+      scheduleRuntimeTweaksAutosave();
+    }
+  }, 250);
 
   // A sketch's index.ts was hot-swapped (see the Vite plugin's transform).
   // Re-launch from the new class rather than reloading the page, so tweak
