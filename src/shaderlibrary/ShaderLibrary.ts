@@ -73,7 +73,6 @@ class ShaderLibrary extends HTMLElement {
       menuSketches: getElementByIdOrThrow<HTMLDivElement>("menu-sketches"),
       menuClose: getElementByIdOrThrow<HTMLButtonElement>("menu-close"),
       pauseBtn: getElementByIdOrThrow<HTMLButtonElement>("pause-btn"),
-      touchBtn: getElementByIdOrThrow<HTMLButtonElement>("touch-btn"),
       headerMenu: this.querySelector<HTMLButtonElement>("#header-menu") ?? getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
     };
 

@@ -562,49 +562,6 @@
     cursor: pointer;
 }
 
-#touch-btn {
-    border-radius: var(--radius);
-    border: none;
-    background-color: var(--border-color);
-    background-image: url(../textures/png/gui/touch.png);
-    background-size: 50%;
-    background-position: center;
-    background-repeat: no-repeat;
-    cursor: pointer;
-    transition: opacity 1.5s ease;
-    backdrop-filter: blur(5px);
-    pointer-events: none;
-    opacity: 0;
-}
-
-#touch-btn::before {
-    content: "";
-    border-radius: var(--radius);
-    background: conic-gradient(
-        from 0deg,
-        var(--accent-color) 0%,
-        var(--accent-color) 10%,
-        var(--accent-color) 20%,
-        var(--border-color) 30%,
-        var(--muted-color) 40%,
-        var(--muted-color) 50%,
-        var(--muted-color) 60%,
-        var(--border-color) 70%,
-        var(--muted-color) 80%,
-        var(--error-color) 90%,
-        var(--accent-color) 100%
-    );
-    mask-image: radial-gradient(circle, transparent 0%, transparent 7.0vh, var(--page-background) 7.4vh, var(--page-background) 8.1vh, transparent 8.1vh);
-}
-
-#touch-btn.hidden {
-    opacity: 0;
-}
-
-#touch-btn:hover {
-    background-color: var(--muted-color);
-}
-
 #timeline-panel {
     background: var(--panel-color);
 }

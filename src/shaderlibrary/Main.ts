@@ -136,7 +136,6 @@ export interface MainAppContext {
   menuSketches: HTMLDivElement;
   menuClose: HTMLButtonElement;
   pauseBtn: HTMLButtonElement;
-  touchBtn: HTMLButtonElement;
 }
 
 /**
@@ -476,7 +475,6 @@ let menuTimeline: HTMLButtonElement;
 let menuSketches: HTMLDivElement;
 let menuClose: HTMLButtonElement;
 let pauseBtn: HTMLButtonElement;
-let touchBtn: HTMLButtonElement;
 
 let shaderCanvas: ShaderCanvas;
 let input: Input;
@@ -1347,7 +1345,6 @@ let isPaused = false;
 function teardownActiveExperiment(): void {
   const previousId = activeExperimentId;
   pauseBtn.classList.add("hidden");
-  touchBtn.classList.add("hidden");
   isPaused = false;
   // Reset flags so single-pass experiments don't inherit previous state.
   shaderCanvas.debugView = 0;
@@ -1781,11 +1778,6 @@ function updateLaunchUI(exp: Experiment): void {
   } else {
     pauseBtn.classList.add("hidden");
     pauseBtn.onclick = null;
-  }
-  if (sketchParams.showTouchHint) {
-    touchBtn.classList.remove("hidden");
-  } else {
-    touchBtn.classList.add("hidden");
   }
 
   // Client-facing preset navigation
@@ -2309,9 +2301,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     menuSketches,
     menuClose,
     pauseBtn,
-    touchBtn,
   } = ctx);
-  touchBtn.classList.add("hidden");
 
 
   shaderCanvas = new ShaderCanvas(canvasEl, { preserveDrawingBuffer: true });

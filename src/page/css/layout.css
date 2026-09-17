@@ -802,25 +802,6 @@ body.panels-forced-hidden #menu-panels {
     display: none;
 }
 
-#touch-btn {
-    position: absolute;
-    left: 50%;
-    top: 75%;
-    transform: translate(-50%, -50%);
-    width: 16vh;
-    height: 16vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-}
-
-#touch-btn::before {
-    position: absolute;
-    inset: 0vh;
-    z-index: -1;
-}
-
 #timeline-panel {
     position: relative;
     flex: 0 0 var(--timeline-height, 120px);

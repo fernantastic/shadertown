@@ -69,7 +69,6 @@ export type SketchParams = {
   draft?: boolean;
   showPresetsToClient?: boolean;
   showPauseButton?: boolean;
-  showTouchHint?: boolean;
   lerpPreset?: boolean;
 };
 
@@ -84,7 +83,6 @@ export abstract class Experiment {
     category: "",
     showPresetsToClient: false,
     showPauseButton: false,
-    showTouchHint: false,
     lerpPreset: true,
   };
 

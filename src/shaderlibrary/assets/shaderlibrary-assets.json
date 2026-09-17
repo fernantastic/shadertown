@@ -535,31 +535,6 @@
         ]
       }
     },
-    "gui/touch.png": {
-      "pack": "fernantastic-gui",
-      "w": 512,
-      "h": 512,
-      "depth": 8,
-      "alpha": true,
-      "colorSpace": "srgb",
-      "tiling": false,
-      "master": true,
-      "sha256": "e51d3ab7201c434b",
-      "variants": {
-        "avif": [
-          {
-            "w": 512,
-            "path": "avif/fernantastic-gui/touch.avif"
-          }
-        ],
-        "webp": [
-          {
-            "w": 512,
-            "path": "webp/fernantastic-gui/touch.webp"
-          }
-        ]
-      }
-    },
     "math/BayerDither4x4.png": {
       "pack": "fernantastic-math",
       "w": 4,
