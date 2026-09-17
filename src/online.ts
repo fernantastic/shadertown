@@ -151,6 +151,7 @@ export async function createSketch(input: {
   shader: string;
   tweaks: unknown;
   sourceSketchId?: string;
+  editableBy?: "only_me" | "everyone";
 }): Promise<SketchSummary> {
   const response = await fetch("/api/sketches", {
     method: "POST",

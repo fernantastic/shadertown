@@ -99,11 +99,18 @@ async function loadUsers(): Promise<void> {
   }
 }
 
-async function createRoom(type: "section" | "invite", sectionId?: string): Promise<void> {
+async function createPartySketch(): Promise<void> {
   const status = document.getElementById("admin-room-status")!;
   status.textContent = "Creating…";
   try {
-    const { sketch } = await Online.createRoom({ type, sectionId, shader: defaultShaderSource, tweaks: defaultTweaks });
+    const id = crypto.randomUUID();
+    const sketch = await Online.createSketch({
+      id,
+      title: id,
+      shader: defaultShaderSource,
+      tweaks: defaultTweaks,
+      editableBy: "everyone",
+    });
     window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
@@ -223,7 +230,7 @@ export async function initAdmin(): Promise<void> {
   document.getElementById("header-new")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-admin")!.hidden = true;
   document.getElementById("admin-new")!.addEventListener("click", () => fillForm());
-  document.getElementById("admin-room-new")!.addEventListener("click", () => void createRoom("invite"));
+  document.getElementById("admin-room-new")!.addEventListener("click", () => void createPartySketch());
   document.getElementById("admin-categories-save")!.addEventListener("click", async () => {
     const status = document.getElementById("admin-categories-status")!;
     status.textContent = "Saving…";

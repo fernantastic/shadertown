@@ -140,30 +140,22 @@ function roomActive(sketch: SketchRow): boolean {
 }
 
 function canRead(user: AppUser, sketch: SketchRow): boolean {
-  if (roomActive(sketch)) {
-    if (user.role === "admin") return true;
-    if (sketch.room_type === "section") return !!user.sectionId && sketch.room_section_id === user.sectionId;
-    return sketch.room_created_by === user.id || sketch.room_member === 1;
-  }
   if (user.role === "admin" || sketch.owner_id === user.id) return true;
+  if (sketch.editable_by === "everyone") return true;
   if (sketch.visibility === "professor") return true;
   return sketch.visibility === "class" && sketch.section_id === user.sectionId;
 }
 
 function canEditContent(user: AppUser, sketch: SketchRow): boolean {
-  if (roomActive(sketch)) return canRead(user, sketch);
   return sketch.owner_id === user.id || (sketch.editable_by === "everyone" && canRead(user, sketch));
 }
 
 function canManage(user: AppUser, sketch: SketchRow): boolean {
-  if (roomActive(sketch)) return user.role === "admin" ||
-    (sketch.room_type === "invite" && sketch.room_created_by === user.id);
-  return sketch.owner_id === user.id;
+  return user.role === "admin" || sketch.owner_id === user.id;
 }
 
 function canInvite(user: AppUser, sketch: SketchRow): boolean {
-  return roomActive(sketch) && sketch.room_type === "invite" &&
-    (user.role === "admin" || sketch.room_created_by === user.id);
+  return sketch.editable_by === "everyone" && canManage(user, sketch);
 }
 
 async function sketchById(env: Env, id: string, user?: AppUser): Promise<SketchRow | null> {
@@ -320,7 +312,6 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   } else if (list !== "my") {
     return error("Unknown sketch list");
   }
-  where = `(${where}) AND NOT EXISTS (SELECT 1 FROM multiuser_rooms mr WHERE mr.sketch_id = k.id AND mr.archived_at IS NULL)`;
   const result = await env.DB.prepare(
     `SELECT k.*, u.display_name AS owner_name, s.name AS section_name
      FROM sketches k
@@ -344,18 +335,29 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   const title = String(body.title ?? "Untitled Sketch").trim().slice(0, 120) || "Untitled Sketch";
   const contentHash = await sha256(`${shader}\u0000${tweaks}`);
   const sourceSketchId = typeof body.sourceSketchId === "string" ? body.sourceSketchId.slice(0, 128) : null;
-  await env.DB.batch([
+  const editableBy = body.editableBy === "everyone" ? "everyone" : "only_me";
+  const statements = [
     env.DB.prepare(
       `INSERT INTO sketches
        (id, owner_id, section_id, class, title, visibility, editable_by, current_revision_id, source_sketch_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'private', 'only_me', ?, ?, ?, ?)`,
-    ).bind(id, user.id, user.sectionId, user.className, title, revisionId, sourceSketchId, now, now),
+       VALUES (?, ?, ?, ?, ?, 'private', ?, ?, ?, ?, ?)`,
+    ).bind(id, user.id, user.sectionId, user.className, title, editableBy, revisionId, sourceSketchId, now, now),
     env.DB.prepare(
       `INSERT INTO sketch_revisions
        (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
        VALUES (?, ?, ?, ?, ?, 'create', ?, ?)`,
     ).bind(revisionId, id, shader, tweaks, contentHash, user.id, now),
-  ]);
+  ];
+  if (editableBy === "everyone") {
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    statements.push(
+      env.DB.prepare("INSERT INTO multiuser_rooms (id, sketch_id, room_type, section_id, created_by, invite_token_hash, created_at, updated_at) VALUES (?, ?, 'invite', NULL, ?, ?, ?, ?)")
+        .bind(id, id, user.id, await sha256(token), now, now),
+      env.DB.prepare("INSERT INTO multiuser_room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)")
+        .bind(id, user.id, now),
+    );
+  }
+  await env.DB.batch(statements);
   const sketch = await sketchById(env, id, user);
   return json({ sketch: sketchSummary(user, sketch!) }, 201);
 }
@@ -391,11 +393,11 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
   let sectionId = sketch.section_id;
   let className = sketch.class;
   let editableBy = sketch.editable_by;
+  if (body.editableBy !== undefined) {
+    if (body.editableBy !== "only_me" && body.editableBy !== "everyone") return error("Invalid editable by value");
+    editableBy = body.editableBy;
+  }
   if (user.role === "admin") {
-    if (body.editableBy !== undefined) {
-      if (body.editableBy !== "only_me" && body.editableBy !== "everyone") return error("Invalid editable by value");
-      editableBy = body.editableBy;
-    }
     if (body.category !== undefined) category = String(body.category).trim().slice(0, 120);
     if (body.className !== undefined) {
       className = String(body.className).trim().slice(0, 80);
@@ -447,12 +449,14 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
       updates.push(env.DB.prepare("UPDATE multiuser_rooms SET archived_at = ? WHERE id = ?").bind(now, sketch.room_id));
     }
   } else if (editableBy === "everyone") {
-    const roomId = crypto.randomUUID();
+    const roomId = sketch.room_id ?? sketch.id;
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     updates.push(env.DB.prepare(
-      "INSERT INTO multiuser_rooms (id, sketch_id, room_type, section_id, created_by, invite_token_hash, created_at, updated_at) VALUES (?, ?, 'invite', NULL, ?, ?, ?, ?)",
+      `INSERT INTO multiuser_rooms (id, sketch_id, room_type, section_id, created_by, invite_token_hash, created_at, updated_at)
+       VALUES (?, ?, 'invite', NULL, ?, ?, ?, ?)
+       ON CONFLICT(sketch_id) DO UPDATE SET archived_at = NULL, invite_token_hash = excluded.invite_token_hash, invite_enabled = 1, updated_at = excluded.updated_at`,
     ).bind(roomId, sketch.id, sketch.owner_id, await sha256(token), now, now));
-    updates.push(env.DB.prepare("INSERT INTO multiuser_room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)").bind(roomId, sketch.owner_id, now));
+    updates.push(env.DB.prepare("INSERT OR IGNORE INTO multiuser_room_members (room_id, user_id, joined_at) VALUES (?, ?, ?)").bind(roomId, sketch.owner_id, now));
   }
   await env.DB.batch(updates);
   return json({ sketch: sketchSummary(user, (await sketchById(env, sketch.id, user))!) });
@@ -541,16 +545,6 @@ async function roomSketchById(env: Env, roomId: string, user: AppUser): Promise<
 }
 
 async function listRooms(env: Env, user: AppUser): Promise<Response> {
-  const access = user.role === "admin"
-    ? "1 = 1"
-    : `(r.room_type = 'section' AND r.section_id = ?)
-       OR r.created_by = ?
-       OR EXISTS(SELECT 1 FROM multiuser_room_members mx WHERE mx.room_id = r.id AND mx.user_id = ?)
-       OR (r.room_type = 'invite' AND (
-         k.visibility = 'professor'
-         OR (k.visibility = 'class' AND (k.section_id = ? OR k.section_id IS NULL))
-       ))`;
-  const args = user.role === "admin" ? [] : [user.sectionId, user.id, user.id, user.sectionId];
   const result = await env.DB.prepare(
     `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
             r.id AS room_id, r.room_type, r.section_id AS room_section_id,
@@ -565,9 +559,9 @@ async function listRooms(env: Env, user: AppUser): Promise<Response> {
      JOIN sketches k ON k.id = r.sketch_id
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = r.section_id
-     WHERE r.archived_at IS NULL AND (${access})
+     WHERE r.archived_at IS NULL AND k.editable_by = 'everyone'
      ORDER BY CASE WHEN r.room_type = 'section' THEN 0 ELSE 1 END, r.updated_at DESC`,
-  ).bind(user.id, ...args).all<RoomRow>();
+  ).bind(user.id).all<RoomRow>();
   return json({ rooms: result.results.map((room) => sketchSummary(user, room)) });
 }
 

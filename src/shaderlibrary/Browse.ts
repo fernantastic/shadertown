@@ -110,15 +110,19 @@ async function createSketch(): Promise<void> {
   window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
 }
 
-async function createMultiuserRoom(): Promise<void> {
+async function createPartySketch(): Promise<void> {
   const status = document.getElementById("library-status")!;
   status.textContent = "Creating room…";
   try {
-    const { sketch } = await Online.createRoom({
-      type: "invite",
+    const id = randomUUID();
+    const sketch = await Online.createSketch({
+      id,
+      title: id,
       shader: defaultShaderSource,
       tweaks: defaultTweaks,
+      editableBy: "everyone",
     });
+    await copyThumbnail(sketch.id);
     window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
@@ -332,7 +336,7 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   document.getElementById("header-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("browse-new")!.addEventListener("click", () => void createSketch());
-  document.getElementById("browse-new-room")!.addEventListener("click", () => void createMultiuserRoom());
+  document.getElementById("browse-new-room")!.addEventListener("click", () => void createPartySketch());
   document.getElementById("header-admin")!.addEventListener("click", () => {
     window.location.href = "/admin";
   });
