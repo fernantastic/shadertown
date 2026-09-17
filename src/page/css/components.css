@@ -1188,6 +1188,7 @@ button {
 }
 
 .header button,
+.header .squarebutton,
 #account-form button,
 #browse-new,
 #browse-new-room,

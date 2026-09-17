@@ -42,6 +42,8 @@ export type VariationSnapshot = {
 /** The sketch-scoped baseline: values that apply once, for the whole sketch,
  *  regardless of which variation is selected. */
 export type SketchBaseline = {
+  downsample?: number;
+  fixedResolution?: number | null;
   sketch?: Record<string, any>;
   passes?: Record<string, any>;
   /**
@@ -268,5 +270,3 @@ export function clearGroup(group: TweakGroup): void {
   group.keys.length = 0;
   group.dirty = true;
 }
-
-

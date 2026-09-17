@@ -173,6 +173,8 @@ export function tweaksFilePayload(
         ? tweaks.dataTimelines.slice()
         : undefined,
       aspect: tweaks.sketchAspect ?? undefined,
+      downsample: tweaks.sketchDownsample ?? undefined,
+      fixedResolution: tweaks.canvas.fixedPassResolution,
       // Omitted entirely when nothing is locked, so the common case leaves no
       // trace in the file (same rule as `timelines` above).
       locked: tweaks.lockedKeys.size

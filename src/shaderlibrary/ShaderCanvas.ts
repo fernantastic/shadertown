@@ -622,15 +622,16 @@ export class ShaderCanvas {
     let height = Math.max(1, Math.floor(base.height * s));
     if (!this.captureFullRes && this.fixedPassResolution !== null) {
       const aspectRatio = width / height;
-      height = this.fixedPassResolution;
-      width = Math.max(1, Math.floor(height * aspectRatio));
+      width = this.fixedPassResolution;
+      height = Math.max(1, Math.floor(width / aspectRatio));
     }
 
     // Cap main-pipeline pass texture height (aspect preserved) to prevent
     // excessive memory usage on high-DPI displays. Per-pass toggle, default on.
     const canCap =
       !this.captureFullRes &&
-      (key === "main" || key === "mainData" || key === "second");
+      (key === "main" || key === "mainData" || key === "second") &&
+      this.fixedPassResolution === null;
     if (
       canCap &&
       (this.passSettings[key].capResolution ?? true) &&

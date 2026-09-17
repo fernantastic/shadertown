@@ -56,6 +56,7 @@ export class Tweaking {
   dataTimelines: TimelineDef[] = [];
   /** The sketch's own framing aspect; null follows the canvas. */
   sketchAspect: number | null = null;
+  sketchDownsample: number | null = null;
   /**
    * Value keys Randomize and Mutate must leave alone.
    *

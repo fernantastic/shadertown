@@ -326,6 +326,7 @@ function selectedList(): Online.SketchList {
 }
 
 export async function initBrowse(): Promise<void> {
+  document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
   const user = await requireUser();
   document.querySelector("shader-library")?.removeAttribute("hidden");
   let invitationError = "";
@@ -343,18 +344,25 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("browse-user-name")!.textContent = user.displayName;
-  document.getElementById("browse-user-settings")!.addEventListener("click", () => { window.location.href = "/user"; });
   document.getElementById("library-export-all")!.addEventListener("click", () => void exportAll());
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
-  document.getElementById("header-browse")!.addEventListener("click", () => void render("my"));
+  document.getElementById("header-browse")!.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void render("my");
+  });
   document.getElementById("header-help")?.addEventListener("click", () => {
     const panel = document.getElementById("help-panel");
     if (panel) panel.hidden = !panel.hidden;
   });
   document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
-  document.getElementById("header-new")!.addEventListener("click", () => void createSketch());
+  document.getElementById("header-new")!.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void createSketch();
+  });
   document.getElementById("browse-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("browse-new-room")!.addEventListener("click", () => void createPartySketch());
   document.getElementById("header-admin")!.addEventListener("click", () => {

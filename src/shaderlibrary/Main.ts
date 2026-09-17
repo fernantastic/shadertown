@@ -41,6 +41,7 @@ import { randomUUID } from "../uuid";
 import { makeZip } from "../zip";
 import { sketchExportHtml } from "../exportHtml";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
+import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
  *  Screenshot button to `<experiment-dir>/thumbnail.jpg`.
@@ -77,7 +78,7 @@ export const THUMBNAIL_ASPECT_RATIO = {
 };
 
 /** Multiplier for shader render resolution vs. page element size. */
-export const SHADER_PIXEL_SCALE = 0.8;
+export const SHADER_PIXEL_SCALE = 0.7;
 
 let timelinesEnabled = true;
 
@@ -181,7 +182,11 @@ function setupNewSketchButton(): void {
   for (const btn of [document.getElementById("new-sketch-btn"), document.getElementById("header-new")]) {
     if (!btn) continue;
     btn.classList.add("visible");
-    btn.addEventListener("click", () => void createNewSketch());
+    btn.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void createNewSketch();
+    });
   }
 
   const menuItem = document.getElementById("menu-new-sketch");
@@ -699,9 +704,13 @@ function updateAccountUi(): void {
   const account = document.getElementById("header-signin");
   const accountName = document.getElementById("header-signin-name");
   if (!account || !accountName) return;
+  document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
   accountName.textContent = onlineUser.displayName;
   account.onclick = () => { window.location.href = "/user"; };
-  document.getElementById("header-help")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = false; });
+  document.getElementById("header-help")?.addEventListener("click", () => {
+    const panel = document.getElementById("help-panel");
+    if (panel) panel.hidden = false;
+  });
   document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
@@ -1602,6 +1611,7 @@ async function launch(
   // sketch tweaks() + sources), loads the committed tweaks.json, and the loop's
   // applyTweaks() drives uniforms/passes/textures/extensions from there.
   await tweaks?.launch(activeExperiment, shaderCanvas, activeExperimentId);
+  applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   startCollaborativeRuntime();
 
   // Toggled, not added: switching from a sketch with timelines to one without
@@ -1640,6 +1650,7 @@ async function launch(
     // 3. Render the very first frame so the canvas has the new content
     shaderCanvas.time = runtimeSketch?.room ? (Date.now() / 1000) % 4096 : 0;
     launched.applyTweaks();
+    codePanel?.refresh();
     // This first update() also reconciles each particle system's amount against
     // the settings tweaks.launch() just applied, swapping in each system's real
     // material (init() built them all with placeholder defaults) â€” so the scene
@@ -2127,6 +2138,7 @@ function loop(): void {
   // Push the tweak group (uniforms + passes + plugged-in sources) to the shader
   // every frame. Centralised here so sketches don't each wire it.
   activeExperiment?.applyTweaks(delta);
+  applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   shaderCanvas.render();
   shaderCanvas.pollGlError(); // dev-only: report GL errors loudly (no-op in prod)
 
@@ -2251,10 +2263,20 @@ function restorePendingThumbnail(): void {
 }
 
 /** Restore all pass settings to their defaults (enabled, default downsample). */
+function applyDownsample(c: ShaderCanvas, sketch: number | null | undefined): void {
+  const value = effectiveDownsample(sketch);
+  const changed = Object.values(c.passSettings).some((pass) => pass.downsample !== value);
+  applyDownsampleToPassSettings(c.passSettings, value);
+  if (changed) c.resize();
+}
+
+window.addEventListener(DOWNSAMPLE_CHANGED, () => {
+  if (shaderCanvas) applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
+  codePanel?.refresh();
+});
+
 function resetPassSettings(c: ShaderCanvas): void {
-  const storedResolution = Number(localStorage.getItem("shader_resolution"));
-  const defaultResolution = window.matchMedia("(max-width: 700px)").matches ? 0.5 : SHADER_PIXEL_SCALE;
-  const shaderResolution = Number.isFinite(storedResolution) ? storedResolution / 100 : defaultResolution;
+  const shaderResolution = effectiveDownsample(null);
   for (const key of Object.keys(
     c.passSettings,
   ) as (keyof typeof c.passSettings)[]) {
@@ -2489,14 +2511,22 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             tweaks.sketchAspect = ratio;
           },
           renderSettings: () => ({
-            mainDownsample: shaderCanvas?.passSettings.main.downsample ?? 1,
+            mainDownsample: tweaks?.sketchDownsample ?? readUserSettings().downsampleOverride ?? (window.matchMedia("(max-width: 700px)").matches ? 0.5 : SHADER_PIXEL_SCALE),
+            downsampleOverridden: tweaks?.sketchDownsample != null,
             fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
           }),
           setRenderSettings: (settings) => {
             if (!shaderCanvas) return;
-            if (settings.mainDownsample !== undefined) shaderCanvas.passSettings.main.downsample = settings.mainDownsample;
+            if (settings.mainDownsample !== undefined) {
+              tweaks.sketchDownsample = settings.mainDownsample;
+              applyDownsample(shaderCanvas, tweaks.sketchDownsample);
+            }
             if (settings.fixedResolution !== undefined) shaderCanvas.fixedPassResolution = settings.fixedResolution;
             shaderCanvas.resize();
+          },
+          renderResolution: () => {
+            const size = shaderCanvas?.passPixelSize("main");
+            return size ? { width: size.width, height: size.height } : null;
           },
           /**
            * The sketch's settings as data, for the tab's save/revert. Only
@@ -2508,7 +2538,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               aspect: tweaks.sketchAspect,
               timelines: tweaks.dataTimelines,
               render: {
-                mainDownsample: shaderCanvas?.passSettings.main.downsample ?? 1,
+                mainDownsample: tweaks.sketchDownsample,
                 fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
               },
             }),
@@ -2519,9 +2549,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               render?: { mainDownsample?: number; fixedResolution?: number | null };
             };
             tweaks.sketchAspect = snap.aspect;
+            tweaks.sketchDownsample = snap.render?.mainDownsample ?? null;
             tweaks.dataTimelines = snap.timelines.slice();
             if (snap.render) {
-              if (snap.render.mainDownsample !== undefined && shaderCanvas) shaderCanvas.passSettings.main.downsample = snap.render.mainDownsample;
+              if (snap.render.mainDownsample !== undefined && shaderCanvas) applyDownsample(shaderCanvas, snap.render.mainDownsample);
               if (shaderCanvas && snap.render.fixedResolution !== undefined) shaderCanvas.fixedPassResolution = snap.render.fixedResolution;
               shaderCanvas?.resize();
             }

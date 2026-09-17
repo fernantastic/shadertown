@@ -9,6 +9,8 @@
       <div class="user-info"><span>Class</span><strong id="user-class"></strong></div>
       <div class="separator"></div>
       <label>Change your Display Name<input id="user-display-name" maxlength="120" required></label>
+      <label><input id="user-downsample-enabled" type="checkbox"> Override shader downsample</label>
+      <label>Global shader downsample<input id="user-downsample" type="range" min="0.1" max="1" step="0.05"><span id="user-downsample-value"></span></label>
       <div id="user-status" role="status"></div>
       <button type="submit">Save</button>
     </form>

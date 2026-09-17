@@ -218,18 +218,15 @@ function renderClasses(): void {
 }
 
 export async function initAdmin(): Promise<void> {
+  document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
   const user = await requireUser();
   if (user.role !== "admin") {
     window.location.href = "/browse";
     return;
   }
   document.getElementById("header-signin-name")!.textContent = user.displayName;
-  document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("header-help")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = false; });
   document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
-  document.getElementById("header-menu")!.addEventListener("click", () => { window.location.href = "/browse"; });
-  document.getElementById("header-browse")!.addEventListener("click", () => { window.location.href = "/browse"; });
-  document.getElementById("header-new")!.addEventListener("click", () => { window.location.href = "/browse"; });
   document.getElementById("header-admin")!.hidden = true;
   document.getElementById("admin-new")!.addEventListener("click", () => fillForm());
   document.getElementById("admin-room-new")!.addEventListener("click", () => void createPartySketch());

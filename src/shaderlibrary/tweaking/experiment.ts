@@ -124,6 +124,8 @@ export async function configureUniformGroup(
   if (!preserveExisting) {
     tweaks.dataTimelines = (file?.baseline?.timelines ?? []).slice();
     tweaks.sketchAspect = file?.baseline?.aspect ?? null;
+    tweaks.sketchDownsample = file?.baseline?.downsample ?? null;
+    canvas.fixedPassResolution = file?.baseline?.fixedResolution ?? null;
     // Same "fresh launch only" reasoning as the timelines above: a recompile
     // re-runs this, and re-reading the file would drop locks toggled since.
     // Both sets, so a sketch opens clean rather than showing the locks it was

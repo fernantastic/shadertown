@@ -40,6 +40,7 @@ import {
   saveSettings,
   type CaptureSettings,
 } from "../capture/capture";
+import { readUserSettings } from "../downsampling";
 
 export interface CodePanelHost {
   /** The launched experiment, or null on the loader screen. */
@@ -142,8 +143,9 @@ export interface CodePanelHost {
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
   setSketchAspect(ratio: number | null): void;
-  renderSettings(): { mainDownsample: number; fixedResolution: number | null };
-  setRenderSettings(settings: { mainDownsample?: number; fixedResolution?: number | null }): void;
+  renderSettings(): { mainDownsample: number; downsampleOverridden: boolean; fixedResolution: number | null };
+  setRenderSettings(settings: { mainDownsample?: number | null; fixedResolution?: number | null }): void;
+  renderResolution(): { width: number; height: number } | null;
   /** Capture: render size, mirror window and recording. */
   capture: {
     setSize(
@@ -468,6 +470,7 @@ export async function setupCodePanel(
   const tabsEl = document.getElementById("code-tabs");
   const editorEl = document.getElementById("code-editor");
   const sketchEl = document.getElementById("code-sketch-view");
+  const metadataEl = document.getElementById("code-sketch-metadata");
   const captureEl = document.getElementById("code-capture-view");
   const renderSettingsEl = document.getElementById("code-render-settings");
   // Monaco owns the element it is created in, so it gets its own child of
@@ -475,7 +478,7 @@ export async function setupCodePanel(
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !renderSettingsEl) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !metadataEl || !captureEl || !renderSettingsEl) {
     return null;
   }
 
@@ -1630,6 +1633,7 @@ export async function setupCodePanel(
     captureEl.hidden = true;
     editorParentEl.hidden = true;
     sketchEl.hidden = false;
+    metadataEl.hidden = false;
     renderSettingsEl.hidden = false;
     renderTabs();
     renderSketchView();
@@ -1639,16 +1643,50 @@ export async function setupCodePanel(
   const renderSketchView = () => {
     const state = host.renderSettings();
     const main = document.getElementById("code-main-downsample") as HTMLInputElement;
+    const downsampleEnabled = document.getElementById("code-downsample-enabled") as HTMLInputElement;
     const enabled = document.getElementById("code-fixed-resolution-enabled") as HTMLInputElement;
     const row = document.getElementById("code-fixed-resolution-row") as HTMLElement;
     const resolution = document.getElementById("code-fixed-resolution") as HTMLSelectElement;
+    const aspect = document.getElementById("code-sketch-aspect") as HTMLSelectElement;
+    const name = document.getElementById("code-sketch-name") as HTMLInputElement;
+    const note = document.getElementById("code-sketch-note") as HTMLTextAreaElement;
+    const warning = document.getElementById("code-downsample-warning") as HTMLElement;
+    const resolutionText = document.getElementById("code-downsample-resolution") as HTMLElement;
     main.value = String(state.mainDownsample);
+    downsampleEnabled.checked = state.downsampleOverridden;
+    main.disabled = !downsampleEnabled.checked;
     enabled.checked = state.fixedResolution !== null;
     row.hidden = !enabled.checked;
     resolution.value = String(state.fixedResolution ?? 512);
-    main.oninput = () => { host.setRenderSettings({ mainDownsample: Number(main.value) }); renderSettingsDirty = true; syncSketchBar(); };
-    enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); renderSettingsDirty = true; syncSketchBar(); };
+    const globalDownsample = readUserSettings().downsampleOverride;
+    const warnings: string[] = [];
+    if (state.fixedResolution !== null) warnings.push("Warning: fixed resolution is enabled and overrides this downsample setting.");
+    if (globalDownsample != null && globalDownsample < Number(main.value)) warnings.push("Warning: the global downsample setting is lower and will be used.");
+    warning.hidden = warnings.length === 0;
+    warning.textContent = warnings.join(" ");
+    const size = host.renderResolution();
+    resolutionText.textContent = size ? `Current main pass: ${size.width}×${size.height}` : "";
+    aspect.value = host.sketchAspect() == null ? "" : String(host.sketchAspect());
+    const initialMetadata = host.onlineMetadata();
+    if (initialMetadata) {
+      const editable = initialMetadata.editable && !initialMetadata.historical;
+      name.value = String(pendingMetadata.title ?? initialMetadata.title);
+      note.value = String(pendingMetadata.note ?? initialMetadata.note);
+      name.disabled = !editable;
+      note.disabled = !editable;
+      name.oninput = () => { pendingMetadata.title = name.value; syncSketchBar(); };
+      note.oninput = () => { pendingMetadata.note = note.value; syncSketchBar(); };
+    }
+    downsampleEnabled.onchange = () => { host.setRenderSettings({ mainDownsample: downsampleEnabled.checked ? Number(main.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
+    main.oninput = () => { host.setRenderSettings({ mainDownsample: Number(main.value) }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
+    enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
     resolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(resolution.value) }); renderSettingsDirty = true; syncSketchBar(); };
+    aspect.onchange = () => {
+      const ratio = aspect.value ? parseFloat(aspect.value) : null;
+      host.setSketchAspect(ratio);
+      host.capture.setSketchAspect(ratio);
+      renderSketchView();
+    };
     sketchEl.replaceChildren();
     const params = host.sketchParams();
     if (!params) {
@@ -1678,6 +1716,7 @@ export async function setupCodePanel(
     const revertBtn = document.createElement("button");
     revertBtn.className = "code-sketch-save";
     revertBtn.textContent = "REVERT SETTINGS";
+    revertBtn.hidden = host.onlineMetadata()?.editableBy === "everyone";
     // Retarget the two buttons in place rather than re-rendering the view.
     // A full re-render from a field's handler would detach this very button
     // between the mousedown and the mouseup of the click that is landing on
@@ -1807,8 +1846,12 @@ export async function setupCodePanel(
         });
         return control;
       };
-      metadataRow("name", textControl("title"));
-      metadataRow("note", textControl("note", true));
+      metadataEl.hidden = false;
+      settingsColumn.appendChild(metadataEl);
+
+      const permissionsHeader = document.createElement("h3");
+      permissionsHeader.textContent = "Permissions";
+      appendSettings(permissionsHeader);
 
       if (editable) {
         const visibility = document.createElement("select");
@@ -1860,6 +1903,9 @@ export async function setupCodePanel(
       }
 
       if (metadata.isAdmin) {
+        const dataHeader = document.createElement("h3");
+        dataHeader.textContent = "Data";
+        appendSettings(dataHeader);
         const category = document.createElement("select");
         category.className = "code-sketch-input";
         for (const value of ["", ...metadata.categories]) {
@@ -1966,38 +2012,10 @@ export async function setupCodePanel(
       appendSettings(row);
     }
 
-    const aspectSel = document.createElement("select");
-    aspectSel.className = "code-sketch-input";
-    const none = document.createElement("option");
-    none.value = "";
-    none.textContent = "none (canvas)";
-    if (host.sketchAspect() == null) none.selected = true;
-    aspectSel.appendChild(none);
-    for (const a of ASPECT_RATIOS) {
-      const o = document.createElement("option");
-      o.value = String(a.ratio);
-      o.textContent = a.label;
-      if (Math.abs(a.ratio - (host.sketchAspect() ?? -1)) < 0.01) o.selected = true;
-      aspectSel.appendChild(o);
-    }
-    aspectSel.title =
-      "How this sketch is framed outside the capture tab. Saved with the " +
-      "sketch, so it is how the sketch looks whenever you open it.";
-    aspectSel.addEventListener("change", () => {
-      const ratio = aspectSel.value ? parseFloat(aspectSel.value) : null;
-      host.setSketchAspect(ratio);
-      host.capture.setSketchAspect(ratio);
-      // Re-render so the bar notices: without this the setting changed but
-      // SAVE stayed dead, so there was no way to persist it.
-      renderSketchView();
-    });
-    const aspectRow = document.createElement("label");
-    aspectRow.className = "code-sketch-row";
-    const aspectLabel = document.createElement("span");
-    aspectLabel.className = "code-sketch-label";
-    aspectLabel.textContent = "aspect";
-    aspectRow.append(aspectLabel, aspectSel);
-    appendSettings(aspectRow);
+    const settingsRows = [...settingsColumn.querySelectorAll<HTMLElement>(".code-sketch-row")];
+    const visibilityRow = settingsRows.find((row) => row.querySelector(".code-sketch-label")?.textContent === "visibility");
+    const editableByRow = settingsRows.find((row) => row.querySelector(".code-sketch-label")?.textContent === "editable by");
+    if (visibilityRow && editableByRow) settingsColumn.insertBefore(editableByRow, visibilityRow.nextSibling);
     appendSettings(renderSettingsEl);
 
     if (document.body.classList.contains("timelines-disabled")) return;

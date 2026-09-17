@@ -17,6 +17,7 @@
     "reset:local-password": "node scripts/reset-local-password.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
+    "test:downsampling": "node --experimental-strip-types --test scripts/downsampling.test.mjs",
     "preview": "vite preview",
     "test:export-roundtrip": "node scripts/export-roundtrip.mjs",
     "test:auth": "node scripts/playwright-auth.mjs",

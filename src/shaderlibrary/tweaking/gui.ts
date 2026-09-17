@@ -597,6 +597,7 @@ function renderBtnContent(
 
 function renderDebugTab(tweaks: Tweaking): void {
   tweaks.debugRenderFn?.();
+  renderDebugPassResolutions(tweaks);
 
   const ns = tweaks.valuesGroup?.nameSpace as Record<string, any> | undefined;
   const rKeys = runtimeKeys(tweaks).filter(
@@ -672,6 +673,19 @@ function renderDebugTab(tweaks: Tweaking): void {
         GUI.EndGroup();
       }
     }
+  }
+}
+
+function renderDebugPassResolutions(tweaks: Tweaking): void {
+  const passes = tweaks.canvas.getPasses();
+  if (passes.length === 0) return;
+  GUI.Header("Pass resolutions");
+  for (const pass of passes) {
+    const size = tweaks.canvas.passPixelSize(pass.key);
+    GUI.BeginGroup("dbg_pass_resolution_" + pass.key, "div.row");
+    GUI.Label(pass.label);
+    GUI.Label(`${size.width}×${size.height}`);
+    GUI.EndGroup();
   }
 }
 

@@ -46,6 +46,26 @@ button {
     cursor: pointer;
 }
 
+.squarebutton {
+    padding: var(--control-padding);
+    margin: var(--control-margin);
+    border: 1px solid currentColor;
+    border-radius: var(--radius);
+    outline: none;
+    box-shadow: none;
+    transition: none;
+    appearance: none;
+    cursor: pointer;
+}
+
+.squarebutton {
+    text-decoration: none;
+}
+.squarebutton:hover {
+    filter: invert(25%);
+    text-decoration: none;
+}
+
 button:hover {
     filter: invert(25%);
 }

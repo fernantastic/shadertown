@@ -2,6 +2,7 @@ import * as Online from "../online";
 import commonShaderSource from "./includes/common.frag?raw";
 import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
 import { makeZip } from "../zip";
+import { readUserSettings, writeUserSettings } from "./downsampling";
 
 async function exportAll(): Promise<void> {
   const sketches = await Online.listSketches("my");
@@ -29,17 +30,16 @@ async function exportAll(): Promise<void> {
 }
 
 export async function initUser(): Promise<void> {
+  document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
   const user = await Online.me().catch(() => null);
   if (!user) {
     window.location.replace(`/login?return=${encodeURIComponent("/user")}`);
     return;
   }
   const signin = document.getElementById("header-signin");
-  if (signin) { document.getElementById("header-signin-name")!.textContent = user.displayName; signin.onclick = () => { window.location.href = "/user"; }; }
-  document.getElementById("header-browse")?.addEventListener("click", () => { window.location.href = "/browse"; });
-  document.getElementById("header-new")?.addEventListener("click", () => { window.location.href = "/browse?new=1"; });
+  if (signin) document.getElementById("header-signin-name")!.textContent = user.displayName;
   const admin = document.getElementById("header-admin");
-  if (admin) { admin.hidden = user.role !== "admin"; admin.onclick = () => { window.location.href = "/admin"; }; }
+  if (admin) admin.hidden = user.role !== "admin";
   document.getElementById("header-help")?.addEventListener("click", () => {
     const panel = document.getElementById("help-panel"); if (panel) panel.hidden = !panel.hidden;
   });
@@ -51,6 +51,21 @@ export async function initUser(): Promise<void> {
   document.getElementById("user-class")!.textContent = user.className ?? "";
   const status = document.getElementById("user-status")!;
   name.value = user.displayName;
+  const downsample = document.getElementById("user-downsample") as HTMLInputElement;
+  const downsampleEnabled = document.getElementById("user-downsample-enabled") as HTMLInputElement;
+  const downsampleValue = document.getElementById("user-downsample-value")!;
+  const storedDownsample = readUserSettings().downsampleOverride;
+  downsample.value = String(storedDownsample ?? 0.7);
+  downsampleEnabled.checked = storedDownsample != null;
+  downsampleValue.textContent = storedDownsample == null ? "default" : `${Math.round(Number(downsample.value) * 100)}%`;
+  downsample.addEventListener("input", () => {
+    writeUserSettings({ downsampleOverride: downsampleEnabled.checked ? Number(downsample.value) : null });
+    downsampleValue.textContent = `${Math.round(Number(downsample.value) * 100)}%`;
+  });
+  downsampleEnabled.addEventListener("change", () => {
+    writeUserSettings({ downsampleOverride: downsampleEnabled.checked ? Number(downsample.value) : null });
+    downsampleValue.textContent = downsampleEnabled.checked ? `${Math.round(Number(downsample.value) * 100)}%` : "default";
+  });
   document.getElementById("user-logout")!.addEventListener("click", async () => {
     status.textContent = "Logging out…";
     await Online.logout();
