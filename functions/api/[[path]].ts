@@ -670,10 +670,10 @@ async function adminData(env: Env, user: AppUser): Promise<Response> {
        ORDER BY u.role, u.display_name`,
     ).all(),
     env.DB.prepare("SELECT id, name FROM sections ORDER BY name").all(),
-    env.DB.prepare("SELECT name FROM category_order ORDER BY position").all(),
+    env.DB.prepare("SELECT name, description FROM category_order ORDER BY position").all(),
     env.DB.prepare("SELECT name FROM class_values ORDER BY position").all(),
   ]);
-  return json({ users: users.results, sections: sections.results, categories: categories.results.map((row) => String((row as { name: string }).name)), classes: classes.results.map((row) => String((row as { name: string }).name)) });
+  return json({ users: users.results, sections: sections.results, categories: categories.results, classes: classes.results.map((row) => String((row as { name: string }).name)) });
 }
 
 async function classValues(env: Env): Promise<Response> {
@@ -703,14 +703,16 @@ async function updateCategoryOrder(request: Request, env: Env, user: AppUser): P
   const body = await requestBody(request);
   const categories = Array.isArray(body.categories) ? body.categories.map(String).map((name) => name.trim()).filter(Boolean) : [];
   if (new Set(categories).size !== categories.length) return error("Categories must be unique");
-  const previous = await env.DB.prepare("SELECT name FROM category_order").all();
+  const previous = await env.DB.prepare("SELECT name, description FROM category_order").all();
+  const descriptions = new Map((previous.results as Array<{ name: string; description: string }>).map((row) => [row.name, row.description]));
   const next = new Set(categories);
   for (const row of previous.results as Array<{ name: string }>) {
     if (!next.has(row.name)) await env.DB.prepare("UPDATE sketches SET category = '' WHERE category = ?").bind(row.name).run();
   }
   await env.DB.prepare("DELETE FROM category_order").run();
   for (const [position, name] of categories.entries()) {
-    await env.DB.prepare("INSERT INTO category_order (name, position) VALUES (?, ?)").bind(name, position).run();
+    const description = descriptions.get(name) || name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
+    await env.DB.prepare("INSERT INTO category_order (name, description, position) VALUES (?, ?, ?)").bind(name, description, position).run();
   }
   return json({ categories });
 }

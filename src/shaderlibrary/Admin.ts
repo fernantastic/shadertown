@@ -34,6 +34,7 @@ async function requireUser(): Promise<Online.OnlineUser> {
 
 let sections: Online.SectionRecord[] = [];
 let categoryNames: string[] = [];
+let categoryDescriptions: Record<string, string> = {};
 let classNames: string[] = [];
 
 function fillForm(user?: Online.AdminUserRecord): void {
@@ -75,7 +76,8 @@ async function loadUsers(): Promise<void> {
   list.textContent = "Loading…";
   const data = await Online.adminData();
   sections = data.sections;
-  categoryNames = data.categories;
+  categoryNames = data.categories.map((category) => category.name);
+  categoryDescriptions = Object.fromEntries(data.categories.map((category) => [category.name, category.description]));
   classNames = data.classes;
   renderCategories();
   renderClasses();
@@ -178,7 +180,7 @@ function renderCategories(): void {
     const row = document.createElement("div");
     row.className = "admin-category-row";
     const label = document.createElement("strong");
-    label.textContent = category;
+    label.textContent = categoryDescriptions[category] || category;
     const up = document.createElement("button");
     up.type = "button";
     up.textContent = "↑";
@@ -251,12 +253,19 @@ export async function initAdmin(): Promise<void> {
   });
   document.getElementById("admin-classes-save")!.addEventListener("click", async () => {
     const status = document.getElementById("admin-classes-status")!;
+    const button = document.getElementById("admin-classes-save") as HTMLButtonElement;
+    button.disabled = true;
+    button.textContent = "Saving...";
     status.textContent = "Saving…";
     try {
       classNames = await Online.updateClassOrder(classNames);
       status.textContent = "Saved";
+      button.textContent = "Saved";
+      window.setTimeout(() => { button.textContent = "Save classes"; button.disabled = false; }, 1500);
     } catch (cause) {
       status.textContent = cause instanceof Error ? cause.message : String(cause);
+      button.textContent = "Save classes";
+      button.disabled = false;
     }
   });
   document.getElementById("admin-class-add-button")!.addEventListener("click", () => {

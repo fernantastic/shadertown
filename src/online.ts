@@ -233,7 +233,7 @@ export async function categories(): Promise<string[]> {
   return (await responseJson<{ categories: string[] }>(await fetch("/api/categories"))).categories;
 }
 
-export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: string[]; classes: string[] }> {
+export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: Array<{ name: string; description: string }>; classes: string[] }> {
   return responseJson(await fetch("/api/admin/users"));
 }
 
