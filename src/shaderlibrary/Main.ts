@@ -76,9 +76,8 @@ export const THUMBNAIL_ASPECT_RATIO = {
   height: 1.3,
 };
 
-/** Multiplier for shader render resolution vs. page element size.
- *  1 = full resolution (slower), 0.5 = half resolution (faster). */
-export const SHADER_PIXEL_SCALE = 0.5;
+/** Multiplier for shader render resolution vs. page element size. */
+export const SHADER_PIXEL_SCALE = 0.8;
 
 let timelinesEnabled = true;
 
@@ -2253,12 +2252,15 @@ function restorePendingThumbnail(): void {
 
 /** Restore all pass settings to their defaults (enabled, default downsample). */
 function resetPassSettings(c: ShaderCanvas): void {
+  const storedResolution = Number(localStorage.getItem("shader_resolution"));
+  const defaultResolution = window.matchMedia("(max-width: 700px)").matches ? 0.5 : SHADER_PIXEL_SCALE;
+  const shaderResolution = Number.isFinite(storedResolution) ? storedResolution / 100 : defaultResolution;
   for (const key of Object.keys(
     c.passSettings,
   ) as (keyof typeof c.passSettings)[]) {
     const ps = c.passSettings[key];
     ps.enabled = true;
-    ps.downsample = SHADER_PIXEL_SCALE;
+    ps.downsample = shaderResolution;
     if (ps.overrideResolution !== undefined) ps.overrideResolution = false;
     ps.mipmaps = false;
   }
@@ -2505,14 +2507,24 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             JSON.stringify({
               aspect: tweaks.sketchAspect,
               timelines: tweaks.dataTimelines,
+              render: {
+                mainDownsample: shaderCanvas?.passSettings.main.downsample ?? 1,
+                fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
+              },
             }),
           restoreSketchSnapshot: (json) => {
             const snap = JSON.parse(json) as {
               aspect: number | null;
               timelines: typeof tweaks.dataTimelines;
+              render?: { mainDownsample?: number; fixedResolution?: number | null };
             };
             tweaks.sketchAspect = snap.aspect;
             tweaks.dataTimelines = snap.timelines.slice();
+            if (snap.render) {
+              if (snap.render.mainDownsample !== undefined && shaderCanvas) shaderCanvas.passSettings.main.downsample = snap.render.mainDownsample;
+              if (shaderCanvas && snap.render.fixedResolution !== undefined) shaderCanvas.fixedPassResolution = snap.render.fixedResolution;
+              shaderCanvas?.resize();
+            }
             // Timelines the snapshot no longer has were added since the last
             // save, so reverting has to take them off the sketch too.
             const keep = new Set(snap.timelines.map((d) => d.id));

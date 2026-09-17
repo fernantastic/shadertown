@@ -728,6 +728,7 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   if (!displayName) return error("Display name is required");
   if (!role) return error("Role is required");
   if (password.length < 10) return error("Password must be at least 10 characters");
+  if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
   if (role === "student") {
     const section = sectionId && await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first();
     if (!section) return error("Section is required");
@@ -737,9 +738,8 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   await env.DB.prepare(
     `INSERT INTO users
      (id, username, display_name, password_salt, password_hash, role, section_id, class, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role, role === "student" ? sectionId : null, new Date().toISOString()).run();
-  await env.DB.prepare("UPDATE users SET class = ? WHERE id = ?").bind(className, id).run();
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role, role === "student" ? sectionId : null, className, new Date().toISOString()).run();
   return json({ id }, 201);
 }
 
@@ -760,6 +760,7 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
     const section = sectionId && await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first();
     if (!section) return error("Section is required");
   }
+  if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
   const password = typeof body.password === "string" ? body.password : "";
   if (password && password.length < 10) return error("Password must be at least 10 characters");
   if (password) {

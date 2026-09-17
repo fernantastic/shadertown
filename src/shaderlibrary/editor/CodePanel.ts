@@ -1644,9 +1644,9 @@ export async function setupCodePanel(
     enabled.checked = state.fixedResolution !== null;
     row.hidden = !enabled.checked;
     resolution.value = String(state.fixedResolution ?? 512);
-    main.oninput = () => host.setRenderSettings({ mainDownsample: Number(main.value) });
-    enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); };
-    resolution.onchange = () => host.setRenderSettings({ fixedResolution: Number(resolution.value) });
+    main.oninput = () => { host.setRenderSettings({ mainDownsample: Number(main.value) }); syncSketchBar(); };
+    enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); syncSketchBar(); };
+    resolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(resolution.value) }); syncSketchBar(); };
     sketchEl.replaceChildren();
     const params = host.sketchParams();
     if (!params) {
@@ -1995,6 +1995,7 @@ export async function setupCodePanel(
     aspectLabel.textContent = "aspect";
     aspectRow.append(aspectLabel, aspectSel);
     appendSettings(aspectRow);
+    appendSettings(renderSettingsEl);
 
     if (document.body.classList.contains("timelines-disabled")) return;
     section("timelines");
