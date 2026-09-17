@@ -18,6 +18,9 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
+    "test:export-roundtrip": "node scripts/export-roundtrip.mjs",
+    "test:auth": "node scripts/playwright-auth.mjs",
+    "test:create-user": "node scripts/create-test-user.mjs",
     "db:migrate:local": "pnpm exec wrangler d1 migrations apply restofus-f26 --local",
     "db:migrate:remote": "pnpm exec wrangler d1 migrations apply restofus-f26 --remote",
     "deploy": "pnpm run build && pnpm exec wrangler pages deploy dist --project-name restofus-tool",
@@ -29,7 +32,8 @@
     "three": "^0.184.0",
     "typescript": "^5.9.3",
     "vite": "^8.2.0",
-    "wrangler": "^4.131.2"
+    "wrangler": "^4.131.2",
+    "playwright": "^1.55.0"
   },
   "dependencies": {
     "delaunator": "^5.1.0",

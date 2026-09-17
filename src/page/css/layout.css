@@ -92,6 +92,25 @@ main {
     min-height: 0;
 }
 
+#kiosk-gui {
+    position: fixed;
+    right: 1rem;
+    bottom: 1rem;
+    z-index: 100;
+}
+
+body.is-fullscreen #kiosk-gui {
+    display: none;
+}
+
+body.kiosk-idle {
+    cursor: none;
+}
+
+body.kiosk-idle #kiosk-gui {
+    display: none;
+}
+
 .header-left,
 .header-right {
     display: flex;
@@ -427,19 +446,6 @@ main {
     right: 0;
     bottom: 0;
     z-index: 90;
-}
-
-.mirror-body {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 100vh;
-}
-
-.mirror-canvas {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
 }
 
 .inline-buttons {

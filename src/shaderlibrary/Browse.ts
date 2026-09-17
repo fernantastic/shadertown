@@ -3,7 +3,9 @@ import { randomUUID } from "../uuid";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
+import commonShaderSource from "./includes/common.frag?raw";
 import { makeZip } from "../zip";
+import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
 
 async function requireUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
@@ -160,22 +162,30 @@ async function copyRoomInvite(sketch: Online.SketchSummary, button: HTMLButtonEl
 async function exportAll(): Promise<void> {
   const sketches = await Online.listSketches("my");
   const archive: Record<string, string | Uint8Array> = {};
+  const gallery: Array<{ title: string; folder: string; thumbnail: boolean }> = [];
   for (const sketch of sketches) {
     const pack = await Online.loadSketch(sketch.id);
     const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || sketch.id}/`;
+    gallery.push({ title: sketch.title, folder: folder.slice(0, -1), thumbnail: !!sketch.thumbnailUrl });
     archive[`${folder}shader.frag`] = pack.shader;
     archive[`${folder}tweaks.json`] = JSON.stringify(pack.tweaks, null, 2);
+    archive[`${folder}index.html`] = sketchExportHtml(sketch.title, pack.shader, commonShaderSource, pack.tweaks, null);
     if (sketch.thumbnailUrl) {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
     }
   }
+  archive["index.html"] = galleryExportHtml(gallery);
   const url = URL.createObjectURL(makeZip(archive));
   const link = document.createElement("a");
   link.href = url;
   link.download = "my-shaders.zip";
+  document.body.appendChild(link);
   link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => {
+    link.remove();
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 let browseRequest = 0;
@@ -193,6 +203,8 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
   if (push) history.pushState({}, "", `/browse?list=${encodeURIComponent(list)}`);
   title.textContent = labels[list];
   const exportAllButton = document.getElementById("library-export-all");
+  const libraryHeader = document.getElementById("library-header");
+  if (libraryHeader) libraryHeader.hidden = false;
   if (exportAllButton) exportAllButton.hidden = list !== "my";
   status.textContent = "Loading…";
   container.replaceChildren();

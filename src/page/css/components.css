@@ -29,10 +29,6 @@
     font-variant-numeric: tabular-nums;
 }
 
-.mirror-body {
-    background: var(--page-background);
-}
-
 .color-picker-canvas,
 .color-picker-popup {
     border-radius: var(--radius);

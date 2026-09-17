@@ -35,9 +35,11 @@ import { setupCodePanel, type CodePanelHandle } from "./editor/CodePanel";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
+import commonShaderSource from "./includes/common.frag?raw";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import { makeZip } from "../zip";
+import { sketchExportHtml } from "../exportHtml";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
@@ -199,9 +201,6 @@ function setupNewSketchButton(): void {
  * because capture has to stop the render loop, which is this module's.
  */
 function makeCaptureController() {
-  let mirror: Window | null = null;
-  let mirrorTimer: number | undefined;
-
   return {
     /** Force the render size, or null to follow the viewport again. */
     setSize(
@@ -257,41 +256,10 @@ function makeCaptureController() {
     },
 
     /** A bare window showing the same frames â€” for a second monitor. */
-    openMirror(): void {
-      if (mirror && !mirror.closed) {
-        mirror.focus();
-        return;
-      }
-      mirror = window.open("", "shaderlibrary-mirror", "width=960,height=540");
-      if (!mirror) return;
-      mirror.document.title = "sketch";
-      mirror.document.body.className = "mirror-body";
-      document.querySelectorAll("style, link[rel=stylesheet]").forEach((node) => {
-        mirror!.document.head.appendChild(node.cloneNode(true));
-      });
-      const view = mirror.document.createElement("canvas");
-      view.className = "mirror-canvas";
-      mirror.document.body.appendChild(view);
-
-      // Blit rather than move the sketch: a WebGL context cannot travel
-      // between documents, so mirroring keeps the renderer and every panel
-      // exactly where they are.
-      const paint = () => {
-        if (!mirror || mirror.closed) {
-          window.clearInterval(mirrorTimer);
-          mirror = null;
-          return;
-        }
-        const src = shaderCanvas?.canvasEl;
-        if (!src) return;
-        if (view.width !== src.width || view.height !== src.height) {
-          view.width = src.width;
-          view.height = src.height;
-        }
-        view.getContext("2d")?.drawImage(src, 0, 0);
-      };
-      window.clearInterval(mirrorTimer);
-      mirrorTimer = window.setInterval(paint, 1000 / 30);
+    openKiosk(): void {
+      const url = new URL(window.location.href);
+      url.searchParams.set("kiosk", "");
+      window.open(url.toString(), "shaderlibrary-kiosk", "width=960,height=540");
     },
 
     /** Render a single frame at the capture framing. */
@@ -547,7 +515,7 @@ let collaborationUniformTimer: number | undefined;
 let collaborationTweaksTimer: number | undefined;
 let lastCollaborativeDragAt = 0;
 let runtimeSave: Promise<boolean> | null = null;
-let runtimeAutosave: Promise<void> = Promise.resolve();
+let runtimeRevisionQueue: Promise<void> = Promise.resolve();
 let rafId = 0;
 let onlineUser: Online.OnlineUser;
 let availableSections: Online.SectionRecord[] = [];
@@ -726,15 +694,18 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
 }
 
 function updateAccountUi(): void {
-  const account = document.getElementById("header-signin")!;
-  document.getElementById("header-signin-name")!.textContent = onlineUser.displayName;
+  const account = document.getElementById("header-signin");
+  const accountName = document.getElementById("header-signin-name");
+  if (!account || !accountName) return;
+  accountName.textContent = onlineUser.displayName;
   account.onclick = () => { window.location.href = "/user"; };
   document.getElementById("header-help")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = false; });
   document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
   if (all) all.hidden = onlineUser.role !== "admin";
-  document.getElementById("header-admin")!.hidden = onlineUser.role !== "admin";
+  const admin = document.getElementById("header-admin");
+  if (admin) admin.hidden = onlineUser.role !== "admin";
 }
 
 function libraryCard(
@@ -976,6 +947,7 @@ async function exportActiveSketch(): Promise<void> {
   const archive: Record<string, string | Uint8Array> = {
     "shader.frag": shader,
     "tweaks.json": JSON.stringify(tweaks.filePayload(), null, 2),
+    "index.html": sketchExportHtml(runtimeSketch?.title ?? activeExperimentId, shader, commonShaderSource, tweaks.filePayload(), tweaks.sketchAspect),
   };
   const thumbnail = await thumbnailUrlFor(activeExperimentId);
   if (thumbnail) {
@@ -1073,6 +1045,11 @@ function applyCollaborativeUniforms(names: Iterable<string>): void {
       if (name === "u_drag" && Array.isArray(value) && value.length >= 2) {
         shaderCanvas.dragX = Number(value[0]) || 0;
         shaderCanvas.dragY = Number(value[1]) || 0;
+        const pointer = input.pointer(0);
+        if (!pointer.isDown) {
+          pointer.dragOffset.x = shaderCanvas.dragX;
+          pointer.dragOffset.y = shaderCanvas.dragY;
+        }
       }
     }
   }
@@ -1190,49 +1167,53 @@ async function saveRuntimeSketch(
   if (newId) codePanel?.setNavigatingAway(true);
   history.replaceState({ expId: id }, "", url.toString());
 
-  runtimeSave = (async () => {
-    try {
-      const shader = files["shader.frag"] ?? current.shaderSource;
-      if (newId) {
-        await Online.createSketch({
-          id,
-          title: newTitle ?? `Copy of ${current.title}`,
-          shader,
-          tweaks: tweaks.filePayload(),
-          sourceSketchId: current.id,
-        });
-        await copyThumbnail(current.thumbnailUrl, id);
-        window.location.href = url.toString();
-      } else {
-        if (current.room && collaboration) {
-          collaboration.setTweaks(tweaks.filePayload());
-          await Online.saveRevision(current.id, { kind: "manual" });
-          return true;
+  const save: Promise<boolean> = runtimeRevisionQueue
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const shader = files["shader.frag"] ?? current.shaderSource;
+        if (newId) {
+          await Online.createSketch({
+            id,
+            title: newTitle ?? `Copy of ${current.title}`,
+            shader,
+            tweaks: tweaks.filePayload(),
+            sourceSketchId: current.id,
+          });
+          await copyThumbnail(current.thumbnailUrl, id);
+          window.location.href = url.toString();
+        } else {
+          if (current.room && collaboration) {
+            collaboration.setTweaks(tweaks.filePayload());
+            await Online.saveRevision(current.id, { kind: "manual" });
+            return true;
+          }
+          if (!current.editable || current.historical) throw new Error("Use Save As to make an editable copy");
+          localStorage.setItem(
+            Online.emergencyDraftKey(current.id),
+            JSON.stringify({ shader, tweaks: tweaks.filePayload() }),
+          );
+          await Online.saveRevision(current.id, {
+            shader,
+            tweaks: tweaks.filePayload(),
+            kind: "manual",
+          });
+          current.shaderSource = shader;
+          current.project.sourceLoaders[current.shaderPath] = async () => shader;
+          localStorage.removeItem(Online.emergencyDraftKey(current.id));
+          codePanel?.refresh();
         }
-        if (!current.editable || current.historical) throw new Error("Use Save As to make an editable copy");
-        localStorage.setItem(
-          Online.emergencyDraftKey(current.id),
-          JSON.stringify({ shader, tweaks: tweaks.filePayload() }),
-        );
-        await Online.saveRevision(current.id, {
-          shader,
-          tweaks: tweaks.filePayload(),
-          kind: "manual",
-        });
-        current.shaderSource = shader;
-        current.project.sourceLoaders[current.shaderPath] = async () => shader;
-        localStorage.removeItem(Online.emergencyDraftKey(current.id));
-        codePanel?.refresh();
+        return true;
+      } catch (err) {
+        history.replaceState(previousState, "", previousUrl);
+        if (newId) codePanel?.setNavigatingAway(false);
+        throw err;
+      } finally {
+        if (runtimeSave === save) runtimeSave = null;
       }
-      return true;
-    } catch (err) {
-      history.replaceState(previousState, "", previousUrl);
-      if (newId) codePanel?.setNavigatingAway(false);
-      throw err;
-    } finally {
-      runtimeSave = null;
-    }
-  })();
+    });
+  runtimeSave = save;
+  runtimeRevisionQueue = save.then(() => {}, () => {});
   return runtimeSave;
 }
 
@@ -1240,12 +1221,18 @@ async function autosaveRuntimeSketch(
   files: Record<string, string>,
 ): Promise<boolean> {
   const current = runtimeSketch;
-  if (!current || !current.editable || current.historical || current.room) return false;
+  if (
+    !current ||
+    !current.editable ||
+    current.historical ||
+    current.room ||
+    runtimeSave
+  ) return false;
   let saved = false;
-  runtimeAutosave = runtimeAutosave
+  const autosave = runtimeRevisionQueue
     .catch(() => {})
     .then(async () => {
-      if (runtimeSketch !== current) return;
+      if (runtimeSketch !== current || runtimeSave) return;
       const shader = files["shader.frag"] ?? current.shaderSource;
       const tweakData = tweaks.filePayload();
       localStorage.setItem(
@@ -1259,11 +1246,12 @@ async function autosaveRuntimeSketch(
         localStorage.removeItem(Online.emergencyDraftKey(current.id));
       }
       saved = true;
-    })
-    .catch((err) => {
-      console.error("Autosave failed:", err);
     });
-  await runtimeAutosave;
+  const handled = autosave.catch((err) => {
+    console.error("Autosave failed:", err);
+  });
+  runtimeRevisionQueue = handled;
+  await handled;
   return saved;
 }
 
@@ -1751,9 +1739,11 @@ export function applyShaderEdit(
 
 function updateLaunchUI(exp: Experiment): void {
   const sketchParams: SketchParams = { ...Experiment.sketchParams, ...(exp.constructor as any).sketchParams };
-  const editing = document.getElementById("header-editing")!;
-  editing.hidden = false;
-  document.getElementById("header-editing-name")!.textContent = runtimeSketch?.title ?? sketchParams.name;
+  const editing = document.getElementById("header-editing");
+  if (editing && !Debug.isKiosk()) {
+    editing.hidden = false;
+    document.getElementById("header-editing-name")!.textContent = runtimeSketch?.title ?? sketchParams.name;
+  }
 
   // Pause button
   if (sketchParams.showPauseButton) {
@@ -1910,7 +1900,21 @@ function updateFullscreenLabel(): void {
 
 function onFullscreenChange(): void {
   updateFullscreenLabel();
+  document.body.classList.toggle("is-fullscreen", isFullscreen());
   shaderCanvas.resize();
+}
+
+function setupKioskGui(): void {
+  if (!Debug.isKiosk()) return;
+  let idleTimer = 0;
+  const show = () => {
+    document.body.classList.remove("kiosk-idle");
+    window.clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => document.body.classList.add("kiosk-idle"), 2000);
+  };
+  window.addEventListener("pointermove", show);
+  window.addEventListener("pointerleave", () => document.body.classList.add("kiosk-idle"));
+  show();
 }
 
 /**
@@ -2234,6 +2238,7 @@ function getVisibleExperiments(
 }
 
 export async function initApp(ctx: MainAppContext): Promise<void> {
+  document.body.classList.toggle("kiosk", Debug.isKiosk());
   await loadFeatures();
   onlineUser = await requireOnlineUser();
   availableSections = await Online.sections();
@@ -2540,9 +2545,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   window.addEventListener("resize", reapplySketchAspect);
 
   menuBtn.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
-  headerMenu.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
-  document.getElementById("header-browse")!.addEventListener("click", () => void openLibrary("my"));
-  document.getElementById("header-admin")!.addEventListener("click", () => { window.location.href = "/admin"; });
+  if (headerMenu !== menuBtn) headerMenu.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
+  document.getElementById("header-browse")?.addEventListener("click", () => void openLibrary("my"));
+  document.getElementById("header-admin")?.addEventListener("click", () => { window.location.href = "/admin"; });
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.addEventListener("click", () => void openLibrary(button.dataset.list as Online.SketchList));
   });
@@ -2565,6 +2570,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     void toggleFullscreen();
   });
   menuFullscreenSquare.addEventListener("click", () => void toggleFullscreen());
+  document.getElementById("kiosk-fullscreen")?.addEventListener("click", () => void toggleFullscreen());
+  setupKioskGui();
   menuTimeline.addEventListener("click", () => {
     setMenuOpen(false);
     setTimelineCollapsed(!isTimelineCollapsed());

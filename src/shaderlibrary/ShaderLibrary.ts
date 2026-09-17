@@ -1,6 +1,7 @@
 import type { MainAppContext } from "./Main";
 import "../page/css/style.css";
 import editHtml from "../page/edit.html?raw";
+import kioskHtml from "../page/kiosk.html?raw";
 import browseHtml from "../page/browse.html?raw";
 import adminHtml from "../page/admin.html?raw";
 import loginHtml from "../page/login.html?raw";
@@ -21,9 +22,10 @@ class ShaderLibrary extends HTMLElement {
     const administering = window.location.pathname === "/admin";
     const loggingIn = window.location.pathname === "/login";
     const userSettings = window.location.pathname === "/user";
-    const page = loggingIn ? loginHtml : userSettings ? userHtml : browsing ? browseHtml : administering ? adminHtml : editHtml;
+    const kiosk = new URLSearchParams(window.location.search).has("kiosk");
+    const page = loggingIn ? loginHtml : userSettings ? userHtml : browsing ? browseHtml : administering ? adminHtml : kiosk ? kioskHtml : editHtml;
     const pageWithHelp = page.replace("</main>", `${helpHtml}</main>`);
-    this.innerHTML = loggingIn ? page : `<div class="page-shell">${headerHtml}${pageWithHelp}</div>`;
+    this.innerHTML = loggingIn ? page : kiosk ? pageWithHelp : `<div class="page-shell">${headerHtml}${pageWithHelp}</div>`;
 
 
   }
@@ -61,7 +63,6 @@ class ShaderLibrary extends HTMLElement {
 
     const ctx: MainAppContext = {
       canvasEl: getElementByIdOrThrow<HTMLCanvasElement>("canvas"),
-      headerMenu: getElementByIdOrThrow<HTMLButtonElement>("header-menu"),
       menuBtn: getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
       menuScrim: getElementByIdOrThrow<HTMLDivElement>("menu-scrim"),
       menuFullscreen: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen"),
@@ -72,6 +73,7 @@ class ShaderLibrary extends HTMLElement {
       menuClose: getElementByIdOrThrow<HTMLButtonElement>("menu-close"),
       pauseBtn: getElementByIdOrThrow<HTMLButtonElement>("pause-btn"),
       touchBtn: getElementByIdOrThrow<HTMLButtonElement>("touch-btn"),
+      headerMenu: this.querySelector<HTMLButtonElement>("#header-menu") ?? getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
     };
 
     const { initApp } = await import("./Main");

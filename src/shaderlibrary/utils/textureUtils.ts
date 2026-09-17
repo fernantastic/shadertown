@@ -1,5 +1,5 @@
 import type { ShaderCanvas } from "../ShaderCanvas";
-import { allKeys, splatSpriteUrl } from "./textures";
+import { allKeys } from "./textures";
 
 export function parseSampler2DUniforms(source: string): string[] {
   const uniforms: string[] = [];
@@ -22,10 +22,9 @@ export async function loadTexturesForShader(
   for (const uniformName of uniforms) {
     const presetName = presetCamera?.[uniformName];
     if (typeof presetName === "string" && presetName) {
-      const url = await splatSpriteUrl(presetName);
-      await canvas.setTexture(uniformName, url);
+      await canvas.setTextureSource(uniformName, presetName);
     } else if (allKeys.length > 0) {
-      await canvas.setTexture(uniformName, await splatSpriteUrl(allKeys[0]));
+      await canvas.setTextureSource(uniformName, allKeys[0]);
     }
   }
 }

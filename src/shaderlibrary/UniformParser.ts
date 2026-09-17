@@ -1,7 +1,7 @@
 import { Float, Int, TweakRegister } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { TweakSchema } from "./tweaking/Tweaking";
 import { Color, Texture } from "./utils/tweakTypes";
-import { DEFAULT_TEXTURE_KEY } from "./utils/textures";
+import { DEFAULT_TEXTURE_KEY, WEBCAM_TEXTURE_KEY } from "./utils/textures";
 
 /** Numeric uniform types the parser turns into tweak controls. */
 export type UniformType = "float" | "int" | "vec2" | "vec3" | "vec4";
@@ -338,7 +338,9 @@ export class UniformParser {
       if (lineRest.includes("no-edit") || lineRest.includes("noedit")) continue;
       // Optional default texture key from a trailing comment, e.g.
       //   uniform sampler2D u_sparks_tex1; // sprites/sparks.png
-      const defaultMatch = lineRest.match(/\/\/\s*([\w][\w./-]*\.\w+)/);
+      const defaultMatch = lineRest.match(
+        new RegExp(`//\\s*(${WEBCAM_TEXTURE_KEY}|[\\w][\\w./-]*\\.\\w+)`),
+      );
       this.textures.push({
         name,
         folder: this.charToFolder(match.index) ?? UniformParser.DEFAULT_FOLDER,

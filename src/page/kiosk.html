@@ -1,0 +1,30 @@
+<div id="app-content">
+  <span id="header-editing" hidden><span id="header-editing-name"></span></span>
+  <div id="app-row">
+    <div id="viewport-column">
+      <div id="canvas-container">
+        <div id="canvas-parent">
+          <canvas id="canvas"></canvas>
+          <div id="room-presence" hidden></div>
+          <div id="loading-overlay" class="hidden"><img alt=""></div>
+          <button id="touch-btn"></button>
+          <button id="replay-btn">replay</button>
+          <button id="pause-btn" class="hidden">⏸</button>
+          <button id="menu-btn" hidden></button>
+          <div id="preset-container" hidden><button id="preset-prev"></button><button id="preset-name"></button><button id="preset-next"></button></div>
+          <div id="debug-error" hidden><p>Error</p></div>
+        </div>
+      </div>
+      <div id="timeline-panel-resize-handle"></div>
+      <div id="timeline-panel"></div>
+    </div>
+    <div id="dev-panel-resize-handle"></div>
+    <div id="dev-panel"></div>
+  </div>
+</div>
+<div id="menu-scrim" hidden>
+  <nav id="menu-sidebar"><button id="menu-close"></button><button id="menu-fullscreen"></button><button id="menu-panels"></button><button id="menu-timeline"></button><button id="menu-signout"></button><div id="menu-sketches"></div></nav>
+  <button id="menu-fullscreen-square" aria-label="Fullscreen"></button>
+</div>
+<div id="revision-scrim" hidden><button id="revision-close"></button><div id="revision-list"></div></div>
+<div id="kiosk-gui"><button id="kiosk-fullscreen" type="button"><span class="icon-label" data-icon="symbol resize dimension adjust size"></span>Fullscreen</button></div>

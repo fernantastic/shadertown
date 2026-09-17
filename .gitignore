@@ -1,6 +1,8 @@
 # Dependencies
 node_modules/
 .pnpm-store/
+playwright/.auth/
+.e2e-credentials.json
 
 # Production build outputs
 dist/

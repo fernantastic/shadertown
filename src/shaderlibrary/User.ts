@@ -1,4 +1,32 @@
 import * as Online from "../online";
+import commonShaderSource from "./includes/common.frag?raw";
+import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
+import { makeZip } from "../zip";
+
+async function exportAll(): Promise<void> {
+  const sketches = await Online.listSketches("my");
+  const archive: Record<string, string | Uint8Array> = {};
+  const gallery: Array<{ title: string; folder: string; thumbnail: boolean }> = [];
+  for (const sketch of sketches) {
+    const pack = await Online.loadSketch(sketch.id);
+    const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || sketch.id}`;
+    gallery.push({ title: sketch.title, folder, thumbnail: !!sketch.thumbnailUrl });
+    archive[`${folder}/shader.frag`] = pack.shader;
+    archive[`${folder}/tweaks.json`] = JSON.stringify(pack.tweaks, null, 2);
+    archive[`${folder}/index.html`] = sketchExportHtml(sketch.title, pack.shader, commonShaderSource, pack.tweaks, null);
+    if (sketch.thumbnailUrl) {
+      const response = await fetch(sketch.thumbnailUrl);
+      if (response.ok) archive[`${folder}/thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
+    }
+  }
+  archive["index.html"] = galleryExportHtml(gallery);
+  const url = URL.createObjectURL(makeZip(archive));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "my-shaders.zip";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export async function initUser(): Promise<void> {
   const user = await Online.me().catch(() => null);
@@ -28,6 +56,7 @@ export async function initUser(): Promise<void> {
     await Online.logout();
     window.location.href = "/login";
   });
+  document.getElementById("user-export-all")!.addEventListener("click", () => void exportAll());
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     status.textContent = "Saving…";

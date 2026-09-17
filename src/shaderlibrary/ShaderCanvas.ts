@@ -1,10 +1,15 @@
 import { RenderTexture } from "./ShaderPass";
-import { splatSpriteUrl } from "./utils/textures";
+import {
+  NO_WEBCAM_URL,
+  splatSpriteUrl,
+  WEBCAM_TEXTURE_KEY,
+} from "./utils/textures";
 import { Bool, Float } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { TweakGroup, TweakRegister } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { UniformParser } from "./UniformParser";
 import { groupHasUniform, uniformKeys } from "./UniformParser";
 import type { TweakSchema } from "./tweaking/Tweaking";
+import { Webcam } from "./Webcam";
 
 const coreIncludes = import.meta.glob("./includes/*.frag", {
   query: "?raw",
@@ -255,6 +260,8 @@ export class ShaderCanvas {
   private _pendingTextureLoads: Map<string, string> = new Map();
   /** URLs whose image load failed. Never retried — see guard 4 in setTexture(). */
   private _failedTextureUrls: Set<string> = new Set();
+  private _textureSources = new Map<string, string>();
+  private webcam: Webcam;
   /** Cube map textures loaded from a URL and bound as samplerCube uniforms. */
   private additionalCubeTextures: Map<
     string,
@@ -804,6 +811,7 @@ export class ShaderCanvas {
     }
 
     this._gl = gl;
+    this.webcam = new Webcam(gl, () => this.nextTextureUnit++);
     this.extParallel =
       (gl.getExtension("KHR_parallel_shader_compile") as {
         COMPLETION_STATUS_KHR: number;
@@ -916,6 +924,27 @@ export class ShaderCanvas {
     }
     const unit = this.nextTextureUnit++;
     this.externalCubeTextures.set(uniformName, { texture, unit });
+  }
+
+  setTextureSource(uniformName: string, key: string): void {
+    if (this._textureSources.get(uniformName) === key) {
+      if (key === WEBCAM_TEXTURE_KEY) this.webcam.activate(uniformName);
+      return;
+    }
+
+    this._textureSources.set(uniformName, key);
+    if (key === WEBCAM_TEXTURE_KEY) {
+      this.webcam.activate(uniformName);
+      void this.setTexture(uniformName, NO_WEBCAM_URL);
+      return;
+    }
+
+    this.webcam.deactivate(uniformName);
+    void splatSpriteUrl(key).then((url) => {
+      if (this._textureSources.get(uniformName) === key) {
+        void this.setTexture(uniformName, url);
+      }
+    });
   }
 
   /** Load a 2D image and bind it as a sampler2D uniform */
@@ -1038,10 +1067,12 @@ export class ShaderCanvas {
     // otherwise make it think a texture is still on its way and skip the reload).
     this._pendingTextureLoads.clear();
     this._requestedTextures.clear();
+    this._textureSources.clear();
     this._glErrorReported = false; // re-arm the dev GL-error check for this sketch
     // External textures are caller-managed — just clear the map, don't delete
     this.externalTextures.clear();
     this.nextTextureUnit = 2;
+    this.webcam.reset();
     // Cube textures (e.g. the skybox) persist across reloads — re-reserve their
     // units against the reset counter so they don't collide with sampler2D units.
     for (const [, entry] of this.additionalCubeTextures) {
@@ -1451,6 +1482,8 @@ export class ShaderCanvas {
       if (loc) gl.uniform1i(loc, entry.unit);
     }
 
+    this.webcam.bind((name) => this.getUniformLocation(name));
+
     if (this.useGeoPass) {
       for (const [name, entry] of this.externalTextures) {
         gl.activeTexture(gl.TEXTURE0 + entry.unit);
@@ -1646,7 +1679,7 @@ export class ShaderCanvas {
       // Declare intent every frame; setTexture() owns dedup (already loaded /
       // already loading / superseded), so there is no separate guard here to
       // fall out of sync with the actual bound textures.
-      void splatSpriteUrl(key).then((url) => this.setTexture(t.name, url));
+      this.setTextureSource(t.name, key);
     }
   }
 
@@ -2088,6 +2121,8 @@ void main() {
       if (loc) gl.uniform1i(loc, entry.unit);
     }
 
+    this.webcam.bind((name) => this.getUniformLocation(name));
+
     gl.viewport(0, 0, width, height);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindVertexArray(this.vao);
@@ -2114,6 +2149,7 @@ void main() {
    *  the screen. */
   render(): void {
     this.finalizePendingRecompile();
+    this.webcam.update();
 
     const gl = this._gl;
     if (!this.program || !this.vao) {

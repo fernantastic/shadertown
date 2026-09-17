@@ -156,7 +156,7 @@ export interface CodePanelHost {
     /** Notified each frame the preview clock is running, so the slider can
      *  follow playback. Null stops listening. */
     onPreviewTick(fn: ((time: number, playing: boolean) => void) | null): void;
-    openMirror(): void;
+    openKiosk(): void;
     still(settings: CaptureSettings): Promise<Blob>;
     record(
       settings: CaptureSettings,
@@ -694,6 +694,7 @@ export async function setupCodePanel(
     const moreMenu = document.getElementById("code-more-menu");
     const saveAsButton = document.getElementById("code-save-as");
     const captureButton = document.getElementById("code-capture");
+    const popOutButton = document.getElementById("code-pop-out");
     const revisionsButton = document.getElementById("code-revisions");
     const exportButton = document.getElementById("code-export");
     tabsEl.replaceChildren();
@@ -740,7 +741,7 @@ export async function setupCodePanel(
       saveSketchTab.title = "Save shader files, variations, and sketch settings";
       saveSketchTab.onclick = () => void saveSketch();
     }
-    if (moreButton && moreMenu && saveAsButton && captureButton && revisionsButton && exportButton) {
+    if (moreButton && moreMenu && saveAsButton && captureButton && popOutButton && revisionsButton && exportButton) {
       moreButton.hidden = false;
       moreButton.onclick = (event) => {
         event.stopPropagation();
@@ -753,6 +754,10 @@ export async function setupCodePanel(
       captureButton.onclick = () => {
         moreMenu.hidden = true;
         openCaptureView();
+      };
+      popOutButton.onclick = () => {
+        moreMenu.hidden = true;
+        host.capture.openKiosk();
       };
       revisionsButton.onclick = () => {
         moreMenu.hidden = true;
@@ -1197,7 +1202,7 @@ export async function setupCodePanel(
     mirror.className = "code-sketch-add";
     mirror.textContent = "open separate window";
     mirror.title = "A bare window showing the same frames, for a second monitor";
-    mirror.addEventListener("click", () => host.capture.openMirror());
+    mirror.addEventListener("click", () => host.capture.openKiosk());
     row("preview", mirror);
 
     section("output");
