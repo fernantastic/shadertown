@@ -33,6 +33,7 @@ export interface SketchSummary {
   category: string;
   editable: boolean;
   manageable: boolean;
+  publicLink: string | null;
   room: MultiuserRoomSummary | null;
   thumbnailUrl: string;
 }
@@ -125,6 +126,20 @@ export async function loadSketch(id: string, revisionId?: string): Promise<Sketc
   const query = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : "";
   const response = await fetch(`/api/sketches/${encodeURIComponent(id)}${query}`);
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
+}
+
+export async function loadPublicSketch(slug: string): Promise<SketchPackage> {
+  const response = await fetch(`/api/public/${encodeURIComponent(slug)}`);
+  return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
+}
+
+export async function createPublicLink(id: string): Promise<string> {
+  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}/public-link`, { method: "POST" });
+  return (await responseJson<{ publicLink: string }>(response)).publicLink;
+}
+
+export async function revokePublicLink(id: string): Promise<void> {
+  await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
 }
 
 export async function createSketch(input: {

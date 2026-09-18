@@ -77,6 +77,16 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
     }, changes, () => {
       previewName.textContent = String(changes.title ?? sketch.title);
       sync();
+    }, undefined, {
+      create: async () => {
+        const link = await Online.createPublicLink(sketch.id);
+        sketch.publicLink = link;
+        return link;
+      },
+      revoke: async () => {
+        await Online.revokePublicLink(sketch.id);
+        sketch.publicLink = null;
+      },
     }), settingsActions);
   };
   revert.addEventListener("click", () => {
@@ -341,7 +351,7 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
       new Date(sketch.updatedAt).toLocaleString(),
       smaller ? undefined : sketch,
       !smaller && list === "my" && sketch.manageable ? () => void openSketchSettings(sketch, () => void render("my", false)) : undefined,
-      list === "my" && sketch.visibility !== "private",
+      list === "my" && (sketch.visibility !== "private" || !!sketch.publicLink),
       smaller,
       sketch.note,
     );

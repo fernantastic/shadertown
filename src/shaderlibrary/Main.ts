@@ -523,6 +523,7 @@ let runtimeSketch: {
   editableBy: "only_me" | "everyone";
   sectionId: string | null;
   manageable: boolean;
+  publicLink: string | null;
   room: Online.MultiuserRoomSummary | null;
   provenance: Online.SketchProvenance[];
 } | null = null;
@@ -540,6 +541,7 @@ let runtimeTweaksAutosaveTimer: number | undefined;
 let runtimeTweaksAutosaveKey: string | undefined;
 let rafId = 0;
 let onlineUser: Online.OnlineUser;
+let anonymousPublicViewer = false;
 let availableSections: Online.SectionRecord[] = [];
 let availableClasses: string[] = [];
 
@@ -556,6 +558,10 @@ function compactDate(value: string): string {
 function sketchIdFromLocation(): string | null {
   const path = window.location.pathname.match(/^\/sketch\/([^/]+)\/?$/);
   return path ? decodeURIComponent(path[1]) : new URLSearchParams(window.location.search).get("exp");
+}
+
+function publicSlugFromLocation(): string | null {
+  return new URLSearchParams(window.location.search).get("public");
 }
 
 function urlForSketch(id: string, revisionId?: string): URL {
@@ -616,6 +622,7 @@ function onlineDefinition(
         editableBy: sketch.editableBy,
         sectionId: sketch.sectionId,
         manageable: sketch.manageable,
+        publicLink: sketch.publicLink,
         room: sketch.room,
         provenance: sketch.provenance,
       };
@@ -650,11 +657,12 @@ async function openOnlineSketch(
   summary: Pick<Online.SketchSummary, "id">,
   revisionId?: string,
   shouldPushState = true,
+  publicSlug?: string,
 ): Promise<void> {
   const generation = ++navigationGeneration;
   let sketch: Online.SketchPackage;
   try {
-    sketch = await Online.loadSketch(summary.id, revisionId);
+    sketch = publicSlug ? await Online.loadPublicSketch(publicSlug) : await Online.loadSketch(summary.id, revisionId);
   } catch (cause) {
     if (generation !== navigationGeneration) return;
     throw cause;
@@ -704,6 +712,8 @@ async function openOnlineSketch(
   await launch(onlineDefinition(sketch, revisionId, roomClient), shouldPushState, true, generation);
   if (generation !== navigationGeneration) return;
   const url = urlForSketch(sketch.id, revisionId);
+  if (publicSlug) url.searchParams.set("public", publicSlug);
+  else url.searchParams.delete("public");
   history.replaceState({ expId: sketch.id }, "", url.toString());
 }
 
@@ -711,6 +721,17 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
   if (existing) {
     return existing;
+  }
+  if (publicSlugFromLocation() && sketchIdFromLocation()) {
+    anonymousPublicViewer = true;
+    return {
+      username: "",
+      displayName: "Guest viewer",
+      role: "student",
+      sectionId: null,
+      sectionName: null,
+      className: "",
+    };
   }
   window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   return new Promise(() => {});
@@ -722,7 +743,12 @@ function updateAccountUi(): void {
   if (!account || !accountName) return;
   document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
   accountName.textContent = onlineUser.displayName;
-  account.onclick = () => { window.location.href = "/user"; };
+  account.onclick = (event) => {
+    event.preventDefault();
+    window.location.href = anonymousPublicViewer
+      ? `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`
+      : "/user";
+  };
   document.getElementById("header-help")?.addEventListener("click", () => {
     const panel = document.getElementById("help-panel");
     if (panel) panel.hidden = false;
@@ -2353,10 +2379,12 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   document.body.classList.toggle("kiosk", Debug.isKiosk());
   await loadFeatures();
   onlineUser = await requireOnlineUser();
-  availableSections = await Online.sections();
-  availableClasses = await Online.classes();
-  const serverCategories = await Online.categories();
-  categoryOrder.splice(0, categoryOrder.length, ...serverCategories);
+  if (!anonymousPublicViewer) {
+    availableSections = await Online.sections();
+    availableClasses = await Online.classes();
+    const serverCategories = await Online.categories();
+    categoryOrder.splice(0, categoryOrder.length, ...serverCategories);
+  }
   updateAccountUi();
   // Register project includes and textures from the repository manifests
   for (const project of projects) {
@@ -2410,7 +2438,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     setupDevPanel();
     if (timelinesEnabled) setupTimelinePanel();
     setupOrientationPanels();
-    setupNewSketchButton();
+    if (!anonymousPublicViewer) setupNewSketchButton();
     // Dynamic import so Monaco lands in its own chunk: the mode is a runtime
     // ?kiosk check rather than a build flag, so the panel is present in
     // production builds â€” but a kiosk load never downloads a byte of the
@@ -2435,6 +2463,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             userSectionId: onlineUser.sectionId,
             editable: runtimeSketch.editable,
             manageable: runtimeSketch.manageable,
+            publicLink: runtimeSketch.publicLink,
             collaborative: !!runtimeSketch.room,
             historical: runtimeSketch.historical,
             isAdmin: onlineUser.role === "admin",
@@ -2455,6 +2484,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               userSectionId: onlineUser.sectionId,
               editable: false,
               manageable: false,
+              publicLink: null,
               collaborative: false,
               historical: false,
               isAdmin: onlineUser.role === "admin",
@@ -2488,18 +2518,37 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             window.dispatchEvent(new Event("room-settings-change"));
             if (roomModeChanged) window.location.reload();
           },
+          createPublicLink: async () => {
+            const current = runtimeSketch;
+            if (!current) throw new Error("No online sketch is open");
+            const link = await Online.createPublicLink(current.id);
+            if (runtimeSketch === current) current.publicLink = link;
+            return link;
+          },
+          revokePublicLink: async () => {
+            const current = runtimeSketch;
+            if (!current) throw new Error("No online sketch is open");
+            await Online.revokePublicLink(current.id);
+            if (runtimeSketch === current) current.publicLink = null;
+          },
           openRevisions: () => void showRevisions(),
           exportSketch: () => void exportActiveSketch(),
-          forkSketch: () => void (async () => {
-            const files = await codePanel?.snapshotFiles() ?? {};
-            const forkId = randomUUID();
-            if (runtimeSketch) {
-              await saveRuntimeSketch(files, forkId, `Copy of ${runtimeSketch.title}`);
-            } else {
-              await saveBundledSketchAs(forkId, files);
-              window.location.href = `/sketch/${encodeURIComponent(forkId)}`;
+          forkSketch: () => {
+            if (anonymousPublicViewer) {
+              window.location.href = `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+              return;
             }
-          })(),
+            void (async () => {
+              const files = await codePanel?.snapshotFiles() ?? {};
+              const forkId = randomUUID();
+              if (runtimeSketch) {
+                await saveRuntimeSketch(files, forkId, `Copy of ${runtimeSketch.title}`);
+              } else {
+                await saveBundledSketchAs(forkId, files);
+                window.location.href = `/sketch/${encodeURIComponent(forkId)}`;
+              }
+            })();
+          },
           saveRuntimeSketch,
           autosaveRuntimeSketch,
           applyEdit: applyShaderEdit,
@@ -2724,7 +2773,13 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   document.getElementById("revision-close")!.addEventListener("click", () => {
     document.getElementById("revision-scrim")!.hidden = true;
   });
-  document.getElementById("menu-signout")!.addEventListener("click", async () => {
+  const signout = document.getElementById("menu-signout")!;
+  if (anonymousPublicViewer) signout.textContent = "Sign in";
+  signout.addEventListener("click", async () => {
+    if (anonymousPublicViewer) {
+      window.location.href = `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+      return;
+    }
     await Online.logout();
     window.location.reload();
   });
@@ -2781,7 +2836,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       if (definition) {
         launch(definition, false);
       } else {
-        void openOnlineSketch({ id: expId }, new URLSearchParams(window.location.search).get("revision") ?? undefined, false)
+        const params = new URLSearchParams(window.location.search);
+        void openOnlineSketch({ id: expId }, params.get("revision") ?? undefined, false, params.get("public") ?? undefined)
           .catch(() => openLibrary("my"));
       }
     }
@@ -2812,7 +2868,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   } else if (initialDefinition) {
     launch(initialDefinition, false);
   } else if (initialExpId) {
-    void openOnlineSketch({ id: initialExpId }, initialParams.get("revision") ?? undefined, false)
+    void openOnlineSketch({ id: initialExpId }, initialParams.get("revision") ?? undefined, false, initialParams.get("public") ?? undefined)
       .catch(() => openLibrary("my"));
   }
   window.setInterval(() => {

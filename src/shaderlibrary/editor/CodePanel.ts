@@ -120,6 +120,7 @@ export interface CodePanelHost {
     userSectionId: string | null;
     editable: boolean;
     manageable: boolean;
+    publicLink: string | null;
     collaborative: boolean;
     historical: boolean;
     isAdmin: boolean;
@@ -136,6 +137,8 @@ export interface CodePanelHost {
     sectionId?: string | null;
     visibility?: "private" | "class" | "professor";
   }): Promise<void>;
+  createPublicLink(): Promise<string>;
+  revokePublicLink(): Promise<void>;
   forkSketch(): void;
   openRevisions(): void;
   exportSketch(): void;
@@ -1763,29 +1766,15 @@ export async function setupCodePanel(
     const settingsActions = document.createElement("div");
     settingsActions.className = "code-sketch-settings-actions";
     settingsActions.append(saveBtn2, revertBtn);
-    if (metadata) {
-      const copyLink = document.createElement("button");
-      copyLink.className = "code-sketch-save";
-      copyLink.type = "button";
-      copyLink.textContent = "COPY LINK";
-      copyLink.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(window.location.href);
-          copyLink.textContent = "LINK COPIED";
-          window.setTimeout(() => { copyLink.textContent = "COPY LINK"; }, 1800);
-        } catch {
-          copyLink.textContent = "COPY FAILED";
-          window.setTimeout(() => { copyLink.textContent = "COPY LINK"; }, 1800);
-        }
-      });
-      settingsActions.appendChild(copyLink);
-    }
     settingsColumn.appendChild(settingsActions);
     sectionParent = settingsColumn;
     settingsRow.append(thumbnailColumn, settingsColumn);
     sketchEl.appendChild(settingsRow);
     const appendSettings = (element: Node) => settingsColumn.appendChild(element);
-    if (metadata) appendSettings(createSketchMetadataSettings(metadata, pendingMetadata, syncSketchBar, host.forkSketch));
+    if (metadata) appendSettings(createSketchMetadataSettings(metadata, pendingMetadata, syncSketchBar, host.forkSketch, {
+      create: host.createPublicLink,
+      revoke: host.revokePublicLink,
+    }));
 
     // Only the params worth editing by hand. The rest are behavioural flags
     // the sketch's own code is the right place for.

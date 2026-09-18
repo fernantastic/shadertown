@@ -1176,6 +1176,23 @@ body.timeline-collapsed #timeline-panel-resize-handle {
     min-width: 0;
 }
 
+.code-sketch-public-link {
+    display: grid;
+    flex: 1 1 auto;
+    gap: 6px;
+    min-width: 0;
+}
+
+.code-sketch-public-link > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.code-sketch-public-link .code-sketch-input {
+    flex-basis: 100%;
+}
+
 .code-sketch-meta {
     flex: 1 1 auto;
 }

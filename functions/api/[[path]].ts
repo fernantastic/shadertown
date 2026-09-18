@@ -24,6 +24,7 @@ interface SketchRow {
   class: string;
   current_revision_id: string;
   source_sketch_id: string | null;
+  public_slug: string | null;
   source_title?: string | null;
   source_type?: "online" | "bundled" | null;
   created_at: string;
@@ -215,6 +216,9 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     category: row.category,
     editable: canEditContent(user, row),
     manageable: canManage(user, row),
+    publicLink: canManage(user, row) && row.public_slug
+      ? `/sketch/${encodeURIComponent(row.id)}?public=${encodeURIComponent(row.public_slug)}`
+      : null,
     room: roomActive(row) ? {
       id: row.room_id,
     } : null,
@@ -475,6 +479,67 @@ async function getSketch(env: Env, user: AppUser, id: string, revisionId?: strin
   });
 }
 
+async function getPublicSketch(env: Env, slug: string): Promise<Response> {
+  const publicRow = await env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(slug).first<{ id: string }>();
+  if (!publicRow) return error("Sketch not found", 404);
+  const sketch = await sketchById(env, publicRow.id);
+  if (!sketch) return error("Sketch not found", 404);
+  const revision = await env.DB.prepare(
+    `SELECT id, shader_frag, tweaks_json, kind, created_at
+     FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
+  ).bind(sketch.current_revision_id, sketch.id).first<Record<string, string>>();
+  if (!revision) return error("Sketch not found", 404);
+  const provenance = await env.DB.prepare(
+    `SELECT ancestor_id AS ancestorId, depth, source_type AS sourceType, title, owner_name AS ownerName,
+            source_created_at AS sourceCreatedAt, forked_at AS forkedAt
+     FROM sketch_provenance WHERE sketch_id = ? ORDER BY depth`,
+  ).bind(sketch.id).all();
+  const viewer: AppUser = {
+    id: "",
+    username: "",
+    displayName: "Guest",
+    role: "student",
+    sectionId: null,
+    sectionName: null,
+    className: "",
+  };
+  return json({
+    sketch: {
+      ...sketchSummary(viewer, sketch),
+      editable: false,
+      manageable: false,
+      room: null,
+      publicLink: null,
+      thumbnailUrl: `/api/public/${encodeURIComponent(slug)}/thumbnail`,
+      provenance: provenance.results,
+      shader: revision.shader_frag,
+      tweaks: JSON.parse(revision.tweaks_json),
+      revisionId: revision.id,
+      revisionKind: revision.kind,
+      revisionCreatedAt: revision.created_at,
+      historical: false,
+    },
+  }, 200, { "Cache-Control": "private, no-store" });
+}
+
+async function createPublicLink(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
+  if (!canManage(user, sketch)) return error("Forbidden", 403);
+  const candidate = hex(crypto.getRandomValues(new Uint8Array(32)));
+  await env.DB.prepare("UPDATE sketches SET public_slug = COALESCE(public_slug, ?), updated_at = ? WHERE id = ?")
+    .bind(candidate, new Date().toISOString(), sketch.id).run();
+  const row = await env.DB.prepare("SELECT public_slug FROM sketches WHERE id = ?")
+    .bind(sketch.id).first<{ public_slug: string }>();
+  if (!row?.public_slug) return error("Could not create public link", 500);
+  return json({ publicLink: `/sketch/${encodeURIComponent(sketch.id)}?public=${encodeURIComponent(row.public_slug)}` });
+}
+
+async function revokePublicLink(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
+  if (!canManage(user, sketch)) return error("Forbidden", 403);
+  await env.DB.prepare("UPDATE sketches SET public_slug = NULL, updated_at = ? WHERE id = ?")
+    .bind(new Date().toISOString(), sketch.id).run();
+  return json({ ok: true });
+}
+
 async function updateSketch(request: Request, env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
   const body = await requestBody(request);
@@ -582,8 +647,12 @@ async function deleteSketch(env: Env, user: AppUser, sketch: SketchRow): Promise
 
 async function getThumbnail(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canRead(user, sketch)) return error("Sketch not found", 404);
+  return thumbnailResponse(env, sketch.id);
+}
+
+async function thumbnailResponse(env: Env, sketchId: string): Promise<Response> {
   const row = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM sketches WHERE id = ?")
-    .bind(sketch.id).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
+    .bind(sketchId).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
   if (!row?.thumbnail) return new Response(null, { status: 404 });
   const bytes = Array.isArray(row.thumbnail) ? Uint8Array.from(row.thumbnail) : row.thumbnail;
   return new Response(bytes, {
@@ -823,6 +892,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   try {
     if (request.method === "POST" && parts.join("/") === "auth/login") return handleLogin(request, env);
     if (request.method === "POST" && parts.join("/") === "auth/logout") return handleLogout(request, env);
+    if (request.method === "GET" && parts[0] === "public" && parts[1] && parts.length === 2) return getPublicSketch(env, parts[1]);
+    if (request.method === "GET" && parts[0] === "public" && parts[1] && parts[2] === "thumbnail") {
+      const publicRow = await env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(parts[1]).first<{ id: string }>();
+      return publicRow ? thumbnailResponse(env, publicRow.id) : error("Sketch not found", 404);
+    }
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if (request.method === "GET" && parts.join("/") === "auth/me") return json({ user: publicUser(user) });
@@ -850,6 +924,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (parts.length === 2 && request.method === "GET") return getSketch(env, user, sketch.id, url.searchParams.get("revision") ?? undefined);
     if (parts.length === 2 && request.method === "PATCH") return updateSketch(request, env, user, sketch);
     if (parts.length === 2 && request.method === "DELETE") return deleteSketch(env, user, sketch);
+    if (parts[2] === "public-link" && parts.length === 3 && request.method === "POST") return createPublicLink(env, user, sketch);
+    if (parts[2] === "public-link" && parts.length === 3 && request.method === "DELETE") return revokePublicLink(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "GET") return listRevisions(env, user, sketch);
     if (parts[2] === "revisions" && parts.length === 3 && request.method === "POST") {
       if (!canManage(user, sketch)) return error("Forbidden", 403);

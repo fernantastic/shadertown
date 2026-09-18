@@ -12,6 +12,8 @@ export interface SketchMetadata {
   sectionId: string | null;
   visibility: "private" | "class" | "professor";
   editable: boolean;
+  manageable: boolean;
+  publicLink: string | null;
   historical: boolean;
   isAdmin: boolean;
   sections: Array<{ id: string; name: string }>;
@@ -21,11 +23,17 @@ export interface SketchMetadata {
 
 export type SketchMetadataChanges = Partial<Pick<SketchMetadata, "title" | "note" | "category" | "className" | "editableBy" | "sectionId" | "visibility">>;
 
+export interface PublicLinkActions {
+  create(): Promise<string>;
+  revoke(): Promise<void>;
+}
+
 export function createSketchMetadataSettings(
   metadata: SketchMetadata,
   changes: SketchMetadataChanges,
   onChange: () => void,
   onFork?: () => void,
+  publicLinkActions?: PublicLinkActions,
 ): HTMLElement {
   const root = document.createElement("div");
   root.className = "sketch-metadata-settings";
@@ -120,6 +128,76 @@ export function createSketchMetadataSettings(
       onChange();
     });
     row("", publish);
+  }
+  if (metadata.manageable && publicLinkActions) {
+    const publicLinkSection = document.createElement("div");
+    publicLinkSection.className = "code-sketch-public-link";
+    const warning = document.createElement("small");
+    const internetWarning = document.createElement("strong");
+    internetWarning.textContent = "! This will be visible to the internet.";
+    warning.append("Anyone with the link can view.", document.createElement("br"), internetWarning);
+    const controls = document.createElement("div");
+    const renderPublicLink = () => {
+      controls.replaceChildren();
+      if (!metadata.publicLink) {
+        const makePublic = document.createElement("button");
+        makePublic.type = "button";
+        makePublic.className = "code-sketch-save";
+        makePublic.textContent = "MAKE PUBLIC LINK";
+        makePublic.addEventListener("click", async () => {
+          if (!window.confirm("Anyone with the link can view. This will be visible to the internet. Continue?")) return;
+          makePublic.disabled = true;
+          makePublic.textContent = "CREATING…";
+          try {
+            metadata.publicLink = await publicLinkActions.create();
+            renderPublicLink();
+          } catch (cause) {
+            makePublic.disabled = false;
+            makePublic.textContent = cause instanceof Error ? cause.message : "CREATE FAILED";
+          }
+        });
+        controls.appendChild(makePublic);
+        return;
+      }
+      const link = new URL(metadata.publicLink, window.location.origin).toString();
+      const field = document.createElement("input");
+      field.className = "code-sketch-input";
+      field.readOnly = true;
+      field.value = link;
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "code-sketch-save";
+      copy.textContent = "COPY PUBLIC LINK";
+      copy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          copy.textContent = "LINK COPIED";
+        } catch {
+          copy.textContent = "COPY FAILED";
+        }
+        window.setTimeout(() => { copy.textContent = "COPY PUBLIC LINK"; }, 1800);
+      });
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className = "code-sketch-save";
+      revoke.textContent = "REMOVE PUBLIC LINK";
+      revoke.addEventListener("click", async () => {
+        if (!window.confirm("Remove this public link? Anyone using it will lose access.")) return;
+        revoke.disabled = true;
+        try {
+          await publicLinkActions.revoke();
+          metadata.publicLink = null;
+          renderPublicLink();
+        } catch (cause) {
+          revoke.disabled = false;
+          revoke.textContent = cause instanceof Error ? cause.message : "REMOVE FAILED";
+        }
+      });
+      controls.append(field, copy, revoke);
+    };
+    renderPublicLink();
+    publicLinkSection.append(warning, controls);
+    row("public link", publicLinkSection);
   }
   if (metadata.isAdmin) {
     const editableByWarning = document.createElement("small");
