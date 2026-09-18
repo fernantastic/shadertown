@@ -101,8 +101,8 @@ export function createSketchMetadataSettings(
   text("note", "note", true);
   heading("Permissions");
   const visibilityValue = String(changes.visibility ?? metadata.visibility);
-  const visibilityOptions: Array<[string, string]> = [["private", "Mine only"], ["class", "Visible to my section"]];
-  if (metadata.isAdmin) visibilityOptions.push(["professor", "Professor shaders"]);
+  const visibilityOptions: Array<[string, string]> = [["private", "Private"], ["class", "Visible to the class"]];
+  if (metadata.isAdmin) visibilityOptions.push(["professor", "Show in Teacher Shaders"]);
   const visibilityNote = document.createElement("small");
   const syncVisibilityNote = (value: string) => {
     visibilityNote.textContent = value === "private" ? "The shader will be visible to you only." : "The shader will be visible to others!";
@@ -114,28 +114,25 @@ export function createSketchMetadataSettings(
   });
   syncVisibilityNote(visibilityValue);
   row("", visibilityNote);
-  if (editable && visibilityValue === "private") {
-    const publish = document.createElement("button");
-    publish.type = "button";
-    publish.className = "code-sketch-save";
-    publish.textContent = "Publish to the class";
-    publish.addEventListener("click", () => {
-      if (!window.confirm("Publish this shader to your section?")) return;
-      changes.visibility = "class";
-      changes.editableBy = "only_me";
-      visibility.value = "class";
-      visibilityNote.textContent = "Published to the class.";
-      onChange();
-    });
-    row("", publish);
-  }
+  // if (editable && visibilityValue === "private") {
+  //   const publish = document.createElement("button");
+  //   publish.type = "button";
+  //   publish.className = "code-sketch-save";
+  //   publish.textContent = "Publish to the class";
+  //   publish.addEventListener("click", () => {
+  //     if (!window.confirm("Publish this shader to your section?")) return;
+  //     changes.visibility = "class";
+  //     changes.editableBy = "only_me";
+  //     visibility.value = "class";
+  //     visibilityNote.textContent = "Published to the class.";
+  //     onChange();
+  //   });
+  //   row("", publish);
+  // }
   if (metadata.manageable && publicLinkActions) {
     const publicLinkSection = document.createElement("div");
     publicLinkSection.className = "code-sketch-public-link";
-    const warning = document.createElement("small");
-    const internetWarning = document.createElement("strong");
-    internetWarning.textContent = "! This will be visible to the internet.";
-    warning.append("Anyone with the link can view.", document.createElement("br"), internetWarning);
+
     const controls = document.createElement("div");
     const renderPublicLink = () => {
       controls.replaceChildren();
@@ -195,11 +192,17 @@ export function createSketchMetadataSettings(
       });
       controls.append(field, copy, revoke);
     };
-    renderPublicLink();
-    publicLinkSection.append(warning, controls);
+      renderPublicLink();
+      const warning = document.createElement("small");
+      const internetWarning = document.createElement("strong");
+      internetWarning.textContent = "! This will be visible to the internet.";
+      warning.append("Anyone with the link can view.", document.createElement("br"), internetWarning);
+    publicLinkSection.append(controls, warning);
     row("public link", publicLinkSection);
   }
-  if (metadata.isAdmin) {
+    if (metadata.isAdmin) {
+        heading("Admin");
+
     const editableByWarning = document.createElement("small");
     const editableBy = select("editable by", String(changes.editableBy ?? metadata.editableBy), [["only_me", "Only me"], ["everyone", "Everyone"]], (value) => {
       changes.editableBy = value as SketchMetadata["editableBy"];
@@ -207,11 +210,12 @@ export function createSketchMetadataSettings(
     });
     editableByWarning.textContent = "anyone can edit this!";
     editableByWarning.hidden = editableBy.value !== "everyone";
-    row("", editableByWarning);
+        row("", editableByWarning);
+        heading("Data");
+
     select("section", String(changes.sectionId ?? metadata.sectionId ?? ""), [["", "All sections"], ...metadata.sections.map((item) => [item.id, item.name] as [string, string])], (value) => {
       changes.sectionId = value || null;
     });
-    heading("Data");
     select("category", String(changes.category ?? metadata.category), [["", "Uncategorized"], ...metadata.categories.map((value) => [value, value] as [string, string])], (value) => {
       changes.category = value;
     });
