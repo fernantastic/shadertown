@@ -40,6 +40,7 @@ import {
   saveSettings,
   type CaptureSettings,
 } from "../capture/capture";
+import { createSketchMetadataSettings, sketchRenderWarnings, type SketchMetadataChanges } from "../sketchSettings";
 import { readUserSettings } from "../downsampling";
 
 export interface CodePanelHost {
@@ -470,7 +471,6 @@ export async function setupCodePanel(
   const tabsEl = document.getElementById("code-tabs");
   const editorEl = document.getElementById("code-editor");
   const sketchEl = document.getElementById("code-sketch-view");
-  const metadataEl = document.getElementById("code-sketch-metadata");
   const captureEl = document.getElementById("code-capture-view");
   const renderSettingsEl = document.getElementById("code-render-settings");
   // Monaco owns the element it is created in, so it gets its own child of
@@ -478,7 +478,7 @@ export async function setupCodePanel(
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !metadataEl || !captureEl || !renderSettingsEl) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !renderSettingsEl) {
     return null;
   }
 
@@ -1593,15 +1593,7 @@ export async function setupCodePanel(
   let renderSettingsDirty = false;
   /** sketchParams edited but not yet written to index.ts. */
   let pendingParams: Record<string, string | boolean> = {};
-  let pendingMetadata: Partial<{
-    title: string;
-    note: string;
-    category: string;
-    className?: string;
-    editableBy: "only_me" | "everyone";
-    sectionId: string | null;
-    visibility: "private" | "class" | "professor";
-  }> = {};
+  let pendingMetadata: SketchMetadataChanges = {};
   /** Which sketch the staged params belong to. A refresh for the same sketch
    *  keeps them; only moving to another sketch throws them away. */
   let pendingParamsFor: string | null = null;
@@ -1633,7 +1625,6 @@ export async function setupCodePanel(
     captureEl.hidden = true;
     editorParentEl.hidden = true;
     sketchEl.hidden = false;
-    metadataEl.hidden = false;
     renderSettingsEl.hidden = false;
     renderTabs();
     renderSketchView();
@@ -1648,8 +1639,6 @@ export async function setupCodePanel(
     const row = document.getElementById("code-fixed-resolution-row") as HTMLElement;
     const resolution = document.getElementById("code-fixed-resolution") as HTMLSelectElement;
     const aspect = document.getElementById("code-sketch-aspect") as HTMLSelectElement;
-    const name = document.getElementById("code-sketch-name") as HTMLInputElement;
-    const note = document.getElementById("code-sketch-note") as HTMLTextAreaElement;
     const warning = document.getElementById("code-downsample-warning") as HTMLElement;
     const resolutionText = document.getElementById("code-downsample-resolution") as HTMLElement;
     main.value = String(state.mainDownsample);
@@ -1659,24 +1648,12 @@ export async function setupCodePanel(
     row.hidden = !enabled.checked;
     resolution.value = String(state.fixedResolution ?? 512);
     const globalDownsample = readUserSettings().downsampleOverride;
-    const warnings: string[] = [];
-    if (state.fixedResolution !== null) warnings.push("Warning: fixed resolution is enabled and overrides this downsample setting.");
-    if (globalDownsample != null && globalDownsample < Number(main.value)) warnings.push("Warning: the global downsample setting is lower and will be used.");
+    const warnings = sketchRenderWarnings(state, globalDownsample);
     warning.hidden = warnings.length === 0;
     warning.textContent = warnings.join(" ");
     const size = host.renderResolution();
     resolutionText.textContent = size ? `Current main pass: ${size.width}×${size.height}` : "";
     aspect.value = host.sketchAspect() == null ? "" : String(host.sketchAspect());
-    const initialMetadata = host.onlineMetadata();
-    if (initialMetadata) {
-      const editable = initialMetadata.editable && !initialMetadata.historical;
-      name.value = String(pendingMetadata.title ?? initialMetadata.title);
-      note.value = String(pendingMetadata.note ?? initialMetadata.note);
-      name.disabled = !editable;
-      note.disabled = !editable;
-      name.oninput = () => { pendingMetadata.title = name.value; syncSketchBar(); };
-      note.oninput = () => { pendingMetadata.note = note.value; syncSketchBar(); };
-    }
     downsampleEnabled.onchange = () => { host.setRenderSettings({ mainDownsample: downsampleEnabled.checked ? Number(main.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
     main.oninput = () => { host.setRenderSettings({ mainDownsample: Number(main.value) }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
     enabled.onchange = () => { row.hidden = !enabled.checked; host.setRenderSettings({ fixedResolution: enabled.checked ? Number(resolution.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
@@ -1807,171 +1784,8 @@ export async function setupCodePanel(
     sectionParent = settingsColumn;
     settingsRow.append(thumbnailColumn, settingsColumn);
     sketchEl.appendChild(settingsRow);
-
     const appendSettings = (element: Node) => settingsColumn.appendChild(element);
-
-    if (metadata) {
-      const editable = metadata.editable && !metadata.historical;
-      if (!editable) {
-        const notice = document.createElement("div");
-        notice.className = "code-sketch-readonly-notice";
-        notice.append("This shader is read only, fork it to make your own copy. ");
-        const fork = document.createElement("a");
-        fork.href = "#fork";
-        fork.textContent = "Fork this shader";
-        fork.addEventListener("click", (event) => {
-          event.preventDefault();
-          host.forkSketch();
-        });
-        notice.appendChild(fork);
-        appendSettings(notice);
-      }
-      const metadataRow = (labelText: string, control: HTMLElement) => {
-        const row = document.createElement("label");
-        row.className = "code-sketch-row";
-        const label = document.createElement("span");
-        label.className = "code-sketch-label";
-        label.textContent = labelText;
-        row.append(label, control);
-        appendSettings(row);
-      };
-      const textControl = (key: "title" | "note" | "category", multiline = false) => {
-        const control = multiline ? document.createElement("textarea") : document.createElement("input");
-        control.className = "code-sketch-input";
-        control.value = String(pendingMetadata[key] ?? metadata[key]);
-        control.toggleAttribute("disabled", !editable || (key === "category" && !metadata.isAdmin));
-        control.addEventListener("input", () => {
-          pendingMetadata[key] = control.value;
-          syncSketchBar();
-        });
-        return control;
-      };
-      metadataEl.hidden = false;
-      settingsColumn.appendChild(metadataEl);
-
-      const permissionsHeader = document.createElement("h3");
-      permissionsHeader.textContent = "Permissions";
-      appendSettings(permissionsHeader);
-
-      if (editable) {
-        const visibility = document.createElement("select");
-        visibility.className = "code-sketch-input";
-        const choices: Array<[string, string]> = [
-          ["private", "Mine only"],
-          ["class", "Visible to my section"],
-        ];
-        if (metadata.isAdmin) choices.push(["professor", "Professor shaders"]);
-        const currentVisibility = String(pendingMetadata.visibility ?? metadata.visibility);
-        for (const [value, label] of choices) {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = label;
-          option.selected = value === currentVisibility;
-          visibility.appendChild(option);
-        }
-        const visibilityNote = document.createElement("small");
-        visibility.addEventListener("change", () => {
-          pendingMetadata.visibility = visibility.value as "private" | "class" | "professor";
-          if (visibility.value === "class" && !pendingMetadata.sectionId && !metadata.sectionId && metadata.sections[0]) {
-            pendingMetadata.sectionId = metadata.sections[0].id;
-          }
-          visibilityNote.textContent = visibility.value === "private"
-            ? "The shader will be visible to you only."
-            : "The shader will be visible to others!";
-          syncSketchBar();
-        });
-        metadataRow("visibility", visibility);
-        visibilityNote.textContent = currentVisibility === "private"
-          ? "The shader will be visible to you only."
-          : "The shader will be visible to others!";
-        metadataRow("", visibilityNote);
-        if (currentVisibility === "private") {
-          const publish = document.createElement("button");
-          publish.type = "button";
-          publish.className = "code-sketch-save";
-          publish.textContent = "Publish to the class";
-          publish.addEventListener("click", () => {
-            if (!window.confirm("Publish this shader to your section?")) return;
-            pendingMetadata.visibility = "class";
-            pendingMetadata.editableBy = "only_me";
-            visibility.value = "class";
-            visibilityNote.textContent = "Published to the class.";
-            syncSketchBar();
-          });
-          metadataRow("", publish);
-        }
-      }
-
-      if (metadata.isAdmin) {
-        const dataHeader = document.createElement("h3");
-        dataHeader.textContent = "Data";
-        appendSettings(dataHeader);
-        const category = document.createElement("select");
-        category.className = "code-sketch-input";
-        for (const value of ["", ...metadata.categories]) {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = value || "Uncategorized";
-          option.selected = value === String(pendingMetadata.category ?? metadata.category);
-          category.appendChild(option);
-        }
-        category.disabled = !editable;
-        category.addEventListener("change", () => { pendingMetadata.category = category.value; syncSketchBar(); });
-        metadataRow("category", category);
-        const classSelect = document.createElement("select");
-        classSelect.className = "code-sketch-input";
-        for (const value of ["", ...metadata.classes]) {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = value || "No class";
-          option.selected = value === String(pendingMetadata.className ?? metadata.className);
-          classSelect.appendChild(option);
-        }
-        classSelect.disabled = !editable;
-        classSelect.addEventListener("change", () => { pendingMetadata.className = classSelect.value; syncSketchBar(); });
-        metadataRow("class", classSelect);
-        const editableBy = document.createElement("select");
-        editableBy.className = "code-sketch-input";
-        for (const [value, label] of [["only_me", "Only me"], ["everyone", "Everyone"]] as const) {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = label;
-          option.selected = value === String(pendingMetadata.editableBy ?? metadata.editableBy);
-          editableBy.appendChild(option);
-        }
-        editableBy.disabled = !editable;
-        editableBy.addEventListener("change", () => { pendingMetadata.editableBy = editableBy.value as "only_me" | "everyone"; syncSketchBar(); });
-        metadataRow("editable by", editableBy);
-        const editableByWarning = document.createElement("small");
-        editableByWarning.textContent = "anyone can edit this!";
-        editableByWarning.hidden = String(pendingMetadata.editableBy ?? metadata.editableBy) !== "everyone";
-        metadataRow("", editableByWarning);
-        editableBy.addEventListener("change", () => {
-          editableByWarning.hidden = editableBy.value !== "everyone";
-        });
-        const sectionSelect = document.createElement("select");
-        sectionSelect.className = "code-sketch-input";
-        const all = document.createElement("option");
-        all.value = "";
-        all.textContent = "All sections";
-        sectionSelect.appendChild(all);
-        const currentSection = String(pendingMetadata.sectionId ?? metadata.sectionId ?? "");
-        for (const item of metadata.sections) {
-          const option = document.createElement("option");
-          option.value = item.id;
-          option.textContent = item.name;
-          option.selected = item.id === currentSection;
-          sectionSelect.appendChild(option);
-        }
-        sectionSelect.toggleAttribute("disabled", !editable);
-        sectionSelect.addEventListener("change", () => {
-          pendingMetadata.sectionId = sectionSelect.value || null;
-          syncSketchBar();
-        });
-        metadataRow("section", sectionSelect);
-      }
-
-    }
+    if (metadata) appendSettings(createSketchMetadataSettings(metadata, pendingMetadata, syncSketchBar, host.forkSketch));
 
     // Only the params worth editing by hand. The rest are behavioural flags
     // the sketch's own code is the right place for.

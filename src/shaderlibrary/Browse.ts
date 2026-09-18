@@ -6,6 +6,110 @@ import defaultTweaks from "./assets/default/tweaks.json";
 import commonShaderSource from "./includes/common.frag?raw";
 import { makeZip } from "../zip";
 import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
+import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
+
+async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => void): Promise<void> {
+  const [user, sections, categories, classes] = await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
+  const dialog = document.createElement("dialog");
+  dialog.className = "popup sketch-settings-popup";
+  const heading = document.createElement("h2");
+  heading.textContent = "Sketch settings";
+  const form = document.createElement("form");
+  const content = document.createElement("div");
+  content.className = "popup-content";
+  const preview = document.createElement("div");
+  preview.className = "popup-preview";
+  const thumbnail = document.createElement("img");
+  thumbnail.src = sketch.thumbnailUrl;
+  thumbnail.alt = "Sketch thumbnail";
+  const previewName = document.createElement("strong");
+  previewName.textContent = sketch.title;
+  preview.append(thumbnail, previewName);
+  const settings = document.createElement("div");
+  settings.className = "popup-settings";
+  content.append(preview, settings);
+  form.appendChild(content);
+  let changes: SketchMetadataChanges = {};
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "button-accent";
+  save.textContent = "SAVE SETTINGS";
+  const revert = document.createElement("button");
+  revert.type = "button";
+  revert.textContent = "REVERT SETTINGS";
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "button-accent";
+  const removeIcon = document.createElement("span");
+  removeIcon.className = "icon-label";
+  removeIcon.dataset.icon = "symbol cross delete remove multiply";
+  remove.append(removeIcon, "DELETE SHADER");
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "CLOSE";
+  const headerActions = document.createElement("div");
+  headerActions.className = "popup-header-actions";
+  headerActions.append(remove, close);
+  const header = document.createElement("div");
+  header.className = "popup-header";
+  header.append(heading, headerActions);
+  dialog.append(header, form);
+  document.body.appendChild(dialog);
+  const sync = () => {
+    const dirty = Object.entries(changes).some(([key, value]) => value !== (sketch as unknown as Record<string, unknown>)[key]);
+    save.disabled = !dirty;
+    revert.disabled = !dirty;
+    save.classList.toggle("dirty", dirty);
+    revert.classList.toggle("dirty", dirty);
+  };
+  const renderFields = () => {
+    const settingsActions = document.createElement("div");
+    settingsActions.className = "popup-settings-actions";
+    settingsActions.append(save, revert);
+    settings.replaceChildren(createSketchMetadataSettings({
+      ...sketch,
+      editable: sketch.editable,
+      historical: false,
+      isAdmin: user?.role === "admin",
+      sections,
+      categories,
+      classes,
+    }, changes, () => {
+      previewName.textContent = String(changes.title ?? sketch.title);
+      sync();
+    }), settingsActions);
+  };
+  revert.addEventListener("click", () => {
+    changes = {};
+    previewName.textContent = sketch.title;
+    renderFields();
+    sync();
+  });
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    const updated = await Online.updateSketch(sketch.id, changes);
+    Object.assign(sketch, updated);
+    onSaved();
+    dialog.close();
+  });
+  remove.addEventListener("click", async () => {
+    if (!window.confirm(`Delete “${sketch.title}”? This cannot be undone.`)) return;
+    remove.disabled = true;
+    try {
+      await Online.deleteSketch(sketch.id);
+      onSaved();
+      dialog.close();
+    } catch {
+      remove.textContent = "DELETE FAILED";
+      remove.disabled = false;
+    }
+  });
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  renderFields();
+  sync();
+  dialog.showModal();
+}
 
 async function requireUser(): Promise<Online.OnlineUser> {
   const existing = await Online.me().catch(() => null);
@@ -22,60 +126,77 @@ function card(
   thumbnail: string | null,
   href: string,
   detailTitle = "",
-  onDelete?: () => void,
+  source?: Pick<Online.SketchSummary, "sourceSketchId" | "sourceSketchTitle" | "sourceSketchType">,
+  onSettings?: () => void,
   publicLabel = false,
   smaller = false,
   note = "",
-): HTMLAnchorElement {
-  const link = document.createElement("a");
-  link.className = smaller ? "library-card library-card-smaller" : "library-card";
-  link.href = href;
+): HTMLElement {
+  const card = document.createElement("div");
+  card.className = smaller ? "library-card library-card-smaller" : "library-card";
   if (thumbnail) {
+    const imageLink = document.createElement("a");
+    imageLink.href = href;
     const image = document.createElement("img");
     image.src = thumbnail;
     image.alt = "";
     image.loading = "lazy";
     image.addEventListener("error", () => image.replaceWith(Object.assign(document.createElement("div"), { className: "library-card-placeholder" })));
-    link.appendChild(image);
+    imageLink.appendChild(image);
+    card.appendChild(imageLink);
   } else {
-    link.appendChild(Object.assign(document.createElement("div"), { className: "library-card-placeholder" }));
+    card.appendChild(Object.assign(document.createElement("div"), { className: "library-card-placeholder" }));
   }
   if (publicLabel) {
     const badge = document.createElement("span");
     badge.className = "library-card-public";
     badge.textContent = "PUBLIC";
-    link.appendChild(badge);
+    card.appendChild(badge);
   }
   const copy = document.createElement("span");
   copy.className = "library-card-copy";
   const name = document.createElement("strong");
+  const nameLink = document.createElement("a");
+  nameLink.href = href;
   name.textContent = title.length > 24 ? `${title.slice(0, 24)}...` : title;
+  nameLink.appendChild(name);
   const meta = document.createElement("small");
-  meta.textContent = detail;
+  if (source?.sourceSketchId && source.sourceSketchTitle) {
+    meta.append("> Fork of: [");
+    const sourceLink = document.createElement("a");
+    sourceLink.href = source.sourceSketchType === "bundled"
+      ? `/?exp=${encodeURIComponent(source.sourceSketchId)}`
+      : `/sketch/${encodeURIComponent(source.sourceSketchId)}`;
+    sourceLink.textContent = source.sourceSketchTitle.slice(0, 10);
+    sourceLink.title = source.sourceSketchTitle;
+    sourceLink.addEventListener("click", (event) => event.stopPropagation());
+    meta.append(sourceLink, "]");
+    meta.appendChild(document.createElement("br"));
+    meta.append(detail);
+  } else {
+    meta.textContent = detail;
+  }
   if (detailTitle) meta.title = detailTitle;
-  copy.append(name, meta);
+  copy.append(nameLink, meta);
   if (note && !smaller) {
     const noteEl = document.createElement("span");
     noteEl.className = "library-card-note";
     noteEl.textContent = note;
     copy.appendChild(noteEl);
   }
-  if (onDelete) {
-    const del = document.createElement("button");
-    del.type = "button";
-    const deleteIcon = document.createElement("span");
-    deleteIcon.className = "icon";
-    deleteIcon.dataset.icon = "symbol cross delete remove multiply";
-    del.append(deleteIcon, "delete");
-    del.addEventListener("click", (event) => {
+  if (onSettings) {
+    const settings = document.createElement("button");
+    settings.type = "button";
+    settings.textContent = "settings";
+    settings.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (window.confirm(`Delete “${title}”? This cannot be undone.`)) void onDelete();
+      onSettings();
     });
-    copy.appendChild(del);
+    copy.appendChild(settings);
   }
-  link.appendChild(copy);
-  return link;
+  card.appendChild(copy);
+  return card;
 }
 
 function relativeTime(value: string): string {
@@ -220,7 +341,7 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
           sketch.thumbnailUrl,
           `/sketch/${encodeURIComponent(sketch.id)}`,
           new Date(sketch.updatedAt).toLocaleString(),
-          sketch.manageable ? async () => { await Online.deleteSketch(sketch.id); await render("rooms", false); } : undefined,
+          sketch,
         );
         if (sketch.room?.canInvite) {
           const inviteButton = document.createElement("button");
@@ -254,11 +375,12 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
     }
     const addGroupedCard = (sketch: Online.SketchSummary, smaller = false) => card(
       sketch.title,
-      [sketch.ownerName, sketch.sectionName, sketch.room ? `${sketch.room.memberCount} connected` : "", relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
+      [sketch.ownerName, sketch.sectionName, sketch.room ? `${sketch.room.memberCount} connected` : "", smaller ? "" : relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
       `/sketch/${encodeURIComponent(sketch.id)}`,
       new Date(sketch.updatedAt).toLocaleString(),
-      !smaller && list === "my" ? async () => { await Online.deleteSketch(sketch.id); await render("my", false); } : undefined,
+      smaller ? undefined : sketch,
+      !smaller && list === "my" && sketch.manageable ? () => void openSketchSettings(sketch, () => void render("my", false)) : undefined,
       list === "my" && sketch.visibility !== "private",
       smaller,
       sketch.note,

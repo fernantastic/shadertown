@@ -1137,6 +1137,82 @@
     background: var(--panel-color);
 }
 
+.popup {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    color: var(--text-color);
+    background: var(--panel-color);
+    border: 1px solid var(--border-color);
+    padding: var(--component-padding);
+}
+
+.popup::backdrop {
+    background: rgb(0 0 0 / 0.65);
+}
+
+.popup-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.popup-header-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.popup-actions {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
+.popup-content {
+    display: flex;
+    gap: 1.5rem;
+}
+
+.popup-settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.popup .button-accent {
+    color: var(--button-accent-color);
+    background-color: var(--button-accent-background);
+    border-color: var(--button-accent-border);
+}
+
+.popup-settings-actions button {
+    flex: 1 1 0;
+}
+
+.popup-preview,
+.popup-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.popup-preview {
+    width: 12rem;
+    flex: 0 0 12rem;
+}
+
+.popup-preview img {
+    width: 100%;
+    aspect-ratio: 3 / 4;
+    object-fit: cover;
+}
+
+.popup-settings {
+    flex: 1 1 auto;
+    min-width: 22rem;
+}
+
 .library-card img,
 .library-card-placeholder {
     background: var(--page-background);

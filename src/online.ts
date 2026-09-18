@@ -28,6 +28,8 @@ export interface SketchSummary {
   sectionId: string | null;
   sectionName: string | null;
   sourceSketchId: string | null;
+  sourceSketchTitle: string | null;
+  sourceSketchType: "online" | "bundled" | null;
   currentRevisionId: string;
   createdAt: string;
   updatedAt: string;
@@ -46,6 +48,17 @@ export interface SketchPackage extends SketchSummary {
   revisionKind: "create" | "autosave" | "manual";
   revisionCreatedAt: string;
   historical: boolean;
+  provenance: SketchProvenance[];
+}
+
+export interface SketchProvenance {
+  ancestorId: string;
+  depth: number;
+  sourceType: "online" | "bundled";
+  title: string;
+  ownerName: string;
+  sourceCreatedAt: string | null;
+  forkedAt: string;
 }
 
 export interface SketchRevision {
@@ -152,6 +165,10 @@ export async function createSketch(input: {
   shader: string;
   tweaks: unknown;
   sourceSketchId?: string;
+  sourceType?: "online" | "bundled";
+  sourceTitle?: string;
+  sourceOwnerName?: string;
+  sourceCreatedAt?: string;
   editableBy?: "only_me" | "everyone";
 }): Promise<SketchSummary> {
   const response = await fetch("/api/sketches", {

@@ -24,6 +24,8 @@ interface SketchRow {
   class: string;
   current_revision_id: string;
   source_sketch_id: string | null;
+  source_title?: string | null;
+  source_type?: "online" | "bundled" | null;
   created_at: string;
   updated_at: string;
   note: string;
@@ -45,6 +47,16 @@ interface RoomRow extends SketchRow {
   room_created_by: string;
   room_invite_enabled: number;
   member_count?: number;
+}
+
+interface ProvenanceRow {
+  ancestor_id: string;
+  depth: number;
+  source_type: "online" | "bundled";
+  title: string;
+  owner_name: string;
+  source_created_at: string | null;
+  forked_at: string;
 }
 
 const encoder = new TextEncoder();
@@ -162,6 +174,7 @@ function canInvite(user: AppUser, sketch: SketchRow): boolean {
 async function sketchById(env: Env, id: string, user?: AppUser): Promise<SketchRow | null> {
   return env.DB.prepare(
     `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
+            p.title AS source_title, p.source_type,
             r.id AS room_id, r.room_type, r.section_id AS room_section_id,
             r.created_by AS room_created_by, r.invite_enabled AS room_invite_enabled,
             r.archived_at AS room_archived_at,
@@ -170,6 +183,7 @@ async function sketchById(env: Env, id: string, user?: AppUser): Promise<SketchR
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN multiuser_rooms r ON r.sketch_id = k.id
+     LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
      WHERE k.id = ?`,
   ).bind(user?.id ?? "", id).first<SketchRow>();
 }
@@ -186,6 +200,8 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     sectionId: row.section_id,
     sectionName: row.section_name,
     sourceSketchId: row.source_sketch_id,
+    sourceSketchTitle: row.source_title ?? null,
+    sourceSketchType: row.source_type ?? null,
     currentRevisionId: row.current_revision_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -317,10 +333,12 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
     return error("Unknown sketch list");
   }
   const result = await env.DB.prepare(
-    `SELECT k.*, u.display_name AS owner_name, s.name AS section_name
+    `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
+            p.title AS source_title, p.source_type
      FROM sketches k
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = k.section_id
+     LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
      WHERE ${where}
      ORDER BY k.updated_at DESC`,
   ).bind(...args).all<SketchRow>();
@@ -339,7 +357,19 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   const title = String(body.title ?? "Untitled Sketch").trim().slice(0, 120) || "Untitled Sketch";
   const contentHash = await sha256(`${shader}\u0000${tweaks}`);
   const sourceSketchId = typeof body.sourceSketchId === "string" ? body.sourceSketchId.slice(0, 128) : null;
+  const requestedSourceType = body.sourceType === "bundled" ? "bundled" : "online";
   const editableBy = body.editableBy === "everyone" ? "everyone" : "only_me";
+  let source: SketchRow | null = null;
+  let inheritedProvenance: ProvenanceRow[] = [];
+  if (sourceSketchId && requestedSourceType === "online") {
+    source = await sketchById(env, sourceSketchId, user);
+    if (!source || !canRead(user, source)) return error("Source sketch not found", 404);
+    const lineage = await env.DB.prepare(
+      `SELECT ancestor_id, depth, source_type, title, owner_name, source_created_at, forked_at
+       FROM sketch_provenance WHERE sketch_id = ? ORDER BY depth`,
+    ).bind(source.id).all<ProvenanceRow>();
+    inheritedProvenance = lineage.results;
+  }
   const statements = [
     env.DB.prepare(
       `INSERT INTO sketches
@@ -352,6 +382,40 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
        VALUES (?, ?, ?, ?, ?, 'create', ?, ?)`,
     ).bind(revisionId, id, shader, tweaks, contentHash, user.id, now),
   ];
+  if (sourceSketchId) {
+    const bundledTitle = String(body.sourceTitle ?? sourceSketchId).trim().slice(0, 120) || sourceSketchId;
+    const bundledOwner = String(body.sourceOwnerName ?? "Bundled sketch").trim().slice(0, 120) || "Bundled sketch";
+    const bundledCreatedAt = typeof body.sourceCreatedAt === "string" ? body.sourceCreatedAt.slice(0, 40) : null;
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO sketch_provenance
+         (sketch_id, ancestor_id, depth, source_type, title, owner_name, source_created_at, forked_at)
+         VALUES (?, ?, 0, ?, ?, ?, ?, ?)`,
+      ).bind(
+        id,
+        sourceSketchId,
+        source ? "online" : "bundled",
+        source?.title ?? bundledTitle,
+        source?.owner_name ?? bundledOwner,
+        source?.created_at ?? bundledCreatedAt,
+        now,
+      ),
+      ...inheritedProvenance.map((ancestor) => env.DB.prepare(
+        `INSERT INTO sketch_provenance
+         (sketch_id, ancestor_id, depth, source_type, title, owner_name, source_created_at, forked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        id,
+        ancestor.ancestor_id,
+        ancestor.depth + 1,
+        ancestor.source_type,
+        ancestor.title,
+        ancestor.owner_name,
+        ancestor.source_created_at,
+        ancestor.forked_at,
+      )),
+    );
+  }
   if (editableBy === "everyone") {
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     statements.push(
@@ -375,9 +439,15 @@ async function getSketch(env: Env, user: AppUser, id: string, revisionId?: strin
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
   ).bind(requestedRevision, id).first<Record<string, string>>();
   if (!revision) return error("Revision not found", 404);
+  const provenance = await env.DB.prepare(
+    `SELECT ancestor_id AS ancestorId, depth, source_type AS sourceType, title, owner_name AS ownerName,
+            source_created_at AS sourceCreatedAt, forked_at AS forkedAt
+     FROM sketch_provenance WHERE sketch_id = ? ORDER BY depth`,
+  ).bind(id).all();
   return json({
     sketch: {
       ...sketchSummary(user, sketch),
+      provenance: provenance.results,
       shader: revision.shader_frag,
       tweaks: JSON.parse(revision.tweaks_json),
       revisionId: revision.id,
@@ -551,6 +621,7 @@ async function roomSketchById(env: Env, roomId: string, user: AppUser): Promise<
 async function listRooms(env: Env, user: AppUser): Promise<Response> {
   const result = await env.DB.prepare(
     `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
+            p.title AS source_title, p.source_type,
             r.id AS room_id, r.room_type, r.section_id AS room_section_id,
             r.created_by AS room_created_by, r.invite_enabled AS room_invite_enabled,
             r.archived_at AS room_archived_at,
@@ -563,6 +634,7 @@ async function listRooms(env: Env, user: AppUser): Promise<Response> {
      JOIN sketches k ON k.id = r.sketch_id
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = r.section_id
+     LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
      WHERE r.archived_at IS NULL AND k.editable_by = 'everyone'
      ORDER BY CASE WHEN r.room_type = 'section' THEN 0 ELSE 1 END, r.updated_at DESC`,
   ).bind(user.id).all<RoomRow>();

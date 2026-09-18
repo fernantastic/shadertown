@@ -522,6 +522,7 @@ let runtimeSketch: {
   sectionId: string | null;
   manageable: boolean;
   room: Online.MultiuserRoomSummary | null;
+  provenance: Online.SketchProvenance[];
 } | null = null;
 let collaboration: SketchCollaboration | null = null;
 let stopUniformObserver: (() => void) | null = null;
@@ -614,6 +615,7 @@ function onlineDefinition(
         sectionId: sketch.sectionId,
         manageable: sketch.manageable,
         room: sketch.room,
+        provenance: sketch.provenance,
       };
       document.body.classList.add("online-sketch");
       document.body.classList.toggle("online-readonly", !sketch.editable || sketch.historical);
@@ -718,32 +720,38 @@ function libraryCard(
   detail: string,
   thumbnail: string | null,
   open: () => void,
-): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.className = "library-card";
-  button.type = "button";
+): HTMLElement {
+  const card = document.createElement("div");
+  card.className = "library-card";
   if (thumbnail) {
+    const imageLink = document.createElement("a");
+    imageLink.href = "#";
+    imageLink.addEventListener("click", (event) => { event.preventDefault(); open(); });
     const image = document.createElement("img");
     image.src = thumbnail;
     image.alt = "";
     image.loading = "lazy";
     image.addEventListener("error", () => image.replaceWith(Object.assign(document.createElement("div"), { className: "library-card-placeholder" })));
-    button.appendChild(image);
+    imageLink.appendChild(image);
+    card.appendChild(imageLink);
   } else {
     const placeholder = document.createElement("div");
     placeholder.className = "library-card-placeholder";
-    button.appendChild(placeholder);
+    card.appendChild(placeholder);
   }
   const copy = document.createElement("span");
   copy.className = "library-card-copy";
   const name = document.createElement("strong");
   name.textContent = title;
+  const nameLink = document.createElement("a");
+  nameLink.href = "#";
+  nameLink.appendChild(name);
+  nameLink.addEventListener("click", (event) => { event.preventDefault(); open(); });
   const meta = document.createElement("small");
   meta.textContent = detail;
-  copy.append(name, meta);
-  button.appendChild(copy);
-  button.addEventListener("click", open);
-  return button;
+  copy.append(nameLink, meta);
+  card.appendChild(copy);
+  return card;
 }
 
 function showEditorPage(): void {
@@ -889,6 +897,21 @@ async function showRevisions(): Promise<void> {
   try {
     const revisions = await Online.listRevisions(sketchId);
     list.replaceChildren();
+    if (runtimeSketch.provenance.length) {
+      const heading = document.createElement("h3");
+      heading.textContent = "Provenance";
+      list.appendChild(heading);
+      for (const ancestor of runtimeSketch.provenance) {
+        const row = document.createElement("div");
+        row.className = "revision-row";
+        const title = document.createElement("strong");
+        title.textContent = ancestor.title;
+        const detail = document.createElement("small");
+        detail.textContent = `${ancestor.ownerName} · ${ancestor.sourceType}`;
+        row.append(title, detail);
+        list.appendChild(row);
+      }
+    }
     for (const revision of revisions) {
       const button = document.createElement("button");
       button.className = "revision-row";
@@ -972,6 +995,10 @@ async function saveBundledSketchAs(newId: string, files: Record<string, string>)
     shader,
     tweaks: tweaks.filePayload(),
     sourceSketchId: activeExperimentId,
+    sourceType: "bundled",
+    sourceTitle: params.name,
+    sourceOwnerName: "Bundled sketch",
+    sourceCreatedAt: params.date,
   });
   await copyThumbnail(await thumbnailUrlFor(activeExperimentId), newId);
 }
@@ -1161,6 +1188,7 @@ async function saveRuntimeSketch(
             shader,
             tweaks: tweaks.filePayload(),
             sourceSketchId: current.id,
+            sourceType: "online",
           });
           await copyThumbnail(current.thumbnailUrl, id);
           window.location.href = url.toString();
@@ -2419,8 +2447,12 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           forkSketch: () => void (async () => {
             const files = await codePanel?.snapshotFiles() ?? {};
             const forkId = randomUUID();
-            await saveBundledSketchAs(forkId, files);
-            window.location.href = `/sketch/${encodeURIComponent(forkId)}`;
+            if (runtimeSketch) {
+              await saveRuntimeSketch(files, forkId, `Copy of ${runtimeSketch.title}`);
+            } else {
+              await saveBundledSketchAs(forkId, files);
+              window.location.href = `/sketch/${encodeURIComponent(forkId)}`;
+            }
           })(),
           saveRuntimeSketch,
           autosaveRuntimeSketch,
