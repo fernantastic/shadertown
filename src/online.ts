@@ -2,10 +2,6 @@ export type SketchList = "my" | "class" | "professor" | "rooms";
 
 export interface MultiuserRoomSummary {
   id: string;
-  type: "section" | "invite";
-  sectionId: string | null;
-  canInvite: boolean;
-  memberCount: number;
 }
 
 export interface OnlineUser {
@@ -121,34 +117,6 @@ export async function listRooms(): Promise<SketchSummary[]> {
   return (await responseJson<{ rooms: SketchSummary[] }>(response)).rooms;
 }
 
-export async function createRoom(input: {
-  type?: "section" | "invite";
-  sectionId?: string;
-  shader: string;
-  tweaks: unknown;
-}): Promise<{ sketch: SketchSummary; inviteToken: string | null }> {
-  const response = await fetch("/api/rooms", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  return responseJson(response);
-}
-
-export async function joinRoom(roomId: string, token: string): Promise<SketchSummary> {
-  const response = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/join`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token }),
-  });
-  return (await responseJson<{ sketch: SketchSummary }>(response)).sketch;
-}
-
-export async function newRoomInvite(roomId: string): Promise<string> {
-  const response = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/invite`, { method: "POST" });
-  return (await responseJson<{ token: string }>(response)).token;
-}
-
 export async function deleteRoom(roomId: string): Promise<void> {
   await responseJson(await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "DELETE" }));
 }
@@ -170,6 +138,7 @@ export async function createSketch(input: {
   sourceOwnerName?: string;
   sourceCreatedAt?: string;
   editableBy?: "only_me" | "everyone";
+  visibility?: SketchSummary["visibility"];
 }): Promise<SketchSummary> {
   const response = await fetch("/api/sketches", {
     method: "POST",

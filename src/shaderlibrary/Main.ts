@@ -500,6 +500,8 @@ let tweaks: Tweaking;
 
 let activeExperiment: Experiment | null = null;
 let activeExperimentId: string | null = null;
+let navigationGeneration = 0;
+let launchQueue: Promise<void> = Promise.resolve();
 /** The code panel, once its chunk has loaded (dev only). */
 let codePanel: CodePanelHandle | null = null;
 let runtimeSketch: {
@@ -649,7 +651,15 @@ async function openOnlineSketch(
   revisionId?: string,
   shouldPushState = true,
 ): Promise<void> {
-  const sketch = await Online.loadSketch(summary.id, revisionId);
+  const generation = ++navigationGeneration;
+  let sketch: Online.SketchPackage;
+  try {
+    sketch = await Online.loadSketch(summary.id, revisionId);
+  } catch (cause) {
+    if (generation !== navigationGeneration) return;
+    throw cause;
+  }
+  if (generation !== navigationGeneration) return;
   let roomClient: SketchCollaboration | null = null;
   if (sketch.room && !sketch.historical) {
     roomClient = new SketchCollaboration(sketch.room, onlineUser);
@@ -657,7 +667,12 @@ async function openOnlineSketch(
       await roomClient.connect();
     } catch (cause) {
       roomClient.destroy();
+      if (generation !== navigationGeneration) return;
       throw cause;
+    }
+    if (generation !== navigationGeneration) {
+      roomClient.destroy();
+      return;
     }
     const sharedMetadata = roomClient.getMetadata();
     if (sharedMetadata) {
@@ -681,8 +696,13 @@ async function openOnlineSketch(
     const sharedTweaks = roomClient.getTweaks();
     if (sharedTweaks) sketch.tweaks = sharedTweaks;
   }
+  if (generation !== navigationGeneration) {
+    roomClient?.destroy();
+    return;
+  }
   showEditorPage();
-  await launch(onlineDefinition(sketch, revisionId, roomClient), shouldPushState, true);
+  await launch(onlineDefinition(sketch, revisionId, roomClient), shouldPushState, true, generation);
+  if (generation !== navigationGeneration) return;
   const url = urlForSketch(sketch.id, revisionId);
   history.replaceState({ expId: sketch.id }, "", url.toString());
 }
@@ -1547,7 +1567,7 @@ function renderMenuSketches(): void {
   }
 }
 
-async function launch(
+function launch(
   definition: ExperimentDefinition,
   shouldPushState = true,
   /** Re-launch even if this sketch is already the running one. Used by the
@@ -1555,7 +1575,22 @@ async function launch(
    *  new â€” without this the early-out below would re-render the UI from the
    *  old instance and the edit would appear to do nothing. */
   force = false,
+  generation = ++navigationGeneration,
 ): Promise<void> {
+  const pending = launchQueue
+    .catch(() => {})
+    .then(() => performLaunch(definition, shouldPushState, force, generation));
+  launchQueue = pending.catch(() => {});
+  return pending;
+}
+
+async function performLaunch(
+  definition: ExperimentDefinition,
+  shouldPushState: boolean,
+  force: boolean,
+  generation: number,
+): Promise<void> {
+  if (generation !== navigationGeneration) return;
   showEditorPage();
   if (!force && definition.id === activeExperimentId && activeExperiment) {
     updateLaunchUI(activeExperiment);
@@ -1567,11 +1602,10 @@ async function launch(
 
   // Hide loader immediately so it doesn't block the thumbnail view
 
-  activeExperimentId = definition.id;
-
   // Show thumbnail immediately when sketch is selected
   if (loadingOverlay) {
     const thumbnailUrl = await thumbnailUrlFor(definition.id);
+    if (generation !== navigationGeneration) return;
     const loadingImage = loadingOverlay.querySelector("img");
     if (loadingImage) {
       if (thumbnailUrl) loadingImage.src = thumbnailUrl;
@@ -1580,6 +1614,11 @@ async function launch(
     loadingOverlay.classList.remove("hidden");
   }
   const ExperimentCtor = await definition.getExperimentCtor();
+  if (generation !== navigationGeneration) {
+    if (runtimeSketch?.id === definition.id) discardRuntimeSketch();
+    return;
+  }
+  activeExperimentId = definition.id;
   document.body.classList.toggle("online-sketch", !!runtimeSketch);
   if (!runtimeSketch) document.body.classList.add("online-readonly");
   activeExperiment = new ExperimentCtor();
@@ -1618,6 +1657,10 @@ async function launch(
   // sketch tweaks() + sources), loads the committed tweaks.json, and the loop's
   // applyTweaks() drives uniforms/passes/textures/extensions from there.
   await tweaks?.launch(activeExperiment, shaderCanvas, activeExperimentId);
+  if (generation !== navigationGeneration) {
+    teardownActiveExperiment();
+    return;
+  }
   applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   startCollaborativeRuntime();
 
@@ -1637,7 +1680,9 @@ async function launch(
   // measuring immediately gives the pre-layout box.
   applySketchAspect(tweaks?.sketchAspect ?? null);
   requestAnimationFrame(() => {
-    requestAnimationFrame(() => applySketchAspect(tweaks?.sketchAspect ?? null));
+    requestAnimationFrame(() => {
+      if (generation === navigationGeneration) applySketchAspect(tweaks?.sketchAspect ?? null);
+    });
   });
   codePanel?.refresh();
 
@@ -1652,7 +1697,7 @@ async function launch(
   // tear this one down, and applying tweaks to a destroyed sketch throws.
   const launched = activeExperiment;
   requestAnimationFrame(async () => {
-    if (activeExperiment !== launched) return; // superseded while we waited
+    if (generation !== navigationGeneration || activeExperiment !== launched) return; // superseded while we waited
 
     // 3. Render the very first frame so the canvas has the new content
     shaderCanvas.time = runtimeSketch?.room ? (Date.now() / 1000) % 4096 : 0;
@@ -2006,6 +2051,7 @@ function setupOrientationPanels(): void {
 }
 
 function returnToLoader(shouldPushState = true): void {
+  navigationGeneration++;
   cancelAnimationFrame(rafId);
   teardownActiveExperiment();
 

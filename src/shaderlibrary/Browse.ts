@@ -249,24 +249,12 @@ async function createPartySketch(): Promise<void> {
       shader: defaultShaderSource,
       tweaks: defaultTweaks,
       editableBy: "everyone",
+      visibility: "professor",
     });
     await copyThumbnail(sketch.id);
     window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
-  }
-}
-
-async function copyRoomInvite(sketch: Online.SketchSummary, button: HTMLButtonElement): Promise<void> {
-  if (!sketch.room) return;
-  try {
-    const token = await Online.newRoomInvite(sketch.room.id);
-    const url = `${window.location.origin}/browse#join=${encodeURIComponent(sketch.room.id)}.${encodeURIComponent(token)}`;
-    await navigator.clipboard.writeText(url);
-    button.textContent = "Invite link copied";
-    window.setTimeout(() => { button.textContent = "Copy new invite link"; }, 1800);
-  } catch (cause) {
-    button.textContent = cause instanceof Error ? cause.message : String(cause);
   }
 }
 
@@ -332,50 +320,22 @@ async function render(list: Online.SketchList, push = true): Promise<void> {
     sketches.sort((a, b) => list === "class" ? a.ownerName.localeCompare(b.ownerName) || b.updatedAt.localeCompare(a.updatedAt) : b.updatedAt.localeCompare(a.updatedAt));
     sketches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (list === "rooms") {
-      const shared = sketches.filter((sketch) => sketch.visibility === "private" && !sketch.manageable);
-      const visible = sketches.filter((sketch) => !shared.includes(sketch));
-      const addRoomCard = (sketch: Online.SketchSummary) => {
-        const entry = card(
+      for (const sketch of sketches) {
+        container.appendChild(card(
           sketch.title,
-          [sketch.room?.type === "section" ? sketch.sectionName : `Created by ${sketch.ownerName}`, `${sketch.room?.memberCount ?? 0} members`, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
+          [`Created by ${sketch.ownerName}`, sketch.visibility === "class" ? sketch.sectionName : sketch.visibility, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
           sketch.thumbnailUrl,
           `/sketch/${encodeURIComponent(sketch.id)}`,
           new Date(sketch.updatedAt).toLocaleString(),
           sketch,
-        );
-        if (sketch.room?.canInvite) {
-          const inviteButton = document.createElement("button");
-          inviteButton.type = "button";
-          inviteButton.textContent = "Copy new invite link";
-          inviteButton.addEventListener("click", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            void copyRoomInvite(sketch, inviteButton);
-          });
-          entry.querySelector(".library-card-copy")?.appendChild(inviteButton);
-        }
-        container.appendChild(entry);
-      };
-      if (shared.length) {
-        const heading = document.createElement("h3");
-        heading.className = "library-category-heading";
-        heading.textContent = "Shared with me";
-        container.appendChild(heading);
-        shared.forEach(addRoomCard);
-      }
-      if (visible.length) {
-        const heading = document.createElement("h3");
-        heading.className = "library-category-heading";
-        heading.textContent = shared.length ? "Party Shaders" : "";
-        if (heading.textContent) container.appendChild(heading);
-        visible.forEach(addRoomCard);
+        ));
       }
       status.textContent = sketches.length ? "" : "No multiuser rooms yet.";
       return;
     }
     const addGroupedCard = (sketch: Online.SketchSummary, smaller = false) => card(
       sketch.title,
-      [sketch.ownerName, sketch.sectionName, sketch.room ? `${sketch.room.memberCount} connected` : "", smaller ? "" : relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
+      [sketch.ownerName, sketch.sectionName, smaller ? "" : relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
       `/sketch/${encodeURIComponent(sketch.id)}`,
       new Date(sketch.updatedAt).toLocaleString(),
@@ -451,18 +411,6 @@ export async function initBrowse(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
   const user = await requireUser();
   document.querySelector("shader-library")?.removeAttribute("hidden");
-  let invitationError = "";
-  const invitation = window.location.hash.match(/^#join=([^.]+)\.(.+)$/);
-  if (invitation) {
-    try {
-      const sketch = await Online.joinRoom(decodeURIComponent(invitation[1]), decodeURIComponent(invitation[2]));
-      window.location.replace(`/sketch/${encodeURIComponent(sketch.id)}`);
-      return;
-    } catch (cause) {
-      history.replaceState(history.state, "", `${window.location.pathname}${window.location.search}`);
-      invitationError = cause instanceof Error ? cause.message : String(cause);
-    }
-  }
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("header-signin")!.onclick = () => { window.location.href = "/user"; };
   document.getElementById("browse-user-name")!.textContent = user.displayName;
@@ -495,6 +443,5 @@ export async function initBrowse(): Promise<void> {
   });
   window.addEventListener("popstate", () => void render(selectedList(), false));
   await render(selectedList(), window.location.pathname === "/");
-  if (invitationError) document.getElementById("library-status")!.textContent = invitationError;
   if (new URLSearchParams(window.location.search).get("new") === "1") void createSketch();
 }

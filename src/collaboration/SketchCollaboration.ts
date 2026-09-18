@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import type * as Monaco from "monaco-editor";
-import { newRoomInvite, type MultiuserRoomSummary, type OnlineUser } from "../online";
+import type { MultiuserRoomSummary, OnlineUser } from "../online";
 import type { TweaksFile } from "../shaderlibrary/tweaking/utils";
 
 export type CollaborativeValue = number | number[] | string | boolean;
@@ -262,28 +262,11 @@ export class SketchCollaboration {
       for (let i = 0; i < 6; i++) target.classList.remove(`room-color-${i}`);
     }
     this.activeTargets.clear();
-    this.presenceRoot.hidden = states.length === 0 && !this.room.canInvite;
+    this.presenceRoot.hidden = states.length === 0;
     if (!this.presenceRoot.hidden) {
       const count = document.createElement("span");
       count.textContent = `${states.length} people here`;
       this.presenceRoot.appendChild(count);
-      if (this.room.canInvite) {
-        const share = document.createElement("button");
-        share.type = "button";
-        share.textContent = "share room";
-        share.addEventListener("click", async () => {
-          try {
-            const token = await newRoomInvite(this.room.id);
-            const url = `${window.location.origin}/browse#join=${encodeURIComponent(this.room.id)}.${encodeURIComponent(token)}`;
-            await navigator.clipboard.writeText(url);
-            share.textContent = "link copied";
-            window.setTimeout(() => { share.textContent = "share room"; }, 1800);
-          } catch (cause) {
-            share.textContent = cause instanceof Error ? cause.message : String(cause);
-          }
-        });
-        this.presenceRoot.appendChild(share);
-      }
       for (const [id, state] of states) {
         const user = state.user as { name?: string; color?: string } | undefined;
         if (!user?.name) continue;

@@ -112,22 +112,11 @@ async function createPartySketch(): Promise<void> {
       shader: defaultShaderSource,
       tweaks: defaultTweaks,
       editableBy: "everyone",
+      visibility: "professor",
     });
     window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
-  }
-}
-
-async function copyInvite(roomId: string, button: HTMLButtonElement): Promise<void> {
-  try {
-    const token = await Online.newRoomInvite(roomId);
-    const url = `${window.location.origin}/browse#join=${encodeURIComponent(roomId)}.${encodeURIComponent(token)}`;
-    await navigator.clipboard.writeText(url);
-    button.textContent = "Copied";
-    window.setTimeout(() => { button.textContent = "New invite link"; }, 1800);
-  } catch (cause) {
-    document.getElementById("admin-room-status")!.textContent = cause instanceof Error ? cause.message : String(cause);
   }
 }
 
@@ -142,19 +131,12 @@ async function renderRooms(): Promise<void> {
     const name = document.createElement("strong");
     name.textContent = room.title;
     const detail = document.createElement("span");
-    detail.textContent = `${room.sectionName ?? "All sections"} · ${room.room?.memberCount ?? 0} members`;
+    detail.textContent = room.visibility === "class" ? room.sectionName ?? "Class" : room.visibility;
     const open = document.createElement("button");
     open.type = "button";
     open.textContent = "Open";
     open.onclick = () => window.location.assign(`/sketch/${encodeURIComponent(room.id)}`);
     row.append(name, detail, open);
-    if (room.room?.canInvite) {
-      const invite = document.createElement("button");
-      invite.type = "button";
-      invite.textContent = "New invite link";
-      invite.onclick = () => void copyInvite(room.room!.id, invite);
-      row.appendChild(invite);
-    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Delete";
