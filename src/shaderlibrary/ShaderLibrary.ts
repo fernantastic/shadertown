@@ -8,6 +8,7 @@ import loginHtml from "../page/login.html?raw";
 import userHtml from "../page/user.html?raw";
 import headerHtml from "../page/header.html?raw";
 import helpHtml from "../page/help.html?raw";
+import { closePopupOnBackdrop } from "./popup";
 
 /**
  * ShaderLibrary — a self-contained Web Component that provides a complete
@@ -21,14 +22,27 @@ class ShaderLibrary extends HTMLElement {
     const browsing = window.location.pathname === "/browse" || window.location.pathname === "/";
     const administering = window.location.pathname === "/admin";
     const loggingIn = window.location.pathname === "/login";
-    const userSettings = window.location.pathname === "/user";
     const kiosk = new URLSearchParams(window.location.search).has("kiosk");
-    const page = loggingIn ? loginHtml : userSettings ? userHtml : browsing ? browseHtml : administering ? adminHtml : kiosk ? kioskHtml : editHtml;
-    const pageWithHelp = page.replace("</main>", `${helpHtml}</main>`);
-    this.innerHTML = loggingIn ? page : kiosk ? pageWithHelp : `<div class="page-shell">${headerHtml}${pageWithHelp}</div>`;
+    const page = loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : kiosk ? kioskHtml : editHtml;
+    const pageWithPopups = `${page}${helpHtml}${userHtml}`;
+    this.innerHTML = loggingIn ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     this.hidden = browsing;
-
-
+    const helpPopup = this.querySelector<HTMLDialogElement>("#help-popup");
+    this.querySelector<HTMLButtonElement>("#header-help")?.addEventListener("click", () => {
+      if (helpPopup && !helpPopup.open) helpPopup.showModal();
+    });
+    this.querySelector<HTMLButtonElement>("#help-close")?.addEventListener("click", () => helpPopup?.close());
+    if (helpPopup) closePopupOnBackdrop(helpPopup);
+    const userPopup = this.querySelector<HTMLDialogElement>("#user-popup");
+    this.querySelectorAll<HTMLButtonElement>("#header-signin, #browse-user-settings").forEach((button) => {
+      button.addEventListener("click", async () => {
+        if (!userPopup || userPopup.open) return;
+        const { openUserPopup } = await import("./User");
+        await openUserPopup(userPopup);
+      });
+    });
+    this.querySelector<HTMLButtonElement>("#user-close")?.addEventListener("click", () => userPopup?.close());
+    if (userPopup) closePopupOnBackdrop(userPopup);
   }
 
   /** Wire up the library and start the app. Call once the element is in the
@@ -37,11 +51,6 @@ class ShaderLibrary extends HTMLElement {
     if (window.location.pathname === "/login") {
       const { initLogin } = await import("./Login");
       await initLogin();
-      return;
-    }
-    if (window.location.pathname === "/user") {
-      const { initUser } = await import("./User");
-      await initUser();
       return;
     }
     if (window.location.pathname === "/browse" || window.location.pathname === "/") {

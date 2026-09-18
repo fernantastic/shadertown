@@ -1104,7 +1104,6 @@
 #browse-page,
 #admin-page,
 #revision-scrim,
-#user-page,
 #home-page {
     color: var(--text-color);
     background: var(--surface-color);
@@ -1116,15 +1115,8 @@
 
 #library-panel,
 #admin-panel,
-#revision-panel,
-#user-panel {
+#revision-panel {
     background: var(--surface-color);
-}
-
-#help-panel {
-    background: var(--surface-color);
-    border: 1px solid var(--border-color);
-    padding: var(--component-padding);
 }
 
 #user-form input {
@@ -1136,19 +1128,30 @@
     color: inherit;
     background: var(--panel-color);
 }
+.library-card-copy {
+    padding: var(--control-padding);
+}
+
+.library-card-owned {
+    border: 1px solid var(--accent-color);
+}
 
 .popup {
     position: fixed;
     inset: 0;
+    z-index: var(--popup-layer);
     margin: auto;
     color: var(--text-color);
     background: var(--panel-color);
     border: 1px solid var(--border-color);
-    padding: var(--component-padding);
+    padding: 2rem;
 }
 
 .popup::backdrop {
-    background: rgb(0 0 0 / 0.65);
+    background-color: rgb(0 0 0 / 0.65);
+    background-image: url("/icons/public-domain-icons/dist/object%20apple.svg");
+    background-repeat: repeat;
+    background-size: var(--popup-backdrop-tile-size);
 }
 
 .popup-header {
@@ -1211,6 +1214,24 @@
 .popup-settings {
     flex: 1 1 auto;
     min-width: 22rem;
+}
+
+.help-popup {
+    width: min(48rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+}
+
+.help-popup-content {
+    overflow: auto;
+}
+
+.user-popup {
+    width: min(36rem, calc(100% - 2rem));
+    max-height: calc(100% - 2rem);
+}
+
+.user-popup-content {
+    overflow: auto;
 }
 
 .library-card img,
@@ -1285,7 +1306,6 @@ button {
 #code-fork,
 #code-header #code-editor-button,
 #user-form > button,
-#user-logout,
 .library-card-copy button,
 .code-sketch-metadata-actions button,
 #code-actions button.dirty,
@@ -1294,6 +1314,7 @@ button {
     background: var(--button-accent-background) !important;
     border-color: var(--button-accent-border) !important;
 }
+
 
 #browse-user-settings .icon {
     background-color: var(--button-accent-border);

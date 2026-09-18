@@ -2387,10 +2387,6 @@ button[hidden] {
     min-height: 1.2em;
 }
 
-#user-logout {
-    margin-top: 2rem;
-}
-
 #user-form > button,
 #user-logout {
     width: 100%;

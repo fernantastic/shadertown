@@ -495,7 +495,7 @@ body.kiosk-idle #kiosk-gui {
 
 .color-picker-popup {
     position: fixed;
-    z-index: 2147483647;
+    z-index: var(--popup-layer);
 }
 
 .color-picker-marker[data-left],
@@ -1437,7 +1437,6 @@ button[hidden] {
 #browse-page,
 #admin-page,
 #revision-scrim,
-#user-page,
 #home-page {
     flex: 1 1 auto;
     overflow: auto;
@@ -1456,8 +1455,7 @@ button[hidden] {
 
 #library-panel,
 #admin-panel,
-#revision-panel,
-#user-panel {
+#revision-panel {
     min-height: calc(100vh - 2rem);
     margin: 0 auto;
 }
@@ -1466,26 +1464,10 @@ main {
     position: relative;
 }
 
-#help-panel {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    overflow: auto;
-}
-
-#help-close {
-    position: absolute;
-    top: var(--control-margin);
-    right: var(--control-margin);
-}
-
-#user-panel {
-    max-width: 36rem;
-}
-
 #user-form {
     display: grid;
     gap: 0.75rem;
+    overflow-x:  hidden;
 }
 
 #user-form label {
@@ -1503,12 +1485,7 @@ main {
     min-height: 1.2em;
 }
 
-#user-logout {
-    margin-top: 2rem;
-}
-
-#user-form > button,
-#user-logout {
+#user-form > button {
     width: 100%;
 }
 
@@ -1541,6 +1518,8 @@ main {
     overflow: hidden;
     min-width: 0;
 }
+
+
 
 .library-card img,
 .library-card-placeholder {
@@ -1591,7 +1570,9 @@ main {
 .library-card-public {
     position: absolute;
     top: 0.6rem;
-    right: 0.6rem;
+    right: 0.0rem;
+    padding-right: .5rem;
+    padding-left: .5rem;
     z-index: 1;
 }
 

@@ -50,6 +50,8 @@
     --component-padding: var(--control-padding);
     --radius: 0;
     --header-height: 1.6rem;
+    --popup-backdrop-tile-size: 38px 45px;
+    --popup-layer: 2147483647;
     --thumbnail-aspect-ratio: 1 / 1.3;
     --header-gradient: linear-gradient(90deg, rgba(131, 58, 180, 1) 0%, rgba(253, 29, 29, 1) 50%, rgba(252, 176, 69, 1) 100%);
     --sidebar-width: 340px;

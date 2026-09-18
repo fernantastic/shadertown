@@ -29,27 +29,19 @@ async function exportAll(): Promise<void> {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function initUser(): Promise<void> {
-  document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
+export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
   const user = await Online.me().catch(() => null);
   if (!user) {
-    window.location.replace(`/login?return=${encodeURIComponent("/user")}`);
+    window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
     return;
   }
-  const signin = document.getElementById("header-signin");
-  if (signin) document.getElementById("header-signin-name")!.textContent = user.displayName;
-  const admin = document.getElementById("header-admin");
-  if (admin) admin.hidden = user.role !== "admin";
-  document.getElementById("header-help")?.addEventListener("click", () => {
-    const panel = document.getElementById("help-panel"); if (panel) panel.hidden = !panel.hidden;
-  });
-  document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   const form = document.getElementById("user-form") as HTMLFormElement;
   const name = document.getElementById("user-display-name") as HTMLInputElement;
   document.getElementById("user-username")!.textContent = user.username;
   document.getElementById("user-section")!.textContent = user.sectionName ?? "";
   document.getElementById("user-class")!.textContent = user.className ?? "";
   const status = document.getElementById("user-status")!;
+  status.textContent = "";
   name.value = user.displayName;
   const downsample = document.getElementById("user-downsample") as HTMLInputElement;
   const downsampleEnabled = document.getElementById("user-downsample-enabled") as HTMLInputElement;
@@ -58,28 +50,30 @@ export async function initUser(): Promise<void> {
   downsample.value = String(storedDownsample ?? 0.7);
   downsampleEnabled.checked = storedDownsample != null;
   downsampleValue.textContent = storedDownsample == null ? "default" : `${Math.round(Number(downsample.value) * 100)}%`;
-  downsample.addEventListener("input", () => {
+  downsample.oninput = () => {
     writeUserSettings({ downsampleOverride: downsampleEnabled.checked ? Number(downsample.value) : null });
     downsampleValue.textContent = `${Math.round(Number(downsample.value) * 100)}%`;
-  });
-  downsampleEnabled.addEventListener("change", () => {
+  };
+  downsampleEnabled.onchange = () => {
     writeUserSettings({ downsampleOverride: downsampleEnabled.checked ? Number(downsample.value) : null });
     downsampleValue.textContent = downsampleEnabled.checked ? `${Math.round(Number(downsample.value) * 100)}%` : "default";
-  });
-  document.getElementById("user-logout")!.addEventListener("click", async () => {
+  };
+  document.getElementById("user-logout")!.onclick = async () => {
     status.textContent = "Logging out…";
     await Online.logout();
     window.location.href = "/login";
-  });
-  document.getElementById("user-export-all")!.addEventListener("click", () => void exportAll());
-  form.addEventListener("submit", async (event) => {
+  };
+  document.getElementById("user-export-all")!.onclick = () => void exportAll();
+  form.onsubmit = async (event) => {
     event.preventDefault();
     status.textContent = "Saving…";
     try {
       await Online.updateProfile(name.value.trim());
+      document.getElementById("header-signin-name")!.textContent = name.value.trim();
       status.textContent = "Saved";
     } catch (cause) {
       status.textContent = cause instanceof Error ? cause.message : String(cause);
     }
-  });
+  };
+  dialog.showModal();
 }

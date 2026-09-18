@@ -741,19 +741,7 @@ function updateAccountUi(): void {
   const account = document.getElementById("header-signin");
   const accountName = document.getElementById("header-signin-name");
   if (!account || !accountName) return;
-  document.querySelectorAll<HTMLButtonElement>("#header button:not(#header-help)").forEach((button) => button.addEventListener("click", () => { const help = document.getElementById("help-panel"); if (help) help.hidden = true; }));
   accountName.textContent = onlineUser.displayName;
-  account.onclick = (event) => {
-    event.preventDefault();
-    window.location.href = anonymousPublicViewer
-      ? `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`
-      : "/user";
-  };
-  document.getElementById("header-help")?.addEventListener("click", () => {
-    const panel = document.getElementById("help-panel");
-    if (panel) panel.hidden = false;
-  });
-  document.getElementById("help-close")?.addEventListener("click", () => { document.getElementById("help-panel")!.hidden = true; });
   const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
   if (all) all.hidden = onlineUser.role !== "admin";
@@ -2449,6 +2437,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           projects,
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
           collaborative: () => !!runtimeSketch?.room && !runtimeSketch.historical,
+          publicViewer: () => !!publicSlugFromLocation(),
           bindCollaborativeModel: (model, editor) => collaboration
             ? collaboration.bindModel(model, editor)
             : Promise.resolve(),

@@ -2,20 +2,22 @@
   <section id="library-panel">
     <div id="browse-actions">
       <div id="browse-create-actions"><button id="browse-new" type="button"><span class="icon-label" data-icon="symbol plus add addition maths operators"></span>New Shader</button><button id="browse-new-room" type="button"><span class="icon-label" data-icon="symbol plus add addition maths operators"></span>New Party Shader</button></div>
-      <div id="browse-account" style="display: none;"><small>Logged in as:</small> <span class="icon-label" data-icon="animal deer game"></span><span id="browse-user-name"></span><a class="squarebutton" id="browse-user-settings" href="/user"><span class="icon-label" data-icon="symbol gear settings preferences"></span><span>User Settings</span></a></div>
+      <div id="browse-account" style="display: none;"><small>Logged in as:</small> <span class="icon-label" data-icon="animal deer game"></span><span id="browse-user-name"></span><button class="squarebutton" id="browse-user-settings" type="button"><span class="icon-label" data-icon="symbol gear settings preferences"></span><span>User Settings</span></button></div>
     </div>
     <div class="separator"></div>
     <div id="library-header" hidden>
-      <h2 id="library-title">My Shaders</h2>
-      <button id="library-export-all" type="button"><span class="icon-label" data-icon="symbol download enter emergency"></span>Export All...</button>
+      <h2 id="library-title" hidden>My Shaders</h2>
+      <button id="library-export-all" type="button" style="display: none;"><span class="icon-label" data-icon="symbol download enter emergency"></span>Export All...</button>
     </div>
     <div id="library-tabs">
+        <button type="button" data-list="recent"><span class="icon-label" data-icon="symbol eye pupil big brother surveillance"></span>Recent</button>
       <button type="button" data-list="my"><span class="icon-label" data-icon="symbol heart love like save"></span>My Shaders</button>
       <button type="button" data-list="class"><span class="icon-label" data-icon="animal fish hatchery"></span>Class Showcase</button>
       <button type="button" data-list="professor"><span class="icon-label" data-icon="human mental health"></span>Teacher Shaders</button>
       <button type="button" data-list="rooms"><span class="icon-label" data-icon="building barn alt"></span>Party Shaders</button>
     </div>
     <div id="library-descriptions">
+        <h4 data-list-description="recent">Recently edited shaders.</h4>
       <h4 data-list-description="my">Shaders you created or own.</h4>
       <h4 data-list-description="class" hidden>Shaders shared with your section.</h4>
       <h4 data-list-description="professor" hidden>Shaders shared by teachers.</h4>
