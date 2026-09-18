@@ -90,7 +90,6 @@ export class Input {
     this.canvas = canvas;
     this.reset();
     this.bind();
-    this.initDeviceOrientation();
   }
 
   /** Register a click handler. Fires on pointer up if not dragging. */

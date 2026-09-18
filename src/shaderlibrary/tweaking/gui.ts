@@ -217,13 +217,18 @@ export function renderPanel(tweaks: Tweaking): void {
   GUI.SetParent("dev-panel");
   if (!GUI.BeginPanel("")) return;
 
+  GUI.BeginGroup("dev_panel_dock", "div.row.panel_bar.panel_header");
+  if (GUI.ButtonInput("<{floating}>::.width_1.dev-panel-dock-button[title=Dock or float tweaks panel]")) {
+    document.getElementById("dev-panel")?.dispatchEvent(new Event("dev-panel-dock-toggle"));
+  }
+  GUI.EndGroup("dev_panel_dock");
+
   renderPresetsGroup(tweaks);
-  GUI.VSpace();
   GUI.BeginTabs("settings_tabs");
   const showValues = GUI.Tab("Values");
   const showPasses = !document.body.classList.contains("hide-passes") && GUI.Tab("Passes");
   const showDebug = GUI.Tab("Debug");
-  const showHelp = GUI.Tab("Help");
+  const showHelp = false;//GUI.Tab("Help");
   GUI.EndTabs();
 
   const tabName = showValues ? "Values" : showPasses ? "Passes" : showDebug ? "Debug" : "Help";

@@ -65,6 +65,19 @@ export default defineConfig({
     alias: localAliases,
     dedupe: ["three", "delaunator"],
   },
+  optimizeDeps: {
+    include: [
+      "monaco-editor/esm/vs/editor/editor.api.js",
+      "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js",
+      "mediabunny",
+      "y-monaco",
+      "yjs",
+      "y-websocket",
+    ],
+    exclude: [],
+    force: true,
+  },
+  cacheDir: "node_modules/.vite/restofus-tool-online",
   build: {
     outDir: "dist",
     assetsDir: "assets",

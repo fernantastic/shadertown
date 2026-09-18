@@ -368,6 +368,19 @@ function setupDevPanel(): void {
   const handle = document.getElementById("dev-panel-resize-handle");
   if (!canvasContainer || !panel || !handle) return;
 
+  const floating = localStorage.getItem("dev_panel_floating") !== "false";
+  const applyDockMode = (isFloating: boolean) => {
+    panel.classList.toggle("floating", isFloating);
+    handle.classList.toggle("floating", isFloating);
+    shaderCanvas?.resize();
+  };
+  applyDockMode(floating);
+  panel.addEventListener("dev-panel-dock-toggle", () => {
+    const isFloating = !panel.classList.contains("floating");
+    localStorage.setItem("dev_panel_floating", String(isFloating));
+    applyDockMode(isFloating);
+  });
+
   const MIN_WIDTH = 240;
   const clampWidth = (w: number) =>
     Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - 120));
@@ -673,33 +686,12 @@ async function openOnlineSketch(
 }
 
 async function requireOnlineUser(): Promise<Online.OnlineUser> {
-  const scrim = document.getElementById("account-scrim")!;
-  const form = document.getElementById("account-form") as HTMLFormElement;
-  const errorEl = document.getElementById("account-error")!;
-  const usernameEl = document.getElementById("account-username") as HTMLInputElement;
-  const passwordEl = document.getElementById("account-password") as HTMLInputElement;
   const existing = await Online.me().catch(() => null);
   if (existing) {
     return existing;
   }
   window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   return new Promise(() => {});
-  scrim.hidden = false;
-  return new Promise((resolve) => {
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      errorEl.textContent = "Signing in…";
-      try {
-        const user = await Online.login(usernameEl.value, passwordEl.value);
-        passwordEl.value = "";
-        errorEl.textContent = "";
-        scrim.hidden = true;
-        resolve(user);
-      } catch (err) {
-        errorEl.textContent = err instanceof Error ? err.message : String(err);
-      }
-    });
-  });
 }
 
 function updateAccountUi(): void {
@@ -760,29 +752,6 @@ function showEditorPage(): void {
 
 async function openLibrary(list: Online.SketchList, shouldPushState = true): Promise<void> {
   window.location.href = `/browse?list=${encodeURIComponent(list)}`;
-  return;
-  const browse = document.getElementById("browse-page")!;
-  const title = document.getElementById("library-title")!;
-  const status = document.getElementById("library-status")!;
-  const container = document.getElementById("library-sketches")!;
-  const labels: Record<Online.SketchList, string> = {
-    my: "My Shaders",
-    class: "Class Shaders",
-    professor: "Teacher Shaders",
-    rooms: "Party Shaders",
-  };
-  document.getElementById("app-row")!.hidden = true;
-  document.getElementById("admin-page")!.hidden = true;
-  browse.hidden = false;
-  if (shouldPushState) {
-    const url = new URL(window.location.href);
-    url.pathname = "/browse";
-    url.search = `?list=${encodeURIComponent(list)}`;
-    history.pushState({}, "", url);
-  }
-  title.textContent = labels[list];
-  status.textContent = "Loading…";
-  container.replaceChildren();
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.classList.toggle("active", button.dataset.list === list);
   });
@@ -1569,8 +1538,6 @@ async function launch(
   const loadingOverlay = document.getElementById("loading-overlay");
 
   // Hide loader immediately so it doesn't block the thumbnail view
-
-  void audio.resume();
 
   activeExperimentId = definition.id;
 

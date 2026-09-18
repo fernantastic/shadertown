@@ -257,6 +257,17 @@
     background: var(--panel-color);
 }
 
+.dev-panel-dock-button {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    z-index: 20;
+}
+
+.dev-panel-dock-button .icon-label {
+    margin-right: 0;
+}
+
 #dev-panel .gui_root .row.has_timeline,
 #timeline-panel .tl-track.has_timeline {
     box-shadow: inset 3px 0 0 0 var(--muted-color);
@@ -1223,8 +1234,8 @@ button {
 #dev-panel .gui_root .tabs_row > .toggle_button_input {
     font-family: var(--font-monospace) !important;
     font-size: var(--font-size-medium) !important;
-    padding: var(--control-padding) !important;
-    margin: var(--control-margin) !important;
+    /*padding: var(--control-padding) !important;*/
+    /*margin: var(--control-margin) !important;*/
     border-radius: var(--radius) !important;
     letter-spacing: 0.04em;
     color: var(--button-bright-color) !important;

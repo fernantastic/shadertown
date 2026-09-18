@@ -349,6 +349,20 @@ body.kiosk-idle #kiosk-gui {
     flex-direction: column;
 }
 
+#dev-panel.floating {
+    position: fixed;
+    right: 1rem;
+    width: var(--sidebar-width);
+    height: auto;
+}
+
+#dev-panel-resize-handle.floating {
+    display: block;
+    right: calc(var(--sidebar-width) + 0.5rem);
+    top: 0.5rem;
+    height: calc(100% - 1rem);
+}
+
 #dev-panel .gui_root.gui_panel {
     display: flex;
     flex-direction: column;
