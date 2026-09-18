@@ -750,6 +750,7 @@ export class ShaderCanvas {
     fragSource: string;
     resolvedSource: string;
     onReady: () => void;
+    onError?: (message: string) => void;
   } | null = null;
 
   /**
@@ -1337,7 +1338,11 @@ export class ShaderCanvas {
   /** Start a non-blocking shader recompile using KHR_parallel_shader_compile.
    *  The onReady callback fires (inside render()) once the new program is linked.
    *  Falls back to synchronous compile when the extension is unavailable. */
-  startShaderRecompile(fragSource: string, onReady: () => void): void {
+  startShaderRecompile(
+    fragSource: string,
+    onReady: () => void,
+    onError: (message: string) => void,
+  ): void {
     if (this.pendingRecompile) {
       this._gl.deleteShader(this.pendingRecompile.vs);
       this._gl.deleteShader(this.pendingRecompile.fs);
@@ -1371,6 +1376,7 @@ export class ShaderCanvas {
       fragSource,
       resolvedSource,
       onReady,
+      onError,
     };
 
     if (!this.extParallel) {
@@ -2712,6 +2718,7 @@ void main() {
             : linkLog;
       console.error("[ShaderCanvas] Async recompile FAILED:", rawMsg);
       this.onRecompileError?.(rawMsg);
+      p.onError?.(rawMsg);
       gl.deleteShader(p.vs);
       gl.deleteShader(p.fs);
       gl.deleteProgram(p.program);

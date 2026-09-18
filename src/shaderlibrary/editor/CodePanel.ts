@@ -205,6 +205,7 @@ export interface CodePanelHandle {
   refresh(): void;
   snapshotFiles(): Promise<Record<string, string>>;
   setNavigatingAway(value: boolean): void;
+  setCompileError(error: string | null): void;
 }
 
 interface OpenFile {
@@ -244,6 +245,21 @@ function initialFontSize(): number {
 
 /** How long after a keystroke the caret watcher stays quiet. */
 const TYPING_QUIET_MS = 400;
+
+function shaderErrorLines(error: string, label: string): number[] {
+  const lines = new Set<number>();
+  for (const match of error.matchAll(/(?:^|\s)([^:\s]+):(\d+):/g)) {
+    if (match[1] === "shader" || match[1] === label) lines.add(Number(match[2]));
+  }
+  return [...lines];
+}
+
+function shaderErrorStatus(error: string): string {
+  const match = /(?:^|\s)([^:\s]+):(\d+):/.exec(error);
+  return match
+    ? `${match[1]}:${match[2]} - See browser console...`
+    : "Shader error - See browser console...";
+}
 
 /** Where unsaved buffers survive reloads and browser restarts. */
 const DRAFT_KEY = "shaderlibrary_drafts";
@@ -527,6 +543,23 @@ export async function setupCodePanel(
     // line is worse than wrapping it.
     wordWrap: "on",
   });
+  const compileErrors = editor.createDecorationsCollection();
+  let compileErrorFrame: number | undefined;
+  const syncCompileErrorLines = () => {
+    window.cancelAnimationFrame(compileErrorFrame);
+    compileErrorFrame = window.requestAnimationFrame(() => {
+      editorMountEl.querySelectorAll(".view-line.compile-error").forEach((line) => {
+        line.classList.remove("compile-error");
+      });
+      const viewLines = [...editorMountEl.querySelectorAll<HTMLElement>(".view-line")];
+      editorMountEl.querySelectorAll<HTMLElement>(".cdr.compile-error").forEach((error) => {
+        const top = error.parentElement?.style.top;
+        viewLines.find((line) => line.style.top === top)?.classList.add("compile-error");
+      });
+    });
+  };
+  editor.onDidScrollChange(syncCompileErrorLines);
+  editor.onDidLayoutChange(syncCompileErrorLines);
 
   /** Every editable file of the sketch, whether or not it is reached. */
   let allFiles: OpenFile[] = [];
@@ -535,6 +568,24 @@ export async function setupCodePanel(
   let active: OpenFile | null = null;
   let recompileTimer: number | undefined;
   let compileQueue: Promise<void> = Promise.resolve();
+  let pendingCompileError: string | null = null;
+
+  const setCompileError = (error: string | null) => {
+    pendingCompileError = error;
+    if (!active?.model || editor.getModel() !== active.model) return;
+    const lineCount = active.model.getLineCount();
+    const lines = error ? shaderErrorLines(error, active.label) : [];
+    compileErrors.set(lines.filter((line) => line > 0 && line <= lineCount).map((line) => ({
+      range: new monaco.Range(line, 1, line, 1),
+      options: {
+        isWholeLine: true,
+        className: "compile-error",
+        lineNumberClassName: "compile-error",
+      },
+    })));
+    syncCompileErrorLines();
+    if (error) setStatus(shaderErrorStatus(error), "error");
+  };
 
   /** Timestamp of the last content change, so the caret watcher can tell
    *  "you moved to a number" from "you are in the middle of typing one". */
@@ -858,7 +909,9 @@ export async function setupCodePanel(
         if (!quietEdit && !scrubbing) scheduleRecompile(file);
       });
       if (host.collaborative() && file.kind === "sketch") {
+        if (file.model.isDisposed()) return;
         await host.bindCollaborativeModel(file.model, editor);
+        if (file.model.isDisposed()) return;
       }
       // A restored draft hasn't been compiled into the running shader yet.
       if (file.dirty) scheduleRecompile(file);
@@ -878,6 +931,7 @@ export async function setupCodePanel(
     renderTabs();
     const name = host.onlineMetadata()?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
     setStatus(`opened ${String(name)}`);
+    if (pendingCompileError) setCompileError(pendingCompileError);
   };
 
   const compileNow = (file: OpenFile): Promise<void> => {
@@ -895,7 +949,8 @@ export async function setupCodePanel(
         }
         file.pending = false;
         compileBtn.classList.remove("pending");
-        setStatus(error ?? `${file.path} — compiled`, error ? "error" : "ok");
+        setCompileError(error);
+        if (!error) setStatus(`${file.path} — compiled`, "ok");
         await syncVisibleFiles();
         renderTabs();
         if (autosaved) setStatus("autosaved", "ok");
@@ -1818,7 +1873,10 @@ export async function setupCodePanel(
     const settingsRows = [...settingsColumn.querySelectorAll<HTMLElement>(".code-sketch-row")];
     const visibilityRow = settingsRows.find((row) => row.querySelector(".code-sketch-label")?.textContent === "visibility");
     const editableByRow = settingsRows.find((row) => row.querySelector(".code-sketch-label")?.textContent === "editable by");
-    if (visibilityRow && editableByRow) settingsColumn.insertBefore(editableByRow, visibilityRow.nextSibling);
+    const metadataSettings = visibilityRow?.parentElement;
+    if (metadataSettings && editableByRow?.parentElement === metadataSettings && editableByRow !== visibilityRow.nextElementSibling) {
+      metadataSettings.insertBefore(editableByRow, visibilityRow.nextElementSibling);
+    }
     settingsColumn.append(...renderSettings);
 
     if (document.body.classList.contains("timelines-disabled")) return;
@@ -2301,6 +2359,7 @@ export async function setupCodePanel(
     setNavigatingAway: (value) => {
       navigatingAway = value;
     },
+    setCompileError,
   };
 }
 

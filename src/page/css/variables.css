@@ -62,6 +62,7 @@
     --bright-color: #f7f7f2;
     --dark-color: #181818;
     --error-color: #ff8d8d;
+    --error-background: rgba(255, 141, 141, 0.2);
 
     --button-background: var(--accent-color);
     --button-color: #17120a;

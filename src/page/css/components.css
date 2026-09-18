@@ -226,6 +226,11 @@
     color: var(--error-color);
 }
 
+.monaco-editor .view-line.compile-error,
+.monaco-editor .margin-view-overlays .compile-error {
+    background-color: var(--error-background);
+}
+
 #code-status.ok {
     color: var(--accent-color);
 }
@@ -372,6 +377,7 @@
     /*background: var(--accent-border);*/
     padding: var(--control-padding);
     text-decoration: solid;
+    pointer-events: none;
 }
 #debug-error p {
     font-size: var(--font-size-larger);

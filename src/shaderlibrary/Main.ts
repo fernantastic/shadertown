@@ -504,6 +504,7 @@ let navigationGeneration = 0;
 let launchQueue: Promise<void> = Promise.resolve();
 /** The code panel, once its chunk has loaded (dev only). */
 let codePanel: CodePanelHandle | null = null;
+let lastShaderCompileError: string | null = null;
 let runtimeSketch: {
   id: string;
   project: (typeof projects)[number];
@@ -1652,6 +1653,8 @@ async function performLaunch(
   shaderCanvas.setSketchScope(activeExperimentId);
   shaderCanvas.resize();
   Debug.clear();
+  lastShaderCompileError = null;
+  codePanel?.setCompileError(null);
   try {
     activeExperiment.init({ canvas: shaderCanvas, input, audio });
   } catch (err) {
@@ -1807,23 +1810,27 @@ export function applyShaderEdit(
       if (!sourceToLoad) return resolve(null);
 
       Debug.clear();
-      shaderCanvas.startShaderRecompile(sourceToLoad, async () => {
-        try {
-          // Rebuild shader-derived uniform metadata while preserving the
-          // live group values, so an edit picks up added/removed uniforms
-          // without reloading tweaks.json over unsaved edits.
-          if (activeExperiment) {
-            await tweaks.refreshShaderUniforms();
+      shaderCanvas.startShaderRecompile(
+        sourceToLoad,
+        async () => {
+          try {
+            // Rebuild shader-derived uniform metadata while preserving the
+            // live group values, so an edit picks up added/removed uniforms
+            // without reloading tweaks.json over unsaved edits.
+            if (activeExperiment) {
+              await tweaks.refreshShaderUniforms();
+            }
+            resolve(null);
+          } catch (innerErr) {
+            const msg =
+              innerErr instanceof Error ? innerErr.message : String(innerErr);
+            Debug.showError(msg);
+            console.error("Shader post-recompile failed:", innerErr);
+            resolve(msg);
           }
-          resolve(null);
-        } catch (innerErr) {
-          const msg =
-            innerErr instanceof Error ? innerErr.message : String(innerErr);
-          Debug.showError(msg);
-          console.error("Shader post-recompile failed:", innerErr);
-          resolve(msg);
-        }
-      });
+        },
+        (msg) => resolve(msg),
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       Debug.showError(msg);
@@ -2408,8 +2415,16 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     shaderCanvas.debugCheckGlError = true;
     shaderCanvas.onGlError = (msg) => Debug.showError(msg);
   }
-  shaderCanvas.onRecompileSuccess = () => Debug.clear();
-  shaderCanvas.onRecompileError = (msg) => Debug.showError(msg);
+  shaderCanvas.onRecompileSuccess = () => {
+    lastShaderCompileError = null;
+    Debug.clear();
+    codePanel?.setCompileError(null);
+  };
+  shaderCanvas.onRecompileError = (msg) => {
+    lastShaderCompileError = msg;
+    Debug.showError(msg);
+    codePanel?.setCompileError(msg);
+  };
   resetPassSettings(shaderCanvas);
   input = new Input(canvasEl);
   audio = new Audio();
@@ -2677,7 +2692,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           },
           saveSketchSettings: () => tweaks.commitTweaks(),
           hasUnsavedTweaks: () => runtimeSketch
-            ? JSON.stringify(tweaks.filePayload()) !== JSON.stringify(runtimeSketch.loadedTweaks)
+            ? !tweaks.launching &&
+              !!tweaks.valuesGroup &&
+              !!tweaks.passesGroup &&
+              JSON.stringify(tweaks.filePayload()) !== JSON.stringify(runtimeSketch.loadedTweaks)
             : tweaks.hasUnsaved(),
           revertUnsavedTweaks: () => tweaks.revertUnsaved(),
           restoreSavedSketch: async () => {
@@ -2745,6 +2763,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       })
       .then((handle) => {
         codePanel = handle;
+        codePanel?.setCompileError(lastShaderCompileError);
       })
       .catch((err) => {
         console.error("Code panel failed to load:", err);
@@ -2873,6 +2892,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       runtimeTweaksAutosaveTimer = undefined;
       return;
     }
+    if (tweaks.launching || !tweaks.valuesGroup || !tweaks.passesGroup) return;
     const key = JSON.stringify(tweaks.filePayload());
     if (runtimeTweaksAutosaveKey === undefined) {
       runtimeTweaksAutosaveKey = key;

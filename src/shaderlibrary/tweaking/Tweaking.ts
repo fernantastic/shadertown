@@ -74,6 +74,7 @@ export class Tweaking {
    *  renderPresetsGroup. */
   lockMode = false;
   commitInProgress = false;
+  launching = false;
   materialize: (() => Promise<boolean>) | null = null;
   unsavedRuntime: (() => boolean) | null = null;
 
@@ -174,7 +175,12 @@ export class Tweaking {
   }
 
   async launch(sketch: Experiment, canvas: ShaderCanvas, experimentId = ""): Promise<void> {
-    await launchExperiment(this, sketch, canvas, experimentId);
+    this.launching = true;
+    try {
+      await launchExperiment(this, sketch, canvas, experimentId);
+    } finally {
+      this.launching = false;
+    }
   }
 
   async refreshShaderUniforms(): Promise<void> {
