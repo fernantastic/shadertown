@@ -208,6 +208,13 @@ body.kiosk-idle #kiosk-gui {
     width: 100%;
 }
 
+#code-settings-row {
+    flex-direction: row-reverse;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    row-gap: 1px;
+}
+
 #code-editor-row .code-tab-edit {
     flex: 1 1 auto;
     width: 100%;
@@ -252,11 +259,6 @@ body.kiosk-idle #kiosk-gui {
 
 #code-header .code-tab {
     flex: 0 0 auto;
-}
-
-#code-header .code-tab-edit {
-    flex: 1 1 auto;
-    width: 100%;
 }
 
 #code-header .code-tab.dirty::after,
