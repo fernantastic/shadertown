@@ -401,7 +401,7 @@ export class ShaderCanvas {
   public mouseY = 0.5;
   /** 1 while a pointer/mouse button is held down, 0 otherwise (uniform u_mouseButton). */
   public mouseButton = 0;
-  /** Cumulative pixel-space drag offset (dpr-adjusted), fed into uniform u_drag. */
+  /** Cumulative drag offset in aspect-correct sketch coordinates, fed into u_drag. */
   public dragX = 0;
   public dragY = 0;
   public fps = 0;

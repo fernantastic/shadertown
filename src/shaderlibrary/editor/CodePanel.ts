@@ -2126,7 +2126,7 @@ export async function setupCodePanel(
         await host.saveRuntimeSketch(
           await liveSketchFiles(host.activeExperimentId() ?? ""),
         );
-        savedSketch = host.sketchSnapshot();
+        savedSketch = host.savedSketchSnapshot() ?? host.sketchSnapshot();
         renderSettingsDirty = false;
         savedScreenshotRevision = host.screenshotRevision();
         setSketchSaveState("Saved sketch settings", "ok");

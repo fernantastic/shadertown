@@ -14,7 +14,7 @@ export type PointerData = {
    *  themselves. */
   wasDown: boolean;
   lastPos: PointerPos;
-  /** Cumulative pixel-space drag offset (dpr-adjusted). */
+  /** Cumulative drag offset in aspect-correct sketch coordinates. */
   dragOffset: { x: number; y: number };
   /**
    * True for a press that was already held at the last `reset()` (e.g. a finger
@@ -235,8 +235,9 @@ export class Input {
       if (pointer.isDown && !pointer.suppressed) {
         const dx = pos.x - pointer.lastPos.x;
         const dy = pos.y - pointer.lastPos.y;
-        pointer.dragOffset.x += dx * this.canvas.width;
-        pointer.dragOffset.y += dy * this.canvas.height;
+        const coordinateScale = Math.max(1, Math.min(this.canvas.width, this.canvas.height));
+        pointer.dragOffset.x += dx * this.canvas.width / coordinateScale;
+        pointer.dragOffset.y += dy * this.canvas.height / coordinateScale;
         for (const handler of this.dragHandlers) {
           handler({ ...pos, dx, dy });
         }
@@ -307,10 +308,18 @@ export class Input {
    * Y is flipped so origin is bottom-left, matching GLSL uv convention.
    */
   private normalize(clientX: number, clientY: number): PointerPos {
-    const rect = this.canvas.getBoundingClientRect();
+    const box = this.canvas.getBoundingClientRect();
+    const aspect = this.canvas.width > 0 && this.canvas.height > 0
+      ? this.canvas.width / this.canvas.height
+      : box.width / Math.max(1, box.height);
+    const boxAspect = box.width / Math.max(1, box.height);
+    const width = boxAspect > aspect ? box.height * aspect : box.width;
+    const height = boxAspect > aspect ? box.height : box.width / aspect;
+    const left = box.left + (box.width - width) * 0.5;
+    const top = box.top + (box.height - height) * 0.5;
     return {
-      x: (clientX - rect.left) / rect.width,
-      y: 1 - (clientY - rect.top) / rect.height,
+      x: (clientX - left) / width,
+      y: 1 - (clientY - top) / height,
     };
   }
 }
