@@ -513,6 +513,8 @@ interface RuntimeSketch {
   shaderSource: string;
   loadedShaderSource: string;
   loadedTweaks: TweaksFile;
+  savedTweaksSignature: string;
+  draftRecovered: boolean;
   savedRevisionId: string;
   loadedRevisionId: string;
   title: string;
@@ -601,6 +603,7 @@ function onlineDefinition(
     date: compactDate(sketch.createdAt),
     draft: false,
     getExperimentCtor: async () => {
+      let draftRecovered = false;
       const emergency = !revisionId && sketch.editable && !sketch.room
         ? localStorage.getItem(Online.emergencyDraftKey(sketch.id)) ?? localStorage.getItem(Online.legacyEmergencyDraftKey(sketch.id))
         : null;
@@ -611,6 +614,7 @@ function onlineDefinition(
           const sameBaseline = !saved.basedOnRevisionId || saved.basedOnRevisionId === sketch.savedRevisionId;
           const recover = validDraft && sameBaseline || validDraft && window.confirm("A local draft is based on an older saved version. Recover it?");
           if (recover) {
+            draftRecovered = true;
             if (saved.shader) sketch.shader = saved.shader;
             if (saved.tweaks) sketch.tweaks = saved.tweaks;
             localStorage.setItem(Online.emergencyDraftKey(sketch.id), JSON.stringify({
@@ -641,6 +645,8 @@ function onlineDefinition(
         shaderSource: sketch.shader,
         loadedShaderSource,
         loadedTweaks,
+        savedTweaksSignature: JSON.stringify(loadedTweaks),
+        draftRecovered,
         savedRevisionId: sketch.savedRevisionId,
         loadedRevisionId: sketch.revisionId,
         title: sketch.title,
@@ -1362,8 +1368,11 @@ async function saveRuntimeSketch(
           window.location.href = url.toString();
         } else {
           if (current.room && collaboration) {
-            collaboration.setTweaks(tweaks.filePayload());
+            const savedTweaks = tweaks.filePayload();
+            collaboration.setTweaks(savedTweaks);
             const revision = await Online.saveRevision(current.id, { kind: "manual", action: "collaboration_snapshot" });
+            current.loadedTweaks = structuredClone(savedTweaks);
+            current.savedTweaksSignature = JSON.stringify(savedTweaks);
             current.savedRevisionId = revision.id;
             current.loadedRevisionId = revision.id;
             try {
@@ -1393,6 +1402,7 @@ async function saveRuntimeSketch(
           current.shaderSource = shader;
           current.loadedShaderSource = shader;
           current.loadedTweaks = structuredClone(savedTweaks);
+          current.savedTweaksSignature = JSON.stringify(savedTweaks);
           current.savedRevisionId = revision.id;
           current.loadedRevisionId = revision.id;
           current.project.sourceLoaders[current.shaderPath] = async () => shader;
@@ -1469,7 +1479,7 @@ async function autosaveRuntimeSketch(
   const tweakData = tweaks.filePayload();
   const draftKey = Online.emergencyDraftKey(current.id);
   const unchanged = shader === current.loadedShaderSource &&
-    JSON.stringify(tweakData) === JSON.stringify(current.loadedTweaks);
+    JSON.stringify(tweakData) === current.savedTweaksSignature;
   if (unchanged) {
     localStorage.removeItem(draftKey);
     pendingRuntimeRecovery = null;
@@ -1855,6 +1865,9 @@ async function performLaunch(
   if (generation !== navigationGeneration) {
     teardownActiveExperiment();
     return;
+  }
+  if (runtimeSketch?.id === activeExperimentId && !runtimeSketch.draftRecovered) {
+    runtimeSketch.savedTweaksSignature = JSON.stringify(tweaks.filePayload());
   }
   applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   startCollaborativeRuntime();
@@ -2892,7 +2905,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             ? !tweaks.launching &&
               !!tweaks.valuesGroup &&
               !!tweaks.passesGroup &&
-              JSON.stringify(tweaks.filePayload()) !== JSON.stringify(runtimeSketch.loadedTweaks)
+              JSON.stringify(tweaks.filePayload()) !== runtimeSketch.savedTweaksSignature
             : tweaks.hasUnsaved(),
           revertUnsavedTweaks: () => tweaks.revertUnsaved(),
           restoreSavedSketch: async () => {
@@ -2909,9 +2922,15 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             current.shaderSource = shader;
             current.project.sourceLoaders[current.shaderPath] = async () => shader;
             setRuntimeTweaksFile(current.id, savedTweaks);
+            tweaks.dataTimelines = (savedTweaks.baseline.timelines ?? []).slice();
+            tweaks.sketchAspect = savedTweaks.baseline.aspect ?? null;
+            tweaks.sketchDownsample = savedTweaks.baseline.downsample ?? null;
+            if (shaderCanvas) shaderCanvas.fixedPassResolution = savedTweaks.baseline.fixedResolution ?? null;
             tweaks.lockedKeys = new Set(savedTweaks.baseline.locked ?? []);
             tweaks.savedLockedKeys = new Set(tweaks.lockedKeys);
             await tweaks.loadTweaksFile(current.id);
+            current.savedTweaksSignature = JSON.stringify(tweaks.filePayload());
+            current.draftRecovered = false;
             await applyShaderEdit(current.shaderPath, shader);
           },
           screenshotRevision: () => screenshotRevision,

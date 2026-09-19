@@ -1052,11 +1052,16 @@ export async function setupCodePanel(
       localStorage.removeItem(`restofus_emergency_${id}`);
     }
     await host.restoreSavedSketch();
-    for (const file of allFiles) {
-      const text = await readSource(file.path, loaderFor(file.path));
-      file.diskText = text;
-      file.model?.setValue(text);
-      file.dirty = false;
+    quietEdit = true;
+    try {
+      for (const file of allFiles) {
+        const text = await readSource(file.path, loaderFor(file.path));
+        file.diskText = text;
+        file.model?.setValue(text);
+        file.dirty = false;
+      }
+    } finally {
+      quietEdit = false;
     }
     host.revertUnsavedTweaks();
     pendingParams = {};
