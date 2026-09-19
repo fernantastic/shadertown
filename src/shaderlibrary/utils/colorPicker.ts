@@ -10,7 +10,11 @@ import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 
 type RGBA = [number, number, number, number];
 type Holder = { r: number; g: number; b: number; a: number };
-type Prop = { value: unknown; default?: unknown };
+export type ColorPickerProp = {
+  value: unknown;
+  default?: unknown;
+  onChange?: (value: number[]) => void;
+};
 const CHANNELS = ["r", "g", "b", "a"] as const;
 
 /** A colour control descriptor. `rgba` is padded to a vec4 (alpha defaults 1). */
@@ -31,10 +35,10 @@ const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
  * their namespace prop — which is how "this uniform was just edited by hand"
  * is decided, and therefore why colours could not be keyframed.
  */
-let onColorEdit: ((prop: Prop) => void) | null = null;
+let onColorEdit: ((prop: ColorPickerProp) => void) | null = null;
 
 /** Install the hook above. Called by the panel, which owns the prop→key map. */
-export function setOnColorEdit(fn: (prop: Prop) => void): void {
+export function setOnColorEdit(fn: (prop: ColorPickerProp) => void): void {
   onColorEdit = fn;
 }
 
@@ -98,7 +102,7 @@ const W = 180;
 let pickerEl: HTMLElement | null = null;
 let sv: HTMLCanvasElement, hueC: HTMLCanvasElement, alphaC: HTMLCanvasElement;
 let svMk: HTMLElement, hueMk: HTMLElement, alphaMk: HTMLElement;
-let current: Prop | null = null;
+let current: ColorPickerProp | null = null;
 let hue = 0;
 let sig = "";
 
@@ -136,6 +140,7 @@ function ensurePicker(): void {
     if (current) {
       current.value = rgba; // fresh array → tweaks dirty/save
       onColorEdit?.(current);
+      current.onChange?.(rgba);
     }
     sig = "";
     render();
@@ -224,7 +229,7 @@ function render(): void {
   alphaMk.dataset.left = `${a * W}px`;
 }
 
-function openPicker(prop: Prop, anchor: HTMLElement): void {
+export function openColorPicker(prop: ColorPickerProp, anchor: HTMLElement): void {
   ensurePicker();
   if (current === prop && !pickerEl!.hidden) {
     pickerEl!.hidden = true;
@@ -244,7 +249,7 @@ function openPicker(prop: Prop, anchor: HTMLElement): void {
 const HOLDERS = new WeakMap<object, Holder>();
 const LAST = new WeakMap<object, string>(); // last applied value signature
 const IDS = new WeakMap<object, number>();
-const PROPS = new Map<number, Prop>(); // id → prop, for the click delegate
+const PROPS = new Map<number, ColorPickerProp>(); // id → prop, for the click delegate
 let counter = 0;
 let delegated = false;
 
@@ -264,7 +269,7 @@ function delegate(): void {
     e.preventDefault();
     if (e.type === "click") {
       const prop = PROPS.get(Number(row.dataset.cp));
-      if (prop) openPicker(prop, sw);
+      if (prop) openColorPicker(prop, sw);
     }
   };
   document.addEventListener("mousedown", handler, true);

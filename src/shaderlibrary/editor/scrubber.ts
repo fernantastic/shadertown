@@ -501,7 +501,12 @@ const NOT_SCRUBBABLE = new Set([
   "uniform", "varying", "attribute", "const", "in", "out", "inout", "if",
   "else", "for", "while", "do", "return", "discard", "struct", "break",
   "continue", "switch", "case", "default", "precision", "highp", "mediump",
-  "lowp", "true", "false", "layout",
+  "lowp", "true", "false", "layout", "sampler2D", "sampler3D", "samplerCube",
+  "sampler2DShadow", "samplerCubeShadow", "isampler2D", "isampler3D",
+  "isamplerCube", "usampler2D", "usampler3D", "usamplerCube", "uvec2", "uvec3",
+  "uvec4", "gl_FragCoord", "gl_FragColor", "gl_FrontFacing", "gl_PointCoord",
+  "gl_Position", "gl_VertexID", "gl_InstanceID", "gl_PrimitiveID", "gl_Layer",
+  "gl_ViewportIndex",
 ]);
 
 /** The identifier at a position — the caret may sit on it or just after it. */

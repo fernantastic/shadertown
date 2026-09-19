@@ -35,6 +35,7 @@
 
 import type * as Monaco from "monaco-editor";
 import type { UniformInfo } from "./CodePanel";
+import { openColorPicker } from "../utils/colorPicker";
 import {
   formatFloat,
   literalAt,
@@ -381,7 +382,8 @@ export class ScrubberWidget {
     // override path, which renames its declaration and adds a float of the
     // same name: a shader that no longer compiles, from a click on a word.
     if (!isScrubbableName(source, ident.name)) return;
-    if (!isScrubbableName(this.env.resolvedSource(), ident.name)) return;
+    const decl = declarationOf(source, ident.name);
+    if (!decl) return;
 
     // A uniform the panel already owns: scrub it where it lives.
     const info = this.env.uniformInfo(ident.name);
@@ -397,8 +399,6 @@ export class ScrubberWidget {
       }, info.values, info.min, info.max);
       return;
     }
-
-    const decl = declarationOf(source, ident.name);
 
     // A uniform declared here but not annotated: still a uniform, so drive it
     // straight rather than standing in for it.
@@ -895,6 +895,32 @@ export class ScrubberWidget {
     close.addEventListener("click", () => this.hide());
     head.appendChild(close);
     this.node.appendChild(head);
+
+    const colorTarget = this.mode === "identifier" && t.kind === "identifier" &&
+      (t.type === "vec3" || t.type === "vec4") &&
+      /colou?r|col/i.test(t.ident.name);
+    if (colorTarget) {
+      const color = document.createElement("input");
+      color.className = "code-scrubber-color";
+      color.type = "color";
+      color.title = "Open color picker";
+      const toHex = (value: number) => Math.max(0, Math.min(255, Math.round(value * 255))).toString(16).padStart(2, "0");
+      color.value = `#${toHex(this.values[0] ?? 0)}${toHex(this.values[1] ?? 0)}${toHex(this.values[2] ?? 0)}`;
+      const colorProp = {
+        value: this.values.length === 3 ? [...this.values, 1] : this.values.slice(),
+        onChange: (value: number[]) => {
+          this.values = value.slice(0, this.values.length);
+          color.value = `#${toHex(this.values[0] ?? 0)}${toHex(this.values[1] ?? 0)}${toHex(this.values[2] ?? 0)}`;
+          this.env.setUniform(this.uniformName, this.values);
+        },
+      };
+      color.addEventListener("click", (event) => {
+        event.preventDefault();
+        openColorPicker(colorProp, color);
+      });
+      this.node.appendChild(color);
+      return;
+    }
 
     const AXES = ["x", "y", "z", "w"];
     const multi = this.values.length > 1;

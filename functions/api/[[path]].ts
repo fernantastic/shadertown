@@ -442,7 +442,7 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
       `INSERT INTO sketch_revisions
        (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, source_revision_id, created_by, created_at)
        VALUES (?, ?, ?, ?, ?, 'create', ?, ?, ?, ?)`,
-    ).bind(revisionId, id, shader, tweaks, action, sourceRevisionId, user.id, now),
+    ).bind(revisionId, id, shader, tweaks, contentHash, action, sourceRevisionId, user.id, now),
   ];
   if (sourceSketchId) {
     const bundledTitle = String(body.sourceTitle ?? sourceSketchId).trim().slice(0, 120) || sourceSketchId;

@@ -47,6 +47,76 @@ npx wrangler d1 export restofus-f26 --remote --skip-confirmation --output=restof
 
 `migrations/0001_initial.sql` creates the two initial sections, five student accounts, and the professor account. Replace the seeded password hashes when rotating those initial credentials.
 
+## Common operations
+
+Run these commands from the repository directory.
+
+Install or update dependencies:
+
+~~~bash
+pnpm install
+~~~
+
+Create or update the local D1 database:
+
+~~~bash
+pnpm db:migrate:local
+~~~
+
+Apply database migrations to the live Cloudflare database:
+
+~~~bash
+pnpm db:migrate:remote
+~~~
+
+Start the full local site, including the local database:
+
+~~~bash
+pnpm dev:local
+~~~
+
+Check TypeScript without creating a build:
+
+~~~bash
+pnpm typecheck
+~~~
+
+Create a production build:
+
+~~~bash
+pnpm build
+~~~
+
+Deploy the web application to Cloudflare Pages. This also creates a fresh build:
+
+~~~bash
+pnpm deploy
+~~~
+
+Deploy the realtime worker:
+
+~~~bash
+pnpm deploy:realtime
+~~~
+
+Export a backup of the live database:
+
+~~~bash
+npx wrangler d1 export restofus-f26 --remote --skip-confirmation --output=restofus-f26.sql
+~~~
+
+Reset the local development password:
+
+~~~bash
+pnpm reset:local-password
+~~~
+
+Run the downsampling test:
+
+~~~bash
+pnpm test:downsampling
+~~~
+
 Cloud sketches contain `shader.frag`, `tweaks.json`, and `thumbnail.jpg`. The TypeScript experiment wrappers under `src/projects` are used only to bundle the categorized Professor sketches.
 
 ## Textures

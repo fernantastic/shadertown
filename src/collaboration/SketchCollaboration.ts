@@ -83,11 +83,20 @@ export class SketchCollaboration {
     model: Monaco.editor.ITextModel,
     editor: Monaco.editor.IStandaloneCodeEditor,
   ): Promise<void> {
+    if (model.isDisposed()) return;
     const { MonacoBinding } = await import("y-monaco");
-    const binding = new MonacoBinding(this.shader, model, new Set([editor]), this.provider.awareness);
+    if (model.isDisposed()) return;
+    let binding: { destroy(): void };
+    try {
+      binding = new MonacoBinding(this.shader, model, new Set([editor]), this.provider.awareness);
+    } catch (cause) {
+      if (model.isDisposed() && cause instanceof Error && cause.message === "Model is disposed!") return;
+      throw cause;
+    }
     this.bindings.add(binding);
     const disposal = model.onWillDispose(() => {
       this.bindings.delete(binding);
+      binding.destroy();
       disposal.dispose();
     });
   }
