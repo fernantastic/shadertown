@@ -26,7 +26,8 @@ export interface SketchSummary {
   sourceSketchId: string | null;
   sourceSketchTitle: string | null;
   sourceSketchType: "online" | "bundled" | null;
-  currentRevisionId: string;
+  savedRevisionId: string;
+  savedAt: string;
   createdAt: string;
   updatedAt: string;
   note: string;
@@ -61,9 +62,13 @@ export interface SketchProvenance {
 export interface SketchRevision {
   id: string;
   kind: "create" | "autosave" | "manual";
-  created_at: string;
-  created_by_name: string;
-  compiled: number;
+  action: "create" | "save" | "autosave" | "restore" | "fork" | "save_as" | "collaboration_snapshot";
+  sourceRevisionId: string | null;
+  trigger: "compile" | "tweak_change" | "periodic" | "collaboration_periodic" | null;
+  createdAt: string;
+  createdByName: string;
+  compiled: boolean;
+  saved: boolean;
   thumbnailUrl: string;
 }
 
@@ -154,6 +159,8 @@ export async function createSketch(input: {
   sourceCreatedAt?: string;
   editableBy?: "only_me" | "everyone";
   visibility?: SketchSummary["visibility"];
+  action?: "create" | "fork" | "save_as";
+  sourceRevisionId?: string;
 }): Promise<SketchSummary> {
   const response = await fetch("/api/sketches", {
     method: "POST",
@@ -165,7 +172,14 @@ export async function createSketch(input: {
 
 export async function saveRevision(
   id: string,
-  input: { shader?: string; tweaks?: unknown; kind?: "autosave" | "manual" },
+  input: {
+    shader?: string;
+    tweaks?: unknown;
+    kind: "autosave" | "manual";
+    action: "save" | "autosave" | "restore" | "collaboration_snapshot";
+    sourceRevisionId?: string;
+    trigger?: "compile" | "tweak_change" | "periodic" | "collaboration_periodic";
+  },
 ): Promise<{ id: string; unchanged: boolean }> {
   const response = await fetch(`/api/sketches/${encodeURIComponent(id)}/revisions`, {
     method: "POST",
@@ -193,14 +207,12 @@ export async function deleteSketch(id: string): Promise<void> {
 
 export async function saveThumbnail(
   id: string,
-  dataUrl: string,
-  revisionDataUrl?: string,
-  revisionId?: string,
+  input: { canonicalDataUrl?: string; revisionDataUrl?: string; revisionId?: string },
 ): Promise<void> {
   await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}/thumbnail`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dataUrl, revisionDataUrl, revisionId }),
+    body: JSON.stringify(input),
   }));
 }
 
@@ -293,5 +305,9 @@ export async function deleteStudent(id: string): Promise<void> {
 }
 
 export function emergencyDraftKey(id: string): string {
+  return `restofus_draft_${id}`;
+}
+
+export function legacyEmergencyDraftKey(id: string): string {
   return `restofus_emergency_${id}`;
 }

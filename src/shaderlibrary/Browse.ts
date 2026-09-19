@@ -237,7 +237,7 @@ async function copyThumbnail(toId: string): Promise<void> {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(blob);
   });
-  await Online.saveThumbnail(toId, dataUrl);
+  await Online.saveThumbnail(toId, { canonicalDataUrl: dataUrl });
 }
 
 async function createSketch(): Promise<void> {
@@ -336,21 +336,20 @@ async function render(list: BrowseList, push = true): Promise<void> {
     const sketches = await Online.listSketches(list === "recent" ? "my" : list);
     const categoryOrder = list === "rooms" ? [] : await Online.categories();
     if (requestId !== browseRequest) return;
-    sketches.sort((a, b) => list === "class" ? a.ownerName.localeCompare(b.ownerName) || b.updatedAt.localeCompare(a.updatedAt) : b.updatedAt.localeCompare(a.updatedAt));
-    sketches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    sketches.sort((a, b) => list === "class" ? a.ownerName.localeCompare(b.ownerName) || b.savedAt.localeCompare(a.savedAt) : b.savedAt.localeCompare(a.savedAt));
     if (list === "rooms") {
       for (const sketch of sketches) {
-        container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, sketch.visibility === "class" ? sketch.sectionName : sketch.visibility, relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.updatedAt).toLocaleString(), sketch, undefined, false, false, sketch.note, sketch.ownerName === currentUserName));
+        container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, sketch.visibility === "class" ? sketch.sectionName : sketch.visibility, relativeTime(sketch.savedAt)].filter(Boolean).join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, false, false, sketch.note, sketch.ownerName === currentUserName));
       }
       status.textContent = sketches.length ? "" : "No multiuser rooms yet.";
       return;
     }
     const addGroupedCard = (sketch: Online.SketchSummary, smaller = false) => card(
       sketch.title,
-      [sketch.ownerName, sketch.sectionName, smaller ? "" : relativeTime(sketch.updatedAt)].filter(Boolean).join(" · "),
+      [sketch.ownerName, sketch.sectionName, smaller ? "" : relativeTime(sketch.savedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
       `/sketch/${encodeURIComponent(sketch.id)}`,
-      new Date(sketch.updatedAt).toLocaleString(),
+      new Date(sketch.savedAt).toLocaleString(),
       smaller ? undefined : sketch,
       !smaller && list === "my" && sketch.manageable ? () => void openSketchSettings(sketch, () => void render("my")) : undefined,
       list === "my" && (sketch.visibility !== "private" || !!sketch.publicLink),

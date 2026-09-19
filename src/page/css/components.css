@@ -1268,6 +1268,23 @@
     background: var(--panel-color);
 }
 
+.revision-row.current-saved {
+    border-color: var(--accent-border);
+}
+
+.revision-draft,
+.revision-recovery-group {
+    background: var(--panel-color);
+}
+
+.revision-draft {
+    border: 1px solid var(--accent-border);
+}
+
+.revision-recovery-group > summary {
+    color: var(--text-color);
+}
+
 #admin-error {
     color: var(--error-color);
 }

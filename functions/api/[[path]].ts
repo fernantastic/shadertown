@@ -23,6 +23,8 @@ interface SketchRow {
   is_draft: number;
   class: string;
   current_revision_id: string;
+  saved_revision_id: string;
+  saved_at: string;
   source_sketch_id: string | null;
   public_slug: string | null;
   source_title?: string | null;
@@ -209,7 +211,8 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     sourceSketchId: row.source_sketch_id,
     sourceSketchTitle: row.source_title ?? null,
     sourceSketchType: row.source_type ?? null,
-    currentRevisionId: row.current_revision_id,
+    savedRevisionId: row.saved_revision_id,
+    savedAt: row.saved_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     note: row.note,
@@ -222,7 +225,7 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     room: roomActive(row) ? {
       id: row.room_id,
     } : null,
-    thumbnailUrl: `/api/sketches/${row.id}/thumbnail?v=${encodeURIComponent(row.updated_at)}`,
+    thumbnailUrl: `/api/sketches/${row.id}/thumbnail?v=${encodeURIComponent(row.saved_at)}`,
   };
 }
 
@@ -251,10 +254,31 @@ async function addRevision(
     "SELECT shader_frag, tweaks_json, content_hash FROM sketch_revisions WHERE id = ?",
   ).bind(sketch.current_revision_id).first<Record<string, string>>();
   if (!current) throw new Error("Current revision is missing");
-  const shader = typeof body.shader === "string" ? body.shader : current.shader_frag;
+  const kind = body.kind === "manual" ? "manual" : body.kind === "autosave" ? "autosave" : null;
+  const action = typeof body.action === "string" ? body.action : kind === "manual" ? "save" : "autosave";
+  if (!kind || !((kind === "manual" && ["save", "restore", "collaboration_snapshot"].includes(action)) ||
+    (kind === "autosave" && ["autosave", "collaboration_snapshot"].includes(action)))) {
+    throw new Error("Invalid revision action");
+  }
+  const trigger = body.trigger === undefined ? null : String(body.trigger);
+  if (trigger && !["compile", "tweak_change", "periodic", "collaboration_periodic"].includes(trigger)) {
+    throw new Error("Invalid revision trigger");
+  }
+  const sourceRevisionId = typeof body.sourceRevisionId === "string" ? body.sourceRevisionId : null;
+  if (sourceRevisionId) {
+    const source = await env.DB.prepare("SELECT id FROM sketch_revisions WHERE id = ? AND sketch_id = ?")
+      .bind(sourceRevisionId, sketch.id).first();
+    if (!source) throw new Error("Source revision not found");
+  }
+  const base = kind === "manual"
+    ? await env.DB.prepare("SELECT shader_frag, tweaks_json FROM sketch_revisions WHERE id = ?")
+      .bind(sketch.saved_revision_id).first<Record<string, string>>()
+    : current;
+  if (!base) throw new Error("Saved revision is missing");
+  const shader = typeof body.shader === "string" ? body.shader : base.shader_frag;
   const tweaksValue = body.tweaks;
   const tweaks = tweaksValue === undefined
-    ? current.tweaks_json
+    ? base.tweaks_json
     : typeof tweaksValue === "string"
       ? tweaksValue
       : JSON.stringify(tweaksValue);
@@ -262,7 +286,6 @@ async function addRevision(
   if (tweaks.length > 1000000) throw new Error("Invalid tweaks.json");
   JSON.parse(tweaks);
   const contentHash = await sha256(`${shader}\u0000${tweaks}`);
-  const kind = body.kind === "manual" ? "manual" : "autosave";
   if (kind === "autosave" && contentHash === current.content_hash) {
     return { id: sketch.current_revision_id, unchanged: true };
   }
@@ -270,15 +293,21 @@ async function addRevision(
   const now = new Date().toISOString();
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO sketch_revisions
-       (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(revisionId, sketch.id, shader, tweaks, contentHash, kind, user.id, now),
+       `INSERT INTO sketch_revisions
+       (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, source_revision_id, trigger, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(revisionId, sketch.id, shader, tweaks, contentHash, kind, action, sourceRevisionId, trigger, user.id, now),
     env.DB.prepare(
       kind === "manual"
-        ? "UPDATE sketches SET current_revision_id = ?, updated_at = ?, is_draft = 0 WHERE id = ?"
+        ? "UPDATE sketches SET current_revision_id = ?, saved_revision_id = ?, saved_at = ?, updated_at = ?, is_draft = 0 WHERE id = ?"
         : "UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?",
-    ).bind(revisionId, now, sketch.id),
+    ).bind(...(kind === "manual" ? [revisionId, revisionId, now, now, sketch.id] : [revisionId, now, sketch.id])),
+    ...(kind === "autosave" ? [env.DB.prepare(
+      `DELETE FROM sketch_revisions WHERE id IN (
+         SELECT id FROM sketch_revisions WHERE sketch_id = ? AND kind = 'autosave'
+         ORDER BY created_at DESC LIMIT -1 OFFSET 200
+       )`,
+    ).bind(sketch.id)] : []),
   ]);
   return { id: revisionId, unchanged: false };
 }
@@ -362,7 +391,7 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
      WHERE ${where}
-     ORDER BY k.updated_at DESC`,
+     ORDER BY k.saved_at DESC, k.created_at DESC`,
   ).bind(...args).all<SketchRow>();
   return json({ sketches: result.results.map((row) => sketchSummary(user, row)) });
 }
@@ -378,8 +407,11 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   const now = new Date().toISOString();
   const title = String(body.title ?? "Untitled Sketch").trim().slice(0, 120) || "Untitled Sketch";
   const contentHash = await sha256(`${shader}\u0000${tweaks}`);
+  const action = body.action === "fork" ? "fork" : body.action === "save_as" ? "save_as" : "create";
+  const sourceRevisionId = typeof body.sourceRevisionId === "string" ? body.sourceRevisionId : null;
   const sourceSketchId = typeof body.sourceSketchId === "string" ? body.sourceSketchId.slice(0, 128) : null;
   const requestedSourceType = body.sourceType === "bundled" ? "bundled" : "online";
+  if (sourceRevisionId && (!sourceSketchId || requestedSourceType !== "online")) return error("Invalid source revision");
   const editableBy = body.editableBy === "everyone" ? "everyone" : "only_me";
   const visibility = body.visibility === "class" || body.visibility === "professor" ? body.visibility : "private";
   if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
@@ -389,6 +421,11 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   if (sourceSketchId && requestedSourceType === "online") {
     source = await sketchById(env, sourceSketchId);
     if (!source || !canRead(user, source)) return error("Source sketch not found", 404);
+    if (sourceRevisionId) {
+      const sourceRevision = await env.DB.prepare("SELECT id FROM sketch_revisions WHERE id = ? AND sketch_id = ?")
+        .bind(sourceRevisionId, source.id).first();
+      if (!sourceRevision) return error("Source revision not found", 404);
+    }
     const lineage = await env.DB.prepare(
       `SELECT ancestor_id, depth, source_type, title, owner_name, source_created_at, forked_at
        FROM sketch_provenance WHERE sketch_id = ? ORDER BY depth`,
@@ -398,14 +435,14 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   const statements = [
     env.DB.prepare(
       `INSERT INTO sketches
-       (id, owner_id, section_id, class, title, visibility, editable_by, is_draft, current_revision_id, source_sketch_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-    ).bind(id, user.id, user.sectionId, user.className, title, visibility, editableBy, revisionId, sourceSketchId, now, now),
+       (id, owner_id, section_id, class, title, visibility, editable_by, is_draft, current_revision_id, saved_revision_id, saved_at, source_sketch_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, user.id, user.sectionId, user.className, title, visibility, editableBy, revisionId, revisionId, now, sourceSketchId, now, now),
     env.DB.prepare(
       `INSERT INTO sketch_revisions
-       (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, 'create', ?, ?)`,
-    ).bind(revisionId, id, shader, tweaks, contentHash, user.id, now),
+       (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, source_revision_id, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, 'create', ?, ?, ?, ?)`,
+    ).bind(revisionId, id, shader, tweaks, action, sourceRevisionId, user.id, now),
   ];
   if (sourceSketchId) {
     const bundledTitle = String(body.sourceTitle ?? sourceSketchId).trim().slice(0, 120) || sourceSketchId;
@@ -454,7 +491,7 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
 async function getSketch(env: Env, user: AppUser, id: string, revisionId?: string): Promise<Response> {
   const sketch = await sketchById(env, id);
   if (!sketch || !canRead(user, sketch)) return error("Sketch not found", 404);
-  const requestedRevision = revisionId ?? sketch.current_revision_id;
+  const requestedRevision = revisionId ?? sketch.saved_revision_id;
   const revision = await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
@@ -474,7 +511,7 @@ async function getSketch(env: Env, user: AppUser, id: string, revisionId?: strin
       revisionId: revision.id,
       revisionKind: revision.kind,
       revisionCreatedAt: revision.created_at,
-      historical: revision.id !== sketch.current_revision_id,
+      historical: revision.id !== sketch.saved_revision_id,
     },
   });
 }
@@ -487,7 +524,7 @@ async function getPublicSketch(env: Env, slug: string): Promise<Response> {
   const revision = await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
-  ).bind(sketch.current_revision_id, sketch.id).first<Record<string, string>>();
+  ).bind(sketch.saved_revision_id, sketch.id).first<Record<string, string>>();
   if (!revision) return error("Sketch not found", 404);
   const provenance = await env.DB.prepare(
     `SELECT ancestor_id AS ancestorId, depth, source_type AS sourceType, title, owner_name AS ownerName,
@@ -592,7 +629,7 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
       const room = env.ROOMS.get(env.ROOMS.idFromName(sketch.room_id!));
       await room.fetch(new Request("https://room.internal/snapshot", {
         method: "POST",
-        headers: { "x-room-user-id": user.id, "x-room-user-name": user.displayName },
+        headers: { "x-room-user-id": user.id, "x-room-user-name": user.displayName, "x-snapshot-kind": "manual" },
       }));
       updates.push(env.DB.prepare("UPDATE multiuser_rooms SET archived_at = ? WHERE id = ?").bind(now, sketch.room_id));
     }
@@ -611,18 +648,19 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
 async function saveThumbnail(request: Request, env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
   const body = await requestBody(request);
-  const match = String(body.dataUrl ?? "").match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
-  if (!match) return error("Invalid thumbnail");
-  const binary = Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0));
-  if (binary.byteLength > 1000000) return error("Thumbnail is too large", 413);
+  const canonicalDataUrl = body.canonicalDataUrl ?? body.dataUrl;
+  const match = canonicalDataUrl ? String(canonicalDataUrl).match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/) : null;
+  const revisionMatch = String(body.revisionDataUrl ?? "").match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
+  if (!match && !revisionMatch) return error("Invalid thumbnail");
+  const binary = match ? Uint8Array.from(atob(match[2]), (character) => character.charCodeAt(0)) : null;
+  if (binary && binary.byteLength > 1000000) return error("Thumbnail is too large", 413);
   const now = new Date().toISOString();
-  const updates = [
-    env.DB.prepare("UPDATE sketches SET thumbnail = ?, thumbnail_type = ?, updated_at = ? WHERE id = ?")
-      .bind(binary.buffer, match[1], now, sketch.id),
-  ];
-  if (body.revisionDataUrl !== undefined) {
-    const revisionMatch = String(body.revisionDataUrl).match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/);
-    if (!revisionMatch) return error("Invalid revision thumbnail");
+  const updates: D1PreparedStatement[] = [];
+  if (binary && match) {
+    updates.push(env.DB.prepare("UPDATE sketches SET thumbnail = ?, thumbnail_type = ?, updated_at = ? WHERE id = ?")
+      .bind(binary.buffer, match[1], now, sketch.id));
+  }
+  if (revisionMatch) {
     const revisionBinary = Uint8Array.from(atob(revisionMatch[2]), (character) => character.charCodeAt(0));
     if (revisionBinary.byteLength > 100000) return error("Revision thumbnail is too large", 413);
     const revisionId = typeof body.revisionId === "string" ? body.revisionId : sketch.current_revision_id;
@@ -681,11 +719,23 @@ async function getRevisionThumbnail(env: Env, user: AppUser, sketch: SketchRow, 
 async function listRevisions(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canRead(user, sketch)) return error("Sketch not found", 404);
   const result = await env.DB.prepare(
-    `SELECT r.id, r.kind, r.created_at, r.compiled, u.display_name AS created_by_name
-     FROM sketch_revisions r JOIN users u ON u.id = r.created_by
-     WHERE r.sketch_id = ? ORDER BY r.created_at DESC`,
-  ).bind(sketch.id).all();
-  return json({ revisions: result.results.map((row) => ({ ...row, thumbnailUrl: `/api/sketches/${sketch.id}/revisions/${row.id}/thumbnail` })) });
+     `SELECT r.id, r.kind, r.action, r.source_revision_id, r.trigger, r.created_at, r.compiled,
+             u.display_name AS created_by_name, CASE WHEN r.id = ? THEN 1 ELSE 0 END AS saved
+      FROM sketch_revisions r JOIN users u ON u.id = r.created_by
+      WHERE r.sketch_id = ? ORDER BY r.created_at DESC`,
+  ).bind(sketch.saved_revision_id, sketch.id).all();
+  return json({ revisions: result.results.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    action: row.action ?? (row.kind === "manual" ? "save" : row.kind),
+    sourceRevisionId: row.source_revision_id ?? null,
+    trigger: row.trigger ?? null,
+    createdAt: row.created_at,
+    createdByName: row.created_by_name,
+    compiled: Boolean(row.compiled),
+    saved: Boolean(row.saved),
+    thumbnailUrl: `/api/sketches/${sketch.id}/revisions/${row.id}/thumbnail`,
+  })) });
 }
 
 async function roomSketchById(env: Env, roomId: string): Promise<SketchRow | null> {
@@ -939,7 +989,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         }));
         if (!snapshot.ok) return error("Could not snapshot the collaborative sketch", 503);
         const current = await sketchById(env, sketch.id);
-        return json({ id: current?.current_revision_id ?? sketch.current_revision_id, unchanged: false });
+        return json({ id: current?.saved_revision_id ?? sketch.saved_revision_id, unchanged: false });
       }
       return json(await addRevision(env, user, sketch, await requestBody(request)));
     }

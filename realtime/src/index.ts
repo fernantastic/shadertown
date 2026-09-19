@@ -104,11 +104,11 @@ export class MultiuserRoom {
       return;
     }
     const revision = await this.env.DB.prepare(
-      `SELECT k.current_revision_id, k.title, k.note, k.category, k.class, k.section_id, k.visibility,
-              x.shader_frag, x.tweaks_json
+      `SELECT k.saved_revision_id, k.title, k.note, k.category, k.class, k.section_id, k.visibility,
+               x.shader_frag, x.tweaks_json
        FROM multiuser_rooms r
        JOIN sketches k ON k.id = r.sketch_id
-       JOIN sketch_revisions x ON x.id = k.current_revision_id
+       JOIN sketch_revisions x ON x.id = k.saved_revision_id
        WHERE r.id = ? AND r.archived_at IS NULL`,
     ).bind(roomId).first<{
       title: string;
@@ -177,7 +177,7 @@ export class MultiuserRoom {
     const tweaks = String(this.doc.getMap("room").get("tweaks") ?? "{}");
     const contentHash = await sha256(`${shader}\u0000${tweaks}`);
     const current = await this.env.DB.prepare(
-      `SELECT k.id AS sketch_id, k.owner_id, k.current_revision_id, x.content_hash
+       `SELECT k.id AS sketch_id, k.owner_id, k.current_revision_id, x.content_hash
        FROM multiuser_rooms r
        JOIN sketches k ON k.id = r.sketch_id
        JOIN sketch_revisions x ON x.id = k.current_revision_id
@@ -190,15 +190,23 @@ export class MultiuserRoom {
     await this.env.DB.batch([
       this.env.DB.prepare(
         `INSERT INTO sketch_revisions
-         (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(revisionId, current.sketch_id, shader, tweaks, contentHash, kind, editor, now),
-      this.env.DB.prepare(
-        kind === "manual"
-          ? "UPDATE sketches SET current_revision_id = ?, updated_at = ?, is_draft = 0 WHERE id = ?"
-          : "UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?",
-      ).bind(revisionId, now, current.sketch_id),
+          (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, trigger, created_by, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(revisionId, current.sketch_id, shader, tweaks, contentHash, kind,
+          kind === "manual" ? "collaboration_snapshot" : "collaboration_snapshot",
+          kind === "manual" ? null : "collaboration_periodic", editor, now),
+        this.env.DB.prepare(
+          kind === "manual"
+           ? "UPDATE sketches SET current_revision_id = ?, saved_revision_id = ?, saved_at = ?, updated_at = ?, is_draft = 0 WHERE id = ?"
+           : "UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?",
+        ).bind(...(kind === "manual" ? [revisionId, revisionId, now, now, current.sketch_id] : [revisionId, now, current.sketch_id])),
       this.env.DB.prepare("UPDATE multiuser_rooms SET updated_at = ? WHERE id = ?").bind(now, this.roomId),
+      ...(kind === "autosave" ? [this.env.DB.prepare(
+        `DELETE FROM sketch_revisions WHERE id IN (
+           SELECT id FROM sketch_revisions WHERE sketch_id = ? AND kind = 'autosave'
+           ORDER BY created_at DESC LIMIT -1 OFFSET 200
+         )`,
+      ).bind(current.sketch_id)] : []),
     ]);
     this.dirty = false;
     this.version++;
@@ -318,12 +326,18 @@ export class MultiuserRoom {
       await this.env.DB.batch([
         this.env.DB.prepare(
           `INSERT INTO sketch_revisions
-           (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, 'autosave', ?, ?)`,
-        ).bind(revisionId, current.sketch_id, shader, tweaks, contentHash, editor?.id ?? current.owner_id, now),
+          (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, trigger, created_by, created_at)
+          VALUES (?, ?, ?, ?, ?, 'autosave', 'collaboration_snapshot', 'collaboration_periodic', ?, ?)`,
+        ).bind(revisionId, current.sketch_id, shader, tweaks, editor?.id ?? current.owner_id, now),
         this.env.DB.prepare("UPDATE sketches SET current_revision_id = ?, updated_at = ? WHERE id = ?")
           .bind(revisionId, now, current.sketch_id),
         this.env.DB.prepare("UPDATE multiuser_rooms SET updated_at = ? WHERE id = ?").bind(now, this.roomId),
+        this.env.DB.prepare(
+          `DELETE FROM sketch_revisions WHERE id IN (
+             SELECT id FROM sketch_revisions WHERE sketch_id = ? AND kind = 'autosave'
+             ORDER BY created_at DESC LIMIT -1 OFFSET 200
+           )`,
+        ).bind(current.sketch_id),
       ]);
     }
     const changedAgain = this.version !== snapshotVersion;

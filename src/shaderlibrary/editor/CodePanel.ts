@@ -85,6 +85,7 @@ export interface CodePanelHost {
   sketchParams(): Record<string, unknown> | null;
   /** The tab's own settings, serialised, for save/revert. */
   sketchSnapshot(): string;
+  savedSketchSnapshot(): string | null;
   restoreSketchSnapshot(json: string): void;
   saveSketchSettings(): Promise<void>;
   hasUnsavedTweaks(): boolean;
@@ -141,10 +142,13 @@ export interface CodePanelHost {
   createPublicLink(): Promise<string>;
   revokePublicLink(): Promise<void>;
   forkSketch(): void;
+  restoreRevision(): void;
+  openSavedSketch(): void;
   openRevisions(): void;
   exportSketch(): void;
-  saveRuntimeSketch(files: Record<string, string>, newId?: string, title?: string): Promise<boolean>;
+  saveRuntimeSketch(files: Record<string, string>, newId?: string, title?: string, action?: "fork" | "save_as"): Promise<boolean>;
   autosaveRuntimeSketch(files: Record<string, string>): Promise<boolean>;
+  runtimeDraftSource(path: string): string | null;
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
   setSketchAspect(ratio: number | null): void;
@@ -546,7 +550,7 @@ export async function setupCodePanel(
   const compileErrors = editor.createDecorationsCollection();
   let compileErrorFrame: number | undefined;
   const syncCompileErrorLines = () => {
-    window.cancelAnimationFrame(compileErrorFrame);
+    if (compileErrorFrame !== undefined) window.cancelAnimationFrame(compileErrorFrame);
     compileErrorFrame = window.requestAnimationFrame(() => {
       editorMountEl.querySelectorAll(".view-line.compile-error").forEach((line) => {
         line.classList.remove("compile-error");
@@ -814,12 +818,19 @@ export async function setupCodePanel(
     sketchTab.onclick = () => openSketchView();
 
     const forkTab = document.getElementById("code-fork") as HTMLButtonElement;
+    const restoreRevision = document.getElementById("code-restore-revision") as HTMLButtonElement;
+    const backSaved = document.getElementById("code-back-saved") as HTMLButtonElement;
     const currentMetadata = host.onlineMetadata();
     const canManageSettings = !currentMetadata?.collaborative || currentMetadata.manageable;
     const publicViewer = host.publicViewer();
     sketchTab.hidden = publicViewer || !canManageSettings;
-    forkTab.hidden = !currentMetadata || currentMetadata.editable;
+    forkTab.hidden = !currentMetadata || currentMetadata.editable && !currentMetadata.historical;
+    forkTab.textContent = currentMetadata?.historical ? "fork this version" : "fork current draft";
     forkTab.onclick = () => void host.forkSketch();
+    restoreRevision.hidden = !currentMetadata?.historical || !currentMetadata.manageable;
+    restoreRevision.onclick = () => void host.restoreRevision();
+    backSaved.hidden = !currentMetadata?.historical;
+    backSaved.onclick = () => void host.openSavedSketch();
 
     if (saveSketchTab) {
       saveSketchTab.hidden = !canManageSettings;
@@ -877,8 +888,9 @@ export async function setupCodePanel(
       // A draft from before a reload wins over the file, so a refresh never
       // silently throws away what you were writing.
       const metadata = host.onlineMetadata();
-      const draft = metadata?.historical || metadata?.collaborative
-        ? undefined
+      if (metadata) writeDraft(file.path, null);
+      const draft = metadata
+        ? metadata.historical || metadata.collaborative ? undefined : host.runtimeDraftSource(file.path) ?? undefined
         : readDrafts()[file.path];
       const text = draft ?? onDisk;
       file.diskText = onDisk;
@@ -896,7 +908,7 @@ export async function setupCodePanel(
           writeDraft(file.path, null);
         } else {
           file.dirty = value !== file.diskText;
-          writeDraft(file.path, file.dirty ? value : null);
+          writeDraft(file.path, metadata ? null : file.dirty ? value : null);
         }
         lastEditAt = Date.now();
         renderTabs();
@@ -929,8 +941,9 @@ export async function setupCodePanel(
     active = file;
     editor.setModel(file.model);
     renderTabs();
-    const name = host.onlineMetadata()?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
-    setStatus(`opened ${String(name)}`);
+    const metadata = host.onlineMetadata();
+    const name = metadata?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
+    setStatus(metadata?.historical ? `viewing historical revision of ${String(name)}` : `opened ${String(name)}`);
     if (pendingCompileError) setCompileError(pendingCompileError);
   };
 
@@ -953,7 +966,7 @@ export async function setupCodePanel(
         if (!error) setStatus(`${file.path} — compiled`, "ok");
         await syncVisibleFiles();
         renderTabs();
-        if (autosaved) setStatus("autosaved", "ok");
+        if (autosaved) setStatus("draft autosaved locally", "ok");
       });
     return compileQueue;
   };
@@ -1034,7 +1047,10 @@ export async function setupCodePanel(
     if (!window.confirm("Discard all unsaved changes?")) return;
     for (const file of allFiles) writeDraft(file.path, null);
     const id = host.activeExperimentId();
-    if (id) localStorage.removeItem(`restofus_emergency_${id}`);
+    if (id) {
+      localStorage.removeItem(`restofus_draft_${id}`);
+      localStorage.removeItem(`restofus_emergency_${id}`);
+    }
     await host.restoreSavedSketch();
     for (const file of allFiles) {
       const text = await readSource(file.path, loaderFor(file.path));
@@ -1706,7 +1722,7 @@ export async function setupCodePanel(
     fixedResolutionRow.hidden = !fixedResolutionEnabled.checked;
     fixedResolution.value = String(state.fixedResolution ?? 512);
     const globalDownsample = readUserSettings().downsampleOverride;
-    const warnings = sketchRenderWarnings(state, globalDownsample);
+    const warnings = sketchRenderWarnings(state, globalDownsample ?? null);
     downsampleWarning.hidden = warnings.length === 0;
     downsampleWarning.textContent = warnings.join(" ");
     const size = host.renderResolution();
@@ -2063,7 +2079,7 @@ export async function setupCodePanel(
       const liveFiles = await liveSketchFiles(expId);
       if (host.runtimeSketchIndexSource()) {
         const title = `Sketch ${name.slice(0, 8)}`;
-        await host.saveRuntimeSketch(liveFiles, name, title);
+        await host.saveRuntimeSketch(liveFiles, name, title, "save_as");
         return;
       }
       await host.saveSketchAs(name, liveFiles);
@@ -2299,7 +2315,7 @@ export async function setupCodePanel(
     // A launched sketch takes its saved framing straight away — the aspect is
     // part of how the sketch looks, not something you re-apply each time.
     if (!captureView) host.capture.setSketchAspect(host.sketchAspect());
-    savedSketch = host.sketchSnapshot();
+    savedSketch = host.savedSketchSnapshot() ?? host.sketchSnapshot();
     renderSettingsDirty = false;
     savedScreenshotRevision = host.screenshotRevision();
     const expId = host.activeExperimentId();

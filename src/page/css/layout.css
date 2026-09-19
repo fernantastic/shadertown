@@ -1644,6 +1644,25 @@ main {
     margin-right: 0.5rem;
 }
 
+.revision-draft,
+.revision-recovery-group {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.revision-draft > div {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.revision-recovery-group > summary {
+    cursor: pointer;
+}
+
+.revision-recovery-group > .revision-row {
+    margin-top: 0.5rem;
+}
+
 body.online-readonly #code-save,
 body.online-readonly #code-save-sketch {
     display: none !important;
