@@ -1,5 +1,4 @@
 import * as Online from "../online";
-import commonShaderSource from "./includes/common.frag?raw";
 import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
 import { makeZip } from "../zip";
 import { readUserSettings, writeUserSettings } from "./downsampling";
@@ -14,7 +13,7 @@ async function exportAll(): Promise<void> {
     gallery.push({ title: sketch.title, folder, thumbnail: !!sketch.thumbnailUrl });
     archive[`${folder}/shader.frag`] = pack.shader;
     archive[`${folder}/tweaks.json`] = JSON.stringify(pack.tweaks, null, 2);
-    archive[`${folder}/index.html`] = sketchExportHtml(sketch.title, pack.shader, commonShaderSource, pack.tweaks, null);
+    archive[`${folder}/index.html`] = sketchExportHtml(sketch.title, pack.shader, pack.tweaks, null);
     if (sketch.thumbnailUrl) {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}/thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());

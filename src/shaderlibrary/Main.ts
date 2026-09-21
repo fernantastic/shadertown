@@ -35,7 +35,6 @@ import { setupCodePanel, type CodePanelHandle } from "./editor/CodePanel";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
-import commonShaderSource from "./includes/common.frag?raw";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import { makeZip } from "../zip";
@@ -1219,7 +1218,7 @@ async function exportActiveSketch(): Promise<void> {
   const archive: Record<string, string | Uint8Array> = {
     "shader.frag": shader,
     "tweaks.json": JSON.stringify(tweaks.filePayload(), null, 2),
-    "index.html": sketchExportHtml(runtimeSketch?.title ?? activeExperimentId, shader, commonShaderSource, tweaks.filePayload(), tweaks.sketchAspect),
+    "index.html": sketchExportHtml(runtimeSketch?.title ?? activeExperimentId, shader, tweaks.filePayload(), tweaks.sketchAspect),
   };
   const thumbnail = await thumbnailUrlFor(activeExperimentId);
   if (thumbnail) {

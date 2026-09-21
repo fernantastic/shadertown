@@ -3,7 +3,6 @@ import { randomUUID } from "../uuid";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
-import commonShaderSource from "./includes/common.frag?raw";
 import { makeZip } from "../zip";
 import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
@@ -274,7 +273,7 @@ async function exportAll(): Promise<void> {
     gallery.push({ title: sketch.title, folder: folder.slice(0, -1), thumbnail: !!sketch.thumbnailUrl });
     archive[`${folder}shader.frag`] = pack.shader;
     archive[`${folder}tweaks.json`] = JSON.stringify(pack.tweaks, null, 2);
-    archive[`${folder}index.html`] = sketchExportHtml(sketch.title, pack.shader, commonShaderSource, pack.tweaks, null);
+    archive[`${folder}index.html`] = sketchExportHtml(sketch.title, pack.shader, pack.tweaks, null);
     if (sketch.thumbnailUrl) {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
