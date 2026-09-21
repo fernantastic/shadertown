@@ -2612,6 +2612,15 @@ function loop(): void {
 /** Capture the current frame, downscaled to the thumbnail aspect, and save it to
  *  the active sketch's `<experiment-dir>/thumbnail.jpg` (dev-server only). */
 async function captureThumbnail(): Promise<void> {
+  try {
+    await captureThumbnailFrame();
+  } finally {
+    const waiters = screenshotWaiters.splice(0);
+    for (const resolve of waiters) resolve();
+  }
+}
+
+async function captureThumbnailFrame(): Promise<void> {
   if (!activeExperimentId) {
     // Nothing is loaded, so there is no directory to write into. Reported
     // rather than returned quietly: to the person pressing the button this is
@@ -2664,8 +2673,6 @@ async function captureThumbnail(): Promise<void> {
     pendingThumbnailDataUrl = dataUrl;
     pendingRevisionThumbnailDataUrl = revisionDataUrl;
     screenshotRevision++;
-    const waiters = screenshotWaiters.splice(0);
-    for (const resolve of waiters) resolve();
     // The endpoint rejects an unsafe id with 400 and an unknown sketch with
     // 404, and both come back as a perfectly successful fetch â€” so without
     // this the button reports a save that never touched the disk. There is no
@@ -2678,8 +2685,6 @@ async function captureThumbnail(): Promise<void> {
   } catch (err) {
     console.error("Screenshot save failed", err);
     tweaks?.setScreenshotStatus("failed");
-    const waiters = screenshotWaiters.splice(0);
-    for (const resolve of waiters) resolve();
   }
 }
 
