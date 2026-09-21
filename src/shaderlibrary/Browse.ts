@@ -7,6 +7,65 @@ import { makeZip } from "../zip";
 import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 import { closePopupOnBackdrop } from "./popup";
+import browseSidesFrag from "../shaders/browse_sides.frag?raw";
+
+function initBrowseSides(): void {
+  const vertex = `#version 300 es
+in vec2 a_position;
+void main() { gl_Position = vec4(a_position, 0.0, 1.0); }`;
+  const canvases = document.querySelectorAll<HTMLCanvasElement>("#browse-side-left canvas, #browse-side-right canvas");
+  const resize = (canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) => {
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      gl.viewport(0, 0, width, height);
+    }
+  };
+  const programs = Array.from(canvases).map((canvas) => {
+    const gl = canvas.getContext("webgl2");
+    if (!gl) return null;
+    const compile = (type: number, source: string) => {
+      const shader = gl.createShader(type);
+      if (!shader) return null;
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return null;
+      return shader;
+    };
+    const program = gl.createProgram();
+    const vert = compile(gl.VERTEX_SHADER, vertex);
+    const frag = compile(gl.FRAGMENT_SHADER, `#version 300 es\n${browseSidesFrag}`);
+    if (!program || !vert || !frag) return null;
+    gl.attachShader(program, vert);
+    gl.attachShader(program, frag);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const position = gl.getAttribLocation(program, "a_position");
+    const resolution = gl.getUniformLocation(program, "u_resolution");
+    const time = gl.getUniformLocation(program, "u_time");
+    return { canvas, gl, program, position, resolution, time };
+  }).filter((value): value is NonNullable<typeof value> => value !== null);
+  const start = performance.now();
+  const draw = (now: number) => {
+    for (const { canvas, gl, program, position, resolution, time } of programs) {
+      resize(canvas, gl);
+      gl.useProgram(program);
+      gl.enableVertexAttribArray(position);
+      gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+      gl.uniform2f(resolution, canvas.width, canvas.height);
+      gl.uniform1f(time, (now - start) / 1000);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+}
 
 async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => void): Promise<void> {
   const [user, sections, categories, classes] = await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
@@ -450,6 +509,7 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("library-export-all")!.addEventListener("click", () => void exportAll());
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
+  initBrowseSides();
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-browse")!.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
