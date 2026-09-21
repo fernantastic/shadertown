@@ -81,6 +81,7 @@ export const THUMBNAIL_ASPECT_RATIO = {
 export const SHADER_PIXEL_SCALE = 0.7;
 
 let timelinesEnabled = true;
+let autosaveDisabled = false;
 
 async function loadFeatures(): Promise<void> {
   document.body.classList.add("codeeditor-show-uniform-values");
@@ -88,6 +89,7 @@ async function loadFeatures(): Promise<void> {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
     if (!response.ok) return;
     const features = (await response.json()) as {
+      autosave?: boolean;
       timelines?: boolean;
       showDebugViewOptions?: boolean;
       showDetailedPassSettings?: boolean;
@@ -95,6 +97,7 @@ async function loadFeatures(): Promise<void> {
       hidePasses?: boolean;
       codeeditor?: { showUniformValuesInCode?: boolean };
     };
+    autosaveDisabled = features.autosave !== true;
     timelinesEnabled = features.timelines !== false;
     document.body.classList.toggle(
       "debug-view-options-disabled",
@@ -112,6 +115,7 @@ async function loadFeatures(): Promise<void> {
     document.body.classList.toggle("hide-passes", features.hidePasses !== false);
   } catch {
     timelinesEnabled = true;
+    autosaveDisabled = false;
     document.body.classList.add("debug-view-options-disabled");
     document.body.classList.add("detailed-pass-settings-disabled");
     document.body.classList.add("hide-variations");
@@ -1434,7 +1438,7 @@ async function flushRuntimeRecovery(): Promise<void> {
   runtimeRecoveryTimer = undefined;
   const pending = pendingRuntimeRecovery;
   pendingRuntimeRecovery = null;
-  if (!pending || runtimeSketch !== pending.sketch || runtimeSave) return;
+  if (autosaveDisabled || !pending || runtimeSketch !== pending.sketch || runtimeSave) return;
   const signature = JSON.stringify([pending.shader, pending.tweaks]);
   if (signature === lastRuntimeRecoveryContent) return;
   const upload = runtimeRevisionQueue
@@ -1469,6 +1473,7 @@ async function autosaveRuntimeSketch(
 ): Promise<boolean> {
   const current = runtimeSketch;
   if (
+    autosaveDisabled ||
     !current ||
     !current.editable ||
     current.historical ||
