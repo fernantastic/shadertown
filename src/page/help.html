@@ -1,14 +1,24 @@
 <dialog id="help-popup" class="popup help-popup" aria-labelledby="help-popup-title">
   <div class="popup-header">
-    <h2 id="help-popup-title">Help</h2>
+    <h3 id="help-popup-title">Help</h3>
     <div class="popup-header-actions">
       <button id="help-close" type="button"><span class="icon-label" data-icon="symbol cross delete remove multiply"></span>CLOSE</button>
     </div>
   </div>
+  <div id="help-tabs">
+      <!--<button class="active" type="button" data-list="doc"><span class="icon-label" data-icon="object fire extinguisher"></span>Documentation</button>-->
+    <button class="active" type="button" data-list="recent"><span class="icon-label" data-icon="symbol heart love like save"></span>Shader Variables</button>
+    <button type="button" data-list="class"><span class="icon-label" data-icon="animal fish hatchery"></span>Links</button>
+    <button type="button" data-list="professor"><span class="icon-label" data-icon="animal dog"></span>About</button>
+  </div>
   <div class="help-popup-content">
-    <h2>Available variables</h2>
-    <p>These are the variables  available in the shader code.</p>
-    <ul style="font-family: var(--font-monospace);">
+    <section data-help-section="doc" hidden>
+      <h2>Documentation</h2>
+      <p>These are the variables available in the shader code.</p>
+    </section>
+    <section data-help-section="recent">
+      <h2>Available variables</h2>
+      <ul class="help-variable-list">
       <li>float<strong> u_time</strong> -  elapsed time in seconds</li>
       <li><strong>vec2 u_resolution</strong> - canvas resolution in pixels</li>
       <li><strong>float u_aspect</strong> - canvas width divided by height</li>
@@ -19,13 +29,19 @@
       <li><strong>TAU</strong> - 2 * PI</li>
       <li><strong>SURF_DIST</strong> - 0.001</li>
       <li><strong>EPSILON</strong> - 0.0001</li>
-    </ul>
-    <h2>About</h2>
-    <p>Made by <a href="http://byfernando.com" target="_blank">Fernando Ramallo</a></p>
-    <p><strong>AI Disclosure</strong></p>
-    <small>LLM-based tools hosted by OpenAI, Anthropic and Opencode were used to create scaffolding code, package management, server-side setup, build and deployment and generate parts of this tool. <br/>Actual shader code running the sketches was written manually.<br/> CSS styling was done mostly by hand.</small>
-    <p><strong>Third Party Packages</strong></p>
-    <ul>
+      </ul>
+    </section>
+    <section data-help-section="class" hidden>
+
+    </section>
+    <section data-help-section="professor" hidden>
+      <h2>About</h2>
+      <p>Shaders for the Rest of Us - SFPC 2026. Teacher: <a href="http://byfernando.com" target="_blank">Fernando Ramallo</a>. TA: <a href="https://www.jonathanbrodsky.com/" target="_blank">Jonathan Brodsky</a></p>
+      <p>This page by <a href="http://byfernando.com" target="_blank">Fernando Ramallo</a></p>
+      <p><strong>AI Disclosure</strong></p>
+      <small>LLM-based tools hosted by OpenAI, Anthropic and Opencode were used to create scaffolding code, package management, server-side setup, build and deployment and generate parts of this tool. <br/>Actual shader code running the sketches was written manually.<br/> CSS styling was done mostly by hand.</small>
+      <h2>Third Party Packages</h2>
+      <ul>
       <li><a href="https://fonts.cdnfonts.com/css/neue-haas-grotesk-display-pro">Neue Haas Grotesk Display Pro</a></li>
       <li><a href="https://github.com/apancik/public-domain-icons">Public Domain Icons</a>.</li>
       <li><a href="https://github.com/microsoft/monaco-editor">Monaco Editor</a> :  GLSL code editing.</li>
@@ -40,6 +56,7 @@
       <li><a href="https://github.com/Vanilagy/mediabunny">Mediabunny</a> :  MPL-2.0.</li>
       <li><a href="https://lukewasthefish.itch.io/lukes-generic-textures">Luke’s Generic Textures</a>, <a href="https://polyhaven.com/hdris">Poly Haven Environment Maps</a>, and <a href="https://opengameart.org/content/700-noise-textures">Screaming Brain Noise Texture Pack</a> :  CC0-1.0.</li>
       <li><a href="https://github.com/CyberAgentGameEntertainment/NovaShader">NOVA Shader sample textures</a> :  MIT.</li>
-    </ul>
+      </ul>
+    </section>
   </div>
 </dialog>

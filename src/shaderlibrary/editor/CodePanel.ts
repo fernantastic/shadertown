@@ -844,7 +844,14 @@ export async function setupCodePanel(
       ? "Sketch settings: parameters"
       : "Sketch settings: parameters and timelines";
     if (sketchView) sketchTab.classList.add("active");
-    sketchTab.onclick = () => openSketchView();
+    sketchTab.onclick = () => {
+      if (sketchView) {
+        const file = active ?? files[0];
+        if (file) void openFile(file);
+        return;
+      }
+      openSketchView();
+    };
 
     const forkTab = document.getElementById("code-fork") as HTMLButtonElement;
     const restoreRevision = document.getElementById("code-restore-revision") as HTMLButtonElement;

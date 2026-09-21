@@ -1235,10 +1235,28 @@
 .help-popup {
     width: min(48rem, calc(100% - 2rem));
     max-height: calc(100% - 2rem);
+    margin: 1rem auto auto;
 }
 
 .help-popup-content {
     overflow: auto;
+}
+
+#help-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1rem 0;
+}
+
+#help-tabs button.active {
+    color: var(--button-dark-color) !important;
+    background: var(--button-dark-background) !important;
+    border-color: var(--button-dark-border) !important;
+}
+
+.help-variable-list {
+    font-family: var(--font-monospace);
 }
 
 .user-popup {
@@ -1354,6 +1372,7 @@ button {
 }
 
 #library-tabs button.active,
+#library-filter button.active,
 #code-tabs .code-tab.active,
 #code-header .code-tab.active {
     color: var(--button-dark-color) !important;
@@ -1405,4 +1424,53 @@ button {
 
 .library-card-copy button {
     font-size: var(--font-size-small);
+}
+.icons-page-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--page-padding);
+    margin-bottom: var(--page-padding);
+}
+
+.icons-page-header h1 {
+    margin-bottom: .35rem;
+}
+
+.icons-page-header p {
+    opacity: .7;
+}
+
+.icons-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+    gap: .5rem;
+}
+
+button.icon-card {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 1rem;
+    border: 0;
+}
+
+button.icon-card > span {
+    width: 75%;
+    height: 75%;
+    background-color: currentColor;
+}
+
+button.icon-card:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.icons-status {
+    position: fixed;
+    right: var(--page-padding);
+    bottom: var(--page-padding);
+    min-height: 1.2em;
 }
