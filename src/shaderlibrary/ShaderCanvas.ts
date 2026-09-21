@@ -751,6 +751,7 @@ export class ShaderCanvas {
     resolvedSource: string;
     onReady: () => void;
     onError?: (message: string) => void;
+    onCancel?: () => void;
   } | null = null;
 
   /**
@@ -1048,13 +1049,7 @@ export class ShaderCanvas {
    *  and everything keyed to a program (uniform locations, sampler units,
    *  textures) has to go with it. */
   private resetForLoad(fragSource: string): void {
-    // Drop any recompile that was still pending for the previous shader.
-    if (this.pendingRecompile) {
-      this._gl.deleteShader(this.pendingRecompile.vs);
-      this._gl.deleteShader(this.pendingRecompile.fs);
-      this._gl.deleteProgram(this.pendingRecompile.program);
-      this.pendingRecompile = null;
-    }
+    this.cancelPendingRecompile();
     // Clean up previous shader and second-pass resources
     if (this._chain) {
       this.disposeChain();
@@ -1326,9 +1321,20 @@ export class ShaderCanvas {
     fragSource: string,
     onReady: () => void,
     onError: (message: string) => void,
+    onCancel?: () => void,
   ): void {
     const resolvedSource = this.preprocessShader(fragSource);
-    this.queueShaderRecompile(fragSource, resolvedSource, onReady, onError);
+    this.queueShaderRecompile(fragSource, resolvedSource, onReady, onError, onCancel);
+  }
+
+  private cancelPendingRecompile(): void {
+    const pending = this.pendingRecompile;
+    if (!pending) return;
+    this.pendingRecompile = null;
+    this._gl.deleteShader(pending.vs);
+    this._gl.deleteShader(pending.fs);
+    this._gl.deleteProgram(pending.program);
+    pending.onCancel?.();
   }
 
   private queueShaderRecompile(
@@ -1336,13 +1342,9 @@ export class ShaderCanvas {
     resolvedSource: string,
     onReady: () => void,
     onError?: (message: string) => void,
+    onCancel?: () => void,
   ): void {
-    if (this.pendingRecompile) {
-      this._gl.deleteShader(this.pendingRecompile.vs);
-      this._gl.deleteShader(this.pendingRecompile.fs);
-      this._gl.deleteProgram(this.pendingRecompile.program);
-      this.pendingRecompile = null;
-    }
+    this.cancelPendingRecompile();
 
     // When multi-pass, inject the define for the first-pass program
     const firstPassSource = this.hasSecondPass
@@ -1364,6 +1366,7 @@ export class ShaderCanvas {
       resolvedSource,
       onReady,
       onError,
+      onCancel,
     };
 
     if (!this.extParallel) {
