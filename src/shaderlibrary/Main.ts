@@ -2992,7 +2992,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             const current = runtimeSketch;
             if (!current) throw new Error("No online sketch is open");
             await Online.deleteSketch(current.id);
-            await openLibrary("my");
+            codePanel?.setNavigatingAway(true);
+            window.location.href = "/browse?list=my";
           },
           openRevisions: () => void showRevisions(),
           exportSketch: () => void exportActiveSketch(),

@@ -1851,7 +1851,7 @@ export async function setupCodePanel(
       create: host.createPublicLink,
       revoke: host.revokePublicLink,
     }));
-    if (metadata?.editable && !metadata.historical && !metadata.transient) {
+    if (metadata?.manageable && !metadata.historical && !metadata.transient) {
       const deleteButton = document.createElement("button");
       deleteButton.type = "button";
       deleteButton.className = "code-sketch-save button-accent";
