@@ -553,11 +553,6 @@ export async function setupCodePanel(
     editorMountEl.querySelectorAll(".view-line.compile-error").forEach((line) => {
       line.classList.remove("compile-error");
     });
-    const viewLines = [...editorMountEl.querySelectorAll<HTMLElement>(".view-line")];
-    editorMountEl.querySelectorAll<HTMLElement>(".cdr.compile-error").forEach((error) => {
-      const top = error.parentElement?.style.top;
-      viewLines.find((line) => line.style.top === top)?.classList.add("compile-error");
-    });
   };
   const syncCompileErrorLines = () => {
     if (compileErrorFrame !== undefined) window.cancelAnimationFrame(compileErrorFrame);
@@ -591,7 +586,7 @@ export async function setupCodePanel(
       range: new monaco.Range(line, 1, line, 1),
       options: {
         isWholeLine: true,
-        className: "compile-error",
+        inlineClassName: "compile-error",
         lineNumberClassName: "compile-error",
       },
     })));

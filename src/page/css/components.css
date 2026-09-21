@@ -231,6 +231,10 @@
     background-color: var(--error-background);
 }
 
+.monaco-editor .view-line .compile-error {
+    background-color: var(--error-background);
+}
+
 #code-status.ok {
     color: var(--accent-color);
 }
