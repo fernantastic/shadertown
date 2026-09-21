@@ -371,10 +371,12 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   let where = "k.owner_id = ?";
   let args: unknown[] = [user.id];
   if (list === "class") {
-    where = user.role === "admin" ? "k.visibility = 'class'" : "k.visibility = 'class' AND k.section_id = ?";
+    where = user.role === "admin"
+      ? "k.visibility = 'class' AND k.editable_by != 'everyone'"
+      : "k.visibility = 'class' AND k.editable_by != 'everyone' AND k.section_id = ?";
     args = user.role === "admin" ? [] : [user.sectionId];
   } else if (list === "professor") {
-    where = "k.visibility = 'professor'";
+    where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
     args = [];
   } else if (list === "all") {
     if (user.role !== "admin") return error("Forbidden", 403);
@@ -757,7 +759,7 @@ async function listRooms(env: Env, user: AppUser): Promise<Response> {
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
-     WHERE r.archived_at IS NULL AND k.editable_by = 'everyone'
+     WHERE r.archived_at IS NULL AND k.editable_by = 'everyone' AND k.visibility != 'private'
        AND (? = 'admin' OR k.owner_id = ? OR k.visibility = 'professor' OR (k.visibility = 'class' AND k.section_id = ?))
      ORDER BY r.updated_at DESC`,
   ).bind(user.role, user.id, user.sectionId).all<SketchRow>();

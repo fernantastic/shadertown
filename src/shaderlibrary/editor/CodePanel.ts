@@ -1128,12 +1128,10 @@ export async function setupCodePanel(
   // addAction rather than addCommand: it registers a real editor action, which
   // binds the keystroke reliably and shows up in the command palette.
   editor.addAction({
-    id: "shaderlibrary.saveSource",
-    label: "Save shader source to disk",
+    id: "shaderlibrary.saveAs",
+    label: "Save shader as",
     keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-    run: () => {
-      if (active) void save(active);
-    },
+    run: () => void saveAs(),
   });
 
   saveBtn.addEventListener("click", () => {
