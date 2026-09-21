@@ -261,7 +261,7 @@ function shaderErrorLines(error: string, label: string): number[] {
 function shaderErrorStatus(error: string): string {
   const match = /(?:^|\s)([^:\s]+):(\d+):/.exec(error);
   return match
-    ? `${match[1]}:${match[2]} - See browser console...`
+    ? `Shader error: ${match[1]}:${match[2]}`
     : "Shader error - See browser console...";
 }
 
@@ -971,7 +971,7 @@ export async function setupCodePanel(
         file.pending = false;
         compileBtn.classList.remove("pending");
         if (error) setStatus(shaderErrorStatus(error), "error");
-        else setStatus(`${file.path} — compiled`, "ok");
+        else setStatus(`compiled`, "ok");
         await syncVisibleFiles();
         renderTabs();
         if (autosaved) setStatus("draft autosaved locally", "ok");
@@ -985,7 +985,7 @@ export async function setupCodePanel(
       // leave it to you to decide when to interrupt it.
       file.pending = true;
       compileBtn.classList.add("pending");
-      setStatus(`${file.path} — edited, press compile`);
+      setStatus(`edited, press compile`);
       return;
     }
     window.clearTimeout(recompileTimer);
