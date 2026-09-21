@@ -1444,6 +1444,37 @@ button[hidden] {
     min-height: 0;
 }
 
+#browse-page {
+    display: flex;
+    padding: 0;
+}
+
+#browse-side-left,
+#browse-side-right {
+    flex: 0 0 4rem;
+    min-height: 100%;
+    background: var(--browse-side-color);
+}
+
+#browse-side-left canvas,
+#browse-side-right canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+#browse-page #library-panel {
+    flex: 1 1 auto;
+    margin: 0 2rem;
+}
+
+@media (max-width: 900px) {
+    #browse-side-left,
+    #browse-side-right {
+        display: none;
+    }
+}
+
 #home-panel {
     width: min(48rem, 100%);
     margin: 12vh auto 0;
@@ -1523,7 +1554,6 @@ main {
     position: relative;
     display: grid;
     grid-template-rows: 280px 1fr;
-    height: auto;
     overflow: hidden;
     min-width: 0;
 }
@@ -1549,9 +1579,10 @@ main {
 }
 
 .library-card:not(.library-card-smaller) .library-card-copy {
-    grid-template-rows: 1.5em auto auto minmax(0, 1fr) auto;
-    row-gap: 0;
-    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    height: var(--library-card-copy-height);
 }
 
 .library-card:not(.library-card-smaller) {
@@ -1563,15 +1594,12 @@ main {
     height: 100%;
 }
 
-.library-card:not(.library-card-smaller) .library-card-copy-no-fork {
-    grid-template-rows: 1.5em auto minmax(0, 1fr) auto;
-}
 
 .library-card-title {
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 1;
+    -webkit-line-clamp: 3;
 }
 
 .library-card-meta,
@@ -1589,8 +1617,18 @@ main {
     line-height: normal;
 }
 
+.library-card-note {
+    display: -webkit-box;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+
 .library-card-actions {
     display: flex;
+    flex: 0 0 auto;
     flex-wrap: nowrap;
     gap: 0.25rem;
     margin-top: 0.25rem;
@@ -1611,7 +1649,15 @@ main {
 
 .library-card-smaller {
     width: 9rem;
+    height: var(--library-card-small-height);
+    grid-template-rows: auto auto;
     justify-self: start;
+}
+
+.library-card-smaller .library-card-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .library-card:not(.library-card-smaller) {
@@ -1627,6 +1673,7 @@ main {
 .library-recent {
     grid-column: 1 / -1;
     display: flex;
+    align-items: flex-start;
     flex-wrap: wrap;
     gap: 0.9rem;
     justify-content: flex-start;

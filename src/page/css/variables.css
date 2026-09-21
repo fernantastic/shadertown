@@ -51,6 +51,8 @@
     --radius: 0;
     --header-height: 1.6rem;
     --library-card-height: 24rem;
+    --library-card-copy-height: 10rem;
+    --library-card-small-height: 13rem;
     --popup-backdrop-tile-size: 38px 45px;
     --popup-layer: 2147483647;
     --thumbnail-aspect-ratio: 1 / 1.3;
@@ -63,6 +65,7 @@
     --bright-color: #f7f7f2;
     --dark-color: #181818;
     --error-color: #ff8d8d;
+    --browse-side-color: pink;
     --error-background: rgba(255, 141, 141, 0.2);
 
     --button-background: var(--accent-color);
