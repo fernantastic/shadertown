@@ -218,6 +218,10 @@ export function renderPanel(tweaks: Tweaking): void {
   if (!GUI.BeginPanel("")) return;
 
   GUI.BeginGroup("dev_panel_dock", "div.row.panel_bar.panel_header");
+  const panelCollapsed = document.getElementById("dev-panel")?.classList.contains("collapsed") === true;
+  if (GUI.ButtonInput(`<{${panelCollapsed ? "arrowDown" : "arrowUp"}}>::.width_1.dev-panel-collapse-button[title=${panelCollapsed ? "Expand" : "Collapse"} tweaks panel]`)) {
+    document.getElementById("dev-panel")?.dispatchEvent(new Event("dev-panel-collapse-toggle"));
+  }
   if (GUI.ButtonInput("<{floating}>::.width_1.dev-panel-dock-button[title=Dock or float tweaks panel]")) {
     document.getElementById("dev-panel")?.dispatchEvent(new Event("dev-panel-dock-toggle"));
   }

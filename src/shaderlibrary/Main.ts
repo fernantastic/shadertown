@@ -81,6 +81,9 @@ export const SHADER_PIXEL_SCALE = 0.7;
 
 let timelinesEnabled = true;
 let autosaveDisabled = false;
+let defaultSketchVisibility: Online.SketchSummary["visibility"] = "private";
+let defaultSketchEditableBy: Online.SketchSummary["editableBy"] = "only_me";
+let allowUsersToSetEditableBy = false;
 
 async function loadFeatures(): Promise<void> {
   document.body.classList.add("codeeditor-show-uniform-values");
@@ -94,9 +97,21 @@ async function loadFeatures(): Promise<void> {
       showDetailedPassSettings?: boolean;
       hideVariations?: boolean;
       hidePasses?: boolean;
+      sketchPermissions?: {
+        defaultVisibility?: Online.SketchSummary["visibility"];
+        defaultEditableBy?: Online.SketchSummary["editableBy"];
+        allowUsersToSetEditableBy?: boolean;
+      };
       codeeditor?: { showUniformValuesInCode?: boolean };
     };
     autosaveDisabled = features.autosave !== true;
+    if (features.sketchPermissions?.defaultVisibility === "private" || features.sketchPermissions?.defaultVisibility === "class" || features.sketchPermissions?.defaultVisibility === "professor") {
+      defaultSketchVisibility = features.sketchPermissions.defaultVisibility;
+    }
+    if (features.sketchPermissions?.defaultEditableBy === "only_me" || features.sketchPermissions?.defaultEditableBy === "everyone") {
+      defaultSketchEditableBy = features.sketchPermissions.defaultEditableBy;
+    }
+    allowUsersToSetEditableBy = features.sketchPermissions?.allowUsersToSetEditableBy === true;
     timelinesEnabled = features.timelines !== false;
     document.body.classList.toggle(
       "debug-view-options-disabled",
@@ -374,6 +389,17 @@ function setupDevPanel(): void {
     localStorage.setItem("dev_panel_floating", String(isFloating));
     applyDockMode(isFloating);
   });
+  const applyCollapsed = (collapsed: boolean) => {
+    panel.classList.toggle("collapsed", collapsed);
+    handle.classList.toggle("collapsed", collapsed);
+    shaderCanvas?.resize();
+  };
+  applyCollapsed(localStorage.getItem("dev_panel_collapsed") === "true");
+  panel.addEventListener("dev-panel-collapse-toggle", () => {
+    const collapsed = !panel.classList.contains("collapsed");
+    localStorage.setItem("dev_panel_collapsed", String(collapsed));
+    applyCollapsed(collapsed);
+  });
 
   const MIN_WIDTH = 240;
   const clampWidth = (w: number) =>
@@ -519,6 +545,8 @@ interface RuntimeSketch {
   category: string;
   className: string;
   editableBy: "only_me" | "everyone";
+  purpose: "party" | null;
+  owned: boolean;
   sectionId: string | null;
   manageable: boolean;
   publicLink: string | null;
@@ -562,6 +590,7 @@ let onlineUser: Online.OnlineUser;
 let anonymousPublicViewer = false;
 let availableSections: Online.SectionRecord[] = [];
 let availableClasses: string[] = [];
+let availableCategories: Online.CategoryRecord[] = [];
 
 async function confirmUserNavigation(): Promise<boolean> {
   return codePanel ? codePanel.confirmNavigation() : true;
@@ -728,9 +757,11 @@ async function openTransientSketch(
   const sketch: Online.SketchPackage = {
     id,
     title: input.title,
-    visibility: "private",
+    visibility: defaultSketchVisibility === "professor" && onlineUser.role !== "admin" ? "private" : defaultSketchVisibility,
     className: onlineUser.className,
-    editableBy: "only_me",
+    editableBy: defaultSketchEditableBy,
+    purpose: null,
+    owned: true,
     isDraft: true,
     ownerName: onlineUser.displayName,
     sectionId: onlineUser.sectionId,
@@ -1748,6 +1779,10 @@ function categoryRank(category: string): number {
   return at === -1 ? categoryOrder.length : at;
 }
 
+function categoryName(category: string): string {
+  return availableCategories.find((item) => item.id === category)?.name ?? category;
+}
+
 function sortExperiments(defs: ExperimentDefinition[], mode: string): void {
   if (mode === "category") {
     // Categories in the order the projects declare them, anything they leave
@@ -1816,7 +1851,7 @@ function teardownActiveExperiment(): void {
  *  has one, so related sketches read as a set. */
 function displayName(definition: ExperimentDefinition): string {
   return definition.category
-    ? `${definition.category} / ${definition.name}`
+    ? `${categoryName(definition.category)} / ${definition.name}`
     : definition.name;
 }
 
@@ -1881,7 +1916,7 @@ function layoutExperiments(definitions: ExperimentDefinition[]): ListEntry[] {
       if (currentSort === "category") {
         // The list is already ordered by category, so a change of category is
         // the group boundary â€” no second pass needed to find them.
-        const label = definition.category || "uncategorized";
+        const label = definition.category ? categoryName(definition.category) : "uncategorized";
         if (label !== heading) {
           out.push({ kind: "separator", label });
           heading = label;
@@ -2820,8 +2855,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   if (!anonymousPublicViewer) {
     availableSections = await Online.sections();
     availableClasses = await Online.classes();
-    const serverCategories = await Online.categories();
-    categoryOrder.splice(0, categoryOrder.length, ...serverCategories);
+    availableCategories = await Online.categories();
+    categoryOrder.splice(0, categoryOrder.length, ...availableCategories.map((category) => category.id));
   }
   updateAccountUi();
   // Register project includes and textures from the repository manifests
@@ -2899,6 +2934,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             category: runtimeSketch.category,
             className: runtimeSketch.className,
             editableBy: runtimeSketch.editableBy,
+            purpose: runtimeSketch.purpose,
+            canSetEditableBy: runtimeSketch.manageable && (allowUsersToSetEditableBy || onlineUser.role === "admin"),
             sectionId: runtimeSketch.sectionId,
             visibility: runtimeSketch.visibility,
             userSectionId: onlineUser.sectionId,
@@ -2910,7 +2947,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             transient: runtimeSketch.transient !== undefined,
             isAdmin: onlineUser.role === "admin",
             sections: availableSections,
-            categories: categoryOrder,
+            categories: availableCategories,
             classes: availableClasses,
           } : activeExperiment && document.body.classList.contains("online-readonly") ? (() => {
             const params = activeExperiment!.constructor as unknown as { sketchParams?: SketchParams };
@@ -2921,6 +2958,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               category: sketchParams.category ?? "",
               className: "",
               editableBy: "only_me" as const,
+              purpose: null,
+              canSetEditableBy: false,
               sectionId: null,
               visibility: "professor" as const,
               userSectionId: onlineUser.sectionId,
@@ -2932,7 +2971,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               transient: false,
               isAdmin: onlineUser.role === "admin",
               sections: availableSections,
-              categories: categoryOrder,
+              categories: availableCategories,
               classes: availableClasses,
             };
           })() : null,

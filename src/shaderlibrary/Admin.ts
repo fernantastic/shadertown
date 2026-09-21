@@ -33,8 +33,7 @@ async function requireUser(): Promise<Online.OnlineUser> {
 }
 
 let sections: Online.SectionRecord[] = [];
-let categoryNames: string[] = [];
-let categoryDescriptions: Record<string, string> = {};
+let categories: Array<{ id: string; originalId: string; name: string }> = [];
 let classNames: string[] = [];
 
 function fillForm(user?: Online.AdminUserRecord): void {
@@ -76,8 +75,7 @@ async function loadUsers(): Promise<void> {
   list.textContent = "Loading…";
   const data = await Online.adminData();
   sections = data.sections;
-  categoryNames = data.categories.map((category) => category.name);
-  categoryDescriptions = Object.fromEntries(data.categories.map((category) => [category.name, category.description]));
+  categories = data.categories.map((category) => ({ id: category.name, originalId: category.name, name: category.description }));
   classNames = data.classes;
   renderCategories();
   renderClasses();
@@ -158,26 +156,34 @@ async function renderRooms(): Promise<void> {
 function renderCategories(): void {
   const list = document.getElementById("admin-category-list")!;
   list.replaceChildren();
-  categoryNames.forEach((category, index) => {
+  categories.forEach((category, index) => {
     const row = document.createElement("div");
     row.className = "admin-category-row";
-    const label = document.createElement("strong");
-    label.textContent = categoryDescriptions[category] || category;
+    const id = document.createElement("input");
+    id.value = category.id;
+    id.placeholder = "Category ID";
+    id.setAttribute("aria-label", "Category ID");
+    id.oninput = () => { category.id = id.value; };
+    const name = document.createElement("input");
+    name.value = category.name;
+    name.placeholder = "Display name";
+    name.setAttribute("aria-label", "Category display name");
+    name.oninput = () => { category.name = name.value; };
     const up = document.createElement("button");
     up.type = "button";
     up.textContent = "↑";
     up.disabled = index === 0;
-    up.onclick = () => { [categoryNames[index - 1], categoryNames[index]] = [categoryNames[index], categoryNames[index - 1]]; renderCategories(); };
+    up.onclick = () => { [categories[index - 1], categories[index]] = [categories[index], categories[index - 1]]; renderCategories(); };
     const down = document.createElement("button");
     down.type = "button";
     down.textContent = "↓";
-    down.disabled = index === categoryNames.length - 1;
-    down.onclick = () => { [categoryNames[index + 1], categoryNames[index]] = [categoryNames[index], categoryNames[index + 1]]; renderCategories(); };
+    down.disabled = index === categories.length - 1;
+    down.onclick = () => { [categories[index + 1], categories[index]] = [categories[index], categories[index + 1]]; renderCategories(); };
     const remove = document.createElement("button");
     remove.type = "button";
     remove.textContent = "Delete";
-    remove.onclick = () => { categoryNames.splice(index, 1); renderCategories(); };
-    row.append(label, up, down, remove);
+    remove.onclick = () => { categories.splice(index, 1); renderCategories(); };
+    row.append(id, name, up, down, remove);
     list.appendChild(row);
   });
 }
@@ -213,7 +219,9 @@ export async function initAdmin(): Promise<void> {
     const status = document.getElementById("admin-categories-status")!;
     status.textContent = "Saving…";
     try {
-      categoryNames = await Online.updateCategoryOrder(categoryNames);
+      const saved = await Online.updateCategoryOrder(categories.map((category) => ({ ...category, id: category.id.trim(), name: category.name.trim() })));
+      categories = saved.map((category) => ({ ...category, originalId: category.id }));
+      renderCategories();
       status.textContent = "Saved";
     } catch (cause) {
       status.textContent = cause instanceof Error ? cause.message : String(cause);
@@ -221,9 +229,9 @@ export async function initAdmin(): Promise<void> {
   });
   document.getElementById("admin-category-add-button")!.addEventListener("click", () => {
     const input = document.getElementById("admin-category-new") as HTMLInputElement;
-    const name = input.value.trim();
-    if (!name || categoryNames.includes(name)) return;
-    categoryNames.push(name);
+    const id = input.value.trim();
+    if (!id || categories.some((category) => category.id === id)) return;
+    categories.push({ id, originalId: "", name: id });
     input.value = "";
     renderCategories();
   });

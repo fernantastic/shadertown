@@ -5,6 +5,11 @@
   "showDetailedPassSettings": false,
   "hideVariations": true,
   "hidePasses": true,
+  "sketchPermissions": {
+    "defaultVisibility": "private",
+    "defaultEditableBy": "only_me",
+    "allowUsersToSetEditableBy": true
+  },
   "codeeditor": {
     "showUniformValuesInCode": false
   }

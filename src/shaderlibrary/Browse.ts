@@ -24,6 +24,12 @@ void main() { gl_Position = vec4(a_position, 0.0, 1.0); }`;
       gl.viewport(0, 0, width, height);
     }
   };
+  let mouseX = 0.5;
+  let mouseY = 0.5;
+  window.addEventListener("pointermove", (event) => {
+    mouseX = event.clientX / window.innerWidth;
+    mouseY = 1 - event.clientY / window.innerHeight;
+  });
   const programs = Array.from(canvases).map((canvas) => {
     const gl = canvas.getContext("webgl2");
     if (!gl) return null;
@@ -49,17 +55,19 @@ void main() { gl_Position = vec4(a_position, 0.0, 1.0); }`;
     const position = gl.getAttribLocation(program, "a_position");
     const resolution = gl.getUniformLocation(program, "u_resolution");
     const time = gl.getUniformLocation(program, "u_time");
-    return { canvas, gl, program, position, resolution, time };
+    const mouse = gl.getUniformLocation(program, "u_mouse");
+    return { canvas, gl, program, position, resolution, time, mouse };
   }).filter((value): value is NonNullable<typeof value> => value !== null);
   const start = performance.now();
   const draw = (now: number) => {
-    for (const { canvas, gl, program, position, resolution, time } of programs) {
+    for (const { canvas, gl, program, position, resolution, time, mouse } of programs) {
       resize(canvas, gl);
       gl.useProgram(program);
       gl.enableVertexAttribArray(position);
       gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
       gl.uniform2f(resolution, canvas.width, canvas.height);
       gl.uniform1f(time, (now - start) / 1000);
+      gl.uniform2f(mouse, mouseX, mouseY);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     requestAnimationFrame(draw);
@@ -131,6 +139,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
       editable: sketch.editable,
       historical: false,
       isAdmin: user?.role === "admin",
+      canSetEditableBy: true,
       sections,
       categories,
       classes,
@@ -417,14 +426,26 @@ async function render(list: BrowseList, push = true): Promise<void> {
   });
   try {
     const sketches = await Online.listSketches(list === "recent" ? "my" : list);
-    const categoryOrder = list === "rooms" ? [] : await Online.categories();
+    const categories = list === "rooms" ? [] : await Online.categories();
+    const categoryOrder = categories.map((category) => category.id);
+    const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
     sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     if (list === "rooms") {
-      for (const sketch of sketches) {
-        container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, sketch.visibility === "class" ? sketch.sectionName : sketch.visibility, relativeTime(sketch.savedAt)].filter(Boolean).join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, false, false, sketch.note, sketch.ownerName === currentUserName));
-      }
-      status.textContent = sketches.length ? "" : "No multiuser rooms yet.";
+      const own = sketches.filter((sketch) => sketch.owned);
+      const teacher = sketches.filter((sketch) => !sketch.owned && sketch.visibility === "professor");
+      const appendPartyGroup = (headingText: string, items: Online.SketchSummary[]) => {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = headingText;
+        container.appendChild(heading);
+        for (const sketch of items) {
+          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, false, false, sketch.note, sketch.owned));
+        }
+      };
+      if (teacher.length) appendPartyGroup("Class Party shaders", teacher);
+      appendPartyGroup("My own collaborative shaders", own);
+      status.textContent = sketches.length ? "" : "No collaborative shaders yet.";
       return;
     }
     const addGroupedCard = (sketch: Online.SketchSummary, smaller = false) => card(
@@ -473,7 +494,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       if (category) {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
-        heading.textContent = category;
+        heading.textContent = categoryNames.get(category) ?? category;
         container.appendChild(heading);
       } else if (list === "my") {
         const heading = document.createElement("h3");

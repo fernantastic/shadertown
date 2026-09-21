@@ -2,6 +2,7 @@ precision highp float;
 
 uniform vec2 u_resolution;
 uniform float u_time;
+uniform vec2 u_mouse;
 
 out vec4 fragColor;
 
@@ -34,7 +35,14 @@ void main() {
     );
     m = mod( m + vec2(-1., 1.) * u_time * 0.4, 1.0);
     float d = 1.0 - length(m - vec2(0.5)) / 0.5;
-    d = smoothstep(0.1, 0.5 + sin(u_time) * 0.3, d);
+
+    vec2 mouseDelta = uv - u_mouse;
+    mouseDelta.x *= u_resolution.x / u_resolution.y;
+    float ms = clamp(length(mouseDelta) / 5.0, 0.0, 1.0);
+    ms = smoothstep(0.0, 0.15, ms) / 0.1;
+    float fl = 0.1 + ms * 0.03;
+    d = smoothstep(fl, max(fl+0.01, clamp(0.5 + sin(u_time * 1.0) * 0.3, 0., 1.)), d);
+    d = clamp(d - ms * 0.03, 0., 1.);
 
     float hue = uv.y;
     col = hsv2rgb(vec3(hue, 1.0, 1.0));

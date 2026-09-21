@@ -361,6 +361,29 @@ body.kiosk-idle #kiosk-gui {
     flex-direction: column;
 }
 
+#dev-panel.collapsed,
+#dev-panel.collapsed .gui_root.gui_panel {
+    height: var(--gui-panel-min-height);
+}
+
+#dev-panel.collapsed:not(.floating) {
+    position: fixed;
+    right: 1rem;
+}
+
+#dev-panel.collapsed .panel_content {
+    flex: none;
+    min-height: var(--gui-panel-min-height);
+}
+
+#dev-panel.collapsed .panel_content > :not(.panel_header) {
+    display: none;
+}
+
+#dev-panel-resize-handle.collapsed {
+    display: none;
+}
+
 #dev-panel.floating {
     position: fixed;
     right: 1rem;
@@ -1328,13 +1351,16 @@ button[hidden] {
 
 #room-presence {
     position: absolute;
-    top: 0.75rem;
+    bottom: 0.75rem;
     left: 0.75rem;
     z-index: 111;
     display: flex;
+    flex-direction: column;
     flex-wrap: wrap;
+    align-items: flex-start;
     gap: 0.45rem;
     max-width: calc(100% - 1.5rem);
+    pointer-events: none;
 }
 
 #room-presence[hidden] {
@@ -1714,7 +1740,8 @@ main {
     margin: 0.35rem 0;
 }
 
-.admin-category-row strong {
+.admin-category-row strong,
+.admin-category-row input {
     flex: 1;
 }
 

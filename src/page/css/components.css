@@ -273,8 +273,21 @@
     z-index: 20;
 }
 
-.dev-panel-dock-button .icon-label {
+.dev-panel-collapse-button {
+    position: absolute;
+    top: 0.25rem;
+    left: 50%;
+    z-index: 20;
+    transform: translateX(-50%);
+}
+
+.dev-panel-dock-button .icon-label,
+.dev-panel-collapse-button .icon-label {
     margin-right: 0;
+}
+
+#dev-panel.collapsed .dev-panel-dock-button {
+    display: none;
 }
 
 #dev-panel .gui_root .row.has_timeline,
@@ -1153,6 +1166,9 @@
 
 .library-card-owned {
     border: 1px solid var(--accent-color);
+}
+.library-card-note {
+    font-size: 0.85rem;
 }
 
 .popup {

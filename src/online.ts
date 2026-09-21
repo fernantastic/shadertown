@@ -13,12 +13,19 @@ export interface OnlineUser {
   className: string;
 }
 
+export interface CategoryRecord {
+  id: string;
+  name: string;
+}
+
 export interface SketchSummary {
   id: string;
   title: string;
   visibility: "private" | "class" | "professor";
   className: string;
   editableBy: "only_me" | "everyone";
+  purpose: "party" | null;
+  owned: boolean;
   isDraft: boolean;
   ownerName: string;
   sectionId: string | null;
@@ -243,8 +250,8 @@ export async function sections(): Promise<SectionRecord[]> {
   return (await responseJson<{ sections: SectionRecord[] }>(response)).sections;
 }
 
-export async function categories(): Promise<string[]> {
-  return (await responseJson<{ categories: string[] }>(await fetch("/api/categories"))).categories;
+export async function categories(): Promise<CategoryRecord[]> {
+  return (await responseJson<{ categories: CategoryRecord[] }>(await fetch("/api/categories"))).categories;
 }
 
 export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: Array<{ name: string; description: string }>; classes: string[] }> {
@@ -263,8 +270,8 @@ export async function updateClassOrder(classes: string[]): Promise<string[]> {
   }))).classes;
 }
 
-export async function updateCategoryOrder(categories: string[]): Promise<string[]> {
-  return (await responseJson<{ categories: string[] }>(await fetch("/api/admin/categories", {
+export async function updateCategoryOrder(categories: Array<{ id: string; originalId: string; name: string }>): Promise<CategoryRecord[]> {
+  return (await responseJson<{ categories: CategoryRecord[] }>(await fetch("/api/admin/categories", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ categories }),

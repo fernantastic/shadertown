@@ -37,6 +37,7 @@ interface SketchRow {
   section_name?: string | null;
   room_id?: string | null;
   room_archived_at?: string | null;
+  purpose: "party" | null;
 }
 
 interface ProvenanceRow {
@@ -51,6 +52,18 @@ interface ProvenanceRow {
 
 const encoder = new TextEncoder();
 const sessionCookie = "restofus_session";
+const partyShaderSource = `void main() {
+    vec2 uv = gl_FragCoord.xy / u_resolution;
+    vec2 st = (gl_FragCoord.xy - 0.5 * u_resolution) / min(u_resolution.x, u_resolution.y);
+
+    vec3 col = vec3(0.);
+
+    col.r = uv.x;
+    col.g = uv.y;
+
+    fragColor = vec4(col, 1.0);
+}
+`;
 
 function json(data: unknown, status = 200, headers?: HeadersInit): Response {
   return Response.json(data, { status, headers });
@@ -171,6 +184,7 @@ function roomActive(sketch: SketchRow): boolean {
 
 function canRead(user: AppUser, sketch: SketchRow): boolean {
   if (user.role === "admin" || sketch.owner_id === user.id) return true;
+  if (user.role === "student" && sketch.purpose === "party") return true;
   if (sketch.visibility === "professor") return true;
   return sketch.visibility === "class" && sketch.section_id === user.sectionId;
 }
@@ -204,6 +218,8 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     visibility: row.visibility,
     className: row.class,
     editableBy: row.editable_by,
+    purpose: row.purpose,
+    owned: row.owner_id === user.id,
     isDraft: row.is_draft === 1,
     ownerName: row.owner_name,
     sectionId: row.section_id,
@@ -416,6 +432,7 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   if (sourceRevisionId && (!sourceSketchId || requestedSourceType !== "online")) return error("Invalid source revision");
   const editableBy = body.editableBy === "everyone" ? "everyone" : "only_me";
   const visibility = body.visibility === "class" || body.visibility === "professor" ? body.visibility : "private";
+  if (editableBy === "everyone" && visibility === "private") return error("Anyone-editable shaders must be visible to others");
   if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
   if (visibility === "class" && !user.sectionId) return error("This sketch is not assigned to a section");
   let source: SketchRow | null = null;
@@ -585,6 +602,9 @@ async function revokePublicLink(env: Env, user: AppUser, sketch: SketchRow): Pro
 async function updateSketch(request: Request, env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
   const body = await requestBody(request);
+  if (sketch.purpose === "party" && (body.editableBy !== undefined || body.visibility !== undefined)) {
+    return error("Party shader permissions cannot be changed", 403);
+  }
   const title = body.title === undefined ? sketch.title : String(body.title).trim().slice(0, 120);
   const note = body.note === undefined ? sketch.note : String(body.note).slice(0, 4000);
   let category = sketch.category;
@@ -595,8 +615,11 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
     if (body.editableBy !== "only_me" && body.editableBy !== "everyone") return error("Invalid editable by value");
     editableBy = body.editableBy;
   }
+  if (body.category !== undefined) {
+    category = String(body.category).trim().slice(0, 120);
+    if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return error("Category not found");
+  }
   if (user.role === "admin") {
-    if (body.category !== undefined) category = String(body.category).trim().slice(0, 120);
     if (body.className !== undefined) {
       className = String(body.className).trim().slice(0, 80);
       if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
@@ -609,13 +632,6 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
       }
       sectionId = candidate;
     }
-    if (category && category !== sketch.category) {
-      const existingCategory = await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first();
-      if (!existingCategory) {
-        const last = await env.DB.prepare("SELECT COALESCE(MAX(position), -1) AS position FROM category_order").first<{ position: number }>();
-        await env.DB.prepare("INSERT INTO category_order (name, position) VALUES (?, ?)").bind(category, Number(last?.position ?? -1) + 1).run();
-      }
-    }
   }
   let visibility = sketch.visibility;
   if (body.visibility !== undefined) {
@@ -625,6 +641,7 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
     if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
     if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   }
+  if (editableBy === "everyone" && visibility === "private") return error("Anyone-editable shaders must be visible to others");
   const now = new Date().toISOString();
   const updates = [env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, class = ?, visibility = ?, editable_by = ?, updated_at = ? WHERE id = ?")
     .bind(title || sketch.title, note, category, sectionId, className, visibility, editableBy, now, sketch.id)];
@@ -759,10 +776,10 @@ async function listRooms(env: Env, user: AppUser): Promise<Response> {
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
-     WHERE r.archived_at IS NULL AND k.editable_by = 'everyone' AND k.visibility != 'private'
-       AND (? = 'admin' OR k.owner_id = ? OR k.visibility = 'professor' OR (k.visibility = 'class' AND k.section_id = ?))
+     WHERE r.archived_at IS NULL AND k.editable_by = 'everyone'
+       AND (k.owner_id = ? OR k.visibility = 'professor')
      ORDER BY r.updated_at DESC`,
-  ).bind(user.role, user.id, user.sectionId).all<SketchRow>();
+  ).bind(user.id).all<SketchRow>();
   return json({ rooms: result.results.map((room) => sketchSummary(user, room)) });
 }
 
@@ -814,35 +831,54 @@ async function updateClassValues(request: Request, env: Env, user: AppUser): Pro
   const body = await requestBody(request);
   const classes = Array.isArray(body.classes) ? body.classes.map(String).map((name) => name.trim()).filter(Boolean) : [];
   if (new Set(classes).size !== classes.length) return error("Classes must be unique");
-  await env.DB.prepare("UPDATE users SET class = '' WHERE class NOT IN (SELECT name FROM json_each(?))").bind(JSON.stringify(classes)).run();
-  await env.DB.prepare("UPDATE sketches SET class = '' WHERE class NOT IN (SELECT name FROM json_each(?))").bind(JSON.stringify(classes)).run();
-  await env.DB.prepare("DELETE FROM class_values").run();
-  for (const [position, name] of classes.entries()) await env.DB.prepare("INSERT INTO class_values (name, position) VALUES (?, ?)").bind(name, position).run();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET class = '' WHERE class NOT IN (SELECT value FROM json_each(?))").bind(JSON.stringify(classes)),
+    env.DB.prepare("UPDATE sketches SET class = '' WHERE class NOT IN (SELECT value FROM json_each(?))").bind(JSON.stringify(classes)),
+    env.DB.prepare("DELETE FROM class_values"),
+    ...classes.map((name, position) => env.DB.prepare("INSERT INTO class_values (name, position) VALUES (?, ?)").bind(name, position)),
+  ]);
   return json({ classes });
 }
 
 async function categoryOrder(env: Env): Promise<Response> {
-  const result = await env.DB.prepare("SELECT name FROM category_order ORDER BY position").all();
-  return json({ categories: result.results.map((row) => String((row as { name: string }).name)) });
+  const result = await env.DB.prepare("SELECT name AS id, description AS name FROM category_order ORDER BY position").all();
+  return json({ categories: result.results });
 }
 
 async function updateCategoryOrder(request: Request, env: Env, user: AppUser): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
   const body = await requestBody(request);
-  const categories = Array.isArray(body.categories) ? body.categories.map(String).map((name) => name.trim()).filter(Boolean) : [];
-  if (new Set(categories).size !== categories.length) return error("Categories must be unique");
-  const previous = await env.DB.prepare("SELECT name, description FROM category_order").all();
-  const descriptions = new Map((previous.results as Array<{ name: string; description: string }>).map((row) => [row.name, row.description]));
-  const next = new Set(categories);
+  const categories = Array.isArray(body.categories) ? body.categories.map((value) => {
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : {};
+    return {
+      id: String(item.id ?? "").trim().slice(0, 120),
+      originalId: String(item.originalId ?? "").trim().slice(0, 120),
+      name: String(item.name ?? "").trim().slice(0, 120),
+    };
+  }) : [];
+  if (categories.some((category) => !category.id || !category.name)) return error("Category ID and name are required");
+  if (new Set(categories.map((category) => category.id)).size !== categories.length) return error("Category IDs must be unique");
+  const originalIds = categories.map((category) => category.originalId).filter(Boolean);
+  if (new Set(originalIds).size !== originalIds.length) return error("Original category IDs must be unique");
+  const previous = await env.DB.prepare("SELECT name FROM category_order").all();
+  const previousIds = new Set((previous.results as Array<{ name: string }>).map((row) => row.name));
+  if (categories.some((category) => category.originalId && !previousIds.has(category.originalId))) return error("Category changed; reload and try again", 409);
+  const next = new Set(categories.map((category) => category.originalId));
+  const statements = [];
   for (const row of previous.results as Array<{ name: string }>) {
-    if (!next.has(row.name)) await env.DB.prepare("UPDATE sketches SET category = '' WHERE category = ?").bind(row.name).run();
+    if (!next.has(row.name)) statements.push(env.DB.prepare("UPDATE sketches SET category = '' WHERE category = ?").bind(row.name));
   }
-  await env.DB.prepare("DELETE FROM category_order").run();
-  for (const [position, name] of categories.entries()) {
-    const description = descriptions.get(name) || name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
-    await env.DB.prepare("INSERT INTO category_order (name, description, position) VALUES (?, ?, ?)").bind(name, description, position).run();
+  const renames = categories.filter((category) => category.originalId && category.originalId !== category.id).map((category) => ({ ...category, temporaryId: `category-rename-${crypto.randomUUID()}` }));
+  for (const category of renames) {
+    statements.push(env.DB.prepare("UPDATE sketches SET category = ? WHERE category = ?").bind(category.temporaryId, category.originalId));
   }
-  return json({ categories });
+  for (const category of renames) {
+    statements.push(env.DB.prepare("UPDATE sketches SET category = ? WHERE category = ?").bind(category.id, category.temporaryId));
+  }
+  statements.push(env.DB.prepare("DELETE FROM category_order"));
+  for (const [position, category] of categories.entries()) statements.push(env.DB.prepare("INSERT INTO category_order (name, description, position) VALUES (?, ?, ?)").bind(category.id, category.name, position));
+  await env.DB.batch(statements);
+  return json({ categories: categories.map((category) => ({ id: category.id, name: category.name })) });
 }
 
 async function createUser(request: Request, env: Env, user: AppUser): Promise<Response> {
@@ -865,11 +901,36 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   }
   const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
   const id = crypto.randomUUID();
-  await env.DB.prepare(
+  const now = new Date().toISOString();
+  const statements = [env.DB.prepare(
     `INSERT INTO users
      (id, username, display_name, password_salt, password_hash, role, section_id, class, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role, role === "student" ? sectionId : null, className, new Date().toISOString()).run();
+  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role, role === "student" ? sectionId : null, className, now)];
+  if (role === "student") {
+    const sketchId = crypto.randomUUID();
+    const revisionId = crypto.randomUUID();
+    const tweaks = "{}";
+    const partyShaderTitle = `${username}'s Collaborative Shader`;
+    const partyShaderNote = `This is ${username}'s shader, but can be edited by other classmates. Share the browser URL to work on it together.`;
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO sketches
+         (id, owner_id, section_id, class, title, visibility, editable_by, is_draft, current_revision_id, saved_revision_id, saved_at, source_sketch_id, created_at, updated_at, note, category, purpose)
+         VALUES (?, ?, ?, ?, ?, 'private', 'everyone', 0, ?, ?, ?, NULL, ?, ?, ?, '', 'party')`,
+      ).bind(sketchId, id, sectionId, className, partyShaderTitle, revisionId, revisionId, now, now, now, partyShaderNote),
+      env.DB.prepare(
+        `INSERT INTO sketch_revisions
+         (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, source_revision_id, trigger, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, 'create', 'create', NULL, NULL, ?, ?)`,
+      ).bind(revisionId, sketchId, partyShaderSource, tweaks, await sha256(`${partyShaderSource}\u0000${tweaks}`), id, now),
+      env.DB.prepare(
+        `INSERT INTO multiuser_rooms (id, sketch_id, created_by, archived_at, created_at, updated_at)
+         VALUES (?, ?, ?, NULL, ?, ?)`,
+      ).bind(sketchId, sketchId, id, now, now),
+    );
+  }
+  await env.DB.batch(statements);
   return json({ id }, 201);
 }
 
@@ -915,10 +976,20 @@ async function deleteStudent(env: Env, user: AppUser, id: string): Promise<Respo
   if (user.role !== "admin") return error("Forbidden", 403);
   const existing = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(id).first();
   if (!existing) return error("User not found", 404);
-  const sketches = await env.DB.prepare("SELECT id FROM sketches WHERE owner_id = ? LIMIT 1").bind(id).first();
+  const sketches = await env.DB.prepare("SELECT id FROM sketches WHERE owner_id = ? AND purpose IS NULL LIMIT 1").bind(id).first();
   if (sketches) return error("This user owns sketches; delete or transfer them first", 409);
+  const party = await env.DB.prepare(
+    `SELECT r.id FROM multiuser_rooms r
+     JOIN sketches k ON k.id = r.sketch_id
+     WHERE k.owner_id = ? AND k.purpose = 'party'`,
+  ).bind(id).first<{ id: string }>();
+  if (party) {
+    const object = env.ROOMS.get(env.ROOMS.idFromName(party.id));
+    await object.fetch(new Request("https://room.internal/close", { method: "POST" }));
+  }
   await env.DB.batch([
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM sketches WHERE owner_id = ? AND purpose = 'party'").bind(id),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id),
   ]);
   return json({ ok: true });

@@ -117,6 +117,8 @@ export interface CodePanelHost {
     category: string;
     className: string;
     editableBy: "only_me" | "everyone";
+    purpose: "party" | null;
+    canSetEditableBy: boolean;
     sectionId: string | null;
     visibility: "private" | "class" | "professor";
     userSectionId: string | null;
@@ -128,7 +130,7 @@ export interface CodePanelHost {
     transient: boolean;
     isAdmin: boolean;
     sections: Array<{ id: string; name: string }>;
-    categories: string[];
+    categories: Array<{ id: string; name: string }>;
     classes: string[];
   } | null;
   saveOnlineMetadata(input: {
