@@ -158,6 +158,7 @@ function getIsAll(): boolean {
 }
 
 async function createNewSketch(shouldPushState = true): Promise<void> {
+  if (shouldPushState && !await confirmUserNavigation()) return;
   try {
     await openTransientSketch({
       title: "New Shader",
@@ -544,7 +545,7 @@ let stopMetadataObserver: (() => void) | null = null;
 let collaborationUniformTimer: number | undefined;
 let collaborationTweaksTimer: number | undefined;
 let lastCollaborativeDragAt = 0;
-let runtimeSave: Promise<boolean> | null = null;
+const runtimeSaves = new WeakMap<RuntimeSketch, Promise<boolean>>();
 let runtimeRevisionQueue: Promise<void> = Promise.resolve();
 let runtimeTweaksAutosaveTimer: number | undefined;
 let runtimeTweaksAutosaveKey: string | undefined;
@@ -561,6 +562,16 @@ let onlineUser: Online.OnlineUser;
 let anonymousPublicViewer = false;
 let availableSections: Online.SectionRecord[] = [];
 let availableClasses: string[] = [];
+
+async function confirmUserNavigation(): Promise<boolean> {
+  return codePanel ? codePanel.confirmNavigation() : true;
+}
+
+async function navigateAway(url: string): Promise<void> {
+  if (!await confirmUserNavigation()) return;
+  codePanel?.setNavigatingAway(true);
+  window.location.href = url;
+}
 
 function onlineProject(): (typeof projects)[number] {
   const project = projects.find((candidate) => !candidate.experimentsRootPath.startsWith("node_modules/"));
@@ -813,6 +824,7 @@ async function openOnlineSketch(
   shouldPushState = true,
   publicSlug?: string,
 ): Promise<void> {
+  if (shouldPushState && !await confirmUserNavigation()) return;
   const generation = ++navigationGeneration;
   let sketch: Online.SketchPackage;
   try {
@@ -947,7 +959,10 @@ function showEditorPage(): void {
 }
 
 async function openLibrary(list: Online.SketchList, shouldPushState = true): Promise<void> {
-  void shouldPushState;
+  if (shouldPushState) {
+    if (!await confirmUserNavigation()) return;
+    codePanel?.setNavigatingAway(true);
+  }
   window.location.href = `/browse?list=${encodeURIComponent(list)}`;
 }
 
@@ -1199,8 +1214,10 @@ async function restoreCurrentRevision(): Promise<void> {
   localStorage.removeItem(Online.emergencyDraftKey(current.id));
   await openOnlineSketch({ id: current.id }, undefined, false);
   try {
-    await requestScreenshot();
-    await savePendingThumbnail(revision.id, true);
+    const restored = runtimeSketch;
+    if (restored?.id === current.id && await requestRuntimeScreenshot(restored)) {
+      await savePendingThumbnail(restored, revision.id, true);
+    }
   } catch (err) {
     console.error("Restored thumbnail failed:", err);
   }
@@ -1440,9 +1457,12 @@ async function saveRuntimeSketch(
   newAction: "fork" | "save_as" = "save_as",
 ): Promise<boolean> {
   if (!runtimeSketch) return false;
-  if (runtimeSave) return runtimeSave;
-
   const current = runtimeSketch;
+  const existingSave = runtimeSaves.get(current);
+  if (existingSave) return existingSave;
+  const shader = files["shader.frag"] ?? current.shaderSource;
+  const savedTweaks = tweaks.filePayload();
+  const currentCollaboration = current.room ? collaboration : null;
   window.clearTimeout(runtimeRecoveryTimer);
   runtimeRecoveryTimer = undefined;
   pendingRuntimeRecovery = null;
@@ -1450,18 +1470,18 @@ async function saveRuntimeSketch(
   const previousUrl = window.location.href;
   const previousState = history.state;
   const url = urlForSketch(id);
+  let ownedUrl = url.toString();
+  let ownedGeneration = navigationGeneration;
   if (newId) codePanel?.setNavigatingAway(true);
-  history.replaceState({ expId: id }, "", url.toString());
+  history.replaceState({ expId: id }, "", ownedUrl);
 
   const save: Promise<boolean> = runtimeRevisionQueue
     .catch(() => {})
     .then(async () => {
       try {
-        const shader = files["shader.frag"] ?? current.shaderSource;
         if (current.transient && !newId) {
           const transient = current.transient;
           const createdId = randomUUID();
-          const savedTweaks = tweaks.filePayload();
           const created = await Online.createSketch({
             id: createdId,
             title: current.title,
@@ -1487,26 +1507,26 @@ async function saveRuntimeSketch(
             });
           }
           try {
-            await requestScreenshot();
-            if (pendingThumbnailDataUrl) {
-              await Online.saveThumbnail(createdId, { canonicalDataUrl: pendingThumbnailDataUrl });
-              pendingThumbnailDataUrl = null;
-              pendingRevisionThumbnailDataUrl = null;
-            } else {
+            if (await requestRuntimeScreenshot(current)) {
+              await uploadPendingThumbnail(current.id, createdId, undefined, true);
+            } else if (runtimeSketch === current) {
               await copyThumbnail(transient.thumbnailUrl, createdId);
             }
           } catch (err) {
             console.error("Saved thumbnail failed:", err);
           }
+          if (runtimeSketch !== current || activeExperimentId !== current.id) return true;
           const savedUrl = urlForSketch(createdId);
-          history.replaceState({ expId: createdId }, "", savedUrl.toString());
+          ownedUrl = savedUrl.toString();
+          history.replaceState({ expId: createdId }, "", ownedUrl);
+          ownedGeneration = navigationGeneration + 1;
           await openOnlineSketch(created, undefined, false);
         } else if (newId) {
           const created = await Online.createSketch({
             id,
             title: newTitle ?? `Copy of ${current.title}`,
             shader,
-            tweaks: tweaks.filePayload(),
+            tweaks: savedTweaks,
             sourceSketchId: current.transient?.sourceSketchId ?? (current.transient ? undefined : current.id),
             sourceType: current.transient?.sourceType ?? (current.transient ? undefined : "online"),
             sourceRevisionId: current.transient?.sourceRevisionId ?? (current.transient ? undefined : current.loadedRevisionId),
@@ -1517,32 +1537,30 @@ async function saveRuntimeSketch(
             isDraft: false,
           });
           try {
-            await requestScreenshot();
-            if (pendingThumbnailDataUrl) {
-              await Online.saveThumbnail(id, {
-                canonicalDataUrl: pendingThumbnailDataUrl,
-                revisionDataUrl: pendingRevisionThumbnailDataUrl ?? undefined,
-                revisionId: created.savedRevisionId,
-              });
-              pendingThumbnailDataUrl = null;
-              pendingRevisionThumbnailDataUrl = null;
+            if (await requestRuntimeScreenshot(current)) {
+              await uploadPendingThumbnail(current.id, id, created.savedRevisionId, true);
             }
           } catch (err) {
             console.error("Copy thumbnail failed:", err);
           }
+          if (runtimeSketch !== current || activeExperimentId !== current.id) {
+            codePanel?.setNavigatingAway(false);
+            return true;
+          }
           window.location.href = url.toString();
         } else {
-          if (current.room && collaboration) {
-            const savedTweaks = tweaks.filePayload();
-            collaboration.setTweaks(savedTweaks);
+          if (current.room) {
+            if (!currentCollaboration) throw new Error("Collaboration is unavailable");
+            currentCollaboration.setTweaks(savedTweaks);
             const revision = await Online.saveRevision(current.id, { kind: "manual", action: "collaboration_snapshot" });
             current.loadedTweaks = structuredClone(savedTweaks);
             current.savedTweaksSignature = JSON.stringify(savedTweaks);
             current.savedRevisionId = revision.id;
             current.loadedRevisionId = revision.id;
             try {
-              await requestScreenshot();
-              await savePendingThumbnail(revision.id, true);
+              if (await requestRuntimeScreenshot(current)) {
+                await savePendingThumbnail(current, revision.id, true);
+              }
             } catch (err) {
               console.error("Saved thumbnail failed:", err);
             }
@@ -1552,12 +1570,11 @@ async function saveRuntimeSketch(
           try {
             localStorage.setItem(
               Online.emergencyDraftKey(current.id),
-              JSON.stringify({ version: 1, sketchId: current.id, basedOnRevisionId: current.savedRevisionId, shader, tweaks: tweaks.filePayload(), updatedAt: new Date().toISOString() }),
+              JSON.stringify({ version: 1, sketchId: current.id, basedOnRevisionId: current.savedRevisionId, shader, tweaks: savedTweaks, updatedAt: new Date().toISOString() }),
             );
           } catch (err) {
             console.error("Local draft save failed:", err);
           }
-          const savedTweaks = tweaks.filePayload();
           const revision = await Online.saveRevision(current.id, {
             shader,
             tweaks: savedTweaks,
@@ -1572,26 +1589,31 @@ async function saveRuntimeSketch(
           current.loadedRevisionId = revision.id;
           current.project.sourceLoaders[current.shaderPath] = async () => shader;
           localStorage.removeItem(Online.emergencyDraftKey(current.id));
-          lastRuntimeRecoveryContent = JSON.stringify([shader, savedTweaks]);
+          if (runtimeSketch === current) {
+            lastRuntimeRecoveryContent = JSON.stringify([shader, savedTweaks]);
+          }
           try {
-            await requestScreenshot();
-            await savePendingThumbnail(revision.id, true);
+            if (await requestRuntimeScreenshot(current)) {
+              await savePendingThumbnail(current, revision.id, true);
+            }
           } catch (err) {
             console.error("Saved thumbnail failed:", err);
           }
         }
         return true;
       } catch (err) {
-        history.replaceState(previousState, "", previousUrl);
+        if (window.location.href === ownedUrl && navigationGeneration === ownedGeneration) {
+          history.replaceState(previousState, "", previousUrl);
+        }
         if (newId) codePanel?.setNavigatingAway(false);
         throw err;
       } finally {
-        if (runtimeSave === save) runtimeSave = null;
+        if (runtimeSaves.get(current) === save) runtimeSaves.delete(current);
       }
     });
-  runtimeSave = save;
+  runtimeSaves.set(current, save);
   runtimeRevisionQueue = save.then(() => {}, () => {});
-  return runtimeSave;
+  return save;
 }
 
 async function flushRuntimeRecovery(): Promise<void> {
@@ -1599,13 +1621,13 @@ async function flushRuntimeRecovery(): Promise<void> {
   runtimeRecoveryTimer = undefined;
   const pending = pendingRuntimeRecovery;
   pendingRuntimeRecovery = null;
-  if (autosaveDisabled || !pending || runtimeSketch !== pending.sketch || runtimeSave) return;
+  if (autosaveDisabled || !pending || runtimeSketch !== pending.sketch || runtimeSaves.has(pending.sketch)) return;
   const signature = JSON.stringify([pending.shader, pending.tweaks]);
   if (signature === lastRuntimeRecoveryContent) return;
   const upload = runtimeRevisionQueue
     .catch(() => {})
     .then(async () => {
-      if (runtimeSketch !== pending.sketch || runtimeSave) return;
+      if (runtimeSketch !== pending.sketch || runtimeSaves.has(pending.sketch)) return;
       const revision = await Online.saveRevision(pending.sketch.id, {
         shader: pending.shader,
         tweaks: pending.tweaks,
@@ -1615,8 +1637,9 @@ async function flushRuntimeRecovery(): Promise<void> {
       });
       lastRuntimeRecoveryContent = signature;
       if (!revision.unchanged) {
-        await requestScreenshot();
-        await savePendingThumbnail(revision.id, false);
+        if (await requestRuntimeScreenshot(pending.sketch)) {
+          await savePendingThumbnail(pending.sketch, revision.id, false);
+        }
       }
     });
   const handled = upload.catch((err) => {
@@ -1640,7 +1663,7 @@ async function autosaveRuntimeSketch(
     !current.editable ||
     current.historical ||
     current.room ||
-    runtimeSave
+    runtimeSaves.has(current)
   ) return false;
   const shader = files["shader.frag"] ?? current.shaderSource;
   const tweakData = tweaks.filePayload();
@@ -1681,15 +1704,34 @@ let startTime = 0;
 let lastTime = 0;
 /** Set by the Tweaks panel's Screenshot button; captured after the next render. */
 let screenshotPending = false;
-const requestScreenshot = () => new Promise<void>((resolve) => {
-  screenshotWaiters.push(resolve);
+const requestScreenshot = (experimentId = activeExperimentId) => new Promise<boolean>((resolve) => {
+  screenshotWaiters.push({ experimentId, resolve });
   screenshotPending = true;
   tweaks.setScreenshotStatus("saving");
 });
+
+const requestRuntimeScreenshot = (sketch: RuntimeSketch): Promise<boolean> =>
+  runtimeSketch === sketch && activeExperimentId === sketch.id
+    ? requestScreenshot(sketch.id)
+    : Promise.resolve(false);
+
+const cancelScreenshotRequests = (experimentId: string | null): void => {
+  const cancelled = screenshotWaiters.filter((waiter) => waiter.experimentId === experimentId);
+  screenshotWaiters = screenshotWaiters.filter((waiter) => waiter.experimentId !== experimentId);
+  screenshotPending = screenshotWaiters.length > 0;
+  if (codePanelScreenshotSketch?.id === experimentId) codePanelScreenshotSketch = null;
+  for (const waiter of cancelled) waiter.resolve(false);
+  if (!screenshotPending) tweaks?.setScreenshotStatus("idle");
+};
 let pendingThumbnailDataUrl: string | null = null;
 let pendingRevisionThumbnailDataUrl: string | null = null;
+let pendingThumbnailExperimentId: string | null = null;
+let codePanelScreenshotSketch: RuntimeSketch | null = null;
 let screenshotRevision = 0;
-let screenshotWaiters: Array<() => void> = [];
+let screenshotWaiters: Array<{
+  experimentId: string | null;
+  resolve: (captured: boolean) => void;
+}> = [];
 
 type SortMode = "date" | "name" | "category";
 function loadSort(): SortMode {
@@ -1751,6 +1793,7 @@ let isPaused = false;
 
 function teardownActiveExperiment(): void {
   const previousId = activeExperimentId;
+  cancelScreenshotRequests(previousId);
   pauseBtn.classList.add("hidden");
   isPaused = false;
   // Reset flags so single-pass experiments don't inherit previous state.
@@ -1890,10 +1933,11 @@ function renderMenuSketches(): void {
     name.textContent = displayName(definition);
     btn.appendChild(name);
 
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", () => void (async () => {
+      if (!await confirmUserNavigation()) return;
       setMenuOpen(false);
-      void launch(definition);
-    });
+      await launch(definition);
+    })());
     parent.appendChild(btn);
   };
 
@@ -2612,22 +2656,28 @@ function loop(): void {
 /** Capture the current frame, downscaled to the thumbnail aspect, and save it to
  *  the active sketch's `<experiment-dir>/thumbnail.jpg` (dev-server only). */
 async function captureThumbnail(): Promise<void> {
+  const experimentId = activeExperimentId;
+  const waiters = screenshotWaiters.splice(0);
+  const requested = waiters.some((waiter) => waiter.experimentId === experimentId);
+  let captured = false;
   try {
-    await captureThumbnailFrame();
+    if (requested) captured = await captureThumbnailFrame();
+    else tweaks?.setScreenshotStatus("idle");
   } finally {
-    const waiters = screenshotWaiters.splice(0);
-    for (const resolve of waiters) resolve();
+    for (const waiter of waiters) {
+      waiter.resolve(captured && waiter.experimentId === experimentId);
+    }
   }
 }
 
-async function captureThumbnailFrame(): Promise<void> {
+async function captureThumbnailFrame(): Promise<boolean> {
   if (!activeExperimentId) {
     // Nothing is loaded, so there is no directory to write into. Reported
     // rather than returned quietly: to the person pressing the button this is
     // indistinguishable from a save that failed.
     console.error("Screenshot: no sketch is loaded.");
     tweaks?.setScreenshotStatus("failed");
-    return;
+    return false;
   }
   const W = 360;
   const H = Math.round(
@@ -2640,7 +2690,7 @@ async function captureThumbnailFrame(): Promise<void> {
   if (!ctx) {
     console.error("Screenshot: could not get a 2D context to downscale into.");
     tweaks?.setScreenshotStatus("failed");
-    return;
+    return false;
   }
   // Centre-crop the (square-ish) GL canvas to the thumbnail aspect.
   const cw = canvasEl.width;
@@ -2664,7 +2714,7 @@ async function captureThumbnailFrame(): Promise<void> {
   const revisionContext = revisionCanvas.getContext("2d");
   if (!revisionContext) {
     tweaks?.setScreenshotStatus("failed");
-    return;
+    return false;
   }
   revisionContext.drawImage(tmp, 0, 0, revisionCanvas.width, revisionCanvas.height);
   const revisionDataUrl = revisionCanvas.toDataURL("image/webp", 0.6);
@@ -2672,6 +2722,7 @@ async function captureThumbnailFrame(): Promise<void> {
     const res = { ok: true, status: 200, statusText: "OK", text: async () => "" };
     pendingThumbnailDataUrl = dataUrl;
     pendingRevisionThumbnailDataUrl = revisionDataUrl;
+    pendingThumbnailExperimentId = activeExperimentId;
     screenshotRevision++;
     // The endpoint rejects an unsafe id with 400 and an unknown sketch with
     // 404, and both come back as a perfectly successful fetch â€” so without
@@ -2682,28 +2733,49 @@ async function captureThumbnailFrame(): Promise<void> {
       throw new Error(`${res.status} ${res.statusText}${detail ? ` â€” ${detail}` : ""}`);
     }
     tweaks?.setScreenshotStatus("saved");
+    return true;
   } catch (err) {
     console.error("Screenshot save failed", err);
     tweaks?.setScreenshotStatus("failed");
+    return false;
   }
 }
 
-async function savePendingThumbnail(revisionId?: string, canonical = false): Promise<void> {
-  if (!activeExperimentId || !pendingThumbnailDataUrl) return;
-  if (!runtimeSketch?.editable || runtimeSketch.historical) throw new Error("Use Save As to make an editable copy");
-  await Online.saveThumbnail(activeExperimentId, {
-    canonicalDataUrl: canonical ? pendingThumbnailDataUrl : undefined,
-    revisionDataUrl: pendingRevisionThumbnailDataUrl ?? undefined,
+async function uploadPendingThumbnail(
+  sourceId: string,
+  targetId: string,
+  revisionId?: string,
+  canonical = false,
+): Promise<void> {
+  if (pendingThumbnailExperimentId !== sourceId || !pendingThumbnailDataUrl) return;
+  const canonicalDataUrl = pendingThumbnailDataUrl;
+  const revisionDataUrl = pendingRevisionThumbnailDataUrl;
+  await Online.saveThumbnail(targetId, {
+    canonicalDataUrl: canonical ? canonicalDataUrl : undefined,
+    revisionDataUrl: revisionDataUrl ?? undefined,
     revisionId,
   });
-  if (canonical) cachedThumbnailUrls.set(activeExperimentId, pendingThumbnailDataUrl);
-  pendingThumbnailDataUrl = null;
-  pendingRevisionThumbnailDataUrl = null;
+  if (canonical) cachedThumbnailUrls.set(targetId, canonicalDataUrl);
+  if (pendingThumbnailDataUrl === canonicalDataUrl) {
+    pendingThumbnailDataUrl = null;
+    pendingRevisionThumbnailDataUrl = null;
+    pendingThumbnailExperimentId = null;
+  }
+}
+
+async function savePendingThumbnail(
+  sketch: RuntimeSketch,
+  revisionId?: string,
+  canonical = false,
+): Promise<void> {
+  if (!sketch.editable || sketch.historical) throw new Error("Use Save As to make an editable copy");
+  await uploadPendingThumbnail(sketch.id, sketch.id, revisionId, canonical);
 }
 
 function restorePendingThumbnail(): void {
   pendingThumbnailDataUrl = null;
   pendingRevisionThumbnailDataUrl = null;
+  pendingThumbnailExperimentId = null;
   screenshotRevision++;
 }
 
@@ -2865,36 +2937,39 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             };
           })() : null,
           saveOnlineMetadata: async (input) => {
-            if (!runtimeSketch || !Object.keys(input).length) return;
-            if (runtimeSketch.transient) {
-              if (input.title !== undefined) runtimeSketch.title = input.title;
-              if (input.note !== undefined) runtimeSketch.note = input.note;
-              if (input.category !== undefined) runtimeSketch.category = input.category;
-              if (input.className !== undefined) runtimeSketch.className = input.className;
-              if (input.editableBy !== undefined) runtimeSketch.editableBy = input.editableBy;
-              if (input.sectionId !== undefined) runtimeSketch.sectionId = input.sectionId;
-              if (input.visibility !== undefined) runtimeSketch.visibility = input.visibility;
-              document.getElementById("header-editing-name")!.textContent = runtimeSketch.title;
+            const current = runtimeSketch;
+            if (!current || !Object.keys(input).length) return;
+            if (current.transient) {
+              if (input.title !== undefined) current.title = input.title;
+              if (input.note !== undefined) current.note = input.note;
+              if (input.category !== undefined) current.category = input.category;
+              if (input.className !== undefined) current.className = input.className;
+              if (input.editableBy !== undefined) current.editableBy = input.editableBy;
+              if (input.sectionId !== undefined) current.sectionId = input.sectionId;
+              if (input.visibility !== undefined) current.visibility = input.visibility;
+              if (runtimeSketch === current) document.getElementById("header-editing-name")!.textContent = current.title;
               return;
             }
-            const roomModeChanged = input.editableBy !== undefined && input.editableBy !== runtimeSketch.editableBy;
-            const updated = await Online.updateSketch(runtimeSketch.id, input);
-            runtimeSketch.title = updated.title;
-            runtimeSketch.note = updated.note;
-            runtimeSketch.category = updated.category;
-            runtimeSketch.className = updated.className;
-            runtimeSketch.editableBy = updated.editableBy;
-            runtimeSketch.sectionId = updated.sectionId;
-            runtimeSketch.visibility = updated.visibility;
+            const roomModeChanged = input.editableBy !== undefined && input.editableBy !== current.editableBy;
+            const currentCollaboration = current.room ? collaboration : null;
+            const updated = await Online.updateSketch(current.id, input);
+            current.title = updated.title;
+            current.note = updated.note;
+            current.category = updated.category;
+            current.className = updated.className;
+            current.editableBy = updated.editableBy;
+            current.sectionId = updated.sectionId;
+            current.visibility = updated.visibility;
+            if (runtimeSketch !== current) return;
             document.getElementById("header-editing-name")!.textContent = updated.title;
-            if (collaboration && runtimeSketch.room) {
-              collaboration.setMetadata({
-                title: runtimeSketch.title,
-                note: runtimeSketch.note,
-                category: runtimeSketch.category,
-                className: runtimeSketch.className,
-                sectionId: runtimeSketch.sectionId,
-                visibility: runtimeSketch.visibility,
+            if (currentCollaboration && collaboration === currentCollaboration && current.room) {
+              currentCollaboration.setMetadata({
+                title: current.title,
+                note: current.note,
+                category: current.category,
+                className: current.className,
+                sectionId: current.sectionId,
+                visibility: current.visibility,
               });
             }
             window.dispatchEvent(new Event("room-settings-change"));
@@ -3147,19 +3222,26 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             await applyShaderEdit(current.shaderPath, shader);
           },
           screenshotRevision: () => screenshotRevision,
-          saveScreenshot: savePendingThumbnail,
+          saveScreenshot: async () => {
+            const target = codePanelScreenshotSketch;
+            codePanelScreenshotSketch = null;
+            if (target) await savePendingThumbnail(target);
+          },
           restoreScreenshot: restorePendingThumbnail,
           screenshot: () => {
-            screenshotPending = true;
-            tweaks.setScreenshotStatus("saving");
+            void requestScreenshot();
           },
-          requestScreenshot: () => new Promise<void>((resolve) => {
-            screenshotWaiters.push(resolve);
-            screenshotPending = true;
-            tweaks.setScreenshotStatus("saving");
-          }),
+          requestScreenshot: async () => {
+            codePanelScreenshotSketch = null;
+            const target = runtimeSketch;
+            if (target) {
+              if (await requestRuntimeScreenshot(target)) codePanelScreenshotSketch = target;
+            } else {
+              await requestScreenshot();
+            }
+          },
           thumbnailUrl: () =>
-            pendingThumbnailDataUrl
+            pendingThumbnailExperimentId === activeExperimentId && pendingThumbnailDataUrl
               ? Promise.resolve(pendingThumbnailDataUrl)
               : thumbnailUrlFor(activeExperimentId ?? ""),
           saveSketchAs: saveBundledSketchAs,
@@ -3197,8 +3279,14 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
 
   menuBtn.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
   if (headerMenu !== menuBtn) headerMenu.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
-  document.getElementById("header-browse")?.addEventListener("click", () => void openLibrary("my"));
-  document.getElementById("header-admin")?.addEventListener("click", () => { window.location.href = "/admin"; });
+  document.getElementById("header-browse")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    void openLibrary("my");
+  });
+  document.getElementById("header-admin")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    void navigateAway("/admin");
+  });
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.addEventListener("click", () => void openLibrary(button.dataset.list as Online.SketchList));
   });
@@ -3209,10 +3297,12 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   if (anonymousPublicViewer) signout.textContent = "Sign in";
   signout.addEventListener("click", async () => {
     if (anonymousPublicViewer) {
-      window.location.href = `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+      await navigateAway(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
       return;
     }
+    if (!await confirmUserNavigation()) return;
     await Online.logout();
+    codePanel?.setNavigatingAway(true);
     window.location.reload();
   });
   // Anywhere outside the sidebar dismisses it. The scrim covers the viewport,

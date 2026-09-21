@@ -1200,9 +1200,32 @@
 }
 
 .popup .button-accent {
-    color: var(--button-accent-color);
-    background-color: var(--button-accent-background);
-    border-color: var(--button-accent-border);
+    color: var(--button-accent-color) !important;
+    background-color: var(--button-accent-background) !important;
+    border-color: var(--button-accent-border) !important;
+}
+
+#unsaved-changes-discard {
+    color: var(--dark-color) !important;
+    background: var(--error-color) !important;
+    border-color: var(--error-color) !important;
+    animation: unsaved-changes-flash 0.8s steps(2, end) infinite;
+}
+
+.unsaved-changes-status {
+    color: var(--error-color);
+}
+
+@keyframes unsaved-changes-flash {
+    50% {
+        opacity: 0.45;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #unsaved-changes-discard {
+        animation: none;
+    }
 }
 
 .popup-settings-actions button {

@@ -209,6 +209,7 @@ export interface CodePanelHandle {
   /** Rebuild the tab strip for the currently launched sketch. */
   refresh(): void;
   snapshotFiles(): Promise<Record<string, string>>;
+  confirmNavigation(): Promise<boolean>;
   setNavigatingAway(value: boolean): void;
   setCompileError(error: string | null): void;
 }
@@ -2119,24 +2120,35 @@ export async function setupCodePanel(
     setSketchSaveState("Saving…");
     syncSketchActions();
     if (host.runtimeSketchIndexSource()) {
+      const savingExperimentId = host.activeExperimentId();
+      const savingMetadata = pendingMetadata;
+      pendingMetadata = {};
+      let metadataSaved = false;
       let saved = false;
       try {
-        await host.saveOnlineMetadata(pendingMetadata);
-        pendingMetadata = {};
+        await host.saveOnlineMetadata(savingMetadata);
+        metadataSaved = true;
         saved = await host.saveRuntimeSketch(
-          await liveSketchFiles(host.activeExperimentId() ?? ""),
+          await liveSketchFiles(savingExperimentId ?? ""),
         );
         if (!saved) throw new Error("save did not complete");
-        markFilesSaved(allFiles.filter((file) => file.kind === "sketch"));
-        savedSketch = host.savedSketchSnapshot() ?? host.sketchSnapshot();
-        renderSettingsDirty = false;
-        savedScreenshotRevision = host.screenshotRevision();
-        if (showSuccess) setSketchSaveState("Saved sketch settings", "ok");
+        if (host.activeExperimentId() === savingExperimentId) {
+          markFilesSaved(allFiles.filter((file) => file.kind === "sketch"));
+          savedSketch = host.savedSketchSnapshot() ?? host.sketchSnapshot();
+          renderSettingsDirty = false;
+          savedScreenshotRevision = host.screenshotRevision();
+          if (showSuccess) setSketchSaveState("Saved sketch settings", "ok");
+        }
       } catch (err) {
-        setSketchSaveState(
-          `save failed: ${err instanceof Error ? err.message : String(err)}`,
-          "error",
-        );
+        if (!metadataSaved && host.activeExperimentId() === savingExperimentId) {
+          pendingMetadata = { ...savingMetadata, ...pendingMetadata };
+        }
+        if (host.activeExperimentId() === savingExperimentId) {
+          setSketchSaveState(
+            `save failed: ${err instanceof Error ? err.message : String(err)}`,
+            "error",
+          );
+        }
       } finally {
         sketchSaving = false;
         syncSketchActions();
@@ -2150,7 +2162,13 @@ export async function setupCodePanel(
     const staged = Object.entries(pendingParams);
     pendingParams = {};
     for (const [key, value] of staged) {
-      await writeSketchParam(key, value);
+      if (!await writeSketchParam(key, value)) {
+        pendingParams = { ...Object.fromEntries(staged), ...pendingParams };
+        sketchSaving = false;
+        syncSketchActions();
+        renderSketchView();
+        return false;
+      }
     }
     let saved = false;
     try {
@@ -2175,17 +2193,18 @@ export async function setupCodePanel(
     return saved;
   };
 
-  const saveSketch = async () => {
+  const saveSketch = async (): Promise<boolean> => {
     if (host.runtimeSketchIndexSource()) {
       const saved = await saveSketchSettings(false);
       if (saved) setStatus("");
-      return;
+      return saved && !hasUnsavedChanges();
     }
     for (const file of allFiles.filter((file) => file.dirty)) {
-      if (!await save(file)) return;
+      if (!await save(file)) return false;
     }
     const saved = await saveSketchSettings(false);
     if (saved) setStatus("");
+    return saved && !hasUnsavedChanges();
   };
 
   /**
@@ -2195,22 +2214,27 @@ export async function setupCodePanel(
    * sketchParams is hand-written code that spreads Experiment.sketchParams and
    * may carry comments, and rewriting it wholesale would flatten all of that.
    */
-  const writeSketchParam = async (key: string, value: string | boolean) => {
+  const writeSketchParam = async (key: string, value: string | boolean): Promise<boolean> => {
     const expId = host.activeExperimentId();
-    if (!expId) return;
+    if (!expId) return false;
     // The sketch's index.ts sits beside its shader files.
     const sibling = files.find((f) => f.kind === "sketch");
-    if (!sibling) return setStatus("cannot locate index.ts", "error");
+    if (!sibling) {
+      setStatus("cannot locate index.ts", "error");
+      return false;
+    }
     const target = sibling.path.replace(/[^/]+$/, "index.ts");
 
     const source = await readSourceFromDisk(target);
     if (source === null) {
-      return setStatus("cannot read index.ts (no dev server)", "error");
+      setStatus("cannot read index.ts (no dev server)", "error");
+      return false;
     }
 
     const next = withSketchParam(source, key, value);
     if (next === null) {
-      return setStatus("no sketchParams block in index.ts", "error");
+      setStatus("no sketchParams block in index.ts", "error");
+      return false;
     }
 
     try {
@@ -2224,11 +2248,13 @@ export async function setupCodePanel(
       // view then re-reads the new params.
       setStatus(`${key} updated`, "ok");
       window.setTimeout(renderSketchView, 600);
+      return true;
     } catch (err) {
       setStatus(
         `save failed: ${err instanceof Error ? err.message : String(err)}`,
         "error",
       );
+      return false;
     }
   };
 
@@ -2315,8 +2341,64 @@ export async function setupCodePanel(
     if (!hasUnsavedChanges()) return;
     // Browsers show their own wording, not ours; preventDefault is what asks.
     e.preventDefault();
-    e.returnValue = "";
+    e.returnValue = "unsaved";
   });
+
+  let navigationConfirmation: Promise<boolean> | null = null;
+  const confirmNavigation = async (): Promise<boolean> => {
+    if (!hasUnsavedChanges()) return true;
+    if (navigationConfirmation) return navigationConfirmation;
+    const dialog = document.getElementById("unsaved-changes-popup") as HTMLDialogElement;
+    const keep = document.getElementById("unsaved-changes-keep") as HTMLButtonElement;
+    const saveAndExit = document.getElementById("unsaved-changes-save") as HTMLButtonElement;
+    const discard = document.getElementById("unsaved-changes-discard") as HTMLButtonElement;
+    const status = document.getElementById("unsaved-changes-status") as HTMLElement;
+    const buttons = [keep, saveAndExit, discard];
+    status.hidden = true;
+    status.textContent = "";
+    navigationConfirmation = new Promise<boolean>((resolve) => {
+      let settled = false;
+      let saving = false;
+      const onCancel = (event: Event) => {
+        event.preventDefault();
+        if (!saving) finish(false);
+      };
+      const finish = (proceed: boolean) => {
+        if (settled) return;
+        settled = true;
+        dialog.removeEventListener("cancel", onCancel);
+        dialog.close();
+        resolve(proceed);
+      };
+      keep.onclick = () => finish(false);
+      discard.onclick = () => finish(true);
+      saveAndExit.onclick = () => void (async () => {
+        saving = true;
+        for (const button of buttons) button.disabled = true;
+        status.hidden = false;
+        status.textContent = "Saving…";
+        try {
+          if (await saveSketch() && !hasUnsavedChanges()) {
+            finish(true);
+            return;
+          }
+          status.textContent = statusEl.classList.contains("error") && statusEl.textContent
+            ? statusEl.textContent
+            : "Save failed. Your changes have not been discarded.";
+        } catch (err) {
+          status.textContent = `Save failed: ${err instanceof Error ? err.message : String(err)}`;
+        } finally {
+          saving = false;
+          for (const button of buttons) button.disabled = false;
+        }
+      })();
+      dialog.addEventListener("cancel", onCancel);
+      dialog.showModal();
+    });
+    return navigationConfirmation.finally(() => {
+      navigationConfirmation = null;
+    });
+  };
 
   const refresh = async () => {
     scrubber.hide();
@@ -2380,6 +2462,7 @@ export async function setupCodePanel(
   return {
     refresh,
     snapshotFiles: () => liveSketchFiles(host.activeExperimentId() ?? ""),
+    confirmNavigation,
     setNavigatingAway: (value) => {
       navigatingAway = value;
     },
