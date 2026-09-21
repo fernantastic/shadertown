@@ -151,6 +151,12 @@ export class SketchCollaboration {
     return () => this.controls.unobserve(observer);
   }
 
+  onShader(change: (source: string) => void): () => void {
+    const observer = () => change(this.shader.toString());
+    this.shader.observe(observer);
+    return () => this.shader.unobserve(observer);
+  }
+
   onTweaks(change: (value: TweaksFile) => void): () => void {
     const observer = (event: Y.YMapEvent<string>) => {
       if (!event.keysChanged.has("tweaks")) return;

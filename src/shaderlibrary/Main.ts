@@ -568,10 +568,12 @@ let runtimeSketch: RuntimeSketch | null = null;
 let collaboration: SketchCollaboration | null = null;
 let stopUniformObserver: (() => void) | null = null;
 let stopControlObserver: (() => void) | null = null;
+let stopShaderObserver: (() => void) | null = null;
 let stopTweaksObserver: (() => void) | null = null;
 let stopMetadataObserver: (() => void) | null = null;
 let collaborationUniformTimer: number | undefined;
 let collaborationTweaksTimer: number | undefined;
+let collaborationShaderTimer: number | undefined;
 let lastCollaborativeDragAt = 0;
 const runtimeSaves = new WeakMap<RuntimeSketch, Promise<boolean>>();
 let runtimeRevisionQueue: Promise<void> = Promise.resolve();
@@ -1330,14 +1332,18 @@ function discardRuntimeSketch(): void {
   stopUniformObserver = null;
   stopControlObserver?.();
   stopControlObserver = null;
+  stopShaderObserver?.();
+  stopShaderObserver = null;
   stopTweaksObserver?.();
   stopTweaksObserver = null;
   stopMetadataObserver?.();
   stopMetadataObserver = null;
   window.clearInterval(collaborationUniformTimer);
   window.clearTimeout(collaborationTweaksTimer);
+  window.clearTimeout(collaborationShaderTimer);
   collaborationUniformTimer = undefined;
   collaborationTweaksTimer = undefined;
+  collaborationShaderTimer = undefined;
   collaboration?.destroy();
   collaboration = null;
   delete runtimeSketch.project.sourceLoaders[runtimeSketch.shaderPath];
@@ -1436,6 +1442,16 @@ function startCollaborativeRuntime(): void {
   stopUniformObserver = collaboration.onUniforms((names) => applyCollaborativeUniforms(names));
   applyCollaborativeControls(collaboration.controls.keys());
   stopControlObserver = collaboration.onControls((names) => applyCollaborativeControls(names));
+  if (Debug.isKiosk()) {
+    stopShaderObserver = collaboration.onShader((source) => {
+      window.clearTimeout(collaborationShaderTimer);
+      collaborationShaderTimer = window.setTimeout(() => {
+        collaborationShaderTimer = undefined;
+        if (!runtimeSketch?.room) return;
+        void applyShaderEdit(runtimeSketch.shaderPath, source);
+      }, 400);
+    });
+  }
   stopTweaksObserver = collaboration.onTweaks((value) => {
     if (!runtimeSketch || !collaboration) return;
     setRuntimeTweaksFile(runtimeSketch.id, value);
