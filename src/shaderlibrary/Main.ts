@@ -2938,7 +2938,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           })() : null,
           saveOnlineMetadata: async (input) => {
             const current = runtimeSketch;
-            if (!current || !Object.keys(input).length) return;
+            if (!current || !Object.keys(input).length) return false;
             if (current.transient) {
               if (input.title !== undefined) current.title = input.title;
               if (input.note !== undefined) current.note = input.note;
@@ -2948,7 +2948,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               if (input.sectionId !== undefined) current.sectionId = input.sectionId;
               if (input.visibility !== undefined) current.visibility = input.visibility;
               if (runtimeSketch === current) document.getElementById("header-editing-name")!.textContent = current.title;
-              return;
+              return false;
             }
             const roomModeChanged = input.editableBy !== undefined && input.editableBy !== current.editableBy;
             const currentCollaboration = current.room ? collaboration : null;
@@ -2960,7 +2960,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             current.editableBy = updated.editableBy;
             current.sectionId = updated.sectionId;
             current.visibility = updated.visibility;
-            if (runtimeSketch !== current) return;
+            if (runtimeSketch !== current) return false;
             document.getElementById("header-editing-name")!.textContent = updated.title;
             if (currentCollaboration && collaboration === currentCollaboration && current.room) {
               currentCollaboration.setMetadata({
@@ -2973,7 +2973,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               });
             }
             window.dispatchEvent(new Event("room-settings-change"));
-            if (roomModeChanged) window.location.reload();
+            return roomModeChanged;
           },
           createPublicLink: async () => {
             const current = runtimeSketch;

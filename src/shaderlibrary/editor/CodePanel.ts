@@ -139,7 +139,7 @@ export interface CodePanelHost {
     editableBy?: "only_me" | "everyone";
     sectionId?: string | null;
     visibility?: "private" | "class" | "professor";
-  }): Promise<void>;
+  }): Promise<boolean>;
   createPublicLink(): Promise<string>;
   revokePublicLink(): Promise<void>;
   deleteSketch(): Promise<void>;
@@ -771,7 +771,9 @@ export async function setupCodePanel(
   /** Save and reset only mean something when the buffer differs from disk. */
   const syncActions = () => {
     const dirty = !!active?.dirty;
-    compileBtn.disabled = !dirty;
+    const pending = !!active?.pending;
+    compileBtn.disabled = !pending;
+    compileBtn.classList.toggle("pending", pending);
     compileBtn.title = compileBtn.disabled
       ? "No changes to compile"
       : "Recompile now (Cmd/Ctrl+Enter)";
@@ -997,9 +999,13 @@ export async function setupCodePanel(
       .catch(() => {})
       .then(async () => {
         const error = await host.applyEdit(file.path, content);
-        file.pending = false;
-        compileBtn.classList.remove("pending");
-        if (error === undefined) return;
+        if (!file.model?.isDisposed() && file.model.getValue() === content) {
+          file.pending = false;
+        }
+        if (error === undefined) {
+          syncActions();
+          return;
+        }
         let autosaved = false;
         if (!error && host.runtimeSketchIndexSource()) {
           autosaved = await host.autosaveRuntimeSketch(
@@ -1016,11 +1022,11 @@ export async function setupCodePanel(
   };
 
   const scheduleRecompile = (file: OpenFile) => {
+    file.pending = true;
+    syncActions();
     if (!autoCompile) {
       // Manual mode: mark that the running shader is behind the buffer, and
       // leave it to you to decide when to interrupt it.
-      file.pending = true;
-      compileBtn.classList.add("pending");
       setStatus(`edited, press compile`);
       return;
     }
@@ -2126,7 +2132,10 @@ export async function setupCodePanel(
   };
 
   /** Write every staged change: params into index.ts, the rest into tweaks.json. */
-  const saveSketchSettings = async (showSuccess = true): Promise<boolean> => {
+  const saveSketchSettings = async (
+    showSuccess = true,
+    reloadForModeChange = true,
+  ): Promise<boolean> => {
     const metadata = host.onlineMetadata();
     if (metadata && (!metadata.manageable || metadata.historical)) {
       setSketchSaveState("This shader is read only. Fork it to save changes.", "error");
@@ -2140,14 +2149,24 @@ export async function setupCodePanel(
       const savingExperimentId = host.activeExperimentId();
       const savingMetadata = pendingMetadata;
       pendingMetadata = {};
+      const modeChanging = !!metadata && !metadata.transient &&
+        savingMetadata.editableBy !== undefined &&
+        savingMetadata.editableBy !== metadata.editableBy;
       let metadataSaved = false;
       let saved = false;
+      let reloadAfterSave = false;
       try {
-        await host.saveOnlineMetadata(savingMetadata);
-        metadataSaved = true;
-        saved = await host.saveRuntimeSketch(
-          await liveSketchFiles(savingExperimentId ?? ""),
-        );
+        const liveFiles = await liveSketchFiles(savingExperimentId ?? "");
+        if (modeChanging) {
+          saved = await host.saveRuntimeSketch(liveFiles);
+          if (!saved) throw new Error("save did not complete");
+          reloadAfterSave = await host.saveOnlineMetadata(savingMetadata);
+          metadataSaved = true;
+        } else {
+          reloadAfterSave = await host.saveOnlineMetadata(savingMetadata);
+          metadataSaved = true;
+          saved = await host.saveRuntimeSketch(liveFiles);
+        }
         if (!saved) throw new Error("save did not complete");
         if (host.activeExperimentId() === savingExperimentId) {
           markFilesSaved(allFiles.filter((file) => file.kind === "sketch"));
@@ -2155,6 +2174,10 @@ export async function setupCodePanel(
           renderSettingsDirty = false;
           savedScreenshotRevision = host.screenshotRevision();
           if (showSuccess) setSketchSaveState("Saved sketch settings", "ok");
+          if (reloadAfterSave && reloadForModeChange) {
+            navigatingAway = true;
+            window.location.reload();
+          }
         }
       } catch (err) {
         if (!metadataSaved && host.activeExperimentId() === savingExperimentId) {
@@ -2210,9 +2233,9 @@ export async function setupCodePanel(
     return saved;
   };
 
-  const saveSketch = async (): Promise<boolean> => {
+  const saveSketch = async (reloadForModeChange = true): Promise<boolean> => {
     if (host.runtimeSketchIndexSource()) {
-      const saved = await saveSketchSettings(false);
+      const saved = await saveSketchSettings(false, reloadForModeChange);
       if (saved) setStatus("");
       return saved && !hasUnsavedChanges();
     }
@@ -2395,7 +2418,7 @@ export async function setupCodePanel(
         status.hidden = false;
         status.textContent = "Saving…";
         try {
-          if (await saveSketch() && !hasUnsavedChanges()) {
+          if (await saveSketch(false) && !hasUnsavedChanges()) {
             finish(true);
             return;
           }
