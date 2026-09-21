@@ -379,7 +379,7 @@ function setupDevPanel(): void {
     Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - 120));
 
   const applyWidth = (w: number) => {
-    document.documentElement.dataset.sidebarWidth = `${w}px`;
+    document.documentElement.style.setProperty("--sidebar-width", `${w}px`);
     shaderCanvas?.resize();
   };
 
@@ -430,7 +430,7 @@ function setupTimelinePanel(): void {
     Math.max(MIN_HEIGHT, Math.min(h, window.innerHeight * 0.6));
 
   const applyHeight = (h: number) => {
-    document.documentElement.dataset.timelineHeight = `${h}px`;
+    document.documentElement.style.setProperty("--timeline-height", `${h}px`);
     shaderCanvas?.resize();
   };
 

@@ -494,30 +494,30 @@ body.kiosk-idle #kiosk-gui {
     z-index: var(--popup-layer);
 }
 
-.color-picker-marker[data-left],
-.color-picker-popup[data-left],
-.code-sketch-time-bar[data-left],
-.experiment-timeline-thumb[data-left],
-.tl-secline[data-left],
-.tl-tick[data-left],
-.tl-section-band[data-left],
-.tl-section-handle[data-left],
-.tl-kfd[data-left],
-.tl-playhead[data-left],
-.tl-marker[data-left],
-.room-pointer[data-left] {
-    left: attr(data-left type(<length-percentage>));
+.color-picker-marker,
+.color-picker-popup,
+.code-sketch-time-bar,
+.experiment-timeline-thumb,
+.tl-secline,
+.tl-tick,
+.tl-section-band,
+.tl-section-handle,
+.tl-kfd,
+.tl-playhead,
+.tl-marker,
+.room-pointer {
+    left: var(--left);
 }
 
-.color-picker-marker[data-top],
-.color-picker-popup[data-top],
-.room-pointer[data-top] {
-    top: attr(data-top type(<length-percentage>));
+.color-picker-marker,
+.color-picker-popup,
+.room-pointer {
+    top: var(--top);
 }
 
-.tl-section-band[data-width],
-.experiment-timeline-track-fill[data-width] {
-    width: attr(data-width type(<length-percentage>));
+.tl-section-band,
+.experiment-timeline-track-fill {
+    width: var(--width);
 }
 
 .tl-spacer {

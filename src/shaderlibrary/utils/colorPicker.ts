@@ -223,10 +223,10 @@ function render(): void {
   drawSV(sv, hue);
   drawHue(hueC);
   drawAlpha(alphaC, [r, g, b]);
-  svMk.dataset.left = `${s * W}px`;
-  svMk.dataset.top = `${(1 - v) * 110}px`;
-  hueMk.dataset.left = `${(hue / 360) * W}px`;
-  alphaMk.dataset.left = `${a * W}px`;
+  svMk.style.setProperty("--left", `${s * W}px`);
+  svMk.style.setProperty("--top", `${(1 - v) * 110}px`);
+  hueMk.style.setProperty("--left", `${(hue / 360) * W}px`);
+  alphaMk.style.setProperty("--left", `${a * W}px`);
 }
 
 export function openColorPicker(prop: ColorPickerProp, anchor: HTMLElement): void {
@@ -238,8 +238,8 @@ export function openColorPicker(prop: ColorPickerProp, anchor: HTMLElement): voi
   }
   current = prop;
   const r = anchor.getBoundingClientRect();
-  pickerEl!.dataset.left = `${Math.min(r.left, innerWidth - W - 16)}px`;
-  pickerEl!.dataset.top = `${r.bottom + 4}px`;
+  pickerEl!.style.setProperty("--left", `${Math.min(r.left, innerWidth - W - 16)}px`);
+  pickerEl!.style.setProperty("--top", `${r.bottom + 4}px`);
   pickerEl!.hidden = false;
   sig = "";
   render();

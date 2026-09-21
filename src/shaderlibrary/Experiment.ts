@@ -172,11 +172,11 @@ export abstract class Experiment {
 
     const trackFill = document.createElement("div");
     trackFill.className = "experiment-timeline-track-fill";
-    trackFill.dataset.width = "0%";
+    trackFill.style.setProperty("--width", "0%");
 
     const thumb = document.createElement("div");
     thumb.className = "experiment-timeline-thumb";
-    thumb.dataset.left = "0%";
+    thumb.style.setProperty("--left", "0%");
 
     trackBg.appendChild(trackFill);
     trackBg.appendChild(thumb);
@@ -228,8 +228,8 @@ export abstract class Experiment {
         timeline.duration > 0
           ? (timeline.currentTime / timeline.duration) * 100
           : 0;
-      trackFill.dataset.width = `${pct}%`;
-      thumb.dataset.left = `${pct}%`;
+      trackFill.style.setProperty("--width", `${pct}%`);
+      thumb.style.setProperty("--left", `${pct}%`);
       playBtn.textContent = timeline.paused ? "▶" : "⏸";
     };
 
