@@ -1518,14 +1518,15 @@ export class ShaderCanvas {
   private preprocessShader(source: string): string {
     this.shaderLineMap = []; // line → { file, originalLine }
 
-    if (!/^\s*#include\s+["<]common\.frag[">]/m.test(source)) {
+    const addedCommonInclude = !/^\s*#include\s+["<]common\.frag[">]/m.test(source);
+    if (addedCommonInclude) {
       source = `#include "common.frag"\n${source}`;
     }
 
     // Expand #include directives recursively so an included file can itself
     // pull in another (e.g. common.frag includes color.frag). Walks line by
     // line to keep the file/line map accurate for error reporting.
-    const expand = (content: string, fileName: string, depth: number): string => {
+    const expand = (content: string, fileName: string, depth: number, lineOffset = 0): string => {
       const lines = content.split("\n");
       let result = "";
       for (let i = 0; i < lines.length; i++) {
@@ -1549,7 +1550,7 @@ export class ShaderCanvas {
             result += expand(included, name, depth + 1);
           }
         } else {
-          this.shaderLineMap.push({ file: fileName, originalLine: i + 1 });
+          this.shaderLineMap.push({ file: fileName, originalLine: i + 1 + lineOffset });
           result += lines[i];
         }
         if (i < lines.length - 1) result += "\n";
@@ -1557,7 +1558,7 @@ export class ShaderCanvas {
       return result;
     };
 
-    return expand(source, "shader", 0);
+    return expand(source, "shader", 0, addedCommonInclude ? -1 : 0);
   }
 
   private shaderLineMap: Array<{ file: string; originalLine: number }> = [];

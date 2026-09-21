@@ -35,50 +35,6 @@ float saturate(float v) {
     return clamp(v, 0.0, 1.0);
 }
 
-float smoothstep_r(vec2 range, float v)
-{
-    return smoothstep(range.x, range.y, v);
-}
-// Smootherstep (smoother than smoothstep)
-float smootherstep(float edge0, float edge1, float x) {
-    float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
-float smootherstep_r(vec2 range, float v)
-{
-    return smootherstep(range.x, range.y, v);
-}
-
-// Smootheststep (even smoother)
-float smootheststep(float edge0, float edge1, float x) {
-    float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    return t * t * t * t * (t * (t * (t * -20.0 + 70.0) - 84.0) + 35.0);
-}
-float smootheststep_r(vec2 range, float v)
-{
-    return smootheststep(range.x, range.y, v);
-}
-
-vec3 palette(float t, vec3 a, vec3 b, vec3 c, vec3 d)
-{
-    return a + b * cos(TAU * (c * t + d));
-}
-
-// Gradient between multiple colors
-vec3 gradientMulti(vec3 colors[4], float t) {
-    t = clamp(t, 0.0, 1.0) * 3.0;
-    int index = int(floor(t));
-    float localT = fract(t);
-    return mix(colors[index], colors[min(index + 1, 3)], localT);
-}
-
-float gradientMultiHue(float v[4], float t) {
-    t = clamp(t, 0.0, 1.0) * 3.0;
-    int index = int(floor(t));
-    float localT = fract(t);
-    return mix(v[index], v[min(index + 1, 3)], localT);
-}
-
 float unpackRGBAToDepth(vec4 value) {
     const vec4 bitShift = vec4(
             1.0 / (256.0 * 256.0 * 256.0),
@@ -155,39 +111,46 @@ void mix_passes(vec3 col_1, float depth_1, vec4 col_2, float depth_2, out vec3 c
     depth = pass2_in_front ? depth_2 : depth_1;
 }
 
+// Shadertoy
+//
+#ifndef iResolution
+// Shadertoy's is a vec3 whose .z is the pixel aspect, which is always 1 here.
+#define iResolution vec3(u_resolution, 1.0)
+#endif
 
-// simple hash noise from screen position
-float hash21(vec2 p) {
-    p = fract(p * vec2(234.34, 435.345));
-    p += dot(p, p + 34.23);
-    return fract(p.x * p.y);
-}
+#ifndef iTime
+#define iTime u_time
+#endif
 
-vec3 rotateY(vec3 n, float angle) {
-    float c = cos(angle);
-    float s = sin(angle);
-    return vec3(
-        c * n.x + s * n.z,
-        n.y,
-        -s * n.x + c * n.z
-    );
-}
+#ifndef iTimeDelta
+// No per-frame delta uniform exists; shaders that use this are almost always
+// just scaling something small by it, and a fixed step is closer than zero.
+#define iTimeDelta (1.0 / 60.0)
+#endif
 
-vec2 to_polar(vec2 p)
-{
-    return vec2(length(p), atan(p.y, p.x));
-}
+#ifndef iFrame
+#define iFrame int(u_time * 60.0)
+#endif
 
-void randomize_uv(vec2 uv, float randomizeRay, out vec2 result)
-{
-    vec2 noise = vec2(
-            hash21(gl_FragCoord.xy * 0.866 + randomizeRay),
-            hash21(gl_FragCoord.yx * 0.866 + randomizeRay + 1.0)
-        ) - 0.5;
-    result = uv + noise * randomizeRay * 0.01;
-}
+#ifndef iFrameRate
+#define iFrameRate 60.0
+#endif
 
-float dither(sampler2D tex, vec2 uv, vec2 texelSize)
-{
-    return texture(tex, uv * texelSize).r;
-}
+#ifndef iMouse
+// u_mouse is 0..1 from the bottom-left; Shadertoy's is in pixels. The zw half
+// is the click position, which Shadertoy leaves negative while the button is
+// up — a convention shaders test with `iMouse.z > 0.0`.
+#define iMouse vec4(u_mouse * u_resolution, \
+                    (u_mouseButton > 0.5 ? 1.0 : -1.0) * u_mouse * u_resolution)
+#endif
+
+#ifndef iDate
+// Year, month (0-based), day, seconds-since-midnight. Static: nothing here
+// tracks wall-clock time, and shaders use it as a seed far more often than as
+// a clock.
+#define iDate vec4(2026.0, 0.0, 1.0, u_time)
+#endif
+
+#ifndef iSampleRate
+#define iSampleRate 44100.0
+#endif

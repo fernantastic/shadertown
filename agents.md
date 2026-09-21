@@ -8,6 +8,8 @@ don't build and test unless asked for
 
 always build before deploying
 
+do not use computer use or playwright unless specifically asked
+
 
 CSS instructions
 
