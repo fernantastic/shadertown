@@ -50,6 +50,7 @@
     --component-padding: var(--control-padding);
     --radius: 0;
     --header-height: 1.6rem;
+    --library-card-height: 24rem;
     --popup-backdrop-tile-size: 38px 45px;
     --popup-layer: 2147483647;
     --thumbnail-aspect-ratio: 1 / 1.3;

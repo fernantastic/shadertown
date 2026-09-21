@@ -20,6 +20,11 @@ main {
     padding: var(--page-padding);
 }
 
+.icons-page {
+    min-height: 100%;
+    overflow: auto;
+}
+
 #canvas-parent {
     display: block;
     width: 100%;
@@ -1501,6 +1506,13 @@ main {
     margin: 1rem 0;
 }
 
+#library-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 1rem 0;
+}
+
 #library-sketches {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
@@ -1510,7 +1522,8 @@ main {
 .library-card {
     position: relative;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: 280px 1fr;
+    height: auto;
     overflow: hidden;
     min-width: 0;
 }
@@ -1535,6 +1548,63 @@ main {
     min-width: 0;
 }
 
+.library-card:not(.library-card-smaller) .library-card-copy {
+    grid-template-rows: 1.5em auto auto minmax(0, 1fr) auto;
+    row-gap: 0;
+    height: auto;
+}
+
+.library-card:not(.library-card-smaller) {
+    grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.library-card:not(.library-card-smaller) img,
+.library-card:not(.library-card-smaller) .library-card-placeholder {
+    height: 100%;
+}
+
+.library-card:not(.library-card-smaller) .library-card-copy-no-fork {
+    grid-template-rows: 1.5em auto minmax(0, 1fr) auto;
+}
+
+.library-card-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+}
+
+.library-card-meta,
+.library-card-fork {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.library-card-fork:empty {
+    display: none;
+}
+
+.library-card-fork {
+    line-height: normal;
+}
+
+.library-card-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+}
+
+.library-card-actions button {
+    flex: 1 1 0;
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
 .library-card-copy strong {
     overflow-wrap: anywhere;
 }
@@ -1542,6 +1612,10 @@ main {
 .library-card-smaller {
     width: 9rem;
     justify-self: start;
+}
+
+.library-card:not(.library-card-smaller) {
+    height: var(--library-card-height);
 }
 
 .library-card-smaller img,
@@ -1560,7 +1634,6 @@ main {
 
 .library-card-copy button {
     align-self: flex-start;
-    margin-top: 0.65rem;
 }
 
 .library-card-public {

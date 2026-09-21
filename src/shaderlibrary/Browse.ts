@@ -169,13 +169,18 @@ function card(
   const copy = document.createElement("span");
   copy.className = "library-card-copy";
   const name = document.createElement("strong");
+  name.className = "library-card-title";
   const nameLink = document.createElement("a");
   nameLink.href = href;
   name.textContent = title.length > 24 ? `${title.slice(0, 24)}...` : title;
   nameLink.appendChild(name);
   const meta = document.createElement("small");
+  meta.className = "library-card-meta";
+  const fork = document.createElement("small");
+  fork.className = "library-card-fork";
+  if (!source?.sourceSketchId || !source.sourceSketchTitle) copy.classList.add("library-card-copy-no-fork");
   if (source?.sourceSketchId && source.sourceSketchTitle) {
-    meta.append("> Fork of: [");
+    fork.append("> Fork of: [");
     const sourceLink = document.createElement("a");
     sourceLink.href = source.sourceSketchType === "bundled"
       ? `/?exp=${encodeURIComponent(source.sourceSketchId)}`
@@ -183,30 +188,50 @@ function card(
     sourceLink.textContent = source.sourceSketchTitle.slice(0, 10);
     sourceLink.title = source.sourceSketchTitle;
     sourceLink.addEventListener("click", (event) => event.stopPropagation());
-    meta.append(sourceLink, "]");
-    meta.appendChild(document.createElement("br"));
-    meta.append(detail);
+    fork.append(sourceLink, "]");
+    meta.textContent = detail;
   } else {
     meta.textContent = detail;
   }
   if (detailTitle) meta.title = detailTitle;
-  copy.append(nameLink, meta);
-  if (note && !smaller) {
+  copy.append(nameLink, meta, fork);
+  if (!smaller) {
     const noteEl = document.createElement("span");
     noteEl.className = "library-card-note";
     noteEl.textContent = note;
     copy.appendChild(noteEl);
   }
+  if (!smaller) {
+    const actions = document.createElement("div");
+    actions.className = "library-card-actions";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.hidden = true;
+    const openIcon = document.createElement("span");
+    openIcon.className = "icon-label";
+    openIcon.dataset.icon = "symbol right chevron chevron right direction";
+    open.append(openIcon, "Edit");
+    open.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.location.href = href;
+    });
+    actions.appendChild(open);
+    copy.appendChild(actions);
+  }
   if (onSettings) {
     const settings = document.createElement("button");
     settings.type = "button";
-    settings.textContent = "settings";
+    const settingsIcon = document.createElement("span");
+    settingsIcon.className = "icon-label";
+    settingsIcon.dataset.icon = "symbol gear settings preferences";
+    settings.append(settingsIcon, "Settings");
     settings.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
       onSettings();
     });
-    copy.appendChild(settings);
+    copy.querySelector<HTMLElement>(".library-card-actions")?.appendChild(settings);
   }
   card.appendChild(copy);
   return card;
@@ -295,12 +320,15 @@ async function exportAll(): Promise<void> {
 let browseRequest = 0;
 let currentUserName = "";
 const browseListStorageKey = "shaderlibrary-browse-list";
+const browseFilterStorageKey = "shaderlibrary-browse-filter";
+type BrowseFilter = "all" | "group";
 type BrowseList = Online.SketchList | "recent";
 async function render(list: BrowseList, push = true): Promise<void> {
   const requestId = ++browseRequest;
   const title = document.getElementById("library-title")!;
   const status = document.getElementById("library-status")!;
   const container = document.getElementById("library-sketches")!;
+  const filter = selectedFilter();
   const labels: Record<Online.SketchList, string> = {
     my: "My Shaders",
     class: "Class Shaders",
@@ -313,12 +341,17 @@ async function render(list: BrowseList, push = true): Promise<void> {
   title.textContent = browseLabels[list];
   const exportAllButton = document.getElementById("library-export-all");
   const libraryHeader = document.getElementById("library-header");
+  const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
+  if (libraryFilter) libraryFilter.hidden = list !== "my";
   if (exportAllButton) exportAllButton.hidden = list !== "my";
   status.textContent = "Loading…";
   container.replaceChildren();
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.classList.toggle("active", button.dataset.list === list);
+  });
+  document.querySelectorAll<HTMLButtonElement>("#library-filter [data-library-filter]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.libraryFilter === filter);
   });
   document.querySelectorAll<HTMLElement>("[data-list-description]").forEach((description) => {
     description.hidden = description.dataset.listDescription !== list;
@@ -327,7 +360,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
     const sketches = await Online.listSketches(list === "recent" ? "my" : list);
     const categoryOrder = list === "rooms" ? [] : await Online.categories();
     if (requestId !== browseRequest) return;
-    sketches.sort((a, b) => list === "class" ? a.ownerName.localeCompare(b.ownerName) || b.savedAt.localeCompare(a.savedAt) : b.savedAt.localeCompare(a.savedAt));
+    sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     if (list === "rooms") {
       for (const sketch of sketches) {
         container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, sketch.visibility === "class" ? sketch.sectionName : sketch.visibility, relativeTime(sketch.savedAt)].filter(Boolean).join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, false, false, sketch.note, sketch.ownerName === currentUserName));
@@ -358,10 +391,11 @@ async function render(list: BrowseList, push = true): Promise<void> {
     }
     const savedSketches = list === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
     if (list === "my") {
-      const heading = document.createElement("h3");
-      heading.className = "library-category-heading";
-      heading.textContent = "All Shaders";
-      container.appendChild(heading);
+      if (filter === "all") {
+        savedSketches.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
+        status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+        return;
+      }
     }
     const groups = new Map<string, Online.SketchSummary[]>();
     for (const sketch of savedSketches) {
@@ -369,7 +403,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category)!.push(sketch);
     }
-    for (const items of groups.values()) items.sort((a, b) => a.title.localeCompare(b.title));
+    for (const items of groups.values()) items.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     [...groups.entries()].sort(([a], [b]) => {
       if (!a) return -1;
       if (!b) return 1;
@@ -382,6 +416,11 @@ async function render(list: BrowseList, push = true): Promise<void> {
         heading.className = "library-category-heading";
         heading.textContent = category;
         container.appendChild(heading);
+      } else if (list === "my") {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = "Uncategorized";
+        container.appendChild(heading);
       }
       items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
     });
@@ -393,9 +432,13 @@ async function render(list: BrowseList, push = true): Promise<void> {
 
 function selectedList(): BrowseList {
   const value = new URLSearchParams(window.location.search).get("list");
-  if (value === "recent" || value === "class" || value === "professor" || value === "rooms") return value;
+  if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms") return value;
   const stored = localStorage.getItem(browseListStorageKey);
-  return stored === "recent" || stored === "class" || stored === "professor" || stored === "rooms" ? stored : "my";
+  return stored === "recent" || stored === "my" || stored === "class" || stored === "professor" || stored === "rooms" ? stored : "my";
+}
+
+function selectedFilter(): BrowseFilter {
+  return localStorage.getItem(browseFilterStorageKey) === "group" ? "group" : "all";
 }
 
 export async function initBrowse(): Promise<void> {
@@ -411,7 +454,7 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-browse")!.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    void render(selectedList());
+    void render("my");
   });
   document.getElementById("header-new")!.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -425,6 +468,13 @@ export async function initBrowse(): Promise<void> {
   });
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.addEventListener("click", () => void render(button.dataset.list as BrowseList));
+  });
+  document.querySelectorAll<HTMLButtonElement>("#library-filter [data-library-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const filter = button.dataset.libraryFilter as BrowseFilter;
+      localStorage.setItem(browseFilterStorageKey, filter);
+      void render("my");
+    });
   });
   window.addEventListener("popstate", () => void render(selectedList(), false));
   await render(selectedList(), window.location.pathname === "/");

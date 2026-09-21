@@ -8,6 +8,7 @@ import loginHtml from "../page/login.html?raw";
 import userHtml from "../page/user.html?raw";
 import headerHtml from "../page/header.html?raw";
 import helpHtml from "../page/help.html?raw";
+import iconsHtml from "../page/icons.html?raw";
 import { closePopupOnBackdrop } from "./popup";
 
 /**
@@ -21,17 +22,26 @@ class ShaderLibrary extends HTMLElement {
     // to init() — the caller (e.g. src/main.ts) decides when to start it.
     const browsing = window.location.pathname === "/browse" || window.location.pathname === "/";
     const administering = window.location.pathname === "/admin";
+    const showingIcons = window.location.pathname === "/icons";
     const loggingIn = window.location.pathname === "/login";
     const kiosk = new URLSearchParams(window.location.search).has("kiosk");
-    const page = loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : kiosk ? kioskHtml : editHtml;
+    const page = loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : kiosk ? kioskHtml : editHtml;
     const pageWithPopups = `${page}${helpHtml}${userHtml}`;
-    this.innerHTML = loggingIn ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
+    this.innerHTML = loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     this.hidden = browsing;
     const helpPopup = this.querySelector<HTMLDialogElement>("#help-popup");
     this.querySelector<HTMLButtonElement>("#header-help")?.addEventListener("click", () => {
       if (helpPopup && !helpPopup.open) helpPopup.showModal();
     });
     this.querySelector<HTMLButtonElement>("#help-close")?.addEventListener("click", () => helpPopup?.close());
+    this.querySelectorAll<HTMLButtonElement>("#help-tabs button").forEach((button) => {
+      button.addEventListener("click", () => {
+        this.querySelectorAll<HTMLButtonElement>("#help-tabs button").forEach((tab) => tab.classList.toggle("active", tab === button));
+        this.querySelectorAll<HTMLElement>("[data-help-section]").forEach((section) => {
+          section.hidden = section.dataset.helpSection !== button.dataset.list;
+        });
+      });
+    });
     if (helpPopup) closePopupOnBackdrop(helpPopup);
     const userPopup = this.querySelector<HTMLDialogElement>("#user-popup");
     this.querySelectorAll<HTMLButtonElement>("#header-signin, #browse-user-settings").forEach((button) => {
@@ -61,6 +71,11 @@ class ShaderLibrary extends HTMLElement {
     if (window.location.pathname === "/admin") {
       const { initAdmin } = await import("./Admin");
       await initAdmin();
+      return;
+    }
+    if (window.location.pathname === "/icons") {
+      const { initIcons } = await import("./Icons");
+      initIcons(this);
       return;
     }
     const getElementByIdOrThrow = <T extends HTMLElement>(
