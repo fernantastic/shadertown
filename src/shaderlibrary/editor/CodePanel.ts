@@ -549,21 +549,29 @@ export async function setupCodePanel(
   });
   const compileErrors = editor.createDecorationsCollection();
   let compileErrorFrame: number | undefined;
+  const applyCompileErrorLines = () => {
+    editorMountEl.querySelectorAll(".view-line.compile-error").forEach((line) => {
+      line.classList.remove("compile-error");
+    });
+    const viewLines = [...editorMountEl.querySelectorAll<HTMLElement>(".view-line")];
+    editorMountEl.querySelectorAll<HTMLElement>(".cdr.compile-error").forEach((error) => {
+      const top = error.parentElement?.style.top;
+      viewLines.find((line) => line.style.top === top)?.classList.add("compile-error");
+    });
+  };
   const syncCompileErrorLines = () => {
     if (compileErrorFrame !== undefined) window.cancelAnimationFrame(compileErrorFrame);
     compileErrorFrame = window.requestAnimationFrame(() => {
-      editorMountEl.querySelectorAll(".view-line.compile-error").forEach((line) => {
-        line.classList.remove("compile-error");
-      });
-      const viewLines = [...editorMountEl.querySelectorAll<HTMLElement>(".view-line")];
-      editorMountEl.querySelectorAll<HTMLElement>(".cdr.compile-error").forEach((error) => {
-        const top = error.parentElement?.style.top;
-        viewLines.find((line) => line.style.top === top)?.classList.add("compile-error");
+      applyCompileErrorLines();
+      compileErrorFrame = window.requestAnimationFrame(() => {
+        applyCompileErrorLines();
+        compileErrorFrame = undefined;
       });
     });
   };
   editor.onDidScrollChange(syncCompileErrorLines);
   editor.onDidLayoutChange(syncCompileErrorLines);
+  editor.onDidChangeModel(syncCompileErrorLines);
 
   /** Every editable file of the sketch, whether or not it is reached. */
   let allFiles: OpenFile[] = [];
@@ -962,8 +970,8 @@ export async function setupCodePanel(
         }
         file.pending = false;
         compileBtn.classList.remove("pending");
-        setCompileError(error);
-        if (!error) setStatus(`${file.path} — compiled`, "ok");
+        if (error) setStatus(shaderErrorStatus(error), "error");
+        else setStatus(`${file.path} — compiled`, "ok");
         await syncVisibleFiles();
         renderTabs();
         if (autosaved) setStatus("draft autosaved locally", "ok");

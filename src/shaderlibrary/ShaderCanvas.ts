@@ -1104,13 +1104,6 @@ export class ShaderCanvas {
 
     // First-pass program: when multi-pass, inject the define so common.frag
     // exposes the second output (fragData) for depth / extra data.
-    let firstPassSource = this.resolvedSource;
-    if (this.hasSecondPass) {
-      firstPassSource = this.resolvedSource.replace(
-        /(#version[^\n]+\n)/,
-        "$1#define USE_SECOND_PASS 1\n",
-      );
-    }
     // Compile via the same non-blocking path as startShaderRecompile(), so
     // the sketch's *initial* load doesn't stall the main thread waiting for
     // the driver to finish linking (previously the dominant cost of a first
@@ -1118,22 +1111,7 @@ export class ShaderCanvas {
     // this up once ready: it assigns this.program, rebuilds the second pass
     // if any, and reports success/failure via the same callbacks used for
     // hot-reload.
-    const { program, vs, fs } = this.createProgramAsync(
-      VERT_SOURCE,
-      firstPassSource,
-    );
-    this.pendingRecompile = {
-      program,
-      vs,
-      fs,
-      fragSource,
-      resolvedSource: this.resolvedSource,
-      onReady: () => {},
-    };
-
-    if (!this.extParallel) {
-      this.finalizePendingRecompile();
-    }
+    this.queueShaderRecompile(fragSource, this.resolvedSource, () => {});
   }
 
 
@@ -1201,11 +1179,13 @@ export class ShaderCanvas {
         if (p.program) this._gl.deleteProgram(p.program);
         p.target?.dispose();
       }
+      this.onRecompileError?.(err instanceof Error ? err.message : String(err));
       throw err;
     }
 
     this._chain = chain;
     this.program = chain[chain.length - 1].program;
+    this.onRecompileSuccess?.();
   }
 
   /** True while a pass chain (rather than a single shader) is driving the canvas. */
@@ -1261,6 +1241,7 @@ export class ShaderCanvas {
       }
     } catch (err) {
       for (const p of built) this._gl.deleteProgram(p);
+      this.onRecompileError?.(err instanceof Error ? err.message : String(err));
       throw err;
     }
     this._chain.forEach((pass, i) => {
@@ -1271,6 +1252,7 @@ export class ShaderCanvas {
     this._samplerUniformCache.clear();
     this.resolvedSource = this.chainParseSource(this._chain);
     this.program = this._chain[this._chain.length - 1].program;
+    this.onRecompileSuccess?.();
   }
 
   private _chain: ChainPass[] | null = null;
@@ -1343,18 +1325,21 @@ export class ShaderCanvas {
     onReady: () => void,
     onError: (message: string) => void,
   ): void {
+    const resolvedSource = this.preprocessShader(fragSource);
+    this.queueShaderRecompile(fragSource, resolvedSource, onReady, onError);
+  }
+
+  private queueShaderRecompile(
+    fragSource: string,
+    resolvedSource: string,
+    onReady: () => void,
+    onError?: (message: string) => void,
+  ): void {
     if (this.pendingRecompile) {
       this._gl.deleteShader(this.pendingRecompile.vs);
       this._gl.deleteShader(this.pendingRecompile.fs);
       this._gl.deleteProgram(this.pendingRecompile.program);
       this.pendingRecompile = null;
-    }
-
-    const resolvedSource = this.preprocessShader(fragSource);
-
-    if (this.resolvedSource === resolvedSource) {
-      onReady();
-      return;
     }
 
     // When multi-pass, inject the define for the first-pass program
@@ -2691,7 +2676,8 @@ void main() {
 
     const prevPending = new Map(this.pendingUniforms);
 
-    if (gl.getProgramParameter(p.program, gl.LINK_STATUS)) {
+    const linked = gl.getProgramParameter(p.program, gl.LINK_STATUS);
+    if (linked) {
       if (this.program) gl.deleteProgram(this.program);
       this.program = p.program;
       this.uniformCache.clear();
@@ -2734,7 +2720,7 @@ void main() {
       this.setupSecondPass();
     }
 
-    p.onReady();
+    if (linked) p.onReady();
 
     for (const [name, vals] of prevPending) {
       if (!this.pendingUniforms.has(name)) {

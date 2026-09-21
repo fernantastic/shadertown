@@ -508,7 +508,6 @@ let navigationGeneration = 0;
 let launchQueue: Promise<void> = Promise.resolve();
 /** The code panel, once its chunk has loaded (dev only). */
 let codePanel: CodePanelHandle | null = null;
-let lastShaderCompileError: string | null = null;
 interface RuntimeSketch {
   id: string;
   project: (typeof projects)[number];
@@ -1846,7 +1845,6 @@ async function performLaunch(
   shaderCanvas.setSketchScope(activeExperimentId);
   shaderCanvas.resize();
   Debug.clear();
-  lastShaderCompileError = null;
   codePanel?.setCompileError(null);
   try {
     activeExperiment.init({ canvas: shaderCanvas, input, audio });
@@ -1990,10 +1988,15 @@ export function applyShaderEdit(
           ? tweaks.refreshShaderUniforms()
           : Promise.resolve();
         void done.then(
-          () => resolve(null),
+          () => {
+            Debug.clear();
+            codePanel?.setCompileError(null);
+            resolve(null);
+          },
           (err: unknown) => {
             const msg = err instanceof Error ? err.message : String(err);
             Debug.showError(msg);
+            codePanel?.setCompileError(msg);
             resolve(msg);
           },
         );
@@ -2016,11 +2019,14 @@ export function applyShaderEdit(
             if (activeExperiment) {
               await tweaks.refreshShaderUniforms();
             }
+            Debug.clear();
+            codePanel?.setCompileError(null);
             resolve(null);
           } catch (innerErr) {
             const msg =
               innerErr instanceof Error ? innerErr.message : String(innerErr);
             Debug.showError(msg);
+            codePanel?.setCompileError(msg);
             console.error("Shader post-recompile failed:", innerErr);
             resolve(msg);
           }
@@ -2030,6 +2036,7 @@ export function applyShaderEdit(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       Debug.showError(msg);
+      codePanel?.setCompileError(msg);
       console.error("Shader edit failed:", err);
       resolve(msg);
     }
@@ -2610,13 +2617,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     shaderCanvas.debugCheckGlError = true;
     shaderCanvas.onGlError = (msg) => Debug.showError(msg);
   }
-  shaderCanvas.onRecompileSuccess = () => {
-    lastShaderCompileError = null;
-    Debug.clear();
-    codePanel?.setCompileError(null);
-  };
   shaderCanvas.onRecompileError = (msg) => {
-    lastShaderCompileError = msg;
     Debug.showError(msg);
     codePanel?.setCompileError(msg);
   };
@@ -2641,7 +2642,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     // ?kiosk check rather than a build flag, so the panel is present in
     // production builds â€” but a kiosk load never downloads a byte of the
     // editor, because this branch is where the import lives.
-    void setupCodePanel(
+    await setupCodePanel(
       {
           activeExperimentId: () => activeExperimentId,
           projects,
@@ -2980,7 +2981,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       })
       .then((handle) => {
         codePanel = handle;
-        codePanel?.setCompileError(lastShaderCompileError);
       })
       .catch((err) => {
         console.error("Code panel failed to load:", err);
