@@ -186,6 +186,9 @@ function toggleRef(get: () => boolean, set: (v: boolean) => void): Ref {
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const xPct = (view: View, t: number) => ((t - view.start) / view.span) * 100;
+
+const posStyle = (left: number, width?: number) =>
+  ` style="--left:${left.toFixed(3)}%${width === undefined ? "" : `;--width:${width.toFixed(3)}%`}"`;
 const shortKey = (k: string) => k.split(" / ").pop() || k;
 
 // Window chrome: minimize / maximize / close. Drives the shared
@@ -230,7 +233,7 @@ function varHeight(): number {
 let lastTweaks: Tweaking | null = null;
 
 function applyChrome(tweaks: Tweaking | null): void {
-  document.documentElement.dataset.timelineHeight = `${chromeHeight()}px`;
+  document.documentElement.style.setProperty("--timeline-height", `${chromeHeight()}px`);
   tweaks?.canvas?.resize();
 }
 
@@ -630,7 +633,7 @@ function renderKeyframeDiamondsRow(tl: SnapshotTimeline, ed: EditorState): void 
   let bounds = "";
   for (const s of tl.sectionKeyframes) {
     const x = xPct(view, s.time);
-    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline" data-left="${x.toFixed(3)}%"></div>`;
+    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline"${posStyle(x)}></div>`;
   }
 
   GUI.BeginGroup("tl_kfd_row", "div.tl-track.tl-track-header");
@@ -660,7 +663,7 @@ function rulerHtml(tl: SnapshotTimeline, view: View, selectedId: string | null):
   for (let t = Math.ceil(view.start / step) * step; t <= view.start + view.span + 1e-9; t += step) {
     const x = xPct(view, t);
     if (x < 0 || x > 100) continue;
-    parts.push(`<div class="tl-tick" data-left="${x.toFixed(3)}%"><span>${t.toFixed(decimals)}</span></div>`);
+    parts.push(`<div class="tl-tick"${posStyle(x)}><span>${t.toFixed(decimals)}</span></div>`);
   }
 
   parts.push(keyframeDiamondsHtml(tl, view));
@@ -684,14 +687,14 @@ function sectionBandsHtml(tl: SnapshotTimeline, view: View, selectedId: string |
     if (l > 100 || l + w < 0) continue;
     const selected = secs[i].id === selectedId;
     out +=
-      `<div class="tl-section-band tl-section-color-${i % 6}${selected ? " selected" : ""}" data-left="${l.toFixed(3)}%" data-width="${w.toFixed(3)}%">` +
+      `<div class="tl-section-band tl-section-color-${i % 6}${selected ? " selected" : ""}"${posStyle(l, w)}>` +
       `<span>${secs[i].id}</span>${playbackIconHtml(secs[i].playback)}</div>`;
     if (l >= -1 && l <= 101) {
-      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="start" data-left="${l.toFixed(3)}%" title="Drag to move ${secs[i].id}'s start"></div>`;
+      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="start"${posStyle(l)} title="Drag to move ${secs[i].id}'s start"></div>`;
     }
     const r = xPct(view, to);
     if (r >= -1 && r <= 101) {
-      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="end" data-left="${r.toFixed(3)}%" title="Drag to move ${secs[i].id}'s end"></div>`;
+      out += `<div class="tl-section-handle" data-section-id="${secs[i].id}" data-edge="end"${posStyle(r)} title="Drag to move ${secs[i].id}'s end"></div>`;
     }
   }
   return out;
@@ -707,7 +710,7 @@ function keyframeDiamondsHtml(tl: SnapshotTimeline, view: View): string {
     const x = xPct(view, kf.time);
     if (x < -1 || x > 101) continue;
     const active = nearest && kf.time === nearest.time ? " tl-active" : "";
-    out += `<div class="tl-kfd${active}" data-time="${kf.time}" data-left="${x.toFixed(3)}%"></div>`;
+    out += `<div class="tl-kfd${active}" data-time="${kf.time}"${posStyle(x)}></div>`;
   }
   return out;
 }
@@ -720,7 +723,7 @@ function tracksHtml(tl: SnapshotTimeline, ed: EditorState, ns: NS): string {
   let bounds = "";
   for (const s of tl.sectionKeyframes) {
     const x = xPct(view, s.time);
-    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline" data-left="${x.toFixed(3)}%"></div>`;
+    if (x >= 0 && x <= 100) bounds += `<div class="tl-secline"${posStyle(x)}></div>`;
   }
 
   const playhead = playheadSegment(tl, view, false);
@@ -795,14 +798,14 @@ function playheadSegment(tl: SnapshotTimeline, view: View, withHead: boolean): s
   const snapped = tl.snapTime(tl.t);
   if (snapped !== tl.t) {
     const sx = xPct(view, snapped);
-    if (sx >= 0 && sx <= 100) out += `<div class="tl-playhead tl-playhead-snapped" data-left="${sx.toFixed(3)}%"></div>`;
+    if (sx >= 0 && sx <= 100) out += `<div class="tl-playhead tl-playhead-snapped"${posStyle(sx)}></div>`;
   }
 
   const x = xPct(view, tl.t);
   if (x < 0 || x > 100) return out;
   const cls = withHead ? "tl-playhead tl-playhead-ruler" : "tl-playhead";
   const head = withHead ? "<i></i>" : "";
-  return out + `<div class="${cls}" data-left="${x.toFixed(3)}%">${head}</div>`;
+  return out + `<div class="${cls}"${posStyle(x)}>${head}</div>`;
 }
 
 /** Pick a tick step (in timeline units) giving a readable tick density. */
@@ -824,7 +827,7 @@ function markersWithLeft(tl: SnapshotTimeline, key: string, view: View, ed: Edit
     // the equivalent track-row omission in tracksHtml.
     const keyEase = kf.ease?.[key];
     const eased = keyEase?.easeIn || keyEase?.easeOut ? " tl-eased" : "";
-    out += `<div class="tl-marker${eased}" data-key="${key}" data-time="${kf.time}" data-left="${x.toFixed(3)}%" title="${shortKey(key)} @ ${kf.time}"></div>`;
+    out += `<div class="tl-marker${eased}" data-key="${key}" data-time="${kf.time}"${posStyle(x)} title="${shortKey(key)} @ ${kf.time}"></div>`;
   }
   return out;
 }

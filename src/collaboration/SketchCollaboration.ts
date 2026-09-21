@@ -315,8 +315,8 @@ export class SketchCollaboration {
       const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
       const below = rect.bottom + margin;
       const top = below + height <= window.innerHeight - margin ? below : Math.max(margin, rect.top - height - margin);
-      element.dataset.left = `${left}px`;
-      element.dataset.top = `${top}px`;
+      element.style.setProperty("--left", `${left}px`);
+      element.style.setProperty("--top", `${top}px`);
     }
   }
 

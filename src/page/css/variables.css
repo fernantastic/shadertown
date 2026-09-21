@@ -84,16 +84,22 @@
     --border-color: #555;
 }
 
-:root[data-code-width] {
-    --code-width: attr(data-code-width type(<length>));
+@property --left {
+    syntax: "<length-percentage>";
+    inherits: false;
+    initial-value: 0;
 }
 
-:root[data-sidebar-width] {
-    --sidebar-width: attr(data-sidebar-width type(<length>));
+@property --top {
+    syntax: "<length-percentage>";
+    inherits: false;
+    initial-value: 0;
 }
 
-:root[data-timeline-height] {
-    --timeline-height: attr(data-timeline-height type(<length>));
+@property --width {
+    syntax: "<length-percentage>";
+    inherits: false;
+    initial-value: 0;
 }
 
 @media (max-width: 900px) and (orientation: landscape) {

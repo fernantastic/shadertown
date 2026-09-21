@@ -867,6 +867,12 @@
     color: var(--text-color);
 }
 
+.code-scrubber-color {
+    padding: 0 !important;
+    width: 34px;
+    align-self: stretch;
+}
+
 .code-scrubber-axis {
     color: var(--border-color);
     text-align: center;

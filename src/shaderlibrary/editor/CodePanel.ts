@@ -2294,7 +2294,7 @@ export async function setupCodePanel(
       );
       const bar = el?.firstElementChild as HTMLElement | null;
       if (!el || !bar) continue;
-      bar.dataset.left = `${Math.max(0, Math.min(1, tl.t)) * 100}%`;
+      bar.style.setProperty("--left", `${Math.max(0, Math.min(1, tl.t)) * 100}%`);
       el.classList.toggle("playing", tl.playing);
       el.title = `t ${tl.t.toFixed(3)}${tl.playing ? " · playing" : ""}`;
     }
@@ -2442,7 +2442,7 @@ function setupResize(panel: HTMLElement, handle: HTMLElement): void {
   let resizeFrame = 0;
 
   const applyWidth = (w: number) => {
-    document.documentElement.dataset.codeWidth = `${w}px`;
+    document.documentElement.style.setProperty("--code-width", `${w}px`);
     if (!resizeFrame) {
       resizeFrame = window.requestAnimationFrame(() => {
         resizeFrame = 0;
