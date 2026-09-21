@@ -125,6 +125,7 @@ export interface CodePanelHost {
     publicLink: string | null;
     collaborative: boolean;
     historical: boolean;
+    transient: boolean;
     isAdmin: boolean;
     sections: Array<{ id: string; name: string }>;
     categories: string[];
@@ -1799,9 +1800,13 @@ export async function setupCodePanel(
     screenshotIcon.className = "icon";
     screenshotIcon.dataset.icon = "symbol reload reload refresh";
     screenshotBtn.append(screenshotIcon, "Refresh Cover");
-    screenshotBtn.title = "Save the next frame as this sketch's thumbnail";
     const screenshotMetadata = host.onlineMetadata();
-    screenshotBtn.disabled = !!screenshotMetadata && (!screenshotMetadata.editable || screenshotMetadata.historical);
+    const unsavedSketch = !!screenshotMetadata?.transient;
+    screenshotBtn.disabled = unsavedSketch ||
+      (!!screenshotMetadata && (!screenshotMetadata.editable || screenshotMetadata.historical));
+    screenshotBtn.title = unsavedSketch
+      ? "Save your shader before creating a cover"
+      : "Save the next frame as this sketch's thumbnail";
     screenshotBtn.addEventListener("click", () => {
       void (async () => {
         try {

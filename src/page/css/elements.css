@@ -11,7 +11,7 @@ input:disabled,
 select:disabled,
 textarea:disabled {
     opacity: 0.2;
-    pointer-events: none;
+    cursor: default;
 }
 .separator {
     flex: 0 0 1px;
@@ -68,7 +68,7 @@ button {
     text-decoration: none;
 }
 
-button:hover {
+button:hover:not(:disabled) {
     filter: invert(25%);
 }
 

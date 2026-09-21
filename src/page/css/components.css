@@ -929,8 +929,8 @@
     background: var(--panel-color);
 }
 
-.code-sketch-del:hover,
-.code-sketch-add:hover {
+.code-sketch-del:hover:not(:disabled),
+.code-sketch-add:hover:not(:disabled) {
     color: var(--text-color);
     background: var(--accent-border);
 }
