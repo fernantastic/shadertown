@@ -159,24 +159,14 @@ function getIsAll(): boolean {
 }
 
 async function createNewSketch(shouldPushState = true): Promise<void> {
-  const project = projects.find(
-    (candidate) => !candidate.experimentsRootPath.startsWith("node_modules/"),
-  );
-  if (!project) {
-    window.alert("Could not create the sketch: no project to add to");
-    return;
-  }
-
   try {
-    const id = randomUUID();
-    const sketch = await Online.createSketch({
-      id,
-      title: id,
+    await openTransientSketch({
+      title: "New Shader",
       shader: defaultShaderSource,
-      tweaks: defaultTweaks,
-    });
-    await copyThumbnail(defaultThumbnailUrl, sketch.id);
-    await openOnlineSketch(sketch, undefined, shouldPushState);
+      tweaks: structuredClone(defaultTweaks) as TweaksFile,
+      thumbnailUrl: defaultThumbnailUrl,
+      action: "create",
+    }, shouldPushState);
   } catch (err) {
     window.alert(`Could not create the sketch: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -534,6 +524,17 @@ interface RuntimeSketch {
   publicLink: string | null;
   room: Online.MultiuserRoomSummary | null;
   provenance: Online.SketchProvenance[];
+  transient?: TransientSketch;
+}
+interface TransientSketch {
+  action: "create" | "fork";
+  sourceSketchId?: string;
+  sourceType?: "online" | "bundled";
+  sourceRevisionId?: string;
+  sourceTitle?: string;
+  sourceOwnerName?: string;
+  sourceCreatedAt?: string;
+  thumbnailUrl: string | null;
 }
 let runtimeSketch: RuntimeSketch | null = null;
 let collaboration: SketchCollaboration | null = null;
@@ -594,6 +595,7 @@ function onlineDefinition(
   sketch: Online.SketchPackage,
   revisionId?: string,
   roomClient?: SketchCollaboration | null,
+  transient?: TransientSketch,
 ): ExperimentDefinition {
   const project = onlineProject();
   const path = `${project.experimentsRootPath}/${sketch.id}/shader.frag`;
@@ -666,6 +668,7 @@ function onlineDefinition(
         publicLink: sketch.publicLink,
         room: sketch.room,
         provenance: sketch.provenance,
+        transient,
       };
       document.body.classList.add("online-sketch");
       document.body.classList.toggle("online-readonly", !sketch.editable || sketch.historical);
@@ -692,6 +695,117 @@ function onlineDefinition(
       return OnlineSketch;
     },
   };
+}
+
+async function openTransientSketch(
+  input: {
+    title: string;
+    shader: string;
+    tweaks: TweaksFile;
+    thumbnailUrl: string | null;
+    action: "create" | "fork";
+    sourceSketchId?: string;
+    sourceType?: "online" | "bundled";
+    sourceRevisionId?: string;
+    sourceTitle?: string;
+    sourceOwnerName?: string;
+    sourceCreatedAt?: string;
+  },
+  shouldPushState = true,
+): Promise<void> {
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  const sketch: Online.SketchPackage = {
+    id,
+    title: input.title,
+    visibility: "private",
+    className: onlineUser.className,
+    editableBy: "only_me",
+    isDraft: true,
+    ownerName: onlineUser.displayName,
+    sectionId: onlineUser.sectionId,
+    sectionName: onlineUser.sectionName,
+    sourceSketchId: input.sourceSketchId ?? null,
+    sourceSketchTitle: input.sourceTitle ?? null,
+    sourceSketchType: input.sourceType ?? null,
+    savedRevisionId: "",
+    savedAt: now,
+    createdAt: now,
+    updatedAt: now,
+    note: "",
+    category: "",
+    editable: true,
+    manageable: true,
+    publicLink: null,
+    room: null,
+    thumbnailUrl: input.thumbnailUrl ?? "",
+    shader: input.shader,
+    tweaks: input.tweaks as Record<string, unknown>,
+    revisionId: "",
+    revisionKind: "create",
+    revisionCreatedAt: now,
+    historical: false,
+    provenance: [],
+  };
+  if (input.thumbnailUrl) cachedThumbnailUrls.set(id, input.thumbnailUrl);
+  showEditorPage();
+  await launch(onlineDefinition(sketch, undefined, null, input), false, true);
+  const url = new URL(window.location.href);
+  url.pathname = "/new-shader";
+  url.search = "";
+  if (input.action === "fork" && input.sourceSketchId) {
+    url.searchParams.set("fork", input.sourceSketchId);
+    url.searchParams.set("source", input.sourceType ?? "online");
+  }
+  const state = { transient: true };
+  if (shouldPushState) history.pushState(state, "", url.toString());
+  else history.replaceState(state, "", url.toString());
+}
+
+async function openTransientFromLocation(shouldPushState = false): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const sourceId = params.get("fork");
+  if (sourceId && params.get("source") !== "bundled") {
+    const source = await Online.loadSketch(sourceId);
+    await openTransientSketch({
+      title: `Copy of ${source.title}`,
+      shader: source.shader,
+      tweaks: source.tweaks as TweaksFile,
+      thumbnailUrl: source.thumbnailUrl,
+      action: "fork",
+      sourceSketchId: source.id,
+      sourceType: "online",
+      sourceRevisionId: source.revisionId,
+      sourceTitle: source.title,
+      sourceOwnerName: source.ownerName,
+      sourceCreatedAt: source.createdAt,
+    }, shouldPushState);
+    return;
+  }
+  if (sourceId) {
+    const definition = experiments.find((candidate) => candidate.id === sourceId);
+    if (definition) {
+      await launch(definition, false);
+      const files = await codePanel?.snapshotFiles() ?? {};
+      const sketchParams = activeExperiment
+        ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
+        : Experiment.sketchParams;
+      await openTransientSketch({
+        title: `Copy of ${sketchParams.name}`,
+        shader: files["shader.frag"] ?? "",
+        tweaks: tweaks.filePayload(),
+        thumbnailUrl: await thumbnailUrlFor(sourceId),
+        action: "fork",
+        sourceSketchId: sourceId,
+        sourceType: "bundled",
+        sourceTitle: sketchParams.name,
+        sourceOwnerName: "Bundled sketch",
+        sourceCreatedAt: sketchParams.date,
+      }, shouldPushState);
+      return;
+    }
+  }
+  await createNewSketch(shouldPushState);
 }
 
 async function openOnlineSketch(
@@ -1142,17 +1256,19 @@ async function saveBundledSketchAs(newId: string, files: Record<string, string>)
     ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
     : Experiment.sketchParams;
   const title = `Sketch ${newId.slice(0, 8)}`;
+  const savedTweaks = tweaks.filePayload();
   await Online.createSketch({
     id: newId,
     title,
     shader,
-    tweaks: tweaks.filePayload(),
+    tweaks: savedTweaks,
     sourceSketchId: activeExperimentId,
     sourceType: "bundled",
     action: "save_as",
     sourceTitle: params.name,
     sourceOwnerName: "Bundled sketch",
     sourceCreatedAt: params.date,
+    isDraft: false,
   });
   await copyThumbnail(await thumbnailUrlFor(activeExperimentId), newId);
 }
@@ -1343,16 +1459,63 @@ async function saveRuntimeSketch(
     .then(async () => {
       try {
         const shader = files["shader.frag"] ?? current.shaderSource;
-        if (newId) {
+        if (current.transient && !newId) {
+          const transient = current.transient;
+          const createdId = randomUUID();
+          const savedTweaks = tweaks.filePayload();
+          const created = await Online.createSketch({
+            id: createdId,
+            title: current.title,
+            shader,
+            tweaks: savedTweaks,
+            sourceSketchId: transient.sourceSketchId,
+            sourceType: transient.sourceType,
+            sourceRevisionId: transient.sourceRevisionId,
+            sourceTitle: transient.sourceTitle,
+            sourceOwnerName: transient.sourceOwnerName,
+            sourceCreatedAt: transient.sourceCreatedAt,
+            action: transient.action,
+            editableBy: current.editableBy,
+            visibility: current.visibility,
+            isDraft: false,
+          });
+          if (current.note || current.category || current.className !== onlineUser.className || current.sectionId !== onlineUser.sectionId) {
+            await Online.updateSketch(createdId, {
+              note: current.note,
+              category: current.category,
+              className: current.className,
+              sectionId: current.sectionId,
+            });
+          }
+          try {
+            await requestScreenshot();
+            if (pendingThumbnailDataUrl) {
+              await Online.saveThumbnail(createdId, { canonicalDataUrl: pendingThumbnailDataUrl });
+              pendingThumbnailDataUrl = null;
+              pendingRevisionThumbnailDataUrl = null;
+            } else {
+              await copyThumbnail(transient.thumbnailUrl, createdId);
+            }
+          } catch (err) {
+            console.error("Saved thumbnail failed:", err);
+          }
+          const savedUrl = urlForSketch(createdId);
+          history.replaceState({ expId: createdId }, "", savedUrl.toString());
+          await openOnlineSketch(created, undefined, false);
+        } else if (newId) {
           const created = await Online.createSketch({
             id,
             title: newTitle ?? `Copy of ${current.title}`,
             shader,
             tweaks: tweaks.filePayload(),
-            sourceSketchId: current.id,
-            sourceType: "online",
-            sourceRevisionId: current.loadedRevisionId,
+            sourceSketchId: current.transient?.sourceSketchId ?? (current.transient ? undefined : current.id),
+            sourceType: current.transient?.sourceType ?? (current.transient ? undefined : "online"),
+            sourceRevisionId: current.transient?.sourceRevisionId ?? (current.transient ? undefined : current.loadedRevisionId),
+            sourceTitle: current.transient?.sourceTitle,
+            sourceOwnerName: current.transient?.sourceOwnerName,
+            sourceCreatedAt: current.transient?.sourceCreatedAt,
             action: newAction,
+            isDraft: false,
           });
           try {
             await requestScreenshot();
@@ -1474,6 +1637,7 @@ async function autosaveRuntimeSketch(
   if (
     autosaveDisabled ||
     !current ||
+    current.transient !== undefined ||
     !current.editable ||
     current.historical ||
     current.room ||
@@ -2627,7 +2791,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   tweaks = new Tweaking();
   tweaks.materialize = async () =>
     saveRuntimeSketch((await codePanel?.snapshotFiles()) ?? {});
-  tweaks.unsavedRuntime = () => false;
+  tweaks.unsavedRuntime = () => runtimeSketch?.transient !== undefined;
   tweaks.init();
   if (Debug.isKiosk()) {
     const style = document.createElement("style");
@@ -2695,6 +2859,17 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           })() : null,
           saveOnlineMetadata: async (input) => {
             if (!runtimeSketch || !Object.keys(input).length) return;
+            if (runtimeSketch.transient) {
+              if (input.title !== undefined) runtimeSketch.title = input.title;
+              if (input.note !== undefined) runtimeSketch.note = input.note;
+              if (input.category !== undefined) runtimeSketch.category = input.category;
+              if (input.className !== undefined) runtimeSketch.className = input.className;
+              if (input.editableBy !== undefined) runtimeSketch.editableBy = input.editableBy;
+              if (input.sectionId !== undefined) runtimeSketch.sectionId = input.sectionId;
+              if (input.visibility !== undefined) runtimeSketch.visibility = input.visibility;
+              document.getElementById("header-editing-name")!.textContent = runtimeSketch.title;
+              return;
+            }
             const roomModeChanged = input.editableBy !== undefined && input.editableBy !== runtimeSketch.editableBy;
             const updated = await Online.updateSketch(runtimeSketch.id, input);
             runtimeSketch.title = updated.title;
@@ -2740,12 +2915,36 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             }
             void (async () => {
               const files = await codePanel?.snapshotFiles() ?? {};
-              const forkId = randomUUID();
               if (runtimeSketch) {
-                await saveRuntimeSketch(files, forkId, `Copy of ${runtimeSketch.title}`, "fork");
+                const current = runtimeSketch;
+                await openTransientSketch({
+                  title: `Copy of ${current.title}`,
+                  shader: files["shader.frag"] ?? current.shaderSource,
+                  tweaks: tweaks.filePayload(),
+                  thumbnailUrl: current.thumbnailUrl,
+                  action: "fork",
+                  sourceSketchId: current.transient?.sourceSketchId ?? current.id,
+                  sourceType: current.transient?.sourceType ?? "online",
+                  sourceRevisionId: current.transient?.sourceRevisionId ?? current.loadedRevisionId,
+                  sourceTitle: current.transient?.sourceTitle ?? current.title,
+                  sourceOwnerName: current.transient?.sourceOwnerName ?? onlineUser.displayName,
+                  sourceCreatedAt: current.transient?.sourceCreatedAt,
+                });
               } else {
-                await saveBundledSketchAs(forkId, files);
-                window.location.href = `/sketch/${encodeURIComponent(forkId)}`;
+                if (!activeExperimentId || !activeExperiment) return;
+                const params = (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams;
+                await openTransientSketch({
+                  title: `Copy of ${params.name}`,
+                  shader: files["shader.frag"] ?? "",
+                  tweaks: tweaks.filePayload(),
+                  thumbnailUrl: await thumbnailUrlFor(activeExperimentId),
+                  action: "fork",
+                  sourceSketchId: activeExperimentId,
+                  sourceType: "bundled",
+                  sourceTitle: params.name,
+                  sourceOwnerName: "Bundled sketch",
+                  sourceCreatedAt: params.date,
+                });
               }
             })();
           },
@@ -2908,10 +3107,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           },
           saveSketchSettings: () => tweaks.commitTweaks(),
           hasUnsavedTweaks: () => runtimeSketch
-            ? !tweaks.launching &&
-              !!tweaks.valuesGroup &&
-              !!tweaks.passesGroup &&
-              JSON.stringify(tweaks.filePayload()) !== runtimeSketch.savedTweaksSignature
+            ? runtimeSketch.transient !== undefined ||
+              !tweaks.launching &&
+                !!tweaks.valuesGroup &&
+                !!tweaks.passesGroup &&
+                JSON.stringify(tweaks.filePayload()) !== runtimeSketch.savedTweaksSignature
             : tweaks.hasUnsaved(),
           revertUnsavedTweaks: () => tweaks.revertUnsaved(),
           restoreSavedSketch: async () => {
@@ -3055,6 +3255,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       void openLibrary(list, false);
       return;
     }
+    if (window.location.pathname === "/new-shader") {
+      void openTransientFromLocation(false).catch(() => openLibrary("my"));
+      return;
+    }
     const expId = sketchIdFromLocation();
     if (expId) {
       const definition = experiments.find((def) => def.id === expId);
@@ -3086,7 +3290,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   const initialDefinition = initialExpId
     ? experiments.find((def) => def.id === initialExpId)
     : undefined;
-  if (window.location.pathname === "/browse" || !initialExpId) {
+  if (window.location.pathname === "/new-shader") {
+    void openTransientFromLocation(false).catch(() => openLibrary("my"));
+  } else if (window.location.pathname === "/browse" || !initialExpId) {
     const requested = initialParams.get("list");
     const list: Online.SketchList = requested === "class" || requested === "professor" || requested === "rooms" ? requested : "my";
     void openLibrary(list, false);

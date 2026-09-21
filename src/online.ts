@@ -161,6 +161,7 @@ export async function createSketch(input: {
   visibility?: SketchSummary["visibility"];
   action?: "create" | "fork" | "save_as";
   sourceRevisionId?: string;
+  isDraft?: boolean;
 }): Promise<SketchSummary> {
   const response = await fetch("/api/sketches", {
     method: "POST",

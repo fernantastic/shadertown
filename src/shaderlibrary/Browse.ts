@@ -241,15 +241,7 @@ async function copyThumbnail(toId: string): Promise<void> {
 }
 
 async function createSketch(): Promise<void> {
-  const id = randomUUID();
-  const sketch = await Online.createSketch({
-    id,
-    title: id,
-    shader: defaultShaderSource,
-    tweaks: defaultTweaks,
-  });
-  await copyThumbnail(sketch.id);
-  window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
+  window.location.href = "/new-shader";
 }
 
 async function createPartySketch(): Promise<void> {
@@ -365,18 +357,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       status.textContent = container.childElementCount ? "" : "No recent shaders yet.";
       return;
     }
-    const drafts = list === "my" ? sketches.filter((sketch) => sketch.isDraft) : [];
     const savedSketches = list === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
-    if (drafts.length) {
-      const heading = document.createElement("h3");
-      heading.className = "library-category-heading";
-      heading.textContent = "Drafts";
-      container.appendChild(heading);
-      const draftCards = document.createElement("div");
-      draftCards.className = "library-recent";
-      container.appendChild(draftCards);
-      drafts.forEach((sketch) => draftCards.appendChild(addGroupedCard(sketch, true)));
-    }
     if (list === "my") {
       const heading = document.createElement("h3");
       heading.className = "library-category-heading";

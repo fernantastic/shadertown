@@ -444,6 +444,9 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
        VALUES (?, ?, ?, ?, ?, 'create', ?, ?, ?, ?)`,
     ).bind(revisionId, id, shader, tweaks, contentHash, action, sourceRevisionId, user.id, now),
   ];
+  if (body.isDraft === false) {
+    statements.push(env.DB.prepare("UPDATE sketches SET is_draft = 0 WHERE id = ?").bind(id));
+  }
   if (sourceSketchId) {
     const bundledTitle = String(body.sourceTitle ?? sourceSketchId).trim().slice(0, 120) || sourceSketchId;
     const bundledOwner = String(body.sourceOwnerName ?? "Bundled sketch").trim().slice(0, 120) || "Bundled sketch";
