@@ -673,7 +673,10 @@ export async function setupCodePanel(
   // The caret is the trigger, not the click. Clicking is only one way to put
   // the caret on a number — arrow keys and Find are others — and a click that
   // lands a pixel off the token used to do nothing at all.
-  const considerCaret = () => {
+  const considerCaret = (
+    ignoreTypingQuiet = false,
+    position?: Monaco.Position,
+  ) => {
     // A range selection means you are working with the text, not sitting on one
     // number: the popup would cover what you just selected, and it is anyone's
     // guess which of the selected literals it would claim to be scrubbing.
@@ -682,18 +685,27 @@ export async function setupCodePanel(
     if (sel && !sel.isEmpty()) return scrubber.hide();
     // Typing moves the caret constantly; opening a popup mid-word would fight
     // whatever you are writing.
-    if (Date.now() - lastEditAt < TYPING_QUIET_MS) return;
-    const pos = editor.getPosition();
+    if (!ignoreTypingQuiet && Date.now() - lastEditAt < TYPING_QUIET_MS) return;
+    const pos = position ?? editor.getPosition();
     if (pos) scrubber.onCaret(pos);
     else scrubber.hide();
   };
   // Selection rather than position: a drag that only grows the selection past
   // an anchor the caret already sits on still has to close the popup, and every
   // plain caret move is a selection change too.
-  editor.onDidChangeCursorSelection(considerCaret);
-  editor.onMouseDown(() => {
+  editor.onDidChangeCursorSelection(() => considerCaret());
+  editor.onMouseDown((event) => {
     // The caret moves after mousedown, so look once it has landed.
-    window.setTimeout(considerCaret, 0);
+    window.setTimeout(() => {
+      if (
+        event.target.type !== monaco.editor.MouseTargetType.CONTENT_TEXT ||
+        !event.target.position
+      ) {
+        scrubber.hide();
+        return;
+      }
+      considerCaret(true, event.target.position);
+    }, 0);
   });
   // Escape closes the scrubber and puts the value back. Handled here rather
   // than as an action with an Escape keybinding, which would swallow the key
@@ -768,11 +780,24 @@ export async function setupCodePanel(
   const syncSketchActions = () => {
     const saveSketchTab = document.getElementById("code-save-sketch") as HTMLButtonElement | null;
     const revertSketchTab = document.getElementById("code-revert-sketch") as HTMLButtonElement | null;
-    const dirty = allFiles.some((file) => file.dirty) || host.hasUnsavedTweaks() || sketchDirty();
+    const dirty = hasUnsavedChanges();
+    const saveSketchIcon = saveSketchTab?.querySelector<HTMLElement>(".icon-label");
     saveSketchTab?.classList.toggle("dirty", dirty);
     revertSketchTab?.classList.toggle("dirty", dirty);
+    if (saveSketchTab) {
+      saveSketchTab.disabled = sketchSaving || !dirty;
+      saveSketchTab.title = sketchSaving
+        ? "Saving shader files, variations, and sketch settings"
+        : dirty
+          ? "Save shader files, variations, and sketch settings"
+          : "No changes to save";
+    }
+    saveSketchIcon?.setAttribute(
+      "data-icon",
+      dirty ? "symbol zap" : "symbol check tick checkmark punctuation correct grade",
+    );
     if (revertSketchTab) {
-      revertSketchTab.disabled = !dirty;
+      revertSketchTab.disabled = sketchSaving || !dirty;
       revertSketchTab.title = dirty ? "Discard all unsaved changes" : "No changes to revert";
     }
   };
@@ -837,7 +862,6 @@ export async function setupCodePanel(
 
     if (saveSketchTab) {
       saveSketchTab.hidden = !canManageSettings;
-      saveSketchTab.title = "Save shader files, variations, and sketch settings";
       saveSketchTab.onclick = () => void saveSketch();
     }
     if (revertSketchTab) {
@@ -946,7 +970,7 @@ export async function setupCodePanel(
     renderTabs();
     const metadata = host.onlineMetadata();
     const name = metadata?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
-    setStatus(metadata?.historical ? `viewing historical revision of ${String(name)}` : `opened ${String(name)}`);
+    setStatus(metadata?.historical ? `viewing historical revision of ${String(name)}` : "");
     if (pendingCompileError) setCompileError(pendingCompileError);
   };
 
@@ -990,21 +1014,24 @@ export async function setupCodePanel(
     );
   };
 
-  const save = async (file: OpenFile) => {
+  const markFilesSaved = (savedFiles: OpenFile[]) => {
+    for (const file of savedFiles) {
+      file.diskText = file.model?.getValue() ?? file.diskText;
+      file.dirty = false;
+      writeDraft(file.path, null);
+    }
+    renderTabs();
+  };
+
+  const save = async (file: OpenFile): Promise<boolean> => {
     const content = file.model?.getValue() ?? "";
     try {
       if (host.runtimeSketchIndexSource()) {
         const saved = await host.saveRuntimeSketch(await liveSketchFiles(host.activeExperimentId() ?? ""));
         if (saved) {
-          for (const current of allFiles) {
-            if (current.kind !== "sketch") continue;
-            current.diskText = current.model?.getValue() ?? current.diskText;
-            current.dirty = false;
-            writeDraft(current.path, null);
-          }
-          renderTabs();
+          markFilesSaved(allFiles.filter((current) => current.kind === "sketch"));
         }
-        return;
+        return saved;
       }
       const res = await fetch("/api/save-source", {
         method: "POST",
@@ -1014,19 +1041,18 @@ export async function setupCodePanel(
       if (!res.ok) {
         const { error } = await res.json().catch(() => ({ error: res.statusText }));
         setStatus(`save failed: ${error}`, "error");
-        return;
+        return false;
       }
-      file.dirty = false;
-      file.diskText = content;
-      writeDraft(file.path, null);
-      renderTabs();
+      markFilesSaved([file]);
       setStatus(`saved ${file.path}`, "ok");
+      return true;
     } catch (err) {
       // No dev server: an editing session on a deployed build is preview-only.
       setStatus(
         `save unavailable (no dev server): ${err instanceof Error ? err.message : String(err)}`,
         "error",
       );
+      return false;
     }
   };
 
@@ -1696,9 +1722,11 @@ export async function setupCodePanel(
     Object.keys(pendingParams).length > 0 ||
     Object.keys(pendingMetadata).length > 0;
 
-  /** Re-read the SAVE/REVERT bar's enabled state without rebuilding the view.
-   *  Replaced each time the view renders; a no-op until it first has. */
-  let syncSketchBar: () => void = () => {};
+  const hasUnsavedChanges = () =>
+    allFiles.some((file) => file.dirty) ||
+    host.hasUnsavedTweaks() ||
+    sketchDirty();
+
   let sketchSaving = false;
 
   const setSketchSaveState = (message: string, kind: "" | "ok" | "error" = "") => {
@@ -1736,15 +1764,16 @@ export async function setupCodePanel(
     const size = host.renderResolution();
     downsampleResolution.textContent = size ? `Current main pass: ${size.width}×${size.height}` : "";
     sketchAspect.value = host.sketchAspect() == null ? "" : String(host.sketchAspect());
-    downsampleEnabled.onchange = () => { host.setRenderSettings({ mainDownsample: downsampleEnabled.checked ? Number(mainDownsample.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
-    mainDownsample.oninput = () => { host.setRenderSettings({ mainDownsample: Number(mainDownsample.value) }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
-    fixedResolutionEnabled.onchange = () => { fixedResolutionRow.hidden = !fixedResolutionEnabled.checked; host.setRenderSettings({ fixedResolution: fixedResolutionEnabled.checked ? Number(fixedResolution.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchBar(); };
-    fixedResolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(fixedResolution.value) }); renderSettingsDirty = true; syncSketchBar(); };
+    downsampleEnabled.onchange = () => { host.setRenderSettings({ mainDownsample: downsampleEnabled.checked ? Number(mainDownsample.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
+    mainDownsample.oninput = () => { host.setRenderSettings({ mainDownsample: Number(mainDownsample.value) }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
+    fixedResolutionEnabled.onchange = () => { fixedResolutionRow.hidden = !fixedResolutionEnabled.checked; host.setRenderSettings({ fixedResolution: fixedResolutionEnabled.checked ? Number(fixedResolution.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
+    fixedResolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(fixedResolution.value) }); renderSettingsDirty = true; syncSketchActions(); };
     sketchAspect.onchange = () => {
       const ratio = sketchAspect.value ? parseFloat(sketchAspect.value) : null;
       host.setSketchAspect(ratio);
       host.capture.setSketchAspect(ratio);
       renderSketchView();
+      syncSketchActions();
     };
     sketchEl.replaceChildren();
     const params = host.sketchParams();
@@ -1764,47 +1793,6 @@ export async function setupCodePanel(
       sectionParent.appendChild(h);
     };
 
-    // Same shape as the tweaks panel's bar: a dot when there is something to
-    // save, revert live only while there is, so the buttons say what state
-    // the sketch is in without being read.
-    const bar = document.createElement("div");
-    bar.className = "code-sketch-bar";
-    const saveBtn2 = document.createElement("button");
-    saveBtn2.className = "code-sketch-save";
-    saveBtn2.addEventListener("click", () => void saveSketchSettings());
-    const revertBtn = document.createElement("button");
-    revertBtn.className = "code-sketch-save";
-    revertBtn.textContent = "REVERT SETTINGS";
-    revertBtn.hidden = host.onlineMetadata()?.editableBy === "everyone";
-    // Retarget the two buttons in place rather than re-rendering the view.
-    // A full re-render from a field's handler would detach this very button
-    // between the mousedown and the mouseup of the click that is landing on
-    // it — the browser then fires no click at all, so editing a param and
-    // pressing SAVE saved nothing.
-    syncSketchBar = () => {
-      const dirty = sketchDirty();
-      saveBtn2.textContent = dirty ? "● SAVE" : "SAVE";
-      saveBtn2.classList.toggle("dirty", dirty);
-      revertBtn.classList.toggle("dirty", dirty);
-      saveBtn2.textContent = sketchSaving ? "SAVING…" : "SAVE SETTINGS";
-      saveBtn2.disabled = sketchSaving || !dirty;
-      revertBtn.disabled = sketchSaving || !dirty;
-      revertBtn.title = dirty
-        ? "Discard these changes and go back to the last saved settings"
-        : "Nothing to revert";
-    };
-    syncSketchBar();
-    revertBtn.addEventListener("click", () => {
-      pendingParams = {};
-      pendingMetadata = {};
-      renderSettingsDirty = false;
-      host.restoreSketchSnapshot(savedSketch);
-      host.restoreScreenshot();
-      savedScreenshotRevision = host.screenshotRevision();
-      host.capture.setSketchAspect(host.sketchAspect());
-      window.setTimeout(renderSketchView, 250);
-      setStatus("reverted sketch settings");
-    });
     const screenshotBtn = document.createElement("button");
     screenshotBtn.className = "code-sketch-save";
     const screenshotIcon = document.createElement("span");
@@ -1827,7 +1815,6 @@ export async function setupCodePanel(
       })();
     });
 
-    sketchEl.appendChild(bar);
     const settingsRow = document.createElement("div");
     settingsRow.className = "code-sketch-settings-row";
     const thumbnailColumn = document.createElement("div");
@@ -1842,15 +1829,11 @@ export async function setupCodePanel(
     const settingsColumn = document.createElement("div");
     settingsColumn.className = "code-sketch-settings-column";
     const metadata = host.onlineMetadata();
-    const settingsActions = document.createElement("div");
-    settingsActions.className = "code-sketch-settings-actions";
-    settingsActions.append(saveBtn2, revertBtn);
-    settingsColumn.appendChild(settingsActions);
     sectionParent = settingsColumn;
     settingsRow.append(thumbnailColumn, settingsColumn);
     sketchEl.appendChild(settingsRow);
     const appendSettings = (element: Node) => settingsColumn.appendChild(element);
-    if (metadata) appendSettings(createSketchMetadataSettings(metadata, pendingMetadata, syncSketchBar, host.forkSketch, {
+    if (metadata) appendSettings(createSketchMetadataSettings(metadata, pendingMetadata, syncSketchActions, host.forkSketch, {
       create: host.createPublicLink,
       revoke: host.revokePublicLink,
     }));
@@ -1875,7 +1858,7 @@ export async function setupCodePanel(
         box.checked = value;
         box.addEventListener("change", () => {
           pendingParams[key] = box.checked;
-          syncSketchBar();
+          syncSketchActions();
         });
         row.appendChild(box);
       } else {
@@ -1887,7 +1870,7 @@ export async function setupCodePanel(
         // nothing staged — and SAVE sat disabled, swallowing the click.
         field.addEventListener("input", () => {
           pendingParams[key] = field.value;
-          syncSketchBar();
+          syncSketchActions();
         });
         row.appendChild(field);
       }
@@ -2112,27 +2095,30 @@ export async function setupCodePanel(
   };
 
   /** Write every staged change: params into index.ts, the rest into tweaks.json. */
-  const saveSketchSettings = async () => {
+  const saveSketchSettings = async (showSuccess = true): Promise<boolean> => {
     const metadata = host.onlineMetadata();
     if (metadata && (!metadata.manageable || metadata.historical)) {
       setSketchSaveState("This shader is read only. Fork it to save changes.", "error");
-      return;
+      return false;
     }
-    if (sketchSaving) return;
+    if (sketchSaving) return false;
     sketchSaving = true;
     setSketchSaveState("Saving…");
-    syncSketchBar();
+    syncSketchActions();
     if (host.runtimeSketchIndexSource()) {
+      let saved = false;
       try {
         await host.saveOnlineMetadata(pendingMetadata);
         pendingMetadata = {};
-        await host.saveRuntimeSketch(
+        saved = await host.saveRuntimeSketch(
           await liveSketchFiles(host.activeExperimentId() ?? ""),
         );
+        if (!saved) throw new Error("save did not complete");
+        markFilesSaved(allFiles.filter((file) => file.kind === "sketch"));
         savedSketch = host.savedSketchSnapshot() ?? host.sketchSnapshot();
         renderSettingsDirty = false;
         savedScreenshotRevision = host.screenshotRevision();
-        setSketchSaveState("Saved sketch settings", "ok");
+        if (showSuccess) setSketchSaveState("Saved sketch settings", "ok");
       } catch (err) {
         setSketchSaveState(
           `save failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -2140,9 +2126,10 @@ export async function setupCodePanel(
         );
       } finally {
         sketchSaving = false;
+        syncSketchActions();
       }
       renderSketchView();
-      return;
+      return saved;
     }
     // Snapshot before the first write: writing index.ts hot-swaps the sketch,
     // which refreshes the panel — reading each value out of pendingParams
@@ -2152,6 +2139,7 @@ export async function setupCodePanel(
     for (const [key, value] of staged) {
       await writeSketchParam(key, value);
     }
+    let saved = false;
     try {
       await host.saveSketchSettings();
       await host.requestScreenshot();
@@ -2159,7 +2147,8 @@ export async function setupCodePanel(
       savedSketch = host.sketchSnapshot();
       renderSettingsDirty = false;
       savedScreenshotRevision = host.screenshotRevision();
-      setSketchSaveState("Saved sketch settings", "ok");
+      saved = true;
+      if (showSuccess) setSketchSaveState("Saved sketch settings", "ok");
     } catch (err) {
       setSketchSaveState(
         `save failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -2167,21 +2156,23 @@ export async function setupCodePanel(
       );
     } finally {
       sketchSaving = false;
+      syncSketchActions();
     }
     renderSketchView();
+    return saved;
   };
 
   const saveSketch = async () => {
     if (host.runtimeSketchIndexSource()) {
-      await saveSketchSettings();
-      setStatus("saved sketch", "ok");
+      const saved = await saveSketchSettings(false);
+      if (saved) setStatus("");
       return;
     }
-    for (const file of files) {
-      if (file.dirty) await save(file);
+    for (const file of allFiles.filter((file) => file.dirty)) {
+      if (!await save(file)) return;
     }
-    await saveSketchSettings();
-    setStatus("saved sketch", "ok");
+    const saved = await saveSketchSettings(false);
+    if (saved) setStatus("");
   };
 
   /**
@@ -2302,17 +2293,13 @@ export async function setupCodePanel(
   const liveTimer = window.setInterval(() => {
     updateLiveValues();
     updateTimeMarkers();
-    syncSketchBar();
     syncSketchActions();
   }, 120);
   window.addEventListener("beforeunload", () => window.clearInterval(liveTimer));
 
-  // Don't let the window go while a buffer differs from disk. Drafts survive a
-  // reload in localStorage, but warn while the current page still owns edits.
   window.addEventListener("beforeunload", (e) => {
     if (navigatingAway) return;
-    const unsaved = files.filter((f) => f.dirty);
-    if (!unsaved.length) return;
+    if (!hasUnsavedChanges()) return;
     // Browsers show their own wording, not ours; preventDefault is what asks.
     e.preventDefault();
     e.returnValue = "";

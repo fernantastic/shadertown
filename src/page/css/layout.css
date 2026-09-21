@@ -310,6 +310,7 @@ body.kiosk-idle #kiosk-gui {
 
 #code-status {
     flex: 0 0 auto;
+    min-height: 1.5em;
     overflow: hidden;
 }
 

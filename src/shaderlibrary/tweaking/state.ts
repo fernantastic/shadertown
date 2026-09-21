@@ -279,6 +279,13 @@ export async function commitTweaks(tweaks: Tweaking): Promise<void> {
   try {
     if (!tweaks.experimentId) return;
     if (await tweaks.materialize?.()) {
+      const base = allTimelineOverrideBase(tweaks.sketch);
+      for (const group of [tweaks.valuesGroup, tweaks.passesGroup]) {
+        for (const key in group.nameSpace) {
+          const prop = group.nameSpace[key];
+          prop.saved = base.has(key) ? base.get(key) : prop.value;
+        }
+      }
       tweaks.savedLockedKeys = new Set(tweaks.lockedKeys);
       return;
     }
@@ -292,12 +299,25 @@ export async function commitTweaks(tweaks: Tweaking): Promise<void> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ experimentId: tweaks.experimentId, data }),
     });
+    if (!res.ok) {
+      const { error } = await res
+        .json()
+        .catch(() => ({ error: res.statusText }));
+      throw new Error(String(error));
+    }
+    const base = allTimelineOverrideBase(tweaks.sketch);
+    for (const group of [tweaks.valuesGroup, tweaks.passesGroup]) {
+      for (const key in group.nameSpace) {
+        const prop = group.nameSpace[key];
+        prop.saved = base.has(key) ? base.get(key) : prop.value;
+      }
+    }
     // Here rather than in saveToFile: this is the one place the file is actually
     // written, so every route to it — SAVE, "+ variation", "set as main" — ends
     // with the lock baseline matching what is on disk. Only on a write that
     // succeeded, or a failed save would clear the unsaved marker and lose the
     // locks on the next reload.
-    if (res.ok) tweaks.savedLockedKeys = new Set(tweaks.lockedKeys);
+    tweaks.savedLockedKeys = new Set(tweaks.lockedKeys);
   } finally {
     tweaks.commitInProgress = false;
   }

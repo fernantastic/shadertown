@@ -1056,7 +1056,9 @@ export class ShaderCanvas {
       this.pendingRecompile = null;
     }
     // Clean up previous shader and second-pass resources
-    if (this.program) {
+    if (this._chain) {
+      this.disposeChain();
+    } else if (this.program) {
       this._gl.deleteProgram(this.program);
       this.program = null;
     }
@@ -1064,7 +1066,6 @@ export class ShaderCanvas {
       this._gl.deleteProgram(this.secondPassProgram);
       this.secondPassProgram = null;
     }
-    this.disposeChain();
     // FBO / textures are managed by the experiment's ShaderPass now.
 
     this.uniformCache.clear();
@@ -1264,6 +1265,7 @@ export class ShaderCanvas {
       p.target?.dispose();
     }
     this._chain = null;
+    this.program = null;
   }
 
   /** Run the chain: every pass into its own target, then blit the last to the
@@ -1394,6 +1396,7 @@ export class ShaderCanvas {
 
     if (this.secondPassProgram) {
       this._gl.deleteProgram(this.secondPassProgram);
+      this.secondPassProgram = null;
     }
     try {
       this.secondPassProgram = this.compileProgram(VERT_SOURCE, secondSource);
@@ -2717,9 +2720,6 @@ void main() {
 
     if (this.hasSecondPass) {
       // Rebuild second-pass program from the new resolved source
-      if (this.secondPassProgram) {
-        gl.deleteProgram(this.secondPassProgram);
-      }
       // FBO/textures are managed by the experiment's ShaderPass — no need
       // to recreate them here.
       this.setupSecondPass();
