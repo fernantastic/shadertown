@@ -82,6 +82,7 @@ export namespace GUI {
     export { EndScrollSection };
     export { PanelActions };
     export { setPanelActions };
+    export { bindUnloadHandler };
     export { setOnUserEdit };
     export { setOnLockToggle };
     export { IsKeyDown };
@@ -625,6 +626,7 @@ declare function setPanelActions(actions: Partial<{
     extraUnsaved: (() => number) | null;
     revert: (() => void) | null;
 }>): void;
+declare function bindUnloadHandler(): void;
 declare function setOnUserEdit(fn: ((target: any, key: string) => void) | null): void;
 declare function setOnLockToggle(fn: ((key: string) => void) | null): void;
 /** @param {string} code */

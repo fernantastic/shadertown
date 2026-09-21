@@ -2792,7 +2792,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   resetPassSettings(shaderCanvas);
   input = new Input(canvasEl);
   audio = new Audio();
-  tweaks = new Tweaking();
+  tweaks = new Tweaking({ bindUnloadHandler: false });
   tweaks.materialize = async () =>
     saveRuntimeSketch((await codePanel?.snapshotFiles()) ?? {});
   tweaks.unsavedRuntime = () => runtimeSketch?.transient !== undefined;
@@ -3277,8 +3277,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       }
     }
   });
-  // Deliberately no teardown on "beforeunload": the tweaks panel's own
-  // beforeunload listener (gui.js's onBeforeUnload) calls preventDefault when
+  // Deliberately no teardown on "beforeunload": the code panel's own
+  // beforeunload listener calls preventDefault when
   // there are unsaved edits, which is what actually shows the browser's "leave
   // site?" confirm dialog. beforeunload listeners can't know in advance
   // whether the user will confirm or cancel that dialog â€” they all run the

@@ -137,7 +137,10 @@ export class Tweaking {
   watchedKeys = new Set<string>();
   watchState: Record<string, boolean> = {};
 
+  constructor(private readonly options: { bindUnloadHandler?: boolean } = {}) {}
+
   init(): void {
+    if (this.options.bindUnloadHandler !== false) GUI.bindUnloadHandler();
     // syncTweaks hydrates persisted param values from localStorage — needed
     // regardless of whether the panel is ever shown. Everything below this
     // point is panel-only: registering with GUI.render() hooks the sketch's

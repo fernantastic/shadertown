@@ -3990,6 +3990,14 @@ function onBeforeUnload(e) {
   }
 }
 
+let unloadHandlerBound = false;
+
+function bindUnloadHandler() {
+  if (unloadHandlerBound) return;
+  window.addEventListener('beforeunload', onBeforeUnload);
+  unloadHandlerBound = true;
+}
+
 /** @param {Event} e */
 function onFocusCapture(e) {
   // Sync modifier key state to fix stale Meta on Mac
@@ -4052,7 +4060,6 @@ function WantCaptureKeyboard() {
 
 window.addEventListener('resize', onWindowResize);
 window.addEventListener('blur', onWindowBlur);
-window.addEventListener('beforeunload', onBeforeUnload);
 document.addEventListener('pointerdown', onFocusCapture, true);
 document.addEventListener('focusin', onFocusCapture);
 document.addEventListener('keydown', onKeydown);
@@ -4093,7 +4100,7 @@ export const GUI = {
   Tweaks, TweaksStatusBar,
   TweaksFolder, EndTweaksFolder,
   BeginScrollSection, EndScrollSection, PanelActions,
-  setPanelActions,
+  setPanelActions, bindUnloadHandler,
   IsKeyDown, IsKeyPressed, WantCaptureKeyboard,
   widgetsMap, colors, render, beginRender, endRender, requestRender,
   setOnUserEdit: (fn) => { onUserEdit = fn; },
