@@ -3399,8 +3399,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   );
   document.addEventListener("fullscreenchange", onFullscreenChange);
   window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") e.preventDefault();
     if (e.key === "Escape" && isMenuOpen()) setMenuOpen(false);
-  });
+  }, { capture: true });
   window.addEventListener("resize", () => {
     shaderCanvas.resize();
   });
