@@ -376,6 +376,8 @@ export class ScrubberWidget {
     const model = this.env.editor.getModel();
     if (!model) return;
     const source = model.getValue();
+    const info = this.env.uniformInfo(ident.name);
+    if (!info) return;
 
     // Anything the scrubber cannot stand in for — a sampler, a matrix, a
     // struct — is left alone. Without this a sampler falls through to the
@@ -383,10 +385,8 @@ export class ScrubberWidget {
     // same name: a shader that no longer compiles, from a click on a word.
     if (!isScrubbableName(source, ident.name)) return;
     const decl = declarationOf(source, ident.name);
-    if (!decl) return;
 
     // A uniform the panel already owns: scrub it where it lives.
-    const info = this.env.uniformInfo(ident.name);
     if (info) {
       this.beginIdentifier(source, {
         kind: "identifier",
@@ -803,7 +803,7 @@ export class ScrubberWidget {
     } else if (this.mode === "constant") {
       const tag = document.createElement("span");
       tag.className = "code-scrubber-tag";
-      tag.textContent = "constant";
+      tag.textContent = "";
       tag.title =
         "Read before uniforms exist (preprocessor, array size or const), so " +
         "this rewrites the source and recompiles as you drag.";
@@ -851,7 +851,7 @@ export class ScrubberWidget {
     } else {
       const tag = document.createElement("span");
       tag.className = "code-scrubber-tag";
-      tag.textContent = t.kind === "vector" ? t.vector.ctor : "preview";
+      tag.textContent = t.kind === "vector" ? t.vector.ctor : "";
       tag.title =
         "Driving a temporary uniform — closing writes the value back into the " +
         "number you started from.";
