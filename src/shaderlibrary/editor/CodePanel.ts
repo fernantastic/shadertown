@@ -53,9 +53,9 @@ export interface CodePanelHost {
   toggleMenu(): void;
   /**
    * Push an edited buffer into the running sketch. Resolves to a compile
-   * error message, or null when the shader compiled.
+   * error message, null when the shader compiled, or undefined when cancelled.
    */
-  applyEdit(path: string, content: string): Promise<string | null>;
+  applyEdit(path: string, content: string): Promise<string | null | undefined>;
   /** Write a uniform through the tweak group, as the panel's controls do.
    *  Always an array, so a vec3 and a float take the same path. */
   setUniform(name: string, values: number[]): void;
@@ -996,14 +996,15 @@ export async function setupCodePanel(
       .catch(() => {})
       .then(async () => {
         const error = await host.applyEdit(file.path, content);
+        file.pending = false;
+        compileBtn.classList.remove("pending");
+        if (error === undefined) return;
         let autosaved = false;
         if (!error && host.runtimeSketchIndexSource()) {
           autosaved = await host.autosaveRuntimeSketch(
             await liveSketchFiles(host.activeExperimentId() ?? ""),
           );
         }
-        file.pending = false;
-        compileBtn.classList.remove("pending");
         if (error) setStatus(shaderErrorStatus(error), "error");
         else setStatus(`compiled`, "ok");
         await syncVisibleFiles();

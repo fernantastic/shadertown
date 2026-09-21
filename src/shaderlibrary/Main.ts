@@ -2098,13 +2098,13 @@ async function performLaunch(
  *
  * Shared by Vite's hot-reload (an edit in your editor of choice) and the code
  * panel (an edit in the browser), so the two can never drift. Resolves to a
- * compile-error message, or null when the shader compiled â€” the code panel
- * shows it in its status bar, hot-reload just relies on the Debug overlay.
+ * compile-error message, null on success, or undefined if cancelled. The code
+ * panel shows errors in its status bar; hot-reload relies on the Debug overlay.
  */
 export function applyShaderEdit(
   path: string,
   content: string,
-): Promise<string | null> {
+): Promise<string | null | undefined> {
   return new Promise((resolve) => {
     if (document.body.classList.contains("online-readonly")) {
       return resolve("This shader is read only. Fork it to make your own copy.");
@@ -2195,6 +2195,7 @@ export function applyShaderEdit(
           }
         },
         (msg) => resolve(msg),
+        () => resolve(undefined),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
