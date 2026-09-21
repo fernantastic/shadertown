@@ -1518,6 +1518,10 @@ export class ShaderCanvas {
   private preprocessShader(source: string): string {
     this.shaderLineMap = []; // line → { file, originalLine }
 
+    if (!/^\s*#include\s+["<]common\.frag[">]/m.test(source)) {
+      source = `#include "common.frag"\n${source}`;
+    }
+
     // Expand #include directives recursively so an included file can itself
     // pull in another (e.g. common.frag includes color.frag). Walks line by
     // line to keep the file/line map accurate for error reporting.

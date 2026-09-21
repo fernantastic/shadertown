@@ -221,9 +221,7 @@ function isSafeId(id) {
 /** Starting point for a sketch made from the browser. Deliberately the same
  *  shape the docs describe: an annotated uniform, so the tweaks panel has a
  *  control the moment it opens. */
-const NEW_SHADER = `#include "common.frag"
-
-uniform float u_scale;   // 3.0 [0.5, 12.0]
+const NEW_SHADER = `uniform float u_scale;   // 3.0 [0.5, 12.0]
 uniform vec3 u_colA;     // (0.1, 0.2, 0.4) [0, 1]
 uniform vec3 u_colB;     // (0.9, 0.6, 0.3) [0, 1]
 
