@@ -200,7 +200,7 @@ export function createSketchMetadataSettings(
     publicLinkSection.append(controls, warning);
     row("public link", publicLinkSection);
   }
-    if (metadata.isAdmin) {
+  if (metadata.isAdmin) {
         heading("Admin");
 
     const editableByWarning = document.createElement("small");
@@ -223,12 +223,24 @@ export function createSketchMetadataSettings(
       changes.className = value;
     });
   }
+  if (!editable) {
+    const permissions = [...root.querySelectorAll<HTMLHeadingElement>("h3")].find((heading) => heading.textContent === "Permissions");
+    if (permissions) {
+      let next = permissions.nextElementSibling;
+      permissions.remove();
+      while (next && !(next instanceof HTMLHeadingElement)) {
+        const current = next;
+        next = next.nextElementSibling;
+        current.remove();
+      }
+    }
+  }
   return root;
 }
 
 export function sketchRenderWarnings(state: SketchRenderSettingsState, globalDownsample: number | null): string[] {
   const warnings: string[] = [];
-  if (state.fixedResolution !== null) warnings.push("Warning: fixed resolution is enabled and overrides this downsample setting.");
+  if (state.fixedResolution !== null) warnings.push("Fixed resolution overrides this setting.");
   if (globalDownsample != null && globalDownsample < state.mainDownsample) warnings.push("Warning: the global downsample setting is lower and will be used.");
   return warnings;
 }

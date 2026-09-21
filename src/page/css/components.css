@@ -381,7 +381,10 @@
     /*background: var(--accent-border);*/
     padding: var(--control-padding);
     text-decoration: solid;
-    pointer-events: none;
+    pointer-events: auto;
+    -webkit-user-select: text;
+    -ms-user-select: text;
+    user-select: text;
 }
 #debug-error p {
     font-size: var(--font-size-larger);

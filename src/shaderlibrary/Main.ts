@@ -361,7 +361,7 @@ function setupDevPanel(): void {
   const handle = document.getElementById("dev-panel-resize-handle");
   if (!canvasContainer || !panel || !handle) return;
 
-  const floating = localStorage.getItem("dev_panel_floating") !== "false";
+  const floating = localStorage.getItem("dev_panel_floating") === "true";
   const applyDockMode = (isFloating: boolean) => {
     panel.classList.toggle("floating", isFloating);
     handle.classList.toggle("floating", isFloating);
@@ -2912,6 +2912,12 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             await Online.revokePublicLink(current.id);
             if (runtimeSketch === current) current.publicLink = null;
           },
+          deleteSketch: async () => {
+            const current = runtimeSketch;
+            if (!current) throw new Error("No online sketch is open");
+            await Online.deleteSketch(current.id);
+            await openLibrary("my");
+          },
           openRevisions: () => void showRevisions(),
           exportSketch: () => void exportActiveSketch(),
           forkSketch: () => {
@@ -3196,7 +3202,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
 
   menuBtn.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
   if (headerMenu !== menuBtn) headerMenu.addEventListener("click", () => setMenuOpen(!isMenuOpen()));
-  document.getElementById("header-browse")?.addEventListener("click", () => void openLibrary("my"));
+  document.getElementById("header-browse")?.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void openLibrary("my");
+  });
   document.getElementById("header-admin")?.addEventListener("click", () => { window.location.href = "/admin"; });
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.addEventListener("click", () => void openLibrary(button.dataset.list as Online.SketchList));

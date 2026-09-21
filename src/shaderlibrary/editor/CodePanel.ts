@@ -142,6 +142,7 @@ export interface CodePanelHost {
   }): Promise<void>;
   createPublicLink(): Promise<string>;
   revokePublicLink(): Promise<void>;
+  deleteSketch(): Promise<void>;
   forkSketch(): void;
   restoreRevision(): void;
   openSavedSketch(): void;
@@ -627,6 +628,7 @@ export async function setupCodePanel(
     autoCompile = autoInput.checked;
     autoLabel.classList.toggle("on", autoCompile);
     localStorage.setItem("code_auto_compile", autoCompile ? "1" : "0");
+    syncActions();
     // Turning it back on should catch up rather than wait for a keystroke.
     if (autoCompile && active?.pending) void compileNow(active);
   });
@@ -768,6 +770,10 @@ export async function setupCodePanel(
   /** Save and reset only mean something when the buffer differs from disk. */
   const syncActions = () => {
     const dirty = !!active?.dirty;
+    compileBtn.disabled = !dirty;
+    compileBtn.title = compileBtn.disabled
+      ? "No changes to compile"
+      : "Recompile now (Cmd/Ctrl+Enter)";
     saveBtn.disabled = !dirty;
     resetBtn.disabled = !dirty;
     saveBtn.title = dirty
@@ -861,7 +867,7 @@ export async function setupCodePanel(
     const publicViewer = host.publicViewer();
     sketchTab.hidden = publicViewer || !canManageSettings;
     forkTab.hidden = !currentMetadata || currentMetadata.editable && !currentMetadata.historical;
-    forkTab.textContent = currentMetadata?.historical ? "fork this version" : "fork current draft";
+    forkTab.textContent = currentMetadata?.historical ? "fork this version" : "fork this shader";
     forkTab.onclick = () => void host.forkSketch();
     restoreRevision.hidden = !currentMetadata?.historical || !currentMetadata.manageable;
     restoreRevision.onclick = () => void host.restoreRevision();
@@ -915,6 +921,7 @@ export async function setupCodePanel(
       btn.addEventListener("click", () => void openFile(file));
       tabsEl.appendChild(btn);
     }
+    syncActions();
   };
 
   const openFile = async (file: OpenFile) => {
@@ -1386,13 +1393,6 @@ export async function setupCodePanel(
     });
     row("crop", crop);
 
-    const mirror = document.createElement("button");
-    mirror.className = "code-sketch-add";
-    mirror.textContent = "open separate window";
-    mirror.title = "A bare window showing the same frames, for a second monitor";
-    mirror.addEventListener("click", () => host.capture.openKiosk());
-    row("preview", mirror);
-
     section("output");
 
     const videoFormat = document.createElement("select");
@@ -1849,6 +1849,23 @@ export async function setupCodePanel(
       create: host.createPublicLink,
       revoke: host.revokePublicLink,
     }));
+    if (metadata?.editable && !metadata.historical && !metadata.transient) {
+      const deleteButton = document.createElement("button");
+      deleteButton.type = "button";
+      deleteButton.className = "code-sketch-save button-accent";
+      deleteButton.textContent = "DELETE THIS SHADER";
+      deleteButton.addEventListener("click", async () => {
+        if (!window.confirm(`Delete “${metadata.title}”? This cannot be undone.`)) return;
+        deleteButton.disabled = true;
+        try {
+          await host.deleteSketch();
+        } catch (cause) {
+          deleteButton.disabled = false;
+          setSketchSaveState(`delete failed: ${cause instanceof Error ? cause.message : String(cause)}`, "error");
+        }
+      });
+      settingsColumn.appendChild(deleteButton);
+    }
 
     // Only the params worth editing by hand. The rest are behavioural flags
     // the sketch's own code is the right place for.
@@ -1896,7 +1913,7 @@ export async function setupCodePanel(
     if (metadataSettings && editableByRow?.parentElement === metadataSettings && editableByRow !== visibilityRow.nextElementSibling) {
       metadataSettings.insertBefore(editableByRow, visibilityRow.nextElementSibling);
     }
-    settingsColumn.append(...renderSettings);
+    if (!metadata || (metadata.editable && !metadata.historical)) settingsColumn.append(...renderSettings);
 
     if (document.body.classList.contains("timelines-disabled")) return;
     section("timelines");
