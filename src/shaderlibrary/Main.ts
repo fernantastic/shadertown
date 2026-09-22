@@ -2201,9 +2201,6 @@ export function applyShaderEdit(
   content: string,
 ): Promise<string | null | undefined> {
   return new Promise((resolve) => {
-    if (document.body.classList.contains("online-readonly")) {
-      return resolve("This shader is read only. Fork it to make your own copy.");
-    }
     const expId = activeExperimentId;
     if (!expId) return resolve(null);
 

@@ -267,7 +267,7 @@ function shaderErrorStatus(error: string): string {
   const match = /(?:^|\s)([^:\s]+):(\d+):/.exec(error);
   return match
     ? `Shader error: ${match[1]}:${match[2]}`
-    : "Shader error - See browser console...";
+    : `Compile failed: ${error}`;
 }
 
 /** Where unsaved buffers survive reloads and browser restarts. */
