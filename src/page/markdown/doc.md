@@ -23,6 +23,12 @@
 - Hold for 5 seconds
 - Breath out for 5 seconds
 
+## My shader is running very slow
+
+- Settings
+- Enable Custom Resolution and turn the slider down. This reduces the resolution the shader runs at as a percentage of the browser window
+- Optionally you can enable Fixed Resolution to limit the size in pixels the shader renders at. You can use this for a low res aesthetic too
+
 ## Edit a shader with a classmate
 
 - Browse Shaders

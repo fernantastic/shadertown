@@ -10,6 +10,8 @@
 - [I Tried Coding my own Graphics Library](https://www.youtube.com/watch?v=_JGMgpyCTsY&t=811s), Sebastian Lague, Video (27min)
 - [Live Coding Greek Temple](youtu.be/-pdSjBPH3zM), Íñigo Quilez, Video (2h 40min)
 - [Divide by depth for instant 3D](https://gabrieloc.com/2026/09/15/perspective.html), Gabriel O'Flaherty-Chan, Perspective
+- [One Formula That Demystifies 3D Graphics](https://www.youtube.com/watch?app=desktop&v=qjWkNZ0SXfo), Tsoding, Video (20min), Perspective and creating 3D 'from scratch'
+- [How to engine - a quick tutorial](https://gargaj.tumblr.com/post/774050510390050816/how-to-engine-a-quick-tutorial), Gargaj, making a demo in 400 lines
 
 ## Resources
 - [WebGL fundamentals](https://webglfundamentals.org/webgl/lessons/webgl-shaders-and-glsl.html)
@@ -18,6 +20,7 @@
 - [Blue noise](https://momentsingraphics.de/BlueNoise.html), Christoph Peters
 - [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), Björn Ottosson, OKLab color space
 - [Techniques I discovered through 14 years of shader programming](https://bsky.app/profile/xordev.com/post/3mek4txod2s2g), Xor
+- [Rotation matrix derivation](https://www.youtube.com/watch?v=EZufiIwwqFA), The Why of Psi, Video (5min), rotation over an angle
 
 ## Shaders
 - [Procedural Noise Collection](https://fragcoord.xyz/s/pxmcvnpc), @lumiey, MIT
@@ -53,7 +56,6 @@
 - [2026 Advances in Real-Time Rendering in Games](https://advances.realtimerendering.com/s2026/index.html), SIGGRAPH 2026
 - [What To Learn To Be A Real Time Graphics Programmer](https://blog.demofox.org/2026/07/01/what-to-learn-to-be-a-graphics-programmer/), Alan Wolfe
 - [The Witness: Frame Analysis](https://blog.thomaspoulet.fr/posts/the-witness-frame-analysis-part-1/), Thomas Poulet, deep analysis of a game frame
-- [How to engine - a quick tutorial](https://gargaj.tumblr.com/post/774050510390050816/how-to-engine-a-quick-tutorial), Gargaj, making a demo in 400 lines
 
 ## Other platforms
 
