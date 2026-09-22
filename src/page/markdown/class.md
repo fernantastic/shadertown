@@ -1,12 +1,20 @@
 
+## Tools
+- [Function Grapher](https://www.mathsisfun.com/data/function-grapher.html), mathisfun.com
+
 ## Articles and Videos
-- [Divide by depth for instant 3D](https://gabrieloc.com/2026/09/15/perspective.html), Gabriel O'Flaherty-Chan, Perspective
+- [Articles by Íñigo Quilez](https://iquilezles.org/articles/), Íñigo Quilez, tons of resources
+- [Mini shader tutorials](https://mini.gmshaders.com/), Xor
 - [Turns are Better than Radians](https://www.computerenhance.com/p/turns-are-better-than-radians), Casey Muratory
-- [Blue noise](https://momentsingraphics.de/BlueNoise.html), Christoph Peters
 - [Around The World, Part 33: Clouds](https://frozenfractal.com/blog/2026/7/31/around-the-world-33-clouds/), Thomas ten Cate, Cloud rendering
 - [I Tried Coding my own Graphics Library](https://www.youtube.com/watch?v=_JGMgpyCTsY&t=811s), Sebastian Lague, Video (27min)
 - [Live Coding Greek Temple](youtu.be/-pdSjBPH3zM), Íñigo Quilez, Video (2h 40min)
-- [Mini shader tutorials](https://mini.gmshaders.com/), Xor
+- [Divide by depth for instant 3D](https://gabrieloc.com/2026/09/15/perspective.html), Gabriel O'Flaherty-Chan, Perspective
+
+## Resources
+- [Procedural Noise Shader Routines](https://github.com/ashima/webgl-noise), Ashima Arts and Stefan Gustavson
+- [Blue noise](https://momentsingraphics.de/BlueNoise.html), Christoph Peters
+- [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), Björn Ottosson, OKLab color space
 
 ## Shaders
 - [Procedural Noise Collection](https://fragcoord.xyz/s/pxmcvnpc), @lumiey, MIT
@@ -30,7 +38,7 @@
 - [Prism](https://prism.sensorial.studio/editor), Sensorial Studio
 - [Shader Chain](https://git.sr.ht/~connorbell/ShaderChain), Connor Bell
 - [Hydra](https://hydra.ojack.xyz/docs/), Olivia Jack, live coding video synth
-- 
+- [Shaderkit](https://shaderkit.com/)
 
 ## Graphics Industry and Graphics Programming
 - [2026 Advances in Real-Time Rendering in Games](https://advances.realtimerendering.com/s2026/index.html), SIGGRAPH 2026
