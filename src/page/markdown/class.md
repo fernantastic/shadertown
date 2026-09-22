@@ -12,9 +12,12 @@
 - [Divide by depth for instant 3D](https://gabrieloc.com/2026/09/15/perspective.html), Gabriel O'Flaherty-Chan, Perspective
 
 ## Resources
+- [WebGL fundamentals](https://webglfundamentals.org/webgl/lessons/webgl-shaders-and-glsl.html)
+- [WebGL Reference Card](http://www.khronos.org/files/webgl/webgl-reference-card-1_0.pdf), Khronos, handy sheet (Page 3 and 4 recommended)
 - [Procedural Noise Shader Routines](https://github.com/ashima/webgl-noise), Ashima Arts and Stefan Gustavson
 - [Blue noise](https://momentsingraphics.de/BlueNoise.html), Christoph Peters
 - [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), Björn Ottosson, OKLab color space
+- [Techniques I discovered through 14 years of shader programming](https://bsky.app/profile/xordev.com/post/3mek4txod2s2g), Xor
 
 ## Shaders
 - [Procedural Noise Collection](https://fragcoord.xyz/s/pxmcvnpc), @lumiey, MIT
@@ -22,14 +25,20 @@
 - [Nox](https://www.shadertoy.com/view/WfKGRD), @diatribes, black and white
 - [Sunset](https://www.shadertoy.com/view/wXjSRt), Xor, raymarched noise
 - [Creation by Silexars](https://www.shadertoy.com/view/XsXXDn), @Danguafer, additive loop
+- [Angel](https://fragcoord.xyz/s/afrc5ve4), Xor, raymarched twist domain distortion
+- [Humanity](https://www.shadertoy.com/view/XttcWn), davidar, narrative shader
 
 ## Demoscene and old school effects
 - [Demozoo](https://en.wikipedia.org/wiki/Demoscene)
 - [Revision Party](https://www.youtube.com/@revisionparty)
+- [pouet](https://www.pouet.net/), main community/repository
+- [About the demoscene](https://demoscene-the-art-of-coding.net/the-demoscene/), 'Digital culture as part of the Intangible Cultural Heritage of Humanity'
 - [Palette Cycling, "Creating a Color Cycling Image for the Commodore Amiga"](https://www.youtube.com/watch?v=VyB5cvA6f78&t=464s), Steffest, Video (9min), and [accompanying artwork](https://www.stef.be/graphics/cycle/?the-vision)
 
 ## Shader artists
 - [Shading Motion Blog](https://blog.maximeheckel.com/posts/shading-motion/), Maxime Heckel
+- [INCRE_MENT](https://incre-ment.github.io/), black and white shaders
+- [Xor](https://bsky.app/profile/xordev.com/)
 
 ## Shader tools
 - [Shader.place](https://charstiles.github.io/shaderplace/), Collaborative editor
@@ -44,6 +53,7 @@
 - [2026 Advances in Real-Time Rendering in Games](https://advances.realtimerendering.com/s2026/index.html), SIGGRAPH 2026
 - [What To Learn To Be A Real Time Graphics Programmer](https://blog.demofox.org/2026/07/01/what-to-learn-to-be-a-graphics-programmer/), Alan Wolfe
 - [The Witness: Frame Analysis](https://blog.thomaspoulet.fr/posts/the-witness-frame-analysis-part-1/), Thomas Poulet, deep analysis of a game frame
+- [How to engine - a quick tutorial](https://gargaj.tumblr.com/post/774050510390050816/how-to-engine-a-quick-tutorial), Gargaj, making a demo in 400 lines
 
 ## Other platforms
 

@@ -1,6 +1,6 @@
 Shaders for the Rest of Us - at the [School for Poetic Computation](https://sfpc.study/) Class of 2026. Teacher: [Fernando Ramallo](http://byfernando.com). TA: [Jonathan Brodsky](https://www.jonathanbrodsky.com/).
 
-This page by [Fernando Ramallo](http://byfernando.com).
+This page by [Fernando Ramallo](http://byfernando.com). Testing and feedback by Jon. Resources/Links collected by Fernando & Jon.
 
 **AI Disclosure**
 

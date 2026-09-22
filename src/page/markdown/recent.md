@@ -1,4 +1,13 @@
+
+## GLSL Reference
+
+- [WebGL fundamentals](https://webglfundamentals.org/webgl/lessons/webgl-shaders-and-glsl.html)
+- [WebGL Reference Card](http://www.khronos.org/files/webgl/webgl-reference-card-1_0.pdf), Khronos, handy sheet (Page 3 and 4 recommended)
+- See Links for more...
+
 ## Available variables
+
+These are uniforms set by this page, not part of the GLSL specification
 
 `float u_time` 
 
