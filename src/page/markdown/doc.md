@@ -17,6 +17,12 @@
 - Save
 - Edit your shader
 
+## Fix shader errors
+
+- Breathe in for 5 seconds
+- Hold for 5 seconds
+- Breath out for 5 seconds
+
 ## Edit a shader with a classmate
 
 - Browse Shaders
