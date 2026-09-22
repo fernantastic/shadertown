@@ -78,7 +78,7 @@ export interface ScrubberEnv {
   /** What a uniform was last set to on the canvas, built-ins included. */
   canvasUniform(name: string): readonly number[] | undefined;
   /** Compile this exact source without touching the editor buffer. */
-  compileSource(source: string): void;
+  compileSource(source: string): Promise<boolean>;
   /** While true, buffer edits still mark the file dirty but do not recompile —
    *  the scrubber is only keeping the visible text in step with a uniform that
    *  is already driving the shader. */
@@ -143,6 +143,9 @@ export class ScrubberWidget {
   private min = 0;
   private max = 1;
   private constantTimer: number | undefined;
+  private constantDirty = false;
+  private previewReady = false;
+  private previewGeneration = 0;
   /**
    * Set while this widget is the one writing to the buffer, so the
    * content-change hook can tell your typing from the popup's own edits.
@@ -469,21 +472,40 @@ export class ScrubberWidget {
     this.mode = "identifier";
     this.uniformName =
       target.via === "group" ? target.ident.name : PREVIEW_UNIFORM;
+    this.previewReady = target.via === "group";
 
     if (target.via === "declaration" && target.decl) {
-      this.env.compileSource(
+      this.startPreview(this.env.compileSource(
         previewSourceForDeclared(source, target.decl, min, max, seed),
-      );
-      this.env.setUniform(PREVIEW_UNIFORM, seed);
+      ));
     } else if (target.via === "override") {
-      this.env.compileSource(
+      this.startPreview(this.env.compileSource(
         previewSourceForOverride(source, target.ident.name, target.type, min, max, seed),
-      );
-      this.env.setUniform(PREVIEW_UNIFORM, seed);
+      ));
     }
 
     this.render();
     this.show(target.ident.line, target.ident.startCol);
+  }
+
+  private startPreview(compilation: Promise<boolean>): void {
+    const generation = ++this.previewGeneration;
+    this.previewReady = false;
+    void compilation.then(
+      (ready) => {
+        if (generation !== this.previewGeneration || !this.target) return;
+        if (!ready) {
+          this.hide();
+          return;
+        }
+        this.previewReady = true;
+        this.env.setUniform(this.uniformName, this.values);
+        this.render();
+      },
+      () => {
+        if (generation === this.previewGeneration && this.target) this.hide();
+      },
+    );
   }
 
   private isSameTarget(kind: string, line: number, startCol: number): boolean {
@@ -531,8 +553,7 @@ export class ScrubberWidget {
       // group, which is also what would have applied its annotated default, so
       // without this it sits at GL's zero and the shader jumps to black the
       // moment the popup opens.
-      this.env.compileSource(this.previewSource());
-      this.env.setUniform(PREVIEW_UNIFORM, this.values);
+      this.startPreview(this.env.compileSource(this.previewSource()));
       // Where the stand-in sits in the source we just compiled. Editing inside
       // this span cannot invalidate that shader, because the span is exactly
       // what the stand-in replaced — see previewCovers().
@@ -540,6 +561,7 @@ export class ScrubberWidget {
       this.previewSpan = { line: a.line, startCol: a.startCol, endCol: a.endCol };
     } else {
       this.mode = "constant";
+      this.previewReady = true;
     }
 
     this.render();
@@ -567,7 +589,7 @@ export class ScrubberWidget {
     // The uniform is what the shader actually reads, so it goes first. For an
     // identifier this is either the panel's own uniform or the stand-in;
     // either way the write is identical from here.
-    this.env.setUniform(this.uniformName, this.values);
+    if (this.previewReady) this.env.setUniform(this.uniformName, this.values);
     if (this.mode === "identifier") return;
 
     // In preview mode the number on screen should follow the slider, so the
@@ -630,11 +652,22 @@ export class ScrubberWidget {
   /** Compile-time constants: rewrite the text and recompile on a debounce. */
   private scrubConstant(): void {
     this.writeLiteral(true);
+    this.constantDirty = true;
     window.clearTimeout(this.constantTimer);
     this.constantTimer = window.setTimeout(
-      () => this.env.recompile(),
+      () => {
+        this.constantDirty = false;
+        this.env.recompile();
+      },
       CONSTANT_DRAG_DELAY_MS,
     );
+  }
+
+  private flushConstant(): void {
+    if (!this.constantDirty) return;
+    window.clearTimeout(this.constantTimer);
+    this.constantDirty = false;
+    this.env.recompile();
   }
 
   /**
@@ -644,6 +677,10 @@ export class ScrubberWidget {
    */
   private commit(): void {
     if (this.mode === "identifier") return this.commitIdentifier();
+    if (this.mode === "constant") {
+      this.flushConstant();
+      return;
+    }
     if (this.mode !== "preview") return;
     this.env.recompile();
   }
@@ -692,6 +729,7 @@ export class ScrubberWidget {
           : null;
     if (!result) return;
 
+    this.previewGeneration++;
     this.applyEdits("scrubber.promote", [
       { range: model.getFullModelRange(), text: result.source },
     ]);
@@ -903,6 +941,7 @@ export class ScrubberWidget {
       const color = document.createElement("input");
       color.className = "code-scrubber-color";
       color.type = "color";
+      color.disabled = !this.previewReady;
       color.title = "Open color picker";
       const toHex = (value: number) => Math.max(0, Math.min(255, Math.round(value * 255))).toString(16).padStart(2, "0");
       color.value = `#${toHex(this.values[0] ?? 0)}${toHex(this.values[1] ?? 0)}${toHex(this.values[2] ?? 0)}`;
@@ -978,6 +1017,7 @@ export class ScrubberWidget {
       slider.max = String(this.max);
       slider.step = String((this.max - this.min) / 1000 || 0.001);
       slider.value = String(v);
+      slider.disabled = !this.previewReady;
 
       // The readout is also the way in: a slider 150px wide cannot express
       // 0.0137, and the range you want is often not the range you have.
@@ -986,12 +1026,16 @@ export class ScrubberWidget {
       field.type = "number";
       field.step = slider.step;
       field.value = formatFloat(v);
+      field.disabled = !this.previewReady;
       field.title = "Type an exact value — one outside the range widens it";
 
       slider.addEventListener("input", () => {
         const nv = parseFloat(slider.value);
         field.value = formatFloat(nv);
         this.onValue(i, nv);
+      });
+      slider.addEventListener("change", () => {
+        if (this.mode === "constant") this.flushConstant();
       });
 
       // Live as you type, so the field drives the shader the way the slider
@@ -1063,6 +1107,7 @@ export class ScrubberWidget {
   /** Close, writing any scrubbed value back into the source. */
   hide(): void {
     window.clearTimeout(this.constantTimer);
+    this.previewGeneration++;
     // A bake already rewrote the text and recompiled; the target it describes
     // is gone, so committing it would write over the value just baked in.
     if (this.target && !this.baked) this.commit();
@@ -1074,6 +1119,8 @@ export class ScrubberWidget {
     this.mode = "preview";
     this.pendingName = "";
     this.previewSpan = null;
+    this.previewReady = false;
+    this.constantDirty = false;
   }
 
   dispose(): void {

@@ -667,7 +667,15 @@ export async function setupCodePanel(
     // Compiles a source the buffer never sees — how the scrubber's temporary
     // uniform drives the shader without dirtying your file.
     compileSource: (source) => {
-      if (active) void host.applyEdit(active.path, source);
+      const file = active;
+      if (!file) return Promise.resolve(false);
+      let ready = false;
+      compileQueue = compileQueue
+        .catch(() => {})
+        .then(async () => {
+          ready = await host.applyEdit(file.path, source) === null;
+        });
+      return compileQueue.then(() => ready);
     },
     setQuiet: (q) => {
       quietEdit = q;
