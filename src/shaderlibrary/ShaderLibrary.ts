@@ -8,8 +8,13 @@ import loginHtml from "../page/login.html?raw";
 import userHtml from "../page/user.html?raw";
 import headerHtml from "../page/header.html?raw";
 import helpHtml from "../page/help.html?raw";
+import recentMarkdown from "../page/markdown/recent.md?raw";
+import docMarkdown from "../page/markdown/doc.md?raw";
+import classMarkdown from "../page/markdown/class.md?raw";
+import professorMarkdown from "../page/markdown/professor.md?raw";
 import iconsHtml from "../page/icons.html?raw";
 import { closePopupOnBackdrop } from "./popup";
+import { renderHelpMarkdown } from "./helpMarkdown";
 
 /**
  * ShaderLibrary — a self-contained Web Component that provides a complete
@@ -29,6 +34,15 @@ class ShaderLibrary extends HTMLElement {
     const pageWithPopups = `${page}${helpHtml}${userHtml}`;
     this.innerHTML = loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     this.hidden = browsing;
+    const helpSections: Record<string, string> = {
+      recent: renderHelpMarkdown(recentMarkdown),
+      doc: renderHelpMarkdown(docMarkdown),
+      class: renderHelpMarkdown(classMarkdown),
+      professor: renderHelpMarkdown(professorMarkdown),
+    };
+    this.querySelectorAll<HTMLElement>("[data-help-section]").forEach((section) => {
+      section.innerHTML = helpSections[section.dataset.helpSection ?? ""] ?? "";
+    });
     const helpPopup = this.querySelector<HTMLDialogElement>("#help-popup");
     this.querySelector<HTMLButtonElement>("#header-help")?.addEventListener("click", () => {
       if (helpPopup && !helpPopup.open) helpPopup.showModal();

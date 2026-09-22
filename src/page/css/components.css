@@ -1284,6 +1284,12 @@
     overflow: auto;
 }
 
+.help-popup-content img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
 #help-tabs {
     display: flex;
     flex-wrap: wrap;
