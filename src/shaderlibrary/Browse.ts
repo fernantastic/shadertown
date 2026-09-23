@@ -199,6 +199,10 @@ async function requireUser(): Promise<Online.OnlineUser> {
   return new Promise(() => {});
 }
 
+function sourceSketchHref(id: string, type: Online.SketchSummary["sourceSketchType"]): string {
+  return type === "bundled" ? `/?exp=${encodeURIComponent(id)}` : `/sketch/${encodeURIComponent(id)}`;
+}
+
 function card(
   title: string,
   detail: string,
@@ -250,9 +254,7 @@ function card(
   if (source?.sourceSketchId && source.sourceSketchTitle) {
     fork.append("> Fork of: [");
     const sourceLink = document.createElement("a");
-    sourceLink.href = source.sourceSketchType === "bundled"
-      ? `/?exp=${encodeURIComponent(source.sourceSketchId)}`
-      : `/sketch/${encodeURIComponent(source.sourceSketchId)}`;
+    sourceLink.href = sourceSketchHref(source.sourceSketchId, source.sourceSketchType);
     sourceLink.textContent = source.sourceSketchTitle.slice(0, 10);
     sourceLink.title = source.sourceSketchTitle;
     sourceLink.addEventListener("click", (event) => event.stopPropagation());
@@ -396,7 +398,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const title = document.getElementById("library-title")!;
   const status = document.getElementById("library-status")!;
   const container = document.getElementById("library-sketches")!;
-  const filter = selectedFilter();
+  const filter = selectedFilter(list);
   const labels: Record<Online.SketchList, string> = {
     my: "My Shaders",
     class: "Class Shaders",
@@ -411,7 +413,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
-  if (libraryFilter) libraryFilter.hidden = list !== "my";
+  if (libraryFilter) libraryFilter.hidden = list !== "my" && list !== "class";
   if (exportAllButton) exportAllButton.hidden = list !== "my";
   status.textContent = "Loading…";
   container.replaceChildren();
@@ -470,40 +472,62 @@ async function render(list: BrowseList, push = true): Promise<void> {
       return;
     }
     const savedSketches = list === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
-    if (list === "my") {
-      if (filter === "all") {
-        savedSketches.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
-        status.textContent = container.childElementCount ? "" : "No sketches here yet.";
-        return;
-      }
+    if (filter === "all") {
+      savedSketches.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
+      status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+      return;
     }
+    const forkGroups = new Map<string, { title: string; id: string; type: Online.SketchSummary["sourceSketchType"]; items: Online.SketchSummary[] }>();
     const groups = new Map<string, Online.SketchSummary[]>();
     for (const sketch of savedSketches) {
+      if (list === "class" && sketch.sourceSketchId && sketch.sourceSketchTitle) {
+        const key = `${sketch.sourceSketchType}:${sketch.sourceSketchId}`;
+        if (!forkGroups.has(key)) forkGroups.set(key, {
+          title: sketch.sourceSketchTitle,
+          id: sketch.sourceSketchId,
+          type: sketch.sourceSketchType,
+          items: [],
+        });
+        forkGroups.get(key)!.items.push(sketch);
+        continue;
+      }
       const category = sketch.category.trim();
       if (!groups.has(category)) groups.set(category, []);
       groups.get(category)!.push(sketch);
     }
     for (const items of groups.values()) items.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    const appendCategoryGroup = (category: string, items: Online.SketchSummary[]) => {
+      if (category || list === "my" || list === "class") {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = category ? categoryNames.get(category) ?? category : "";
+        container.appendChild(heading);
+      }
+      items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
+    };
+    if (list === "class" && groups.has("")) {
+      appendCategoryGroup("", groups.get("")!);
+      groups.delete("");
+    }
+    if (list === "class") {
+      for (const group of [...forkGroups.values()].sort((a, b) => a.title.localeCompare(b.title))) {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        const sourceLink = document.createElement("a");
+        sourceLink.href = sourceSketchHref(group.id, group.type);
+        sourceLink.textContent = group.title;
+        heading.append("Forks of ", sourceLink);
+        container.appendChild(heading);
+        group.items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
+      }
+    }
     [...groups.entries()].sort(([a], [b]) => {
       if (!a) return -1;
       if (!b) return 1;
       const ai = categoryOrder.indexOf(a);
       const bi = categoryOrder.indexOf(b);
       return (ai < 0 ? categoryOrder.length : ai) - (bi < 0 ? categoryOrder.length : bi) || a.localeCompare(b);
-    }).forEach(([category, items]) => {
-      if (category) {
-        const heading = document.createElement("h3");
-        heading.className = "library-category-heading";
-        heading.textContent = categoryNames.get(category) ?? category;
-        container.appendChild(heading);
-      } else if (list === "my") {
-        const heading = document.createElement("h3");
-        heading.className = "library-category-heading";
-        heading.textContent = "Uncategorized";
-        container.appendChild(heading);
-      }
-      items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
-    });
+    }).forEach(([category, items]) => appendCategoryGroup(category, items));
     status.textContent = container.childElementCount ? "" : "No sketches here yet.";
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
@@ -517,8 +541,14 @@ function selectedList(): BrowseList {
   return stored === "recent" || stored === "my" || stored === "class" || stored === "professor" || stored === "rooms" ? stored : "my";
 }
 
-function selectedFilter(): BrowseFilter {
-  return localStorage.getItem(browseFilterStorageKey) === "group" ? "group" : "all";
+function filterStorageKey(list: BrowseList): string {
+  return list === "my" ? browseFilterStorageKey : `${browseFilterStorageKey}-${list}`;
+}
+
+function selectedFilter(list: BrowseList): BrowseFilter {
+  if (list === "professor") return "group";
+  const value = localStorage.getItem(filterStorageKey(list));
+  return value === "all" || value === "group" ? value : list === "my" || list === "class" ? "all" : "group";
 }
 
 export async function initBrowse(): Promise<void> {
@@ -553,8 +583,9 @@ export async function initBrowse(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>("#library-filter [data-library-filter]").forEach((button) => {
     button.addEventListener("click", () => {
       const filter = button.dataset.libraryFilter as BrowseFilter;
-      localStorage.setItem(browseFilterStorageKey, filter);
-      void render("my");
+      const list = selectedList();
+      localStorage.setItem(filterStorageKey(list), filter);
+      void render(list);
     });
   });
   window.addEventListener("popstate", () => void render(selectedList(), false));

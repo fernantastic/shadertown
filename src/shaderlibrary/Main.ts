@@ -1958,7 +1958,7 @@ function layoutExperiments(definitions: ExperimentDefinition[]): ListEntry[] {
       if (currentSort === "category") {
         // The list is already ordered by category, so a change of category is
         // the group boundary â€” no second pass needed to find them.
-        const label = definition.category ? categoryName(definition.category) : "uncategorized";
+        const label = definition.category ? categoryName(definition.category) : "";
         if (label !== heading) {
           out.push({ kind: "separator", label });
           heading = label;

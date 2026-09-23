@@ -111,13 +111,13 @@ export function createSketchMetadataSettings(
     row("editable by", editableBy);
   } else {
   const visibilityValue = String(changes.visibility ?? metadata.visibility);
-  const visibilityOptions: Array<[string, string]> = [["private", "Private"], ["class", "Share with the class"]];
-  if (metadata.isAdmin) visibilityOptions.push(["professor", "Show in Teacher Shaders"]);
+  const visibilityOptions: Array<[string, string]> = [["private", "Private"], ["class", "Class Showcase"]];
+  if (metadata.isAdmin) visibilityOptions.push(["professor", "Teacher's Shaders"]);
   const visibilityNote = document.createElement("small");
   const syncVisibilityNote = (value: string) => {
     visibilityNote.textContent = value === "private" ? "The shader will be visible to you only." : "The shader will be visible to others!";
   };
-  const visibility = select("visibility", visibilityValue, visibilityOptions, (value) => {
+  const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
     changes.visibility = value as SketchMetadata["visibility"];
     if (value === "class" && !changes.sectionId && !metadata.sectionId && metadata.sections[0]) changes.sectionId = metadata.sections[0].id;
     syncVisibilityNote(value);
@@ -228,7 +228,7 @@ export function createSketchMetadataSettings(
     row("public link", publicLinkSection);
   }
   heading("Organization");
-  select("category", String(changes.category ?? metadata.category), [["", "Uncategorized"], ...metadata.categories.map((category) => [category.id, category.name] as [string, string])], (value) => {
+  select("category", String(changes.category ?? metadata.category), [["", ""], ...metadata.categories.map((category) => [category.id, category.name] as [string, string])], (value) => {
     changes.category = value;
   });
 
