@@ -1008,7 +1008,7 @@ export async function setupCodePanel(
       .catch(() => {})
       .then(async () => {
         const error = await host.applyEdit(file.path, content);
-        if (!file.model?.isDisposed() && file.model.getValue() === content) {
+        if (file.model && !file.model.isDisposed() && file.model.getValue() === content) {
           file.pending = false;
         }
         if (error === undefined) {

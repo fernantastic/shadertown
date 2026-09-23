@@ -716,6 +716,8 @@ function onlineDefinition(
         category: sketch.category,
         className: sketch.className,
         editableBy: sketch.editableBy,
+        purpose: sketch.purpose,
+        owned: sketch.owned,
         sectionId: sketch.sectionId,
         manageable: sketch.manageable,
         publicLink: sketch.publicLink,
