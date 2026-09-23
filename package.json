@@ -24,6 +24,7 @@
     "test:create-user": "node scripts/create-test-user.mjs",
     "db:migrate:local": "pnpm exec wrangler d1 migrations apply restofus-f26 --local",
     "db:migrate:remote": "pnpm exec wrangler d1 migrations apply restofus-f26 --remote",
+    "db:backup": "node scripts/backup-db.mjs",
     "deploy": "node scripts/deploy-pages.mjs online",
     "deploy:testing": "node scripts/deploy-pages.mjs testing",
     "deploy:realtime": "pnpm exec wrangler deploy --config realtime/wrangler.jsonc"

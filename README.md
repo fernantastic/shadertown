@@ -46,7 +46,7 @@ To enable the daily export, add a GitHub repository Actions secret named `CLOUDF
 To make an immediate local backup:
 
 ~~~bash
-npx wrangler d1 export restofus-f26 --remote --skip-confirmation --output=restofus-f26.sql
+pnpm db:backup
 ~~~
 
 `migrations/0001_initial.sql` creates the two initial sections, five student accounts, and the professor account. Replace the seeded password hashes when rotating those initial credentials.
@@ -112,7 +112,7 @@ pnpm deploy:realtime
 Export a backup of the live database:
 
 ~~~bash
-npx wrangler d1 export restofus-f26 --remote --skip-confirmation --output=restofus-f26.sql
+pnpm db:backup
 ~~~
 
 Reset the local development password:
