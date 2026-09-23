@@ -96,7 +96,7 @@ export interface CodePanelHost {
   screenshotRevision(): number;
   saveScreenshot(): Promise<void>;
   restoreScreenshot(): void;
-  saveSketchAs(files: Record<string, string>): Promise<void>;
+  saveSketchAs(files: Record<string, string>, metadata: SketchMetadataChanges): Promise<void>;
   runtimeSketchIndexSource(): string | null;
   collaborative(): boolean;
   publicViewer(): boolean;
@@ -2094,7 +2094,7 @@ export async function setupCodePanel(
     if (!expId) return setStatus("no sketch launched", "error");
     try {
       const liveFiles = await liveSketchFiles(expId);
-      await host.saveSketchAs(liveFiles);
+      await host.saveSketchAs(liveFiles, { ...pendingMetadata });
     } catch (err) {
       return setStatus(
         `save as failed: ${err instanceof Error ? err.message : String(err)}`,

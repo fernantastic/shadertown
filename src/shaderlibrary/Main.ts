@@ -32,6 +32,7 @@ import type { SnapshotTimeline } from "./tweaking/timeline/SnapshotTimeline";
 import { Tweaking } from "./tweaking/Tweaking";
 import { setRuntimeTweaksFile, type TweaksFile } from "./tweaking/utils";
 import { setupCodePanel, type CodePanelHandle } from "./editor/CodePanel";
+import type { SketchMetadataChanges } from "./sketchSettings";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
@@ -593,6 +594,17 @@ let anonymousPublicViewer = false;
 let availableSections: Online.SectionRecord[] = [];
 let availableClasses: string[] = [];
 let availableCategories: Online.CategoryRecord[] = [];
+const historyPositionKey = "__shaderlibraryHistoryPosition";
+let historyPosition = 0;
+
+function replaceHistoryState(state: Record<string, unknown>, url: string): void {
+  history.replaceState({ ...state, [historyPositionKey]: historyPosition }, "", url);
+}
+
+function pushHistoryState(state: Record<string, unknown>, url: string): void {
+  historyPosition++;
+  history.pushState({ ...state, [historyPositionKey]: historyPosition }, "", url);
+}
 
 async function confirmUserNavigation(): Promise<boolean> {
   return codePanel ? codePanel.confirmNavigation() : true;
@@ -745,6 +757,7 @@ async function openTransientSketch(
     tweaks: TweaksFile;
     thumbnailUrl: string | null;
     action: "create" | "fork";
+    metadata?: Partial<Pick<Online.SketchPackage, "note" | "category" | "className" | "sectionId" | "visibility" | "editableBy">>;
     sourceSketchId?: string;
     sourceType?: "online" | "bundled";
     sourceRevisionId?: string;
@@ -756,18 +769,19 @@ async function openTransientSketch(
 ): Promise<void> {
   const id = randomUUID();
   const now = new Date().toISOString();
+  const sectionId = input.metadata?.sectionId === undefined ? onlineUser.sectionId : input.metadata.sectionId;
   const sketch: Online.SketchPackage = {
     id,
     title: input.title,
-    visibility: defaultSketchVisibility === "professor" && onlineUser.role !== "admin" ? "private" : defaultSketchVisibility,
-    className: onlineUser.className,
-    editableBy: defaultSketchEditableBy,
+    visibility: input.metadata?.visibility ?? (defaultSketchVisibility === "professor" && onlineUser.role !== "admin" ? "private" : defaultSketchVisibility),
+    className: input.metadata?.className ?? onlineUser.className,
+    editableBy: input.metadata?.editableBy ?? defaultSketchEditableBy,
     purpose: null,
     owned: true,
     isDraft: true,
     ownerName: onlineUser.displayName,
-    sectionId: onlineUser.sectionId,
-    sectionName: onlineUser.sectionName,
+    sectionId,
+    sectionName: sectionId ? availableSections.find((section) => section.id === sectionId)?.name ?? onlineUser.sectionName : null,
     sourceSketchId: input.sourceSketchId ?? null,
     sourceSketchTitle: input.sourceTitle ?? null,
     sourceSketchType: input.sourceType ?? null,
@@ -775,8 +789,8 @@ async function openTransientSketch(
     savedAt: now,
     createdAt: now,
     updatedAt: now,
-    note: "",
-    category: "",
+    note: input.metadata?.note ?? "",
+    category: input.metadata?.category ?? "",
     editable: true,
     manageable: true,
     publicLink: null,
@@ -801,8 +815,8 @@ async function openTransientSketch(
     url.searchParams.set("source", input.sourceType ?? "online");
   }
   const state = { transient: true };
-  if (shouldPushState) history.pushState(state, "", url.toString());
-  else history.replaceState(state, "", url.toString());
+  if (shouldPushState) pushHistoryState(state, url.toString());
+  else replaceHistoryState(state, url.toString());
 }
 
 async function openTransientFromLocation(shouldPushState = false): Promise<void> {
@@ -913,7 +927,7 @@ async function openOnlineSketch(
   const url = urlForSketch(sketch.id, revisionId);
   if (publicSlug) url.searchParams.set("public", publicSlug);
   else url.searchParams.delete("public");
-  history.replaceState({ expId: sketch.id }, "", url.toString());
+  replaceHistoryState({ expId: sketch.id }, url.toString());
 }
 
 async function requireOnlineUser(): Promise<Online.OnlineUser> {
@@ -1030,7 +1044,7 @@ function fillAdminForm(user?: Online.AdminUserRecord): void {
 async function openAdmin(shouldPushState = true): Promise<void> {
   if (onlineUser.role !== "admin") return;
   document.getElementById("app-row")!.hidden = true;
-  if (shouldPushState) history.pushState({}, "", "/admin");
+  if (shouldPushState) pushHistoryState({}, "/admin");
   const container = document.getElementById("admin-users")!;
   container.textContent = "Loading…";
   try {
@@ -1297,21 +1311,33 @@ async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void
   await Online.saveThumbnail(toId, { canonicalDataUrl: dataUrl });
 }
 
-async function openStandaloneSketchAs(files: Record<string, string>): Promise<void> {
+async function openStandaloneSketchAs(files: Record<string, string>, changes: SketchMetadataChanges): Promise<void> {
   if (!activeExperimentId) throw new Error("No sketch is loaded");
   const shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
   if (shader === undefined) throw new Error("shader.frag is missing");
-  const title = runtimeSketch?.title ??
-    (activeExperiment
-      ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams.name
-      : Experiment.sketchParams.name);
+  const params = activeExperiment
+    ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
+    : Experiment.sketchParams;
+  const name = (changes.title ?? runtimeSketch?.title ?? params.name).trim() || "Untitled Shader";
+  const title = `${name.slice(0, 113).trimEnd()} (Copy)`;
+  const copiedTweaks = tweaks.filePayload();
   const thumbnailUrl = runtimeSketch?.thumbnailUrl ?? await thumbnailUrlFor(activeExperimentId);
   await openTransientSketch({
     title,
     shader,
-    tweaks: tweaks.filePayload(),
+    tweaks: copiedTweaks,
     thumbnailUrl,
     action: "create",
+    metadata: {
+      note: changes.note ?? runtimeSketch?.note ?? "",
+      category: changes.category ?? runtimeSketch?.category ?? params.category ?? "",
+      className: onlineUser.role === "admin" ? changes.className ?? runtimeSketch?.className ?? onlineUser.className : onlineUser.className,
+      sectionId: onlineUser.role === "admin"
+        ? changes.sectionId === undefined ? (runtimeSketch ? runtimeSketch.sectionId : onlineUser.sectionId) : changes.sectionId
+        : onlineUser.sectionId,
+      visibility: "private",
+      editableBy: "only_me",
+    },
   });
 }
 
@@ -1513,7 +1539,7 @@ async function saveRuntimeSketch(
   let ownedUrl = url.toString();
   let ownedGeneration = navigationGeneration;
   if (newId) codePanel?.setNavigatingAway(true);
-  history.replaceState({ expId: id }, "", ownedUrl);
+  replaceHistoryState({ expId: id }, ownedUrl);
 
   const save: Promise<boolean> = runtimeRevisionQueue
     .catch(() => {})
@@ -1558,7 +1584,7 @@ async function saveRuntimeSketch(
           if (runtimeSketch !== current || activeExperimentId !== current.id) return true;
           const savedUrl = urlForSketch(createdId);
           ownedUrl = savedUrl.toString();
-          history.replaceState({ expId: createdId }, "", ownedUrl);
+          replaceHistoryState({ expId: createdId }, ownedUrl);
           ownedGeneration = navigationGeneration + 1;
           await openOnlineSketch(created, undefined, false);
         } else if (newId) {
@@ -1643,7 +1669,7 @@ async function saveRuntimeSketch(
         return true;
       } catch (err) {
         if (window.location.href === ownedUrl && navigationGeneration === ownedGeneration) {
-          history.replaceState(previousState, "", previousUrl);
+          replaceHistoryState(previousState ?? {}, previousUrl);
         }
         if (newId) codePanel?.setNavigatingAway(false);
         throw err;
@@ -2150,7 +2176,7 @@ async function performLaunch(
 
   if (shouldPushState) {
     const url = urlForSketch(definition.id);
-    history.pushState({ expId: definition.id }, "", url.toString());
+    pushHistoryState({ expId: definition.id }, url.toString());
   }
 
   // Compile shaders in the background (non-blocking with KHR_parallel_shader_compile)
@@ -2549,7 +2575,7 @@ function returnToLoader(shouldPushState = true): void {
     url.pathname = "/";
     url.searchParams.delete("exp");
     url.searchParams.delete("revision");
-    history.pushState({}, "", url.toString());
+    pushHistoryState({}, url.toString());
   }
 }
 
@@ -2855,6 +2881,9 @@ function getVisibleExperiments(
 }
 
 export async function initApp(ctx: MainAppContext): Promise<void> {
+  const initialHistoryPosition = history.state?.[historyPositionKey];
+  historyPosition = typeof initialHistoryPosition === "number" ? initialHistoryPosition : 0;
+  replaceHistoryState(history.state ?? {}, window.location.href);
   document.body.classList.toggle("kiosk", Debug.isKiosk());
   await loadFeatures();
   onlineUser = await requireOnlineUser();
@@ -3396,14 +3425,16 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     shaderCanvas.resize();
   });
   // DevPanel removed â€” all tweaking now goes through the Tweaks panel (top-right).
-  window.addEventListener("popstate", () => {
+  const routeHistoryLocation = () => {
     if (window.location.pathname === "/admin") {
+      codePanel?.setNavigatingAway(true);
       window.location.reload();
       return;
     }
     if (window.location.pathname === "/browse" || window.location.pathname === "/") {
       const requested = new URLSearchParams(window.location.search).get("list");
       const list: Online.SketchList = requested === "class" || requested === "professor" || requested === "rooms" ? requested : "my";
+      codePanel?.setNavigatingAway(true);
       void openLibrary(list, false);
       return;
     }
@@ -3422,6 +3453,36 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           .catch(() => openLibrary("my"));
       }
     }
+  };
+  let ignoredHistoryPosition: number | null = null;
+  let historyNavigationVersion = 0;
+  window.addEventListener("popstate", (event) => {
+    const targetPosition = event.state?.[historyPositionKey];
+    if (typeof targetPosition !== "number") {
+      routeHistoryLocation();
+      return;
+    }
+    if (ignoredHistoryPosition === targetPosition) {
+      ignoredHistoryPosition = null;
+      return;
+    }
+    const version = ++historyNavigationVersion;
+    const previousPosition = historyPosition;
+    const targetUrl = window.location.href;
+    const targetState = event.state;
+    void (async () => {
+      if (!await confirmUserNavigation() || version !== historyNavigationVersion) {
+        if (version !== historyNavigationVersion) return;
+        if (targetPosition !== previousPosition) {
+          ignoredHistoryPosition = previousPosition;
+          history.go(previousPosition - targetPosition);
+        }
+        return;
+      }
+      historyPosition = targetPosition;
+      history.replaceState(targetState, "", targetUrl);
+      routeHistoryLocation();
+    })();
   });
   // Deliberately no teardown on "beforeunload": the code panel's own
   // beforeunload listener calls preventDefault when
