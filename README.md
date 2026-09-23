@@ -23,7 +23,7 @@ pnpm preview
 
 ## Cloudflare
 
-The Pages project is `restofus-tool`, and the D1 database is `restofus-f26`. The Pages configuration and D1 binding are in `wrangler.jsonc`.
+The Pages project is `restofus-tool`, and the D1 database is `restofus-f26`. The Pages configuration and D1 binding are in `wrangler.jsonc`. Cloudflare's production branch for this project is `online`.
 
 Apply migrations and deploy with:
 
@@ -32,6 +32,10 @@ pnpm db:migrate:remote
 pnpm build
 pnpm deploy
 ~~~
+
+`pnpm deploy` only runs from the local `online` branch and uploads explicitly to the `online` production branch. To deploy a preview from the local `testing` branch, run `pnpm deploy:testing`; it builds first and uploads explicitly to the `testing` preview branch at `https://testing.restofus-tool.pages.dev`. Both scripts stop before building or uploading if the local branch does not match. Do not use a bare `wrangler pages deploy` command, which may infer the current branch.
+
+The preview currently uses the D1 and realtime worker bindings in `wrangler.jsonc`. These are not isolated from production, so actions in the preview can affect live data. Configure separate preview bindings before using it for destructive tests.
 
 ## Database backups
 
@@ -87,10 +91,16 @@ Create a production build:
 pnpm build
 ~~~
 
-Deploy the web application to Cloudflare Pages. This also creates a fresh build:
+Deploy the web application to production from `online`. This also creates a fresh build:
 
 ~~~bash
 pnpm deploy
+~~~
+
+Deploy the preview from `testing`. This also creates a fresh build:
+
+~~~bash
+pnpm deploy:testing
 ~~~
 
 Deploy the realtime worker:
