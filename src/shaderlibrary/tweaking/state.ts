@@ -3,7 +3,6 @@ import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
 import type { TweakSource } from "../Experiment";
 import { splatSpriteUrl } from "../utils/textures";
 import type { Tweaking } from "./Tweaking";
-import { createSketch } from "../../online";
 import { isRuntimeKey } from "./experiment";
 import { restoreTimelines, allTimelineOverrideBase } from "./timeline/SnapshotTimeline";
 import {
@@ -126,14 +125,6 @@ export function snapshot(tweaks: Tweaking, onlyDirty = false, useLiveValues = fa
   };
 }
 
-/**
- * The tweaks.json this state would produce, without writing it anywhere.
- *
- * Split out of {@link commitTweaks} so {@link saveSketchAs} can build the same
- * file for a different sketch — the payload is identical, only where it goes
- * differs. Takes its version map as an argument rather than reading it, so a
- * save-as can pass one it has adjusted without disturbing the real one.
- */
 export function tweaksFilePayload(
   tweaks: Tweaking,
   versions: Record<string, VariationSnapshot>,
@@ -183,43 +174,6 @@ export function tweaksFilePayload(
     },
     variations: nestedVariations,
   };
-}
-
-/**
- * Write the current sketch out under a new id, live state and all.
- *
- * "Everything as it is right now" rather than "everything that has been
- * saved". Three things are unsaved at any moment and all three have to travel:
- * the panel's values and the timelines' keyframes, which go in by snapshotting
- * the live group over the selected variation; and the editor's buffers, which
- * the caller passes in because only it has them. The server copies the folder
- * off disk first and lays these over the top, so anything neither of us
- * mentions — the thumbnail, a shader nobody opened — comes along too.
- *
- * The original is left exactly as it was. The snapshot goes into a *copy* of
- * the version map, so saving-as never quietly commits the sketch you are still
- * working on.
- */
-export async function saveSketchAs(
-  tweaks: Tweaking,
-  newId: string,
-  files: Record<string, string>,
-): Promise<void> {
-  if (!tweaks.experimentId) throw new Error("no sketch launched");
-
-  const versions = { ...getVersions(tweaks) };
-  if (tweaks.presetVersion) versions[tweaks.presetVersion] = snapshot(tweaks);
-
-  const shader = files["shader.frag"];
-  if (!shader) throw new Error("shader.frag is missing");
-  const title = `Sketch ${newId.slice(0, 8)}`;
-  await createSketch({
-    id: newId,
-    title,
-    shader,
-    tweaks: tweaksFilePayload(tweaks, versions),
-    sourceSketchId: tweaks.experimentId,
-  });
 }
 
 export async function saveNewSketch(

@@ -138,12 +138,12 @@ export interface CodePanelHost {
   createPublicLink(): Promise<string>;
   revokePublicLink(): Promise<void>;
   deleteSketch(): Promise<void>;
-  forkSketch(): void;
+  forkSketch(metadata: SketchMetadataChanges): void;
   restoreRevision(): void;
   openSavedSketch(): void;
   openRevisions(): void;
   exportSketch(): void;
-  saveRuntimeSketch(files: Record<string, string>, newId?: string, title?: string, action?: "fork" | "save_as"): Promise<boolean>;
+  saveRuntimeSketch(files: Record<string, string>): Promise<boolean>;
   autosaveRuntimeSketch(files: Record<string, string>): Promise<boolean>;
   runtimeDraftSource(path: string): string | null;
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
@@ -872,7 +872,7 @@ export async function setupCodePanel(
     sketchTab.hidden = publicViewer || !canManageSettings;
     forkTab.hidden = !currentMetadata || currentMetadata.editable && !currentMetadata.historical;
     forkTab.textContent = currentMetadata?.historical ? "fork this version" : "fork this shader";
-    forkTab.onclick = () => void host.forkSketch();
+    forkTab.onclick = () => void host.forkSketch({ ...pendingMetadata });
     restoreRevision.hidden = !currentMetadata?.historical || !currentMetadata.manageable;
     restoreRevision.onclick = () => void host.restoreRevision();
     backSaved.hidden = !currentMetadata?.historical;
@@ -1855,7 +1855,7 @@ export async function setupCodePanel(
     settingsRow.append(thumbnailColumn, settingsColumn);
     sketchEl.appendChild(settingsRow);
     const appendSettings = (element: Node) => settingsColumn.appendChild(element);
-    if (metadata) appendSettings(createSketchMetadataSettings(metadata, pendingMetadata, syncSketchActions, host.forkSketch, {
+    if (metadata) appendSettings(createSketchMetadataSettings(metadata, pendingMetadata, syncSketchActions, () => host.forkSketch({ ...pendingMetadata }), {
       create: host.createPublicLink,
       revoke: host.revokePublicLink,
     }));

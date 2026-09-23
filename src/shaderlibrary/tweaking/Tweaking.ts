@@ -20,7 +20,6 @@ import {
   nextPreset as nextPresetImpl,
   presetNames as presetNamesImpl,
   prevPreset as prevPresetImpl,
-  saveSketchAs,
   saveNewSketch,
   saveAutosaveSketch,
   saveToFile,
@@ -216,12 +215,6 @@ export class Tweaking {
 
   async commitTweaks(): Promise<void> {
     await commitTweaks(this);
-  }
-
-  /** Copy this sketch to `newId`, carrying the live state — see saveSketchAs.
-   *  `files` are the editor's buffers, keyed relative to the sketch folder. */
-  async saveSketchAs(newId: string, files: Record<string, string>): Promise<void> {
-    await saveSketchAs(this, newId, files);
   }
 
   async saveNewSketch(newId: string, files: Record<string, string>): Promise<void> {

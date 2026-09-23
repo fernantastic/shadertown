@@ -556,7 +556,7 @@ interface RuntimeSketch {
   transient?: TransientSketch;
 }
 interface TransientSketch {
-  action: "create" | "fork";
+  action: "create" | "fork" | "save_as";
   sourceSketchId?: string;
   sourceType?: "online" | "bundled";
   sourceRevisionId?: string;
@@ -756,7 +756,7 @@ async function openTransientSketch(
     shader: string;
     tweaks: TweaksFile;
     thumbnailUrl: string | null;
-    action: "create" | "fork";
+    action: "create" | "fork" | "save_as";
     metadata?: Partial<Pick<Online.SketchPackage, "note" | "category" | "className" | "sectionId" | "visibility" | "editableBy">>;
     sourceSketchId?: string;
     sourceType?: "online" | "bundled";
@@ -813,6 +813,7 @@ async function openTransientSketch(
   if (input.action === "fork" && input.sourceSketchId) {
     url.searchParams.set("fork", input.sourceSketchId);
     url.searchParams.set("source", input.sourceType ?? "online");
+    if (input.sourceRevisionId) url.searchParams.set("revision", input.sourceRevisionId);
   }
   const state = { transient: true };
   if (shouldPushState) pushHistoryState(state, url.toString());
@@ -823,20 +824,22 @@ async function openTransientFromLocation(shouldPushState = false): Promise<void>
   const params = new URLSearchParams(window.location.search);
   const sourceId = params.get("fork");
   if (sourceId && params.get("source") !== "bundled") {
-    const source = await Online.loadSketch(sourceId);
-    await openTransientSketch({
-      title: `Copy of ${source.title}`,
+    const source = await Online.loadSketch(sourceId, params.get("revision") ?? undefined);
+    await openSketchCopy("fork", {
+      id: source.id,
+      type: "online",
+      revisionId: source.revisionId,
+      title: source.title,
       shader: source.shader,
       tweaks: source.tweaks as TweaksFile,
       thumbnailUrl: source.thumbnailUrl,
-      action: "fork",
-      sourceSketchId: source.id,
-      sourceType: "online",
-      sourceRevisionId: source.revisionId,
-      sourceTitle: source.title,
-      sourceOwnerName: source.ownerName,
-      sourceCreatedAt: source.createdAt,
-    }, shouldPushState);
+      note: source.note,
+      category: source.category,
+      className: source.className,
+      sectionId: source.sectionId,
+      ownerName: source.ownerName,
+      createdAt: source.createdAt,
+    }, {}, shouldPushState);
     return;
   }
   if (sourceId) {
@@ -844,21 +847,8 @@ async function openTransientFromLocation(shouldPushState = false): Promise<void>
     if (definition) {
       await launch(definition, false);
       const files = await codePanel?.snapshotFiles() ?? {};
-      const sketchParams = activeExperiment
-        ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
-        : Experiment.sketchParams;
-      await openTransientSketch({
-        title: `Copy of ${sketchParams.name}`,
-        shader: files["shader.frag"] ?? "",
-        tweaks: tweaks.filePayload(),
-        thumbnailUrl: await thumbnailUrlFor(sourceId),
-        action: "fork",
-        sourceSketchId: sourceId,
-        sourceType: "bundled",
-        sourceTitle: sketchParams.name,
-        sourceOwnerName: "Bundled sketch",
-        sourceCreatedAt: sketchParams.date,
-      }, shouldPushState);
+      const source = await activeSketchCopySource(files);
+      await openSketchCopy("fork", source, {}, shouldPushState);
       return;
     }
   }
@@ -1311,34 +1301,90 @@ async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void
   await Online.saveThumbnail(toId, { canonicalDataUrl: dataUrl });
 }
 
-async function openStandaloneSketchAs(files: Record<string, string>, changes: SketchMetadataChanges): Promise<void> {
+interface SketchCopySource {
+  id: string;
+  type: "online" | "bundled";
+  revisionId?: string;
+  title: string;
+  shader: string;
+  tweaks: TweaksFile;
+  thumbnailUrl: string | null;
+  note: string;
+  category: string;
+  className: string;
+  sectionId: string | null;
+  ownerName?: string;
+  createdAt?: string;
+}
+
+async function activeSketchCopySource(files: Record<string, string>): Promise<SketchCopySource> {
   if (!activeExperimentId) throw new Error("No sketch is loaded");
   const shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
   if (shader === undefined) throw new Error("shader.frag is missing");
+  const current = runtimeSketch;
   const params = activeExperiment
     ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
     : Experiment.sketchParams;
-  const name = (changes.title ?? runtimeSketch?.title ?? params.name).trim() || "Untitled Shader";
-  const title = `${name.slice(0, 113).trimEnd()} (Copy)`;
-  const copiedTweaks = tweaks.filePayload();
-  const thumbnailUrl = runtimeSketch?.thumbnailUrl ?? await thumbnailUrlFor(activeExperimentId);
+  const source: SketchCopySource = {
+    id: current?.transient?.sourceSketchId ?? activeExperimentId,
+    type: current?.transient?.sourceType ?? (current ? "online" : "bundled"),
+    revisionId: current?.transient?.sourceRevisionId ?? current?.loadedRevisionId,
+    title: current?.title ?? params.name,
+    shader,
+    tweaks: tweaks.filePayload(),
+    thumbnailUrl: current?.thumbnailUrl ?? null,
+    note: current?.note ?? "",
+    category: current?.category ?? params.category ?? "",
+    className: current?.className ?? onlineUser.className,
+    sectionId: current ? current.sectionId : onlineUser.sectionId,
+    ownerName: current?.transient?.sourceOwnerName ?? (current ? onlineUser.displayName : "Bundled sketch"),
+    createdAt: current?.transient?.sourceCreatedAt ?? (current ? undefined : params.date),
+  };
+  if (!source.thumbnailUrl) source.thumbnailUrl = await thumbnailUrlFor(activeExperimentId);
+  return source;
+}
+
+async function openSketchCopy(
+  kind: "fork" | "save_as",
+  source: SketchCopySource,
+  changes: SketchMetadataChanges = {},
+  shouldPushState = true,
+): Promise<void> {
+  const name = (changes.title ?? source.title).trim() || "Untitled Shader";
+  const title = kind === "save_as" ? `${name.slice(0, 113).trimEnd()} (Copy)` : name.slice(0, 120);
   await openTransientSketch({
     title,
-    shader,
-    tweaks: copiedTweaks,
-    thumbnailUrl,
-    action: "create",
+    shader: source.shader,
+    tweaks: source.tweaks,
+    thumbnailUrl: source.thumbnailUrl,
+    action: kind,
     metadata: {
-      note: changes.note ?? runtimeSketch?.note ?? "",
-      category: changes.category ?? runtimeSketch?.category ?? params.category ?? "",
-      className: onlineUser.role === "admin" ? changes.className ?? runtimeSketch?.className ?? onlineUser.className : onlineUser.className,
+      note: changes.note ?? source.note,
+      category: changes.category ?? source.category,
+      className: onlineUser.role === "admin" ? changes.className ?? source.className : onlineUser.className,
       sectionId: onlineUser.role === "admin"
-        ? changes.sectionId === undefined ? (runtimeSketch ? runtimeSketch.sectionId : onlineUser.sectionId) : changes.sectionId
+        ? changes.sectionId === undefined ? source.sectionId : changes.sectionId
         : onlineUser.sectionId,
       visibility: "private",
       editableBy: "only_me",
     },
-  });
+    ...(kind === "fork" ? {
+      sourceSketchId: source.id,
+      sourceType: source.type,
+      sourceRevisionId: source.revisionId,
+      sourceTitle: source.title,
+      sourceOwnerName: source.ownerName,
+      sourceCreatedAt: source.createdAt,
+    } : {}),
+  }, shouldPushState);
+}
+
+async function openCopyOfActiveSketch(
+  kind: "fork" | "save_as",
+  files: Record<string, string>,
+  changes: SketchMetadataChanges,
+): Promise<void> {
+  await openSketchCopy(kind, await activeSketchCopySource(files), changes);
 }
 
 function discardRuntimeSketch(): void {
@@ -1516,12 +1562,7 @@ function startCollaborativeRuntime(): void {
   }, 120);
 }
 
-async function saveRuntimeSketch(
-  files: Record<string, string>,
-  newId?: string,
-  newTitle?: string,
-  newAction: "fork" | "save_as" = "save_as",
-): Promise<boolean> {
+async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean> {
   if (!runtimeSketch) return false;
   const current = runtimeSketch;
   const existingSave = runtimeSaves.get(current);
@@ -1532,20 +1573,18 @@ async function saveRuntimeSketch(
   window.clearTimeout(runtimeRecoveryTimer);
   runtimeRecoveryTimer = undefined;
   pendingRuntimeRecovery = null;
-  const id = newId ?? current.id;
   const previousUrl = window.location.href;
   const previousState = history.state;
-  const url = urlForSketch(id);
+  const url = urlForSketch(current.id);
   let ownedUrl = url.toString();
   let ownedGeneration = navigationGeneration;
-  if (newId) codePanel?.setNavigatingAway(true);
-  replaceHistoryState({ expId: id }, ownedUrl);
+  replaceHistoryState({ expId: current.id }, ownedUrl);
 
   const save: Promise<boolean> = runtimeRevisionQueue
     .catch(() => {})
     .then(async () => {
       try {
-        if (current.transient && !newId) {
+        if (current.transient) {
           const transient = current.transient;
           const createdId = randomUUID();
           const created = await Online.createSketch({
@@ -1587,33 +1626,6 @@ async function saveRuntimeSketch(
           replaceHistoryState({ expId: createdId }, ownedUrl);
           ownedGeneration = navigationGeneration + 1;
           await openOnlineSketch(created, undefined, false);
-        } else if (newId) {
-          const created = await Online.createSketch({
-            id,
-            title: newTitle ?? `Copy of ${current.title}`,
-            shader,
-            tweaks: savedTweaks,
-            sourceSketchId: current.transient?.sourceSketchId ?? (current.transient ? undefined : current.id),
-            sourceType: current.transient?.sourceType ?? (current.transient ? undefined : "online"),
-            sourceRevisionId: current.transient?.sourceRevisionId ?? (current.transient ? undefined : current.loadedRevisionId),
-            sourceTitle: current.transient?.sourceTitle,
-            sourceOwnerName: current.transient?.sourceOwnerName,
-            sourceCreatedAt: current.transient?.sourceCreatedAt,
-            action: newAction,
-            isDraft: false,
-          });
-          try {
-            if (await requestRuntimeScreenshot(current)) {
-              await uploadPendingThumbnail(current.id, id, created.savedRevisionId, true);
-            }
-          } catch (err) {
-            console.error("Copy thumbnail failed:", err);
-          }
-          if (runtimeSketch !== current || activeExperimentId !== current.id) {
-            codePanel?.setNavigatingAway(false);
-            return true;
-          }
-          window.location.href = url.toString();
         } else {
           if (current.room) {
             if (!currentCollaboration) throw new Error("Collaboration is unavailable");
@@ -1671,7 +1683,6 @@ async function saveRuntimeSketch(
         if (window.location.href === ownedUrl && navigationGeneration === ownedGeneration) {
           replaceHistoryState(previousState ?? {}, previousUrl);
         }
-        if (newId) codePanel?.setNavigatingAway(false);
         throw err;
       } finally {
         if (runtimeSaves.get(current) === save) runtimeSaves.delete(current);
@@ -3071,44 +3082,14 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           },
           openRevisions: () => void showRevisions(),
           exportSketch: () => void exportActiveSketch(),
-          forkSketch: () => {
+          forkSketch: (changes) => {
             if (anonymousPublicViewer) {
               window.location.href = `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;
               return;
             }
             void (async () => {
               const files = await codePanel?.snapshotFiles() ?? {};
-              if (runtimeSketch) {
-                const current = runtimeSketch;
-                await openTransientSketch({
-                  title: `Copy of ${current.title}`,
-                  shader: files["shader.frag"] ?? current.shaderSource,
-                  tweaks: tweaks.filePayload(),
-                  thumbnailUrl: current.thumbnailUrl,
-                  action: "fork",
-                  sourceSketchId: current.transient?.sourceSketchId ?? current.id,
-                  sourceType: current.transient?.sourceType ?? "online",
-                  sourceRevisionId: current.transient?.sourceRevisionId ?? current.loadedRevisionId,
-                  sourceTitle: current.transient?.sourceTitle ?? current.title,
-                  sourceOwnerName: current.transient?.sourceOwnerName ?? onlineUser.displayName,
-                  sourceCreatedAt: current.transient?.sourceCreatedAt,
-                });
-              } else {
-                if (!activeExperimentId || !activeExperiment) return;
-                const params = (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams;
-                await openTransientSketch({
-                  title: `Copy of ${params.name}`,
-                  shader: files["shader.frag"] ?? "",
-                  tweaks: tweaks.filePayload(),
-                  thumbnailUrl: await thumbnailUrlFor(activeExperimentId),
-                  action: "fork",
-                  sourceSketchId: activeExperimentId,
-                  sourceType: "bundled",
-                  sourceTitle: params.name,
-                  sourceOwnerName: "Bundled sketch",
-                  sourceCreatedAt: params.date,
-                });
-              }
+              await openCopyOfActiveSketch("fork", files, changes);
             })();
           },
           restoreRevision: () => void restoreCurrentRevision(),
@@ -3325,7 +3306,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             pendingThumbnailExperimentId === activeExperimentId && pendingThumbnailDataUrl
               ? Promise.resolve(pendingThumbnailDataUrl)
               : thumbnailUrlFor(activeExperimentId ?? ""),
-          saveSketchAs: openStandaloneSketchAs,
+          saveSketchAs: (files, changes) => openCopyOfActiveSketch("save_as", files, changes),
           sketchParams: () => {
             if (!activeExperiment) return null;
             const ctor = activeExperiment.constructor as unknown as {
