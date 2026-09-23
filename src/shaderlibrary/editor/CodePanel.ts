@@ -16,7 +16,6 @@
 import type * as Monaco from "monaco-editor";
 import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
-import { randomUUID } from "../../uuid";
 import { ScrubberWidget } from "./ScrubberWidget";
 import { formatFloat, uniformDeclSites } from "./scrubber";
 import {
@@ -97,13 +96,7 @@ export interface CodePanelHost {
   screenshotRevision(): number;
   saveScreenshot(): Promise<void>;
   restoreScreenshot(): void;
-  /**
-   * Copy this sketch to `newId`, carrying its live state. `files` are the
-   * editor's current buffers keyed relative to the sketch folder — the panel
-   * supplies them because the buffers are its own, and they are what makes the
-   * copy reflect unsaved code rather than what is on disk.
-   */
-  saveSketchAs(newId: string, files: Record<string, string>): Promise<void>;
+  saveSketchAs(files: Record<string, string>): Promise<void>;
   runtimeSketchIndexSource(): string | null;
   collaborative(): boolean;
   publicViewer(): boolean;
@@ -789,9 +782,7 @@ export async function setupCodePanel(
       : "Recompile now (Cmd/Ctrl+Enter)";
     saveBtn.disabled = !dirty;
     resetBtn.disabled = !dirty;
-    saveBtn.title = dirty
-      ? "Write this file to disk (Cmd/Ctrl+S)"
-      : "No changes to save";
+    saveBtn.title = dirty ? "Save code" : "No changes to save";
     resetBtn.title = dirty
       ? "Discard edits and reload this file from disk"
       : "No changes to discard";
@@ -1138,10 +1129,13 @@ export async function setupCodePanel(
   // addAction rather than addCommand: it registers a real editor action, which
   // binds the keystroke reliably and shows up in the command palette.
   editor.addAction({
-    id: "shaderlibrary.saveAs",
-    label: "Save shader as",
+    id: "shaderlibrary.save",
+    label: "Save shader",
     keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-    run: () => void saveAs(),
+    run: () => {
+      const saveButton = document.getElementById("code-save-sketch") as HTMLButtonElement;
+      if (!saveButton.hidden && !saveButton.disabled) saveButton.click();
+    },
   });
 
   saveBtn.addEventListener("click", () => {
@@ -2095,48 +2089,18 @@ export async function setupCodePanel(
     return out;
   };
 
-  /**
-   * Copy the sketch under a new name, then open the copy.
-   *
-   * Opening it is the point: a save-as is for carrying on working, on the new
-   * one. It navigates rather than switching in place so the copy is read back
-   * from what was just written — the surest way for what you end up editing to
-   * be exactly the state that was saved. The sketch you left keeps its own
-   * unsaved edits, which live in sessionStorage and survive the trip.
-   */
   const saveAs = async () => {
     const expId = host.activeExperimentId();
     if (!expId) return setStatus("no sketch launched", "error");
-
-  const name = randomUUID();
-
-    setStatus(`saving as ${name}…`);
     try {
       const liveFiles = await liveSketchFiles(expId);
-      if (host.runtimeSketchIndexSource()) {
-        const title = `Sketch ${name.slice(0, 8)}`;
-        await host.saveRuntimeSketch(liveFiles, name, title, "save_as");
-        return;
-      }
-      await host.saveSketchAs(name, liveFiles);
+      await host.saveSketchAs(liveFiles);
     } catch (err) {
       return setStatus(
         `save as failed: ${err instanceof Error ? err.message : String(err)}`,
         "error",
       );
     }
-
-    setStatus(`saved as ${name} — opening it`, "ok");
-    // The new folder makes the dev server tell the page to reload. Put the new
-    // sketch in the URL first, so whichever reload happens — its one or ours —
-    // lands on the copy rather than back here.
-    navigatingAway = true;
-    const url = new URL(window.location.href);
-    url.pathname = `/sketch/${encodeURIComponent(name)}`;
-    url.searchParams.delete("exp");
-    url.searchParams.delete("revision");
-    history.replaceState(history.state, "", url.toString());
-    window.location.href = url.toString();
   };
 
   /** Write every staged change: params into index.ts, the rest into tweaks.json. */

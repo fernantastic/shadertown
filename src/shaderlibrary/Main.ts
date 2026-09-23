@@ -1297,29 +1297,22 @@ async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void
   await Online.saveThumbnail(toId, { canonicalDataUrl: dataUrl });
 }
 
-async function saveBundledSketchAs(newId: string, files: Record<string, string>): Promise<void> {
+async function openStandaloneSketchAs(files: Record<string, string>): Promise<void> {
   if (!activeExperimentId) throw new Error("No sketch is loaded");
-  const shader = files["shader.frag"];
-  if (!shader) throw new Error("shader.frag is missing");
-  const params = activeExperiment
-    ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams
-    : Experiment.sketchParams;
-  const title = `Sketch ${newId.slice(0, 8)}`;
-  const savedTweaks = tweaks.filePayload();
-  await Online.createSketch({
-    id: newId,
+  const shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
+  if (shader === undefined) throw new Error("shader.frag is missing");
+  const title = runtimeSketch?.title ??
+    (activeExperiment
+      ? (activeExperiment.constructor as unknown as { sketchParams: SketchParams }).sketchParams.name
+      : Experiment.sketchParams.name);
+  const thumbnailUrl = runtimeSketch?.thumbnailUrl ?? await thumbnailUrlFor(activeExperimentId);
+  await openTransientSketch({
     title,
     shader,
-    tweaks: savedTweaks,
-    sourceSketchId: activeExperimentId,
-    sourceType: "bundled",
-    action: "save_as",
-    sourceTitle: params.name,
-    sourceOwnerName: "Bundled sketch",
-    sourceCreatedAt: params.date,
-    isDraft: false,
+    tweaks: tweaks.filePayload(),
+    thumbnailUrl,
+    action: "create",
   });
-  await copyThumbnail(await thumbnailUrlFor(activeExperimentId), newId);
 }
 
 function discardRuntimeSketch(): void {
@@ -3303,7 +3296,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             pendingThumbnailExperimentId === activeExperimentId && pendingThumbnailDataUrl
               ? Promise.resolve(pendingThumbnailDataUrl)
               : thumbnailUrlFor(activeExperimentId ?? ""),
-          saveSketchAs: saveBundledSketchAs,
+          saveSketchAs: openStandaloneSketchAs,
           sketchParams: () => {
             if (!activeExperiment) return null;
             const ctor = activeExperiment.constructor as unknown as {
