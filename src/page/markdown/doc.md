@@ -50,3 +50,12 @@ Share a shader outside of the class by creating a view-only link.
 They'll be able to see your shader and its code, but not edit it.
 
 To load the shader without the code and interface, add "`&kiosk=`" to the URL.
+
+## Set up my shader as an OBS background
+
+- Copy the URL of your shader, with "`&kiosk=`" added to the URL at the end
+- In OBS, add an input set to "Browser Source"
+- Enter the URL
+- Select the Browser Source and click Interact
+- Log in with your user/password
+- You might have to click refresh

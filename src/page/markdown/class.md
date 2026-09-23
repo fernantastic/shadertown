@@ -1,6 +1,7 @@
 
 ## Tools
 - [Function Grapher](https://www.mathsisfun.com/data/function-grapher.html), mathisfun.com
+- [Function calculator](https://www.desmos.com/calculator)
 
 ## Articles and Videos
 - [Articles by Íñigo Quilez](https://iquilezles.org/articles/), Íñigo Quilez, tons of resources
@@ -16,6 +17,7 @@
 ## Resources
 - [WebGL fundamentals](https://webglfundamentals.org/webgl/lessons/webgl-shaders-and-glsl.html)
 - [WebGL Reference Card](http://www.khronos.org/files/webgl/webgl-reference-card-1_0.pdf), Khronos, handy sheet (Page 3 and 4 recommended)
+- [Essence of linear algebra](https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab), 3Blue1Brown, first three videos are enough
 - [Procedural Noise Shader Routines](https://github.com/ashima/webgl-noise), Ashima Arts and Stefan Gustavson
 - [Blue noise](https://momentsingraphics.de/BlueNoise.html), Christoph Peters
 - [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), Björn Ottosson, OKLab color space
