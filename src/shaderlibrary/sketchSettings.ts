@@ -4,6 +4,7 @@ export interface SketchRenderSettingsState {
 }
 
 export interface SketchMetadata {
+  id: string | null;
   title: string;
   note: string;
   category: string;
@@ -150,7 +151,30 @@ export function createSketchMetadataSettings(
   //   });
   //   row("", publish);
   // }
-  if (metadata.manageable && publicLinkActions) {
+  if (metadata.manageable && metadata.id && publicLinkActions) {
+    heading("Share");
+    const classLinkSection = document.createElement("div");
+    classLinkSection.className = "code-sketch-public-link";
+    const classLink = new URL(`/sketch/${encodeURIComponent(metadata.id)}`, window.location.origin).toString();
+    const copyClassLink = document.createElement("button");
+    copyClassLink.type = "button";
+    copyClassLink.className = "code-sketch-save";
+    copyClassLink.textContent = "COPY LINK FOR OTHER STUDENTS";
+    copyClassLink.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(classLink);
+        copyClassLink.textContent = "LINK COPIED";
+      } catch {
+        copyClassLink.textContent = "COPY FAILED";
+      }
+      window.setTimeout(() => { copyClassLink.textContent = "COPY LINK FOR OTHER STUDENTS"; }, 1800);
+    });
+    const classLinkNote = document.createElement("small");
+    classLinkNote.textContent = "Other logged-in students can use this link to see the shader.";
+    const classLinkControls = document.createElement("div");
+    classLinkControls.appendChild(copyClassLink);
+    classLinkSection.append(classLinkControls, classLinkNote);
+    row("class link", classLinkSection);
     const publicLinkSection = document.createElement("div");
     publicLinkSection.className = "code-sketch-public-link";
 
@@ -178,10 +202,6 @@ export function createSketchMetadataSettings(
         return;
       }
       const link = new URL(metadata.publicLink, window.location.origin).toString();
-      const field = document.createElement("input");
-      field.className = "code-sketch-input";
-      field.readOnly = true;
-      field.value = link;
       const copy = document.createElement("button");
       copy.type = "button";
       copy.className = "code-sketch-save";
@@ -211,7 +231,7 @@ export function createSketchMetadataSettings(
           revoke.textContent = cause instanceof Error ? cause.message : "REMOVE FAILED";
         }
       });
-      controls.append(field, copy, revoke);
+      controls.append(copy, revoke);
     };
       renderPublicLink();
       const warning = document.createElement("small");

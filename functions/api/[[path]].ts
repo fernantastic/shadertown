@@ -384,13 +384,14 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   const list = new URL(request.url).searchParams.get("list") ?? "my";
   let where = "k.owner_id = ?";
   let args: unknown[] = [user.id];
+  // Anyone-editable shaders stay out of the Class Showcase and Teacher's Shaders lists.
   if (list === "class") {
     where = user.role === "admin"
-      ? "k.visibility = 'class'"
-      : "k.visibility = 'class' AND k.section_id = ?";
+      ? "k.visibility = 'class' AND k.editable_by != 'everyone'"
+      : "k.visibility = 'class' AND k.editable_by != 'everyone' AND k.section_id = ?";
     args = user.role === "admin" ? [] : [user.sectionId];
   } else if (list === "professor") {
-    where = "k.visibility = 'professor'";
+    where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
     args = [];
   } else if (list === "all") {
     if (user.role !== "admin") return error("Forbidden", 403);

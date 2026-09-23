@@ -106,6 +106,7 @@ export interface CodePanelHost {
     editor: Monaco.editor.IStandaloneCodeEditor,
   ): Promise<void>;
   onlineMetadata(): {
+    id: string | null;
     title: string;
     note: string;
     category: string;
@@ -1774,6 +1775,7 @@ export async function setupCodePanel(
   };
 
   const renderSketchView = () => {
+    const renderRoot = sketchEl;
     const state = host.renderSettings();
     mainDownsample.value = String(state.mainDownsample);
     downsampleEnabled.checked = state.downsampleOverridden;
@@ -1851,7 +1853,7 @@ export async function setupCodePanel(
     thumbnail.className = "code-sketch-thumbnail";
     thumbnail.alt = "Sketch thumbnail";
     void host.thumbnailUrl().then((url) => {
-      if (url) thumbnail.src = url;
+      if (url && renderRoot.contains(thumbnail)) thumbnail.src = url;
     });
     thumbnailColumn.append(thumbnail, screenshotBtn);
     const settingsColumn = document.createElement("div");

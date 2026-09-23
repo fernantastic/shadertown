@@ -136,6 +136,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
     settingsActions.append(save, revert);
     settings.replaceChildren(createSketchMetadataSettings({
       ...sketch,
+      id: sketch.id,
       editable: sketch.editable,
       historical: false,
       isAdmin: user?.role === "admin",

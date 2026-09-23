@@ -2972,6 +2972,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             ? collaboration.bindModel(model, editor)
             : Promise.resolve(),
           onlineMetadata: () => runtimeSketch ? {
+            id: runtimeSketch.transient ? null : runtimeSketch.id,
             title: runtimeSketch.title,
             note: runtimeSketch.note,
             category: runtimeSketch.category,
@@ -2996,6 +2997,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             const params = activeExperiment!.constructor as unknown as { sketchParams?: SketchParams };
             const sketchParams = { ...Experiment.sketchParams, ...(params.sketchParams ?? {}) };
             return {
+              id: null,
               title: sketchParams.name,
               note: "",
               category: sketchParams.category ?? "",

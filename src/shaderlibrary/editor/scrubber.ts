@@ -95,6 +95,8 @@ function isPromotable(line: string, startCol: number): boolean {
   // `const` initialisers must be constant expressions.
   if (/\bconst\b/.test(line.slice(0, startCol))) return false;
 
+  if (/\b(?:int|uint)\s+\w+\s*=\s*$/.test(line.slice(0, startCol - 1))) return false;
+
   // Array sizes must be constant: `float xs[8];`, `vec3 v[MAX];`.
   const before = line.slice(0, startCol - 1);
   const after = line.slice(startCol - 1);
