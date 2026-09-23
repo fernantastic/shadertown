@@ -793,6 +793,7 @@ async function openTransientSketch(
     category: input.metadata?.category ?? "",
     editable: true,
     manageable: true,
+    hasPublicLink: false,
     publicLink: null,
     room: null,
     thumbnailUrl: input.thumbnailUrl ?? "",
