@@ -822,7 +822,7 @@ export async function setupCodePanel(
     const moreButton = document.getElementById("code-more");
     const moreMenu = document.getElementById("code-more-menu");
     const forkMenuButton = document.getElementById("code-fork-menu") as HTMLButtonElement | null;
-    const saveAsButton = document.getElementById("code-save-as");
+    const saveAsButton = document.getElementById("code-save-as") as HTMLButtonElement | null;
     const captureButton = document.getElementById("code-capture");
     const popOutButton = document.getElementById("code-pop-out");
     const revisionsButton = document.getElementById("code-revisions");
@@ -873,7 +873,7 @@ export async function setupCodePanel(
     const canManageSettings = !currentMetadata?.collaborative || currentMetadata.manageable;
     const publicViewer = host.publicViewer();
     sketchTab.hidden = publicViewer || !canManageSettings;
-    forkTab.hidden = !currentMetadata || currentMetadata.editable && !currentMetadata.historical;
+    forkTab.hidden = !currentMetadata || currentMetadata.transient || currentMetadata.editable && !currentMetadata.historical;
     forkTab.textContent = currentMetadata?.historical ? "fork this version" : "fork this shader";
     forkTab.onclick = () => void host.forkSketch({ ...pendingMetadata });
     restoreRevision.hidden = !currentMetadata?.historical || !currentMetadata.manageable;
@@ -893,6 +893,8 @@ export async function setupCodePanel(
       moreButton.hidden = publicViewer;
       if (publicViewer) moreMenu.hidden = true;
       forkMenuButton.hidden = !host.isAdmin() || publicViewer;
+      forkMenuButton.disabled = !!currentMetadata?.transient;
+      saveAsButton.disabled = !!currentMetadata?.transient;
       moreButton.onclick = (event) => {
         event.stopPropagation();
         moreMenu.hidden = !moreMenu.hidden;
@@ -2098,6 +2100,7 @@ export async function setupCodePanel(
   };
 
   const saveAs = async () => {
+    if (host.onlineMetadata()?.transient) return;
     const expId = host.activeExperimentId();
     if (!expId) return setStatus("no sketch launched", "error");
     try {

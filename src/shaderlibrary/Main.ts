@@ -639,6 +639,8 @@ function urlForSketch(id: string, revisionId?: string): URL {
   const url = new URL(window.location.href);
   url.pathname = `/sketch/${encodeURIComponent(id)}`;
   url.searchParams.delete("exp");
+  url.searchParams.delete("fork");
+  url.searchParams.delete("source");
   if (revisionId) url.searchParams.set("revision", revisionId);
   else url.searchParams.delete("revision");
   return url;
@@ -1387,6 +1389,7 @@ async function openCopyOfActiveSketch(
   files: Record<string, string>,
   changes: SketchMetadataChanges,
 ): Promise<void> {
+  if (runtimeSketch?.transient) return;
   await openSketchCopy(kind, await activeSketchCopySource(files), changes);
 }
 
@@ -1590,7 +1593,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
         if (current.transient) {
           const transient = current.transient;
           const createdId = randomUUID();
-          const created = await Online.createSketch({
+          const createInput: Parameters<typeof Online.createSketch>[0] = {
             id: createdId,
             title: current.title,
             shader,
@@ -1609,7 +1612,23 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
             className: current.className,
             sectionId: current.sectionId,
             isDraft: false,
-          });
+          };
+          let created: Online.SketchSummary;
+          try {
+            created = await Online.createSketch(createInput);
+          } catch (error) {
+            if (transient.action !== "fork" || transient.sourceType !== "online" || !(error instanceof Error) || error.message !== "Source sketch not found") throw error;
+            created = await Online.createSketch({
+              ...createInput,
+              sourceSketchId: undefined,
+              sourceType: undefined,
+              sourceRevisionId: undefined,
+              sourceTitle: undefined,
+              sourceOwnerName: undefined,
+              sourceCreatedAt: undefined,
+              action: "create",
+            });
+          }
           try {
             if (await requestRuntimeScreenshot(current)) {
               await uploadPendingThumbnail(current.id, createdId, undefined, true);
