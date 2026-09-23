@@ -164,6 +164,10 @@ export async function createSketch(input: {
   sourceTitle?: string;
   sourceOwnerName?: string;
   sourceCreatedAt?: string;
+  note?: string;
+  category?: string;
+  className?: string;
+  sectionId?: string | null;
   editableBy?: "only_me" | "everyone";
   visibility?: SketchSummary["visibility"];
   action?: "create" | "fork" | "save_as";

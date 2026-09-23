@@ -432,9 +432,24 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   if (sourceRevisionId && (!sourceSketchId || requestedSourceType !== "online")) return error("Invalid source revision");
   const editableBy = body.editableBy === "everyone" ? "everyone" : "only_me";
   const visibility = body.visibility === "class" || body.visibility === "professor" ? body.visibility : "private";
+  const note = body.note === undefined ? "" : String(body.note).slice(0, 4000);
+  const category = body.category === undefined ? "" : String(body.category).trim().slice(0, 120);
+  if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return error("Category not found");
+  let sectionId = user.sectionId;
+  let className = user.className;
+  if (user.role === "admin") {
+    if (body.className !== undefined) {
+      className = String(body.className).trim().slice(0, 80);
+      if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
+    }
+    if (body.sectionId !== undefined) {
+      sectionId = body.sectionId === null ? null : String(body.sectionId);
+      if (sectionId && !await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first()) return error("Section not found");
+    }
+  }
   if (editableBy === "everyone" && visibility === "private") return error("Anyone-editable shaders must be visible to others");
   if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
-  if (visibility === "class" && !user.sectionId) return error("This sketch is not assigned to a section");
+  if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   let source: SketchRow | null = null;
   let inheritedProvenance: ProvenanceRow[] = [];
   if (sourceSketchId && requestedSourceType === "online") {
@@ -454,9 +469,9 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   const statements = [
     env.DB.prepare(
       `INSERT INTO sketches
-       (id, owner_id, section_id, class, title, visibility, editable_by, is_draft, current_revision_id, saved_revision_id, saved_at, source_sketch_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, user.id, user.sectionId, user.className, title, visibility, editableBy, revisionId, revisionId, now, sourceSketchId, now, now),
+       (id, owner_id, section_id, class, title, note, category, visibility, editable_by, is_draft, current_revision_id, saved_revision_id, saved_at, source_sketch_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+    ).bind(id, user.id, sectionId, className, title, note, category, visibility, editableBy, revisionId, revisionId, now, sourceSketchId, now, now),
     env.DB.prepare(
       `INSERT INTO sketch_revisions
        (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, source_revision_id, created_by, created_at)

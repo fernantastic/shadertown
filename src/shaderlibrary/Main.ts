@@ -1601,16 +1601,12 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
             action: transient.action,
             editableBy: current.editableBy,
             visibility: current.visibility,
+            note: current.note,
+            category: current.category,
+            className: current.className,
+            sectionId: current.sectionId,
             isDraft: false,
           });
-          if (current.note || current.category || current.className !== onlineUser.className || current.sectionId !== onlineUser.sectionId) {
-            await Online.updateSketch(createdId, {
-              note: current.note,
-              category: current.category,
-              className: current.className,
-              sectionId: current.sectionId,
-            });
-          }
           try {
             if (await requestRuntimeScreenshot(current)) {
               await uploadPendingThumbnail(current.id, createdId, undefined, true);
@@ -2971,6 +2967,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
           collaborative: () => !!runtimeSketch?.room && !runtimeSketch.historical,
           publicViewer: () => !!publicSlugFromLocation(),
+          isAdmin: () => onlineUser.role === "admin",
           bindCollaborativeModel: (model, editor) => collaboration
             ? collaboration.bindModel(model, editor)
             : Promise.resolve(),
@@ -3399,7 +3396,12 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   );
   document.addEventListener("fullscreenchange", onFullscreenChange);
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") e.preventDefault();
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
+      e.preventDefault();
+      e.stopPropagation();
+      const saveButton = document.getElementById("code-save-sketch") as HTMLButtonElement | null;
+      if (!e.repeat && saveButton && !saveButton.hidden && !saveButton.disabled) saveButton.click();
+    }
     if (e.key === "Escape" && isMenuOpen()) setMenuOpen(false);
   }, { capture: true });
   window.addEventListener("resize", () => {

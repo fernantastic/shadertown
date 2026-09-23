@@ -100,6 +100,7 @@ export interface CodePanelHost {
   runtimeSketchIndexSource(): string | null;
   collaborative(): boolean;
   publicViewer(): boolean;
+  isAdmin(): boolean;
   bindCollaborativeModel(
     model: Monaco.editor.ITextModel,
     editor: Monaco.editor.IStandaloneCodeEditor,
@@ -819,6 +820,7 @@ export async function setupCodePanel(
     const revertSketchTab = document.getElementById("code-revert-sketch") as HTMLButtonElement | null;
     const moreButton = document.getElementById("code-more");
     const moreMenu = document.getElementById("code-more-menu");
+    const forkMenuButton = document.getElementById("code-fork-menu") as HTMLButtonElement | null;
     const saveAsButton = document.getElementById("code-save-as");
     const captureButton = document.getElementById("code-capture");
     const popOutButton = document.getElementById("code-pop-out");
@@ -886,12 +888,17 @@ export async function setupCodePanel(
       revertSketchTab.onclick = () => void revertAll();
     }
     syncSketchActions();
-    if (moreButton && moreMenu && saveAsButton && captureButton && popOutButton && revisionsButton && exportButton) {
+    if (moreButton && moreMenu && forkMenuButton && saveAsButton && captureButton && popOutButton && revisionsButton && exportButton) {
       moreButton.hidden = publicViewer;
       if (publicViewer) moreMenu.hidden = true;
+      forkMenuButton.hidden = !host.isAdmin() || publicViewer;
       moreButton.onclick = (event) => {
         event.stopPropagation();
         moreMenu.hidden = !moreMenu.hidden;
+      };
+      forkMenuButton.onclick = () => {
+        moreMenu.hidden = true;
+        host.forkSketch({ ...pendingMetadata });
       };
       saveAsButton.onclick = () => {
         moreMenu.hidden = true;
@@ -1131,7 +1138,6 @@ export async function setupCodePanel(
   editor.addAction({
     id: "shaderlibrary.save",
     label: "Save shader",
-    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
     run: () => {
       const saveButton = document.getElementById("code-save-sketch") as HTMLButtonElement;
       if (!saveButton.hidden && !saveButton.disabled) saveButton.click();
