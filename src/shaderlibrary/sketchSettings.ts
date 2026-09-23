@@ -111,11 +111,11 @@ export function createSketchMetadataSettings(
     row("editable by", editableBy);
   } else {
   const visibilityValue = String(changes.visibility ?? metadata.visibility);
-  const visibilityOptions: Array<[string, string]> = [["private", "Private"], ["class", "Class Showcase"]];
+  const visibilityOptions: Array<[string, string]> = [["private", "Only in 'My Shaders'"], ["class", "Class Showcase"]];
   if (metadata.isAdmin) visibilityOptions.push(["professor", "Teacher's Shaders"]);
   const visibilityNote = document.createElement("small");
   const syncVisibilityNote = (value: string) => {
-    visibilityNote.textContent = value === "private" ? "The shader will be visible to you only." : "The shader will be visible to others!";
+    visibilityNote.textContent = value === "private" ? "Shown only in My Shaders. Logged-in users with the link can view it." : value === "class" ? "Shown in Class Showcase." : "Shown in Teacher's Shaders.";
   };
   const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
     changes.visibility = value as SketchMetadata["visibility"];
@@ -128,12 +128,6 @@ export function createSketchMetadataSettings(
     const editableByWarning = document.createElement("small");
     const editableBy = select("editable by", String(changes.editableBy ?? metadata.editableBy), [["only_me", "Only me"], ["everyone", "Anyone"]], (value) => {
       changes.editableBy = value as SketchMetadata["editableBy"];
-      if (value === "everyone" && visibility.value === "private") {
-        changes.visibility = "class";
-        visibility.value = "class";
-        if (!changes.sectionId && !metadata.sectionId && metadata.sections[0]) changes.sectionId = metadata.sections[0].id;
-        syncVisibilityNote("class");
-      }
       editableByWarning.hidden = value !== "everyone";
     });
     editableByWarning.textContent = "Anyone who can open this shader can edit it.";

@@ -150,11 +150,15 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
       create: async () => {
         const link = await Online.createPublicLink(sketch.id);
         sketch.publicLink = link;
+        sketch.hasPublicLink = true;
+        onSaved();
         return link;
       },
       revoke: async () => {
         await Online.revokePublicLink(sketch.id);
         sketch.publicLink = null;
+        sketch.hasPublicLink = false;
+        onSaved();
       },
     }), settingsActions);
   };
@@ -211,7 +215,9 @@ function card(
   detailTitle = "",
   source?: Pick<Online.SketchSummary, "sourceSketchId" | "sourceSketchTitle" | "sourceSketchType">,
   onSettings?: () => void,
+  mineLabel = false,
   publicLabel = false,
+  classLabel = false,
   smaller = false,
   note = "",
   owned = false,
@@ -232,10 +238,10 @@ function card(
   } else {
     card.appendChild(Object.assign(document.createElement("div"), { className: "library-card-placeholder" }));
   }
-  if (publicLabel) {
+  for (const [index, label] of [mineLabel && "MINE", publicLabel && "PUBLIC LINK", classLabel && "SHARED W CLASS"].filter(Boolean).entries()) {
     const badge = document.createElement("span");
-    badge.className = "library-card-public";
-    badge.textContent = "PUBLIC";
+    badge.className = `library-card-public${index === 1 ? " library-card-shared-below" : ""}`;
+    badge.textContent = label as string;
     card.appendChild(badge);
   }
   const copy = document.createElement("span");
@@ -388,7 +394,6 @@ async function exportAll(): Promise<void> {
 }
 
 let browseRequest = 0;
-let currentUserName = "";
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
 type BrowseFilter = "all" | "group";
@@ -442,7 +447,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         heading.textContent = headingText;
         container.appendChild(heading);
         for (const sketch of items) {
-          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, false, false, sketch.note, sketch.owned));
+          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned));
         }
       };
       if (teacher.length) appendPartyGroup("Class Party shaders", teacher);
@@ -458,10 +463,12 @@ async function render(list: BrowseList, push = true): Promise<void> {
       new Date(sketch.savedAt).toLocaleString(),
       smaller ? undefined : sketch,
       !smaller && list === "my" && sketch.manageable ? () => void openSketchSettings(sketch, () => void render("my")) : undefined,
-      list === "my" && (sketch.visibility !== "private" || !!sketch.publicLink),
+      list !== "my" && sketch.owned,
+      list === "my" && sketch.owned && sketch.hasPublicLink,
+      list === "my" && sketch.owned && sketch.visibility === "class",
       smaller,
       sketch.note,
-      sketch.ownerName === currentUserName,
+      sketch.owned,
     );
     if (list === "recent") {
       const recentCards = document.createElement("div");
@@ -553,7 +560,6 @@ function selectedFilter(list: BrowseList): BrowseFilter {
 
 export async function initBrowse(): Promise<void> {
   const user = await requireUser();
-  currentUserName = user.displayName;
   document.querySelector("shader-library")?.removeAttribute("hidden");
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("browse-user-name")!.textContent = user.displayName;

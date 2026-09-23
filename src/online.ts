@@ -42,6 +42,7 @@ export interface SketchSummary {
   editable: boolean;
   manageable: boolean;
   publicLink: string | null;
+  hasPublicLink: boolean;
   room: MultiuserRoomSummary | null;
   thumbnailUrl: string;
 }

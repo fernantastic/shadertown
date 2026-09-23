@@ -1733,6 +1733,10 @@ main {
     z-index: 1;
 }
 
+.library-card-shared-below {
+    top: 2.1rem;
+}
+
 .admin-category-row {
     display: flex;
     align-items: center;

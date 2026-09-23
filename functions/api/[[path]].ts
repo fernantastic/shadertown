@@ -182,11 +182,8 @@ function roomActive(sketch: SketchRow): boolean {
   return !!sketch.room_id && !sketch.room_archived_at;
 }
 
-function canRead(user: AppUser, sketch: SketchRow): boolean {
-  if (user.role === "admin" || sketch.owner_id === user.id) return true;
-  if (user.role === "student" && sketch.purpose === "party") return true;
-  if (sketch.visibility === "professor") return true;
-  return sketch.visibility === "class" && sketch.section_id === user.sectionId;
+function canRead(_user: AppUser, _sketch: SketchRow): boolean {
+  return true;
 }
 
 function canEditContent(user: AppUser, sketch: SketchRow): boolean {
@@ -235,6 +232,7 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     category: row.category,
     editable: canEditContent(user, row),
     manageable: canManage(user, row),
+    hasPublicLink: !!row.public_slug,
     publicLink: canManage(user, row) && row.public_slug
       ? `/sketch/${encodeURIComponent(row.id)}?public=${encodeURIComponent(row.public_slug)}`
       : null,
@@ -388,11 +386,11 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   let args: unknown[] = [user.id];
   if (list === "class") {
     where = user.role === "admin"
-      ? "k.visibility = 'class' AND k.editable_by != 'everyone'"
-      : "k.visibility = 'class' AND k.editable_by != 'everyone' AND k.section_id = ?";
+      ? "k.visibility = 'class'"
+      : "k.visibility = 'class' AND k.section_id = ?";
     args = user.role === "admin" ? [] : [user.sectionId];
   } else if (list === "professor") {
-    where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
+    where = "k.visibility = 'professor'";
     args = [];
   } else if (list === "all") {
     if (user.role !== "admin") return error("Forbidden", 403);
@@ -447,7 +445,6 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
       if (sectionId && !await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first()) return error("Section not found");
     }
   }
-  if (editableBy === "everyone" && visibility === "private") return error("Anyone-editable shaders must be visible to others");
   if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
   if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   let source: SketchRow | null = null;
@@ -656,7 +653,6 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
     if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
     if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   }
-  if (editableBy === "everyone" && visibility === "private") return error("Anyone-editable shaders must be visible to others");
   const now = new Date().toISOString();
   const updates = [env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, class = ?, visibility = ?, editable_by = ?, updated_at = ? WHERE id = ?")
     .bind(title || sketch.title, note, category, sectionId, className, visibility, editableBy, now, sketch.id)];
