@@ -722,7 +722,7 @@ async function getThumbnail(env: Env, user: AppUser, sketch: SketchRow): Promise
   return thumbnailResponse(env, sketch.id);
 }
 
-async function thumbnailResponse(env: Env, sketchId: string): Promise<Response> {
+async function thumbnailResponse(env: Env, sketchId: string, publicPreview = false): Promise<Response> {
   const row = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM sketches WHERE id = ?")
     .bind(sketchId).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
   if (!row?.thumbnail) return new Response(null, { status: 404 });
@@ -730,7 +730,7 @@ async function thumbnailResponse(env: Env, sketchId: string): Promise<Response> 
   return new Response(bytes, {
     headers: {
       "Content-Type": row.thumbnail_type ?? "image/jpeg",
-      "Cache-Control": "private, max-age=300",
+      "Cache-Control": `${publicPreview ? "public" : "private"}, max-age=300`,
     },
   });
 }
@@ -1034,6 +1034,9 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts[2] === "thumbnail") {
       const publicRow = await env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(parts[1]).first<{ id: string }>();
       return publicRow ? thumbnailResponse(env, publicRow.id) : error("Sketch not found", 404);
+    }
+    if (request.method === "GET" && parts[0] === "previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) {
+      return thumbnailResponse(env, parts[1], true);
     }
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);

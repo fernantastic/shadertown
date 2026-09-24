@@ -1,0 +1,57 @@
+interface Env {
+  DB: D1Database;
+  ASSETS: Fetcher;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case "&": return "&amp;";
+      case "<": return "&lt;";
+      case ">": return "&gt;";
+      case '"': return "&quot;";
+      default: return "&#39;";
+    }
+  });
+}
+
+export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
+  const id = String(params.id ?? "");
+  const sketch = await env.DB.prepare(
+    "SELECT title, thumbnail IS NOT NULL AS has_thumbnail FROM sketches WHERE id = ?",
+  ).bind(id).first<{ title: string; has_thumbnail: number }>();
+  const asset = await env.ASSETS.fetch(new URL("/index.html", request.url));
+  if (!sketch || !asset.ok) return asset;
+
+  const pageUrl = new URL(request.url);
+  const title = escapeHtml(sketch.title);
+  const description = "A sketch made with Shaders for the Rest of Us";
+  const url = escapeHtml(pageUrl.toString());
+  const image = sketch.has_thumbnail
+    ? escapeHtml(new URL(`/api/previews/${encodeURIComponent(id)}/thumbnail`, pageUrl.origin).toString())
+    : null;
+  const tags = [
+    `<meta name="description" content="${description}" />`,
+    `<meta property="og:type" content="website" />`,
+    `<meta property="og:title" content="${title}" />`,
+    `<meta property="og:description" content="${description}" />`,
+    `<meta property="og:url" content="${url}" />`,
+    `<meta name="twitter:card" content="${image ? "summary_large_image" : "summary"}" />`,
+    `<meta name="twitter:title" content="${title}" />`,
+    `<meta name="twitter:description" content="${description}" />`,
+    ...(image ? [
+      `<meta property="og:image" content="${image}" />`,
+      `<meta name="twitter:image" content="${image}" />`,
+    ] : []),
+  ].join("\n    ");
+  const html = (await asset.text())
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${title} - Shaders for the Rest of Us</title>`)
+    .replace(/<\/head>/i, `    ${tags}\n    </head>`);
+  const headers = new Headers(asset.headers);
+  headers.delete("Content-Length");
+  headers.delete("Content-Encoding");
+  headers.delete("ETag");
+  headers.set("Content-Type", "text/html; charset=utf-8");
+  headers.set("Cache-Control", "public, max-age=300");
+  return new Response(html, { status: asset.status, headers });
+};
