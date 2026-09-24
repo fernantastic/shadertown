@@ -241,6 +241,11 @@ function makeCaptureController() {
      */
     setSketchAspect: applySketchAspect,
 
+    canvasWidth(): number {
+      const width = shaderCanvas?.basePixelSize().width ?? 1920;
+      return Math.max(2, Math.round(width / 2) * 2);
+    },
+
     /**
      * What the sketch is composed for: its own aspect, or the canvas's shape
      * when it has none. The crop modes fit this into the output aspect.
@@ -283,7 +288,7 @@ function makeCaptureController() {
           {
             canvas: shaderCanvas,
             timelines: () => activeExperiment?.snapshotTimelines ?? [],
-            effectiveSize: () => effectiveSize(settings, tweaks?.sketchAspect ?? null),
+            effectiveSize: () => effectiveSize(settings, tweaks?.sketchAspect ?? settings.referenceAspect),
             renderFrame: () => {
               activeExperiment?.applyTweaks(0);
               shaderCanvas.render();
@@ -309,7 +314,7 @@ function makeCaptureController() {
           {
             canvas: shaderCanvas,
             timelines: () => activeExperiment?.snapshotTimelines ?? [],
-            effectiveSize: () => effectiveSize(settings, tweaks?.sketchAspect ?? null),
+            effectiveSize: () => effectiveSize(settings, tweaks?.sketchAspect ?? settings.referenceAspect),
             renderFrame: () => {
               activeExperiment?.update(shaderCanvas.time, 1 / settings.fps);
               activeExperiment?.applyTweaks(1 / settings.fps);

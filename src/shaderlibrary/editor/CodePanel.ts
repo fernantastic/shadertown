@@ -21,8 +21,8 @@ import { formatFloat, uniformDeclSites } from "./scrubber";
 import {
   ASPECT_RATIOS,
   BUILTIN_PRESETS,
+  DEFAULT_SETTINGS,
   loadPresets,
-  presetFrom,
   savePresets,
   effectiveSize,
   STILL_FORMATS,
@@ -31,7 +31,7 @@ import {
   CROP_MODES,
   LENGTH_PRESETS,
   captureStill,
-  RESOLUTIONS,
+  RESOLUTION_WIDTHS,
   canEncode,
   cropViewport,
   downloadBlob,
@@ -161,6 +161,7 @@ export interface CodePanelHost {
       viewport?: { x: number; y: number; w: number; h: number } | null,
     ): void;
     setSketchAspect(ratio: number | null): void;
+    canvasWidth(): number;
     referenceAspect(): number;
     autoLength(): number | null;
     /** Drive u_time from the capture tab's scrub, or null to hand the clock
@@ -1185,12 +1186,22 @@ export async function setupCodePanel(
 
   captureEl.hidden = true;
 
-  let settings: CaptureSettings = loadSettings();
+  let captureSettingsSketchId: string | null = null;
+  let settings: CaptureSettings = { ...DEFAULT_SETTINGS };
+  let captureAspect = 16 / 9;
+  let captureCanvasWidth = 1920;
+  let advancedOpen = false;
+  let presetSelection: string | null = null;
+  const captureDefaults = (): CaptureSettings => ({
+    ...DEFAULT_SETTINGS,
+    width: captureCanvasWidth,
+    height: Math.round(captureCanvasWidth / captureAspect / 2) * 2,
+  });
   let autoLength = true;
   let recording: { cancelled: boolean } | null = null;
   /** Preview playback state, mirrored here so a re-render restores the button
    *  and slider as they were. The clock itself lives in Main (see setPreview). */
-  let previewPlaying = false;
+  let previewPlaying = true;
   let previewTime = 0;
   /** True between pointerdown and pointerup on the scrub. The per-frame tick
    *  must not write `value` back while a drag owns it, or the thumb fights the
@@ -1202,6 +1213,20 @@ export async function setupCodePanel(
   window.addEventListener("pointerup", () => (scrubbing = false));
 
   const openCaptureView = () => {
+    const sketchId = host.activeExperimentId();
+    if (!captureView) {
+      previewPlaying = true;
+      captureAspect = host.capture.referenceAspect();
+      captureCanvasWidth = host.capture.canvasWidth();
+    }
+    if (sketchId !== captureSettingsSketchId) {
+      captureSettingsSketchId = sketchId;
+      settings = loadSettings(sketchId, captureDefaults());
+      autoLength = true;
+      previewPlaying = true;
+      previewTime = 0;
+      presetSelection = null;
+    }
     scrubber.hide();
     captureView = true;
     sketchView = false;
@@ -1219,7 +1244,7 @@ export async function setupCodePanel(
     renderCaptureView();
     // Framing is part of the settings, so entering the tab shows the sketch at
     // the capture aspect straight away rather than after a first record.
-    const out = effectiveSize(settings, host.sketchAspect());
+    const out = effectiveSize(settings, host.sketchAspect() ?? captureAspect);
     host.capture.setSize(out, cropViewport(settings, out));
     setStatus(`capture ${out.width}×${out.height}`);
   };
@@ -1234,71 +1259,82 @@ export async function setupCodePanel(
   const renderCaptureView = () => {
     captureEl.replaceChildren();
 
-    const section = (title: string) => {
+    const section = (title: string, parent: HTMLElement = captureEl) => {
       const h = document.createElement("div");
       h.className = "code-sketch-head";
       h.textContent = title;
-      captureEl.appendChild(h);
+      parent.appendChild(h);
     };
-    const row = (label: string, control: HTMLElement) => {
+    const row = (label: string, control: HTMLElement, parent: HTMLElement = captureEl) => {
       const r = document.createElement("label");
       r.className = "code-sketch-row";
       const l = document.createElement("span");
       l.className = "code-sketch-label";
       l.textContent = label;
       r.append(l, control);
-      captureEl.appendChild(r);
+      parent.appendChild(r);
       return r;
     };
 
     section("presets");
 
-    const allPresets = (): CapturePreset[] => [...BUILTIN_PRESETS, ...loadPresets()];
+    const allPresets = (): CapturePreset[] => [...BUILTIN_PRESETS, ...loadPresets(captureSettingsSketchId)];
     const presetSel = document.createElement("select");
     presetSel.className = "code-sketch-input";
-    const pick = document.createElement("option");
-    pick.value = "";
-    pick.textContent = "choose…";
-    presetSel.appendChild(pick);
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "None";
+    presetSel.appendChild(none);
     for (const p of allPresets()) {
       const o = document.createElement("option");
       o.value = p.name;
       o.textContent = p.name;
       presetSel.appendChild(o);
     }
+    const defaults = captureDefaults();
+    const defaultsSelected = settings.width === defaults.width
+      && settings.height === defaults.height
+      && settings.crop === defaults.crop
+      && settings.overrideAspect === defaults.overrideAspect;
+    if (presetSelection === null && !defaultsSelected) {
+      const custom = document.createElement("option");
+      custom.value = "__custom__";
+      custom.textContent = "custom";
+      custom.selected = true;
+      presetSel.appendChild(custom);
+    } else {
+      presetSel.value = presetSelection ?? "";
+    }
     presetSel.addEventListener("change", () => {
+      if (!presetSel.value) {
+        settings = {
+          ...settings,
+          width: defaults.width,
+          height: defaults.height,
+          crop: defaults.crop,
+          overrideAspect: defaults.overrideAspect,
+        };
+        apply("");
+        return;
+      }
       const found = allPresets().find((p) => p.name === presetSel.value);
       if (!found) return;
-      settings = { ...settings, ...found.settings };
-      apply();
+      const { width, height, overrideAspect } = found.settings;
+      settings = {
+        ...settings,
+        width: width ?? settings.width,
+        height: height ?? settings.height,
+        crop: "cover",
+        overrideAspect: overrideAspect ?? settings.overrideAspect,
+      };
+      apply(found.name);
     });
     row("preset", presetSel);
 
-    const saveRow = document.createElement("div");
-    saveRow.className = "code-sketch-row";
-    const savePreset = document.createElement("button");
-    savePreset.className = "code-sketch-add";
-    savePreset.textContent = "save as preset";
-    savePreset.title =
-      "Save the framing and encoding settings under a name. Clip length and " +
-      "frame rate are left out — those belong to the shot, not the format.";
-    savePreset.addEventListener("click", () => {
-      const name = window.prompt("Preset name:")?.trim();
-      if (!name) return;
-      if (BUILTIN_PRESETS.some((p) => p.name === name)) {
-        setStatus(`"${name}" is a built-in preset — pick another name`, "error");
-        return;
-      }
-      const mine = loadPresets().filter((p) => p.name !== name);
-      mine.push({ name, settings: presetFrom(settings) });
-      savePresets(mine);
-      renderCaptureView();
-      setStatus(`saved preset "${name}"`, "ok");
-    });
-    saveRow.appendChild(savePreset);
-
-    const userPresets = loadPresets();
+    const userPresets = loadPresets(captureSettingsSketchId);
     if (userPresets.length) {
+      const saveRow = document.createElement("div");
+      saveRow.className = "code-sketch-row";
       const del = document.createElement("button");
       del.className = "code-sketch-del";
       del.textContent = "delete";
@@ -1309,13 +1345,30 @@ export async function setupCodePanel(
           setStatus("select one of your own presets to delete", "error");
           return;
         }
-        savePresets(loadPresets().filter((p) => p.name !== name));
+        savePresets(captureSettingsSketchId, loadPresets(captureSettingsSketchId).filter((p) => p.name !== name));
+        presetSelection = null;
         renderCaptureView();
         setStatus(`deleted preset "${name}"`, "ok");
       });
       saveRow.appendChild(del);
+      captureEl.appendChild(saveRow);
     }
-    captureEl.appendChild(saveRow);
+
+    const resetRow = document.createElement("div");
+    resetRow.className = "code-sketch-row";
+    const reset = document.createElement("button");
+    reset.className = "code-sketch-add";
+    reset.textContent = "reset to defaults";
+    reset.addEventListener("click", () => {
+      settings = captureDefaults();
+      autoLength = true;
+      previewPlaying = true;
+      previewTime = 0;
+      host.capture.setPreview({ time: 0, playing: true });
+      apply("");
+    });
+    resetRow.appendChild(reset);
+    captureEl.appendChild(resetRow);
 
     section("framing");
 
@@ -1328,15 +1381,14 @@ export async function setupCodePanel(
       "Choose the aspect here rather than taking it from the sketch";
     override.addEventListener("change", () => {
       settings.overrideAspect = override.checked;
-      apply();
+      apply(null);
     });
     row("override aspect", override);
 
     // Always derived — the sketch decides what it was composed for.
-    settings.referenceAspect = host.capture.referenceAspect();
+    settings.referenceAspect = host.sketchAspect() ?? captureAspect;
 
-    const sketchRatio = host.sketchAspect();
-    const locked = !settings.overrideAspect && sketchRatio != null;
+    const sketchRatio = host.sketchAspect() ?? captureAspect;
     // The effective size is derived, never written back: your chosen
     // resolution stays yours, so ticking the override again returns to it
     // rather than to whatever the sketch's shape implied.
@@ -1352,47 +1404,13 @@ export async function setupCodePanel(
       if (Math.abs(a.ratio - currentRatio) < 0.01) o.selected = true;
       aspect.appendChild(o);
     }
-    aspect.disabled = locked;
-    aspect.title = locked
-      ? "Taken from the sketch — tick 'override aspect' to choose here"
-      : "Aspect of the captured frame";
+    aspect.title = "Aspect of the captured frame";
     aspect.addEventListener("change", () => {
-      // Keep the pixel count roughly where it was and re-derive the sides, so
-      // switching 16:9 to 9:16 gives a comparable image rather than a tiny or
-      // enormous one.
       const ratio = parseFloat(aspect.value);
-      const pixels = settings.width * settings.height;
-      settings.height = Math.round(Math.sqrt(pixels / ratio) / 2) * 2;
-      settings.width = Math.round((settings.height * ratio) / 2) * 2;
-      apply();
+      settings.height = Math.round(settings.width / ratio / 2) * 2;
+      apply(null);
     });
-    row("aspect", aspect);
-
-    const res = document.createElement("select");
-    res.className = "code-sketch-input";
-    const custom = document.createElement("option");
-    custom.textContent = `${out.width} × ${out.height}`;
-    custom.value = "";
-    res.appendChild(custom);
-    for (const r of RESOLUTIONS) {
-      const o = document.createElement("option");
-      o.value = `${r.width}x${r.height}`;
-      o.textContent = r.label;
-      if (r.width === out.width && r.height === out.height) {
-        o.selected = true;
-      }
-      res.appendChild(o);
-    }
-    res.addEventListener("change", () => {
-      if (!res.value) return;
-      const [w, h] = res.value.split("x").map(Number);
-      // A resolution implies its aspect, so this sets both — the aspect
-      // dropdown re-derives from the size on the next render.
-      settings.width = w;
-      settings.height = h;
-      apply();
-    });
-    row("resolution", res);
+    if (settings.overrideAspect) row("aspect", aspect);
 
     const crop = document.createElement("select");
     crop.className = "code-sketch-input";
@@ -1403,16 +1421,49 @@ export async function setupCodePanel(
       if (m.value === settings.crop) o.selected = true;
       crop.appendChild(o);
     }
-    crop.title =
-      "How a sketch composed for one aspect is framed into another. " +
-      "'none' lets it recompose for the output size instead.";
+    crop.title = "How the sketch is framed into the selected aspect";
     crop.addEventListener("change", () => {
       settings.crop = crop.value as CaptureSettings["crop"];
-      apply();
+      apply(null);
     });
-    row("crop", crop);
+    if (settings.overrideAspect) row("crop", crop);
 
     section("output");
+
+    const res = document.createElement("select");
+    res.className = "code-sketch-input";
+    const canvasWidth = document.createElement("option");
+    canvasWidth.value = String(captureCanvasWidth);
+    canvasWidth.textContent = `canvas width (${captureCanvasWidth}px)`;
+    res.appendChild(canvasWidth);
+    for (const width of RESOLUTION_WIDTHS) {
+      if (width === captureCanvasWidth) continue;
+      const option = document.createElement("option");
+      option.value = String(width);
+      option.textContent = `${width}px`;
+      res.appendChild(option);
+    }
+    if (![captureCanvasWidth, ...RESOLUTION_WIDTHS].includes(settings.width)) {
+      const custom = document.createElement("option");
+      custom.value = String(settings.width);
+      custom.textContent = `${settings.width}px`;
+      res.appendChild(custom);
+    }
+    res.value = String(settings.width);
+    res.addEventListener("change", () => {
+      const ratio = settings.overrideAspect ? settings.width / settings.height : sketchRatio;
+      settings.width = Number(res.value);
+      settings.height = Math.round(settings.width / ratio / 2) * 2;
+      apply(null);
+    });
+    row("resolution width", res);
+
+    const advanced = document.createElement("details");
+    advanced.open = advancedOpen;
+    const advancedSummary = document.createElement("summary");
+    advancedSummary.textContent = "advanced";
+    advanced.appendChild(advancedSummary);
+    advanced.addEventListener("toggle", () => (advancedOpen = advanced.open));
 
     const videoFormat = document.createElement("select");
     videoFormat.className = "code-sketch-input";
@@ -1427,7 +1478,7 @@ export async function setupCodePanel(
       settings.videoFormat = videoFormat.value as CaptureSettings["videoFormat"];
       apply();
     });
-    row("video format", videoFormat);
+    row("video format", videoFormat, advanced);
 
     const stillFormat = document.createElement("select");
     stillFormat.className = "code-sketch-input";
@@ -1442,7 +1493,7 @@ export async function setupCodePanel(
       settings.stillFormat = stillFormat.value as CaptureSettings["stillFormat"];
       apply();
     });
-    row("still format", stillFormat);
+    row("still format", stillFormat, advanced);
 
     const fullRes = document.createElement("input");
     fullRes.type = "checkbox";
@@ -1455,7 +1506,8 @@ export async function setupCodePanel(
       settings.fullRes = fullRes.checked;
       apply();
     });
-    row("override downsample (SUPER HI RES)", fullRes);
+    row("override downsample (SUPER HI RES)", fullRes, advanced);
+    captureEl.appendChild(advanced);
 
     const isStill = false;
 
@@ -1579,8 +1631,6 @@ export async function setupCodePanel(
       }
     });
 
-    section("encoding");
-
     const fps = document.createElement("select");
     fps.className = "code-sketch-input";
     for (const f of [24, 30, 60]) {
@@ -1594,7 +1644,7 @@ export async function setupCodePanel(
       settings.fps = parseInt(fps.value, 10);
       apply();
     });
-    row("frame rate", fps);
+    row("frame rate", fps, advanced);
 
     const bitrate = document.createElement("select");
     bitrate.className = "code-sketch-input";
@@ -1615,7 +1665,7 @@ export async function setupCodePanel(
       settings.bitrate = parseInt(bitrate.value, 10);
       apply();
     });
-    row("bitrate", bitrate);
+    row("bitrate", bitrate, advanced);
 
     const frames = Math.round(settings.length * settings.fps);
     const summary = document.createElement("div");
@@ -1666,20 +1716,23 @@ export async function setupCodePanel(
   };
 
   /** Re-render and push the new framing to the canvas. */
-  const apply = () => {
-    saveSettings(settings);
-    const out = effectiveSize(settings, host.sketchAspect());
+  const apply = (selectedPreset: string | null = presetSelection) => {
+    presetSelection = selectedPreset;
+    settings.referenceAspect = host.sketchAspect() ?? captureAspect;
+    saveSettings(captureSettingsSketchId, settings);
+    const out = effectiveSize(settings, settings.referenceAspect);
     host.capture.setSize(out, cropViewport(settings, out));
     renderCaptureView();
-    setStatus(`capture ${settings.width}×${settings.height}`);
+    setStatus(`capture ${out.width}×${out.height}`);
   };
 
   const captureOneFrame = async () => {
     try {
+      const out = effectiveSize(settings, host.sketchAspect() ?? captureAspect);
       const blob = await host.capture.still(settings);
       downloadBlob(
         blob,
-        `${host.activeExperimentId() ?? "sketch"}-${settings.width}x${settings.height}.${settings.stillFormat}`,
+        `${host.activeExperimentId() ?? "sketch"}-${out.width}x${out.height}.${settings.stillFormat}`,
       );
       setStatus(`captured ${(blob.size / 1e3).toFixed(0)} KB`, "ok");
     } catch (err) {
@@ -1692,7 +1745,8 @@ export async function setupCodePanel(
 
   const record = async (format: CaptureSettings["videoFormat"] = settings.videoFormat) => {
     const captureSettings = { ...settings, videoFormat: format };
-    const support = await canEncode(captureSettings);
+    const out = effectiveSize(captureSettings, host.sketchAspect() ?? captureAspect);
+    const support = await canEncode({ ...captureSettings, width: out.width, height: out.height });
     if (!support.ok) {
       setStatus(`cannot capture: ${support.reason}`, "error");
       return;
@@ -1711,7 +1765,7 @@ export async function setupCodePanel(
       const cancelled = recording.cancelled;
       downloadBlob(
         blob,
-        `${host.activeExperimentId() ?? "sketch"}-${settings.width}x${settings.height}.${format}`,
+        `${host.activeExperimentId() ?? "sketch"}-${out.width}x${out.height}.${format}`,
       );
       setStatus(
         cancelled
@@ -2432,6 +2486,13 @@ export async function setupCodePanel(
     renderSettingsDirty = false;
     savedScreenshotRevision = host.screenshotRevision();
     const expId = host.activeExperimentId();
+    if (expId && expId !== captureSettingsSketchId && captureView) {
+      closeCaptureView();
+      host.capture.setSize(null);
+      captureAspect = host.capture.referenceAspect();
+      captureCanvasWidth = host.capture.canvasWidth();
+      openCaptureView();
+    }
     // A refresh is not only a sketch change: every hot-swap of the running
     // sketch comes through here, and one happens whenever any of its files is
     // written — a shader saved from the code tab, uniform values written by the

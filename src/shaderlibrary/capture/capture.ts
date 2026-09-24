@@ -36,21 +36,12 @@ export const ASPECT_RATIOS: Array<{ label: string; ratio: number }> = [
   { label: "9:16", ratio: 9 / 16 },
 ];
 
-/** Output sizes. Choosing one implies its aspect ratio. */
-export const RESOLUTIONS: Array<{ label: string; width: number; height: number }> = [
-  { label: "1280 × 720", width: 1280, height: 720 },
-  { label: "1920 × 1080", width: 1920, height: 1080 },
-  { label: "2560 × 1440", width: 2560, height: 1440 },
-  { label: "3840 × 2160 (4K)", width: 3840, height: 2160 },
-  { label: "1080 × 1080", width: 1080, height: 1080 },
-  { label: "1080 × 1350", width: 1080, height: 1350 },
-  { label: "1080 × 1920", width: 1080, height: 1920 },
-];
+export const RESOLUTION_WIDTHS = [1080, 1280, 1920, 2560, 3840];
 
 /**
  * How the shader's framing maps into a capture aspect it was not composed for.
  *
- * Everything except "none" works by framing rather than by touching the
+ * Everything except stretch works by framing rather than by touching the
  * shader: the sketch keeps composing for a *reference* aspect, into an
  * offscreen texture of that shape, and the rectangle below decides which part
  * of that composition the output frames. The rectangle may be larger than the
@@ -58,10 +49,6 @@ export const RESOLUTIONS: Array<{ label: string; width: number; height: number }
  * case the remainder is letterboxed — see ShaderCanvas.setCaptureViewport.
  */
 export type CropMode =
-  /** Compose for the capture aspect directly. The sketch sees the real size
-   *  and re-derives its own framing; nothing is cropped or scaled. */
-  | "none"
-  /** Fill the frame, distorting if the aspects differ. */
   | "stretch"
   /** Match heights and let the sides crop or reveal. */
   | "fit-vertical"
@@ -73,7 +60,6 @@ export type CropMode =
   | "contain";
 
 export const CROP_MODES: Array<{ value: CropMode; label: string }> = [
-  { value: "none", label: "none — recompose" },
   { value: "stretch", label: "stretch" },
   { value: "fit-vertical", label: "fit vertical (by height)" },
   { value: "fit-horizontal", label: "fit horizontal (by width)" },
@@ -152,12 +138,12 @@ export const DEFAULT_SETTINGS: CaptureSettings = {
   length: 3,
   fps: 60,
   bitrate: 40_000_000,
-  crop: "none",
+  crop: "cover",
   referenceAspect: 16 / 9,
   format: "mp4",
   videoFormat: "mp4",
   stillFormat: "png",
-  fullRes: false,
+  fullRes: true,
   overrideAspect: false,
 };
 
@@ -167,7 +153,7 @@ const PRESET_KEY = "shaderlibrary_capture_presets";
 /** A named set of capture settings. */
 export interface CapturePreset {
   name: string;
-  settings: Partial<CaptureSettings>;
+  settings: Partial<Pick<CaptureSettings, "width" | "height" | "crop" | "overrideAspect">>;
 }
 
 /**
@@ -179,14 +165,21 @@ export interface CapturePreset {
  */
 export const BUILTIN_PRESETS: CapturePreset[] = [
   {
+    name: "square",
+    settings: {
+      width: 1920,
+      height: 1920,
+      crop: "cover",
+      overrideAspect: true,
+    },
+  },
+  {
     name: "tall",
     settings: {
       width: 1080,
       height: 1920,
-      bitrate: 25_000_000,
-      crop: "fit-vertical",
+      crop: "cover",
       overrideAspect: true,
-      fullRes: false,
     },
   },
   {
@@ -194,10 +187,8 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1920,
       height: 1080,
-      bitrate: 25_000_000,
-      crop: "fit-vertical",
+      crop: "cover",
       overrideAspect: true,
-      fullRes: false,
     },
   },
   {
@@ -205,63 +196,55 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 3840,
       height: 2160,
-      bitrate: 120_000_000,
-      crop: "fit-vertical",
+      crop: "cover",
       overrideAspect: true,
-      fullRes: true,
     },
   },
 ];
 
 /** Presets you have saved, on top of the built-in ones. */
-export function loadPresets(): CapturePreset[] {
+export function loadPresets(sketchId: string | null): CapturePreset[] {
+  if (!sketchId) return [];
   try {
-    const raw = localStorage.getItem(PRESET_KEY);
+    const raw = localStorage.getItem(`${PRESET_KEY}:${sketchId}`);
     return raw ? (JSON.parse(raw) as CapturePreset[]) : [];
   } catch {
     return [];
   }
 }
 
-export function savePresets(presets: CapturePreset[]): void {
+export function savePresets(sketchId: string | null, presets: CapturePreset[]): void {
+  if (!sketchId) return;
   try {
-    localStorage.setItem(PRESET_KEY, JSON.stringify(presets));
+    localStorage.setItem(`${PRESET_KEY}:${sketchId}`, JSON.stringify(presets));
   } catch {
     // Quota or private mode; not worth failing over.
   }
 }
 
-/** Everything a preset is allowed to carry — deliberately not the clip length
- *  or frame rate, which belong to the shot rather than the format. */
-export function presetFrom(settings: CaptureSettings): Partial<CaptureSettings> {
-  return {
-    width: settings.width,
-    height: settings.height,
-    bitrate: settings.bitrate,
-    crop: settings.crop,
-    overrideAspect: settings.overrideAspect,
-    fullRes: settings.fullRes,
-    videoFormat: settings.videoFormat,
-    stillFormat: settings.stillFormat,
-  };
-}
-
 /** Capture settings survive a reload — they are a setup, not a one-off. */
-export function loadSettings(): CaptureSettings {
+export function loadSettings(sketchId: string | null, defaults: CaptureSettings = DEFAULT_SETTINGS): CaptureSettings {
+  if (!sketchId) return { ...defaults };
   try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    const raw = localStorage.getItem(`${STORE_KEY}:${sketchId}`);
+    if (!raw) return { ...defaults };
     // Merged over the defaults so a stored file from an older version, or one
     // missing a key added since, still yields a complete set.
-    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<CaptureSettings>) };
+    const saved = JSON.parse(raw) as Omit<Partial<CaptureSettings>, "crop"> & { crop?: CropMode | "none" };
+    return {
+      ...defaults,
+      ...saved,
+      crop: saved.crop === "none" ? "stretch" : saved.crop ?? defaults.crop,
+    };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...defaults };
   }
 }
 
-export function saveSettings(settings: CaptureSettings): void {
+export function saveSettings(sketchId: string | null, settings: CaptureSettings): void {
+  if (!sketchId) return;
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(settings));
+    localStorage.setItem(`${STORE_KEY}:${sketchId}`, JSON.stringify(settings));
   } catch {
     // Private mode or a full quota: not worth failing a capture over.
   }
@@ -270,7 +253,7 @@ export function saveSettings(settings: CaptureSettings): void {
 /**
  * The viewport a crop mode implies, in drawing-buffer pixels.
  *
- * "none" returns null — the sketch composes for the real output size and
+ * Stretch returns null — the sketch composes for the real output size and
  * nothing is framed for it. Every other mode sizes a viewport for the
  * reference aspect and centres it, letting it spill outside the buffer where
  * the mode calls for cropping.
@@ -280,7 +263,7 @@ export function saveSettings(settings: CaptureSettings): void {
  *
  * With "override aspect" on, that is exactly what the panel says — the
  * capture aspect is the final aspect of the output. With it off the sketch's
- * shape wins, and the size is re-derived at the same pixel count.
+ * shape wins, and the height follows the chosen width.
  *
  * Derived rather than written back: the stored width and height are your
  * choice, and toggling the override off used to overwrite them, so ticking it
@@ -293,9 +276,7 @@ export function effectiveSize(
   if (settings.overrideAspect || !sketchAspect) {
     return { width: settings.width, height: settings.height };
   }
-  const pixels = settings.width * settings.height;
-  const height = Math.round(Math.sqrt(pixels / sketchAspect) / 2) * 2;
-  return { width: Math.round((height * sketchAspect) / 2) * 2, height };
+  return { width: settings.width, height: Math.round(settings.width / sketchAspect / 2) * 2 };
 }
 
 export function cropViewport(
@@ -304,8 +285,7 @@ export function cropViewport(
 ): { x: number; y: number; w: number; h: number } | null {
   const { crop, referenceAspect: ref } = settings;
   const { width: W, height: H } = size ?? { width: settings.width, height: settings.height };
-  if (crop === "none") return null;
-  if (crop === "stretch") return { x: 0, y: 0, w: W, h: H };
+  if (!settings.overrideAspect || crop === "stretch") return null;
 
   let w = W;
   let h = H;
