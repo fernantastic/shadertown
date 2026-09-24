@@ -385,6 +385,67 @@ export async function canEncode(
   }
 }
 
+function repairAvcDescription(meta: EncodedVideoChunkMetadata | undefined): void {
+  const description = meta?.decoderConfig?.description;
+  if (!description) return;
+
+  const bytes = ArrayBuffer.isView(description)
+    ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength)
+    : new Uint8Array(description);
+  if (bytes.length < 10 || bytes[0] !== 1) return;
+
+  const count = bytes[5] & 31;
+  if (!count) return;
+  let offset = 6;
+  const sps: Uint8Array[] = [];
+  for (let i = 0; i < count; i++) {
+    if (offset + 2 > bytes.length) return;
+    const length = (bytes[offset] << 8) | bytes[offset + 1];
+    offset += 2;
+    if (length < 3 || offset + length > bytes.length) return;
+    sps.push(bytes.subarray(offset, offset + length));
+    offset += length;
+  }
+  if (offset >= bytes.length) return;
+
+  const ppsCount = bytes[offset++];
+  if (!ppsCount) return;
+  const pps: Uint8Array[] = [];
+  for (let i = 0; i < ppsCount; i++) {
+    if (offset + 2 > bytes.length) return;
+    const length = (bytes[offset] << 8) | bytes[offset + 1];
+    offset += 2;
+    if (length < 2 || offset + length > bytes.length) return;
+    pps.push(bytes.subarray(offset, offset + length));
+    offset += length;
+  }
+
+  if (
+    !sps.every((nal) => nal[0] === 0x67 && nal[1] === 0x67 && nal[2] === bytes[1])
+    || !pps.every((nal) => nal[0] === 0x68 && nal[1] === 0x68)
+  ) return;
+
+  const repaired: number[] = [
+    bytes[0], bytes[1], bytes[2], bytes[3],
+    bytes[4] | 0xfc, bytes[5] | 0xe0,
+  ];
+  for (const nal of sps) {
+    const length = nal.length - 1;
+    repaired.push(length >> 8, length & 255, nal[0], ...nal.subarray(2));
+  }
+  repaired.push(pps.length);
+  for (const nal of pps) {
+    const length = nal.length - 1;
+    repaired.push(length >> 8, length & 255, nal[0], ...nal.subarray(2));
+  }
+  if (offset < bytes.length) {
+    repaired.push(...bytes.subarray(offset));
+  } else if ([100, 110, 122, 144].includes(bytes[1])) {
+    repaired.push(0xfd, 0xf8, 0xf8, 0);
+  }
+  meta!.decoderConfig!.description = Uint8Array.from(repaired);
+}
+
 /**
  * Render and encode the whole clip. Resolves to the finished MP4.
  *
@@ -421,6 +482,7 @@ export async function captureToMp4(
     // plays everywhere the container does.
     codec: webm ? "vp9" : "avc",
     bitrate: settings.bitrate || QUALITY_HIGH,
+    onEncodedPacket: webm ? undefined : (_, meta) => repairAvcDescription(meta),
   });
   output.addVideoTrack(source, { frameRate: settings.fps });
   await output.start();
