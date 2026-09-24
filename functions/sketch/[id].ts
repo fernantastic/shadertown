@@ -51,6 +51,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   headers.delete("Content-Length");
   headers.delete("Content-Encoding");
   headers.delete("ETag");
+  headers.delete("X-Robots-Tag");
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Cache-Control", "public, max-age=300");
   return new Response(html, { status: asset.status, headers });
