@@ -902,7 +902,7 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   const role = body.role === "admin" ? "admin" : body.role === "student" ? "student" : "";
   const sectionId = body.sectionId ? String(body.sectionId) : null;
   const className = String(body.className ?? "").trim().slice(0, 80);
-  if (!/^[a-z0-9._-]{2,80}$/i.test(username)) return error("Invalid username");
+  if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
   if (!role) return error("Role is required");
   if (password.length < 10) return error("Password must be at least 10 characters");
@@ -956,7 +956,7 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
   const role = body.role === undefined ? String(existing.role) : body.role === "admin" ? "admin" : body.role === "student" ? "student" : "";
   const sectionId = body.sectionId === undefined ? existing.section_id : body.sectionId === null ? null : String(body.sectionId);
   const className = body.className === undefined ? String(existing.class ?? "") : String(body.className).trim().slice(0, 80);
-  if (!/^[a-z0-9._-]{2,80}$/i.test(username)) return error("Invalid username");
+  if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
   if (!role) return error("Role is required");
   if (role === "student") {
