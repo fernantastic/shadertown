@@ -25,7 +25,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
 
   const pageUrl = new URL(request.url);
   const title = escapeHtml(sketch.title);
-  const description = "A sketch made with Shaders for the Rest of Us";
+  const description = "I Took This Shaders Class. You Won't Believe What Happened Next.";
   const url = escapeHtml(pageUrl.toString());
   const image = sketch.has_thumbnail
     ? escapeHtml(new URL(`/api/previews/${encodeURIComponent(id)}/thumbnail`, pageUrl.origin).toString())
