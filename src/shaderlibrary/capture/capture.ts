@@ -95,6 +95,7 @@ export const LENGTH_PRESETS: Array<{ label: string; seconds: number }> = [
   { label: "10s", seconds: 10 },
   { label: "20s", seconds: 20 },
   { label: "30s", seconds: 30 },
+  { label: "π (3.142s)", seconds: Math.PI },
   { label: "2π (6.283s)", seconds: 2 * Math.PI },
   { label: "4π (12.566s)", seconds: 4 * Math.PI },
   { label: "6π (18.850s)", seconds: 6 * Math.PI },
@@ -138,7 +139,7 @@ export const DEFAULT_SETTINGS: CaptureSettings = {
   length: 3,
   fps: 60,
   bitrate: 40_000_000,
-  crop: "cover",
+  crop: "contain",
   referenceAspect: 16 / 9,
   format: "mp4",
   videoFormat: "mp4",
@@ -169,7 +170,7 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1920,
       height: 1920,
-      crop: "cover",
+      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -178,7 +179,7 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1080,
       height: 1920,
-      crop: "cover",
+      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -187,7 +188,7 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1920,
       height: 1080,
-      crop: "cover",
+      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -196,7 +197,7 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 3840,
       height: 2160,
-      crop: "cover",
+      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -531,9 +532,11 @@ export async function captureToGif(
       const pixels = canvas.readPixels();
       const palette = quantize(pixels, 256);
       const index = applyPalette(pixels, palette);
+      const delay = Math.round((frame + 1) * 100 / settings.fps)
+        - Math.round(frame * 100 / settings.fps);
       gif.writeFrame(index, canvas.canvasEl.width, canvas.canvasEl.height, {
         palette,
-        delay: Math.max(2, Math.round(100 / settings.fps)),
+        delay,
         repeat: 0,
       });
       hooks.onProgress?.(frame + 1, total);

@@ -1324,7 +1324,7 @@ export async function setupCodePanel(
         ...settings,
         width: width ?? settings.width,
         height: height ?? settings.height,
-        crop: "cover",
+        crop: found.settings.crop ?? settings.crop,
         overrideAspect: overrideAspect ?? settings.overrideAspect,
       };
       apply(found.name);
