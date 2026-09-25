@@ -1,5 +1,6 @@
 import { RenderTexture } from "./ShaderPass";
 import {
+  getTexturePreviewOverride,
   NO_WEBCAM_URL,
   splatSpriteUrl,
   WEBCAM_TEXTURE_KEY,
@@ -1685,7 +1686,7 @@ export class ShaderCanvas {
     for (const t of parser.textures) {
       const texKey = `${t.folder} / ${t.name}`;
       if (group.nameSpace[texKey] === undefined) continue; // group not caught up
-      const key = group[texKey] as string;
+      const key = getTexturePreviewOverride(t.name) ?? group[texKey] as string;
       if (!key) continue;
       // Record that this sketch wants a texture on this sampler — used by the
       // dev texture audit (getUnloadedRequestedTextures) to detect a requested

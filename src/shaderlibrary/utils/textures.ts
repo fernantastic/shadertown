@@ -17,9 +17,19 @@ export const WEBCAM_TEXTURE_KEY = "webcam";
 export const NO_WEBCAM_URL = noWebcamUrl;
 export const DEFAULT_SKYBOX_KEY = "hdr/courtyard.png";
 export const allKeys: string[] = [DEFAULT_TEXTURE_KEY, WEBCAM_TEXTURE_KEY];
+const previewOverrides = new Map<string, string>();
 categories[WEBCAM_TEXTURE_KEY] = [WEBCAM_TEXTURE_KEY];
 for (const key of assets.keys()) { const category = key.split("/")[0]; (categories[category] ??= []).push(key); allKeys.push(key); }
 for (const list of Object.values(categories)) list.sort((a, b) => a.localeCompare(b));
+
+export function setTexturePreviewOverride(uniformName: string, key?: string): void {
+  if (key) previewOverrides.set(uniformName, key);
+  else previewOverrides.delete(uniformName);
+}
+
+export function getTexturePreviewOverride(uniformName: string): string | undefined {
+  return previewOverrides.get(uniformName);
+}
 
 export function getAsset(key: string): TextureAsset | undefined { return assets.get(key)?.asset; }
 export function getPack(key: string): TexturePack | undefined { const entry = assets.get(key); return entry && manifests.find((m) => m.assets[key])?.packs[entry.asset.pack]; }

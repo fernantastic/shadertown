@@ -29,6 +29,204 @@
     font-variant-numeric: tabular-nums;
 }
 
+#dev-panel .gui_root .texture_picker {
+    width: 100%;
+    border: var(--gui-gap-x) solid transparent;
+}
+
+#dev-panel .gui_root .texture_picker:has(> .texture_browser) {
+    border-color: var(--accent-color);
+}
+
+#dev-panel .gui_root .texture_picker > .texture_value {
+    align-items: flex-start;
+    gap: var(--gui-gap-x);
+}
+
+#dev-panel .gui_root .texture_value > .texture_controls {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: var(--gui-gap-y);
+}
+
+#dev-panel .gui_root .texture_heading {
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--gui-gap-x);
+    margin-bottom: 0;
+}
+
+#dev-panel .gui_root .texture_heading > .label {
+    width: auto;
+    min-width: 0;
+    padding-left: 0;
+}
+
+#dev-panel .gui_root .texture_heading > .texture_name {
+    margin-left: auto;
+    min-width: 0;
+    max-width: 60%;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#dev-panel .gui_root .texture_controls > .category_file_row {
+    display: none;
+}
+
+#dev-panel .gui_root .texture_actions {
+    align-items: stretch;
+    height: 2lh;
+    gap: var(--gui-gap-x);
+    margin-bottom: 0;
+}
+
+#dev-panel .gui_root .texture_actions > .ui_button {
+    flex: 1 1 0;
+    width: auto;
+    height: 100%;
+    min-width: 0;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+#dev-panel .gui_root .texture_actions > .ui_button:first-child {
+    flex: 0 0 2lh;
+    aspect-ratio: 1;
+}
+
+#dev-panel .gui_root .texture_preview {
+    flex: 0 0 auto;
+    width: calc(3lh + var(--gui-gap-y));
+    height: calc(3lh + var(--gui-gap-y));
+}
+
+#dev-panel .gui_root .texture_preview > .ui_button {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+}
+
+#dev-panel .gui_root .texture_browser {
+    width: 100%;
+    gap: var(--gui-gap-y);
+    padding-top: var(--gui-gap-y);
+    border-top: var(--gui-contour-width) solid currentColor;
+}
+
+#dev-panel .gui_root .texture_source_header {
+    align-items: stretch;
+    gap: var(--gui-gap-x);
+    margin-bottom: 0;
+}
+
+#dev-panel .gui_root .texture_source_header > .toggle_group {
+    flex: 1 1 0;
+    gap: var(--gui-gap-x);
+}
+
+#dev-panel .gui_root .texture_source_header > .toggle_group > .ui_button {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    height: 2lh;
+}
+
+#dev-panel .gui_root .texture_source_header > .toggle_group > .ui_button.is_active {
+    outline: var(--gui-gap-x) solid var(--accent-color);
+    outline-offset: calc(0px - var(--gui-gap-x));
+}
+
+#dev-panel .gui_root .texture_source_header > .ui_button {
+    flex: 0 0 2lh;
+    width: 2lh;
+    height: 2lh;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+}
+
+#dev-panel .gui_root .texture_preview_setting {
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--gui-gap-x);
+    margin-bottom: 0;
+}
+
+#dev-panel .gui_root .texture_preview_setting > .ui_button {
+    flex: 0 0 auto;
+    width: auto;
+    height: 1lh;
+    align-items: center;
+    justify-content: center;
+    gap: var(--gui-gap-x);
+    padding-inline: var(--gui-input-padding);
+}
+
+#dev-panel .gui_root .texture_preview_setting > .ui_button.is_active {
+    outline: var(--gui-gap-x) solid var(--accent-color);
+    outline-offset: calc(0px - var(--gui-gap-x));
+}
+
+#dev-panel .gui_root .texture_preview_setting .icon {
+    width: 0.85em;
+    height: 0.85em;
+}
+
+#dev-panel .gui_root .texture_library {
+    width: 100%;
+    height: 12lh;
+    gap: 1lh;
+    padding: var(--gui-gap-y) var(--gui-gap-x);
+    overflow-y: auto;
+}
+
+#dev-panel .gui_root .texture_category {
+    width: 100%;
+    gap: var(--gui-gap-y);
+}
+
+#dev-panel .gui_root .texture_category_heading {
+    width: 100%;
+    min-height: 1lh;
+    margin: 0;
+    padding-inline: var(--gui-input-padding);
+    font: inherit;
+}
+
+#dev-panel .gui_root .texture_library_grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(1.7lh, 1fr));
+    width: 100%;
+    gap: var(--gui-gap-x);
+}
+
+#dev-panel .gui_root .texture_library_grid > .ui_button {
+    width: 100%;
+    aspect-ratio: 1;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+}
+
+#dev-panel .gui_root .texture_library_grid > .ui_button > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+#dev-panel .gui_root .texture_library_grid > .ui_button > img[data-selected="true"] {
+    outline: var(--gui-gap-x) solid var(--accent-color);
+    outline-offset: calc(0px - var(--gui-gap-x));
+}
+
 .color-picker-canvas,
 .color-picker-popup {
     border-radius: var(--radius);

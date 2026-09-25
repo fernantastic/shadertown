@@ -3,6 +3,10 @@
 - [Function Grapher](https://www.mathsisfun.com/data/function-grapher.html), mathisfun.com
 - [Function calculator](https://www.desmos.com/calculator)
 
+## Debugging
+- [RenderDoc](https://renderdoc.org/), Powerhorse and complex but can debug any graphics in any softwre
+- [SHADERed](https://shadered.org/), specifically for shaders.
+
 ## Articles and Videos
 - [Articles by Íñigo Quilez](https://iquilezles.org/articles/), Íñigo Quilez, tons of resources
 - [Mini shader tutorials](https://mini.gmshaders.com/), Xor
@@ -46,6 +50,7 @@
 - [Xor](https://bsky.app/profile/xordev.com/)
 
 ## Shader tools
+- [FragCoord.xyz](https://fragcoord.xyz), Online editor. 
 - [Shader.place](https://charstiles.github.io/shaderplace/), Collaborative editor
 - [GlslEditor](https://github.com/patriciogonzalezvivo/glslEditor), Patricio Gonzales Vivo, use online at [https://editor.thebookofshaders.com/](thebookofshaders.com/)
 - [LYGIA](https://github.com/patriciogonzalezvivo/lygia), Patricio Gonzales Vivo, shader library.
