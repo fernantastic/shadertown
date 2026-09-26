@@ -246,16 +246,9 @@ function makeCaptureController() {
       return Math.max(2, Math.round(width / 2) * 2);
     },
 
-    /**
-     * What the sketch is composed for: its own aspect, or the canvas's shape
-     * when it has none. The crop modes fit this into the output aspect.
-     */
-    referenceAspect(): number {
-      if (tweaks.sketchAspect) return tweaks.sketchAspect;
-      const size = shaderCanvas?.getCaptureSize();
-      if (size) return size.width / size.height;
-      const box = shaderCanvas?.canvasEl.getBoundingClientRect();
-      return box && box.height > 0 ? box.width / box.height : 16 / 9;
+    canvasAspect(): number {
+      const box = document.getElementById("canvas-parent")?.getBoundingClientRect();
+      return box && box.width > 0 && box.height > 0 ? box.width / box.height : 16 / 9;
     },
 
     /** Longest duration among the timelines currently driving the sketch. */
@@ -288,7 +281,7 @@ function makeCaptureController() {
           {
             canvas: shaderCanvas,
             timelines: () => activeExperiment?.snapshotTimelines ?? [],
-            effectiveSize: () => effectiveSize(settings, tweaks?.sketchAspect ?? settings.referenceAspect),
+            effectiveSize: () => effectiveSize(settings, settings.referenceAspect),
             renderFrame: () => {
               activeExperiment?.applyTweaks(0);
               shaderCanvas.render();
@@ -314,7 +307,7 @@ function makeCaptureController() {
           {
             canvas: shaderCanvas,
             timelines: () => activeExperiment?.snapshotTimelines ?? [],
-            effectiveSize: () => effectiveSize(settings, tweaks?.sketchAspect ?? settings.referenceAspect),
+            effectiveSize: () => effectiveSize(settings, settings.referenceAspect),
             renderFrame: () => {
               activeExperiment?.update(shaderCanvas.time, 1 / settings.fps);
               activeExperiment?.applyTweaks(1 / settings.fps);

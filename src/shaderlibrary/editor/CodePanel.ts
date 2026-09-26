@@ -24,7 +24,7 @@ import {
   DEFAULT_SETTINGS,
   loadPresets,
   savePresets,
-  effectiveSize,
+  capturePlan,
   STILL_FORMATS,
   type CapturePreset,
   VIDEO_FORMATS,
@@ -162,7 +162,7 @@ export interface CodePanelHost {
     ): void;
     setSketchAspect(ratio: number | null): void;
     canvasWidth(): number;
-    referenceAspect(): number;
+    canvasAspect(): number;
     autoLength(): number | null;
     /** Drive u_time from the capture tab's scrub, or null to hand the clock
      *  back to the wall clock. Fields merge — a scrub passes only `time`. */
@@ -1190,12 +1190,13 @@ export async function setupCodePanel(
   let settings: CaptureSettings = { ...DEFAULT_SETTINGS };
   let captureAspect = 16 / 9;
   let captureCanvasWidth = 1920;
+  const currentPlan = () => capturePlan(settings, captureAspect, host.sketchAspect());
   let advancedOpen = false;
   let presetSelection: string | null = null;
   const captureDefaults = (): CaptureSettings => ({
     ...DEFAULT_SETTINGS,
     width: captureCanvasWidth,
-    height: Math.round(captureCanvasWidth / captureAspect / 2) * 2,
+    height: Math.round(captureCanvasWidth / (host.sketchAspect() ?? captureAspect) / 2) * 2,
   });
   let autoLength = true;
   let recording: { cancelled: boolean } | null = null;
@@ -1216,7 +1217,7 @@ export async function setupCodePanel(
     const sketchId = host.activeExperimentId();
     if (!captureView) {
       previewPlaying = true;
-      captureAspect = host.capture.referenceAspect();
+      captureAspect = host.capture.canvasAspect();
       captureCanvasWidth = host.capture.canvasWidth();
     }
     if (sketchId !== captureSettingsSketchId) {
@@ -1244,8 +1245,9 @@ export async function setupCodePanel(
     renderCaptureView();
     // Framing is part of the settings, so entering the tab shows the sketch at
     // the capture aspect straight away rather than after a first record.
-    const out = effectiveSize(settings, host.sketchAspect() ?? captureAspect);
-    host.capture.setSize(out, cropViewport(settings, out));
+    const plan = currentPlan();
+    const out = plan.size;
+    host.capture.setSize(out, cropViewport(plan.settings, out));
     setStatus(`capture ${out.width}×${out.height}`);
   };
 
@@ -1255,6 +1257,25 @@ export async function setupCodePanel(
     host.capture.onPreviewTick(null);
     host.capture.setPreview(null);
   };
+
+  const updateCaptureSize = (showStatus = true) => {
+    if (!captureView || recording) return;
+    const previous = currentPlan().size;
+    captureAspect = host.capture.canvasAspect();
+    const plan = currentPlan();
+    host.capture.setSize(plan.size, cropViewport(plan.settings, plan.size));
+    if (plan.size.width !== previous.width || plan.size.height !== previous.height) renderCaptureView();
+    if (showStatus) setStatus(`capture ${plan.size.width}×${plan.size.height}`);
+  };
+
+  window.addEventListener("resize", () => {
+    updateCaptureSize();
+  });
+
+  const captureCanvas = document.getElementById("canvas-parent");
+  if (captureCanvas) {
+    new ResizeObserver(() => updateCaptureSize()).observe(captureCanvas);
+  }
 
   const renderCaptureView = () => {
     captureEl.replaceChildren();
@@ -1293,8 +1314,9 @@ export async function setupCodePanel(
     }
     const defaults = captureDefaults();
     const defaultsSelected = settings.width === defaults.width
-      && settings.height === defaults.height
+      && (!settings.overrideAspect || settings.height === defaults.height)
       && settings.crop === defaults.crop
+      && settings.cropCustomized === defaults.cropCustomized
       && settings.overrideAspect === defaults.overrideAspect;
     if (presetSelection === null && !defaultsSelected) {
       const custom = document.createElement("option");
@@ -1312,6 +1334,7 @@ export async function setupCodePanel(
           width: defaults.width,
           height: defaults.height,
           crop: defaults.crop,
+          cropCustomized: defaults.cropCustomized,
           overrideAspect: defaults.overrideAspect,
         };
         apply("");
@@ -1325,6 +1348,7 @@ export async function setupCodePanel(
         width: width ?? settings.width,
         height: height ?? settings.height,
         crop: found.settings.crop ?? settings.crop,
+        cropCustomized: found.settings.crop === undefined ? settings.cropCustomized : true,
         overrideAspect: overrideAspect ?? settings.overrideAspect,
       };
       apply(found.name);
@@ -1386,13 +1410,11 @@ export async function setupCodePanel(
     row("override aspect", override);
 
     // Always derived — the sketch decides what it was composed for.
-    settings.referenceAspect = host.sketchAspect() ?? captureAspect;
-
-    const sketchRatio = host.sketchAspect() ?? captureAspect;
     // The effective size is derived, never written back: your chosen
     // resolution stays yours, so ticking the override again returns to it
     // rather than to whatever the sketch's shape implied.
-    const out = effectiveSize(settings, sketchRatio);
+    const plan = currentPlan();
+    const out = plan.size;
 
     const aspect = document.createElement("select");
     aspect.className = "code-sketch-input";
@@ -1418,12 +1440,13 @@ export async function setupCodePanel(
       const o = document.createElement("option");
       o.value = m.value;
       o.textContent = m.label;
-      if (m.value === settings.crop) o.selected = true;
+      if (m.value === plan.settings.crop) o.selected = true;
       crop.appendChild(o);
     }
     crop.title = "How the sketch is framed into the selected aspect";
     crop.addEventListener("change", () => {
       settings.crop = crop.value as CaptureSettings["crop"];
+      settings.cropCustomized = true;
       apply(null);
     });
     if (settings.overrideAspect) row("crop", crop);
@@ -1451,7 +1474,7 @@ export async function setupCodePanel(
     }
     res.value = String(settings.width);
     res.addEventListener("change", () => {
-      const ratio = settings.overrideAspect ? settings.width / settings.height : sketchRatio;
+      const ratio = settings.overrideAspect ? settings.width / settings.height : currentPlan().size.width / currentPlan().size.height;
       settings.width = Number(res.value);
       settings.height = Math.round(settings.width / ratio / 2) * 2;
       apply(null);
@@ -1718,18 +1741,21 @@ export async function setupCodePanel(
   /** Re-render and push the new framing to the canvas. */
   const apply = (selectedPreset: string | null = presetSelection) => {
     presetSelection = selectedPreset;
-    settings.referenceAspect = host.sketchAspect() ?? captureAspect;
+    captureAspect = host.capture.canvasAspect();
     saveSettings(captureSettingsSketchId, settings);
-    const out = effectiveSize(settings, settings.referenceAspect);
-    host.capture.setSize(out, cropViewport(settings, out));
+    const plan = currentPlan();
+    const out = plan.size;
+    host.capture.setSize(out, cropViewport(plan.settings, out));
     renderCaptureView();
     setStatus(`capture ${out.width}×${out.height}`);
   };
 
   const captureOneFrame = async () => {
     try {
-      const out = effectiveSize(settings, host.sketchAspect() ?? captureAspect);
-      const blob = await host.capture.still(settings);
+      captureAspect = host.capture.canvasAspect();
+      const plan = currentPlan();
+      const out = plan.size;
+      const blob = await host.capture.still(plan.settings);
       downloadBlob(
         blob,
         `${host.activeExperimentId() ?? "sketch"}-${out.width}x${out.height}.${settings.stillFormat}`,
@@ -1744,8 +1770,10 @@ export async function setupCodePanel(
   };
 
   const record = async (format: CaptureSettings["videoFormat"] = settings.videoFormat) => {
-    const captureSettings = { ...settings, videoFormat: format };
-    const out = effectiveSize(captureSettings, host.sketchAspect() ?? captureAspect);
+    captureAspect = host.capture.canvasAspect();
+    const plan = currentPlan();
+    const captureSettings = { ...plan.settings, videoFormat: format };
+    const out = plan.size;
     const support = await canEncode({ ...captureSettings, width: out.width, height: out.height });
     if (!support.ok) {
       setStatus(`cannot capture: ${support.reason}`, "error");
@@ -1780,6 +1808,7 @@ export async function setupCodePanel(
       );
     } finally {
       recording = null;
+      updateCaptureSize(false);
       renderCaptureView();
     }
   };
@@ -2489,7 +2518,7 @@ export async function setupCodePanel(
     if (expId && expId !== captureSettingsSketchId && captureView) {
       closeCaptureView();
       host.capture.setSize(null);
-      captureAspect = host.capture.referenceAspect();
+      captureAspect = host.capture.canvasAspect();
       captureCanvasWidth = host.capture.canvasWidth();
       openCaptureView();
     }

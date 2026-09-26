@@ -110,6 +110,7 @@ export interface CaptureSettings {
   /** Bits per second. 0 means "let the encoder choose a high quality". */
   bitrate: number;
   crop: CropMode;
+  cropCustomized: boolean;
   /**
    * Aspect the sketch is treated as having been composed for.
    *
@@ -139,7 +140,8 @@ export const DEFAULT_SETTINGS: CaptureSettings = {
   length: 3,
   fps: 60,
   bitrate: 40_000_000,
-  crop: "contain",
+  crop: "stretch",
+  cropCustomized: false,
   referenceAspect: 16 / 9,
   format: "mp4",
   videoFormat: "mp4",
@@ -170,7 +172,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1920,
       height: 1920,
-      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -179,7 +180,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1080,
       height: 1920,
-      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -188,7 +188,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1920,
       height: 1080,
-      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -197,7 +196,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 3840,
       height: 2160,
-      crop: "contain",
       overrideAspect: true,
     },
   },
@@ -232,10 +230,13 @@ export function loadSettings(sketchId: string | null, defaults: CaptureSettings 
     // Merged over the defaults so a stored file from an older version, or one
     // missing a key added since, still yields a complete set.
     const saved = JSON.parse(raw) as Omit<Partial<CaptureSettings>, "crop"> & { crop?: CropMode | "none" };
+    const cropCustomized = saved.cropCustomized ?? (saved.crop !== undefined && saved.crop !== "contain");
+    const savedCrop = saved.crop === "none" ? "stretch" : saved.crop ?? defaults.crop;
     return {
       ...defaults,
       ...saved,
-      crop: saved.crop === "none" ? "stretch" : saved.crop ?? defaults.crop,
+      crop: cropCustomized ? savedCrop : defaults.crop,
+      cropCustomized,
     };
   } catch {
     return { ...defaults };
@@ -278,6 +279,19 @@ export function effectiveSize(
     return { width: settings.width, height: settings.height };
   }
   return { width: settings.width, height: Math.round(settings.width / sketchAspect / 2) * 2 };
+}
+
+export function capturePlan(
+  settings: CaptureSettings,
+  canvasAspect: number,
+  fixedAspect: number | null,
+): { settings: CaptureSettings; size: { width: number; height: number } } {
+  const referenceAspect = fixedAspect ?? canvasAspect;
+  const crop = settings.cropCustomized
+    ? settings.crop
+    : fixedAspect === null ? "stretch" : "contain";
+  const resolved = { ...settings, referenceAspect, crop };
+  return { settings: resolved, size: effectiveSize(resolved, referenceAspect) };
 }
 
 export function cropViewport(
