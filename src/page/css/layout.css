@@ -25,6 +25,85 @@ main {
     overflow: auto;
 }
 
+.library-page {
+    min-height: 100%;
+    margin-inline: auto;
+    overflow: auto;
+}
+
+.texture-cms { width: min(96rem, calc(100% - 2 * var(--page-padding))); min-height: 100%; margin-inline: auto; overflow: auto; }
+.texture-cms-head, .texture-cms-head-actions, .texture-cms-toolbar, .texture-cms-side-head, .texture-cms-dialog header, .texture-cms-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: var(--page-padding); }
+.texture-cms-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--control-margin); margin: var(--page-padding) 0; }
+.texture-cms-stats > div { display: grid; gap: var(--control-margin); padding: var(--page-padding); }
+.texture-cms-workspace { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: var(--page-padding); align-items: start; }
+.texture-cms-side { position: sticky; top: var(--page-padding); max-height: calc(100vh - 2 * var(--page-padding)); overflow: auto; }
+.texture-cms-side nav, .texture-cms-side nav > div { display: grid; }
+.texture-cms-side nav > div { grid-template-columns: minmax(0, 1fr) auto; }
+.texture-cms-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--control-margin); }
+.texture-cms-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: var(--page-padding); }
+.texture-cms-grid article { min-width: 0; }
+.texture-cms-grid img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+.texture-cms-grid article > div { display: grid; gap: var(--control-margin); padding: var(--control-padding); }
+.texture-cms-dialog { width: min(42rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; }
+.texture-cms-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--control-margin); }
+.texture-cms-fields label { display: grid; align-content: start; }
+.texture-cms-fields .texture-cms-wide { grid-column: 1 / -1; }
+.texture-cms-dialog footer { margin-top: var(--page-padding); }
+.texture-cms-dialog footer span { flex: 1; }
+#cms-import-list > div { display: grid; grid-template-columns: 3rem minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--control-margin); align-items: center; }
+#cms-import-list img { width: 3rem; height: 3rem; object-fit: contain; }
+@media (max-width: 750px) { .texture-cms-workspace { grid-template-columns: 1fr; } .texture-cms-side { position: static; max-height: 14rem; } .texture-cms-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .texture-cms-head, .texture-cms-toolbar { align-items: flex-start; flex-wrap: wrap; } .texture-cms-filters { grid-template-columns: 1fr; } }
+
+.library-page-header,
+.library-list-header,
+.library-actions {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--page-padding);
+}
+
+.library-import-panel {
+    display: grid;
+    gap: var(--control-margin);
+    margin-bottom: var(--page-padding);
+}
+
+.library-import-panel label {
+    display: grid;
+    gap: var(--control-margin);
+}
+
+.library-metadata-panel {
+    display: grid;
+    gap: var(--control-margin);
+}
+
+.library-field-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--page-padding);
+}
+
+.library-import-panel .library-checkbox,
+.library-texture-card .library-checkbox {
+    display: flex;
+    align-items: center;
+    gap: var(--control-padding);
+}
+
+@media (max-width: 700px) {
+    .library-field-row {
+        grid-template-columns: 1fr;
+    }
+}
+
+.library-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--texture-library-card-width), 1fr));
+    gap: var(--page-padding);
+}
+
 #canvas-parent {
     display: block;
     width: 100%;
@@ -1240,6 +1319,15 @@ body.timeline-collapsed #timeline-panel-resize-handle {
 
 .code-capture-cancel-row {
     margin-top: 4px;
+}
+
+.code-capture-actions {
+    flex-wrap: wrap;
+}
+
+.code-capture-actions > button {
+    flex: 1 1 7rem;
+    min-width: 0;
 }
 
 .code-capture-cancel {

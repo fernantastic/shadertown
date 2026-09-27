@@ -53,6 +53,8 @@
     --library-card-height: 24rem;
     --library-card-copy-height: 10rem;
     --library-card-small-height: 13rem;
+    --texture-library-card-width: 12rem;
+    --texture-library-page-width: 64rem;
     --popup-backdrop-tile-size: 38px 45px;
     --popup-layer: 2147483647;
     --thumbnail-aspect-ratio: 1 / 1.3;

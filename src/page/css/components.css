@@ -113,6 +113,13 @@
     overflow: hidden;
 }
 
+#dev-panel .gui_root .texture_preview video,
+#dev-panel .gui_root .texture_preview canvas {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
 #dev-panel .gui_root .texture_browser {
     width: 100%;
     gap: var(--gui-gap-y);
@@ -135,7 +142,7 @@
     flex: 1 1 0;
     justify-content: center;
     min-width: 0;
-    height: 2lh;
+    height: 1lh;
 }
 
 #dev-panel .gui_root .texture_source_header > .toggle_group > .ui_button.is_active {
@@ -144,12 +151,113 @@
 }
 
 #dev-panel .gui_root .texture_source_header > .ui_button {
-    flex: 0 0 2lh;
-    width: 2lh;
-    height: 2lh;
+    flex: 0 0 1lh;
+    width: 1lh;
+    height: 1lh;
     align-items: center;
     justify-content: center;
     padding: 0;
+}
+
+#dev-panel .gui_root .texture_source_button {
+    align-items: center;
+    gap: var(--gui-gap-x);
+}
+
+#dev-panel .gui_root .texture_source_button .texture-source-icon {
+    display: inline-block;
+    flex: 0 0 1em;
+    width: 1em;
+    height: 1em;
+}
+
+#dev-panel .gui_root .texture_url_controls {
+    align-items: center;
+    gap: var(--gui-gap-x);
+    margin-bottom: 0;
+}
+
+#dev-panel .gui_root .texture_url_area {
+    justify-content: flex-start;
+    align-items: stretch;
+    gap: var(--gui-gap-y);
+    height: 3lh;
+    border: var(--gui-contour-width) dashed currentColor;
+}
+
+#dev-panel .gui_root .texture_url_area:has(.texture_recent_list) {
+    height: auto;
+    min-height: 3lh;
+}
+
+#dev-panel .gui_root .texture_recent_list {
+    height: 5lh;
+    overflow-y: auto;
+}
+
+#dev-panel .gui_root .texture_recent_row {
+    flex: 0 0 1lh;
+    min-height: 1lh;
+    gap: var(--gui-gap-x);
+}
+
+#dev-panel .gui_root .texture_recent_choice {
+    flex: 1 1 0;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    overflow: hidden;
+    gap: var(--gui-gap-x);
+}
+
+#dev-panel .gui_root .texture_recent_choice > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#dev-panel .gui_root .texture_recent_choice > img {
+    flex: 0 0 2lh;
+    width: 2lh;
+    height: 1lh;
+    object-fit: contain;
+}
+
+#dev-panel .gui_root .texture_recent_row > .ui_button:last-child {
+    flex: 0 0 1lh;
+}
+
+#dev-panel .gui_root .texture_recent_empty {
+    text-align: center;
+}
+
+#dev-panel .gui_root .texture_url_error {
+    text-align: center;
+}
+
+#dev-panel .gui_root .texture_url_controls > .text_input {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+#dev-panel .gui_root .texture_url_controls > .ui_button {
+    flex: 0 0 auto;
+    width: auto;
+    height: 1lh;
+}
+
+#dev-panel .gui_root .texture_upload_area,
+#dev-panel .gui_root .texture_webcam_area {
+    align-items: center;
+    justify-content: center;
+    gap: var(--gui-gap-y);
+    height: 3lh;
+    border: var(--gui-contour-width) dashed currentColor;
+}
+
+#dev-panel .gui_root .texture_source_prompt {
+    text-align: center;
 }
 
 #dev-panel .gui_root .texture_preview_setting {
@@ -462,6 +570,12 @@
 
 #dev-panel {
     background: var(--panel-color);
+}
+#dev-panel .texture_heading button {
+    color: var(--button-dark-color);
+    background: var(--button-dark-background);
+    border: 1px solid var(--button-dark-border);
+    border-color: var(--button-dark-border);
 }
 
 .dev-panel-dock-button {
@@ -1149,6 +1263,10 @@
     background: var(--panel-color);
 }
 
+.code-capture-actions > button {
+    min-height: 3.5rem;
+}
+
 .code-sketch-del:hover:not(:disabled),
 .code-sketch-add:hover:not(:disabled) {
     color: var(--text-color);
@@ -1719,4 +1837,103 @@ button.icon-card:focus-visible {
     right: var(--page-padding);
     bottom: var(--page-padding);
     min-height: 1.2em;
+}
+
+.library-page-header {
+    margin-bottom: var(--page-padding);
+}
+
+.texture-cms { color: var(--text-color); }
+.texture-cms-head { border-bottom: 1px solid var(--border-color); }
+.texture-cms-head h1 { margin-bottom: 0; }
+.texture-cms-head p, .texture-cms-toolbar p, .texture-cms-grid small, #cms-results, .texture-cms-head small { color: var(--muted-color); }
+.texture-cms-head-actions { flex-wrap: wrap; }
+#cms-dirty { color: var(--accent-color); }
+.texture-cms-stats > div, .texture-cms-side, .texture-cms-main, .texture-cms-grid article { border: 1px solid var(--border-color); background: var(--surface-color); }
+.texture-cms-stats strong { font-size: var(--font-size-larger); font-weight: 500; }
+.texture-cms-stats small { color: var(--muted-color); }
+.texture-cms-side, .texture-cms-main { padding: var(--page-padding); }
+.texture-cms-side nav button { margin: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.texture-cms-side nav button.active { background: var(--accent-color); color: var(--button-color); }
+.texture-cms-side input, .texture-cms-filters input, .texture-cms-filters select { width: 100%; }
+.texture-cms-grid img { background: var(--panel-color); }
+.texture-cms-grid strong, .texture-cms-grid small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.texture-cms-grid article button { justify-self: start; }
+.texture-cms-dialog { color: var(--text-color); background: var(--surface-color); border: 1px solid var(--border-color); }
+.texture-cms-dialog::backdrop { background: rgba(0, 0, 0, 0.8); }
+.texture-cms-dialog input, .texture-cms-dialog select, .texture-cms-dialog textarea { width: 100%; }
+.texture-cms-dialog input[type="checkbox"] { width: auto; }
+#cms-import-list { max-height: 16rem; overflow: auto; }
+#cms-import-list > div { border-top: 1px solid var(--border-color); }
+#cms-import-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cms-status { position: sticky; bottom: 0; padding: var(--control-padding); background: var(--panel-color); }
+
+.library-page,
+.library-page input,
+.library-page select,
+.library-page textarea,
+.library-page option {
+    color: var(--text-color);
+}
+
+.library-page label,
+.library-page legend {
+    color: var(--text-color);
+}
+
+.library-page input::placeholder,
+.library-page textarea::placeholder {
+    color: var(--muted-color);
+    opacity: 1;
+}
+
+.library-page input[type="file"]::file-selector-button {
+    color: var(--button-dark-color);
+    background: var(--button-dark-background);
+    border: 1px solid var(--button-dark-border);
+}
+
+.library-page input[type="checkbox"] {
+    accent-color: var(--accent-color);
+}
+
+.library-page-header p,
+.library-texture-card small {
+    color: var(--muted-color);
+}
+
+.library-metadata-panel {
+    padding: var(--component-padding);
+    border: 1px solid var(--border-color);
+}
+
+.library-metadata-panel legend {
+    padding-inline: var(--control-padding);
+}
+
+.library-checkbox input {
+    margin: 0;
+}
+
+.library-texture-card {
+    display: grid;
+    align-content: start;
+    gap: var(--control-margin);
+    min-width: 0;
+    padding: var(--component-padding);
+    border: 1px solid var(--border-color);
+    background: var(--surface-color);
+}
+
+.library-texture-card img {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    background: var(--panel-color);
+}
+
+.library-texture-card small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }

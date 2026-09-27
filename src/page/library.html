@@ -1,0 +1,63 @@
+<main class="library-page">
+  <div class="library-page-header">
+    <div>
+      <h1>Texture Library</h1>
+      <p>Process images as WebP, review them, then upload them to the texture depot.</p>
+    </div>
+    <a class="squarebutton" href="/">Back to shaders</a>
+  </div>
+  <section class="library-import-panel">
+    <fieldset class="library-metadata-panel">
+      <legend>Pack</legend>
+      <div class="library-field-row">
+        <label>Existing pack<select id="library-pack-select"></select></label>
+        <label>Copy data from<select id="library-pack-copy"></select></label>
+      </div>
+      <div class="library-field-row">
+        <label>Pack ID<input id="library-pack-id" required placeholder="my-texture-pack"></label>
+        <label>Keyspace / category<input id="library-category" required placeholder="textures"></label>
+      </div>
+      <label>Title<input id="library-pack-title" required placeholder="My Texture Pack"></label>
+      <div class="library-field-row">
+        <label>Author<input id="library-pack-author"></label>
+        <label>License<input id="library-pack-license" placeholder="CC0-1.0"></label>
+      </div>
+      <label>Source URL<input id="library-pack-url" type="url"></label>
+      <label>Tags<input id="library-pack-tags" placeholder="texture, photo, seamless"></label>
+      <label>Required notice<textarea id="library-pack-notice" rows="3"></textarea></label>
+      <button id="library-pack-save" type="button">Save pack metadata</button>
+    </fieldset>
+    <fieldset class="library-metadata-panel">
+      <legend>Texture defaults</legend>
+      <div class="library-field-row">
+        <label>Color space<select id="library-color-space"><option value="srgb">sRGB color</option><option value="data">Data / linear</option></select></label>
+        <label>Output format<select id="library-output-format"><option value="keep">Keep source format</option><option value="webp">Convert to WebP</option><option value="jpg">Convert to JPEG</option><option value="png">Convert to PNG</option></select></label>
+        <label class="library-checkbox"><input id="library-tiling" type="checkbox">Tileable / seamless</label>
+      </div>
+    </fieldset>
+    <label>Image files<input id="library-files" type="file" accept="image/*" multiple></label>
+    <label>Image URLs<textarea id="library-urls" rows="6" placeholder="Paste one or more image URLs, separated by lines or spaces"></textarea></label>
+    <div class="library-actions">
+      <button id="library-get-textures" type="button">Get textures</button>
+      <button id="library-process" type="button" disabled>Process textures</button>
+      <button id="library-upload" type="button" disabled>Upload processed images</button>
+    </div>
+    <p id="library-import-status" role="status" aria-live="polite"></p>
+  </section>
+  <section>
+    <h2>Textures to process</h2>
+    <div id="library-source-queue" class="library-grid"></div>
+  </section>
+  <section>
+    <h2>Ready to upload</h2>
+    <div id="library-queue" class="library-grid"></div>
+  </section>
+  <section>
+    <div class="library-list-header">
+      <h2>Depot</h2>
+      <button id="library-refresh" type="button">Refresh</button>
+    </div>
+    <div id="library-depot" class="library-grid"></div>
+    <p id="library-depot-status" role="status" aria-live="polite"></p>
+  </section>
+</main>

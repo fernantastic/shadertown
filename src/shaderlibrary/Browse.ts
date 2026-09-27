@@ -566,6 +566,7 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("browse-user-name")!.textContent = user.displayName;
   document.getElementById("library-export-all")!.addEventListener("click", () => void exportAll());
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
+  document.getElementById("header-library")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
   initBrowseSides();
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));

@@ -18,6 +18,33 @@ export interface CategoryRecord {
   name: string;
 }
 
+export interface LibraryTexture {
+  id: string;
+  key: string;
+  category: string;
+  name: string;
+  size: number;
+  uploaded: string;
+  previewUrl: string;
+  variants: Record<string, string>;
+  format: "webp" | "jpg" | "png";
+  packId: string;
+  colorSpace: "srgb" | "data";
+  tiling: boolean;
+  source: string;
+}
+
+export interface LibraryPack {
+  id: string;
+  keyspace: string;
+  title: string;
+  author: string;
+  url: string;
+  license: string;
+  tags: string[];
+  requiresNotice?: string;
+}
+
 export interface SketchSummary {
   id: string;
   title: string;
@@ -257,6 +284,29 @@ export async function sections(): Promise<SectionRecord[]> {
 
 export async function categories(): Promise<CategoryRecord[]> {
   return (await responseJson<{ categories: CategoryRecord[] }>(await fetch("/api/categories"))).categories;
+}
+
+export async function libraryData(): Promise<{ textures: LibraryTexture[]; packs: LibraryPack[] }> {
+  return responseJson(await fetch("/api/library"));
+}
+
+export async function saveLibraryPack(pack: LibraryPack): Promise<void> {
+  await responseJson(await fetch("/api/admin/library/pack", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(pack),
+  }));
+}
+
+export async function uploadLibraryTexture(input: { category: string; name: string; variant: "preview" | "2048" | "4096"; format: "webp" | "jpg" | "png"; width: number; height: number; blob: Blob; packId: string; colorSpace: "srgb" | "data"; tiling: boolean; source: string }): Promise<void> {
+  const query = new URLSearchParams({ category: input.category, name: input.name, variant: input.variant, format: input.format, width: String(input.width), height: String(input.height) });
+  const metadata = JSON.stringify({ packId: input.packId, colorSpace: input.colorSpace, tiling: input.tiling, source: input.source });
+  const response = await fetch(`/api/admin/library?${query}`, { method: "PUT", headers: { "Content-Type": input.blob.type, "X-Texture-Metadata": encodeURIComponent(metadata) }, body: input.blob });
+  await responseJson(response);
+}
+
+export async function deleteLibraryTexture(id: string): Promise<void> {
+  await responseJson(await fetch(`/api/admin/library/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
 export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: Array<{ name: string; description: string }>; classes: string[] }> {

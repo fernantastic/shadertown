@@ -213,6 +213,7 @@ export async function initAdmin(): Promise<void> {
   }
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("header-admin")!.hidden = true;
+  document.getElementById("header-library")!.hidden = false;
   document.getElementById("admin-new")!.addEventListener("click", () => fillForm());
   document.getElementById("admin-room-new")!.addEventListener("click", () => void createPartySketch());
   document.getElementById("admin-categories-save")!.addEventListener("click", async () => {
