@@ -1,7 +1,10 @@
 import { RenderTexture } from "./ShaderPass";
 import {
   getTexturePreviewOverride,
+  getTextureUrlRefresh,
+  rememberRecentTextureUrl,
   NO_WEBCAM_URL,
+  setTextureUrlFailure,
   splatSpriteUrl,
   WEBCAM_TEXTURE_KEY,
 } from "./utils/textures";
@@ -11,6 +14,7 @@ import type { UniformParser } from "./UniformParser";
 import { groupHasUniform, uniformKeys } from "./UniformParser";
 import type { TweakSchema } from "./tweaking/Tweaking";
 import { Webcam } from "./Webcam";
+import { loadUrlMedia, syncUrlMediaPreview, type UrlMedia } from "./utils/urlMedia";
 
 const coreIncludes = import.meta.glob("./includes/*.frag", {
   query: "?raw",
@@ -262,6 +266,12 @@ export class ShaderCanvas {
   /** URLs whose image load failed. Never retried — see guard 4 in setTexture(). */
   private _failedTextureUrls: Set<string> = new Set();
   private _textureSources = new Map<string, string>();
+  private _urlMedia = new Map<string, UrlMedia>();
+  private _urlMediaAbort = new Map<string, AbortController>();
+  private _urlMediaLoads = new Map<string, Promise<void>>();
+  private _urlMediaGeneration = new Map<string, number>();
+  private _urlMediaSerial = 0;
+  private _urlMediaRefresh = new Map<string, number>();
   private webcam: Webcam;
   /** Cube map textures loaded from a URL and bound as samplerCube uniforms. */
   private additionalCubeTextures: Map<
@@ -937,12 +947,81 @@ export class ShaderCanvas {
   }
 
   setTextureSource(uniformName: string, key: string): void {
-    if (this._textureSources.get(uniformName) === key) {
+    const refresh = getTextureUrlRefresh(uniformName);
+    const forceRefresh = this._urlMediaRefresh.has(uniformName) && this._urlMediaRefresh.get(uniformName) !== refresh;
+    const isUrl = /^(https?:|data:|blob:)/i.test(key);
+    if (this._textureSources.get(uniformName) === key && (!isUrl || this._urlMediaRefresh.get(uniformName) === refresh)) {
       if (key === WEBCAM_TEXTURE_KEY) this.webcam.activate(uniformName);
       return;
     }
 
+    this._urlMediaAbort.get(uniformName)?.abort();
+    this._urlMediaAbort.delete(uniformName);
+    this._urlMedia.get(uniformName)?.dispose();
+    this._urlMedia.delete(uniformName);
+    this._urlMediaLoads.delete(uniformName);
+    const generation = ++this._urlMediaSerial;
+    this._urlMediaGeneration.set(uniformName, generation);
+    this._pendingTextureLoads.delete(uniformName);
     this._textureSources.set(uniformName, key);
+    this._urlMediaRefresh.set(uniformName, refresh);
+    setTextureUrlFailure(uniformName);
+    if (isUrl) {
+      this.webcam.deactivate(uniformName);
+      const controller = new AbortController();
+      this._urlMediaAbort.set(uniformName, controller);
+      const pending = loadUrlMedia(key, forceRefresh, controller.signal).then((media) => {
+        if (this._urlMediaGeneration.get(uniformName) !== generation || this._textureSources.get(uniformName) !== key) {
+          media.dispose();
+          return;
+        }
+        const gl = this._gl;
+        if (gl.isContextLost()) {
+          media.dispose();
+          return;
+        }
+        const texture = gl.createTexture();
+        if (!texture) {
+          media.dispose();
+          setTextureUrlFailure(uniformName, key);
+          return;
+        }
+        const existing = this.additionalTextures.get(uniformName);
+        media.update(this.time);
+        const flipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean;
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        try {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+          gl.generateMipmap(gl.TEXTURE_2D);
+        } catch {
+          gl.deleteTexture(texture);
+          media.dispose();
+          setTextureUrlFailure(uniformName, key);
+          return;
+        } finally {
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY);
+        }
+        if (existing) gl.deleteTexture(existing.texture);
+        this.additionalTextures.set(uniformName, { texture, unit: existing ? existing.unit : this.nextTextureUnit++, url: key });
+        this._urlMedia.set(uniformName, media);
+        rememberRecentTextureUrl(key);
+        syncUrlMediaPreview(uniformName, media.frame, true);
+      }).catch(() => {
+        if (this._urlMediaGeneration.get(uniformName) === generation && this._textureSources.get(uniformName) === key) {
+          setTextureUrlFailure(uniformName, key);
+        }
+      }).finally(() => {
+        if (this._urlMediaLoads.get(uniformName) === pending) this._urlMediaLoads.delete(uniformName);
+        if (this._urlMediaAbort.get(uniformName) === controller) this._urlMediaAbort.delete(uniformName);
+      });
+      this._urlMediaLoads.set(uniformName, pending);
+      return;
+    }
     if (key === WEBCAM_TEXTURE_KEY) {
       this.webcam.activate(uniformName);
       void this.setTexture(uniformName, NO_WEBCAM_URL);
@@ -955,6 +1034,45 @@ export class ShaderCanvas {
         void this.setTexture(uniformName, url);
       }
     });
+  }
+
+  private updateUrlMedia(uniformName: string, media: UrlMedia): void {
+    const entry = this.additionalTextures.get(uniformName);
+    if (!entry || this._gl.isContextLost()) return;
+    let changed: boolean;
+    try {
+      changed = media.update(this.time);
+      syncUrlMediaPreview(uniformName, media.frame, changed);
+    } catch {
+      media.dispose();
+      this._urlMedia.delete(uniformName);
+      setTextureUrlFailure(uniformName, entry.url);
+      return;
+    }
+    if (!changed) return;
+    const gl = this._gl;
+    const flipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean;
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    } catch {
+      media.dispose();
+      this._urlMedia.delete(uniformName);
+      setTextureUrlFailure(uniformName, entry.url);
+    } finally {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY);
+    }
+  }
+
+  async prepareUrlMedia(time: number): Promise<void> {
+    await Promise.all(this._urlMediaLoads.values());
+    await Promise.all([...this._urlMedia.values()].map((media) => media.seek?.(time)));
+  }
+
+  resumeUrlMedia(): void {
+    for (const media of this._urlMedia.values()) media.resume?.();
   }
 
   /** Load a 2D image and bind it as a sampler2D uniform */
@@ -972,7 +1090,10 @@ export class ShaderCanvas {
     //   4. already failed once → don't ask again. applyTweaks() re-declares
     //      every texture every frame, so without this a URL that 404s is
     //      retried at 60fps forever, one rejected promise per frame.
-    if (this._failedTextureUrls.has(url)) return;
+    if (this._failedTextureUrls.has(url)) {
+      if (/^(https?:|data:|blob:)/i.test(url)) setTextureUrlFailure(uniformName, url);
+      return;
+    }
     this._pendingTextureLoads.set(uniformName, url);
 
     const img = new Image();
@@ -999,6 +1120,9 @@ export class ShaderCanvas {
       // frame. A texture that will not load should cost you that texture, not
       // the console. Same reasoning as setTextureCube() below.
       this._failedTextureUrls.add(url);
+      if (this._textureSources.get(uniformName) === url) {
+        setTextureUrlFailure(uniformName, url);
+      }
       console.warn(
         `Texture failed to load for ${uniformName} (${url}) — sampler left unbound.`,
       );
@@ -1073,6 +1197,13 @@ export class ShaderCanvas {
       this._gl.deleteTexture(entry.texture);
     }
     this.additionalTextures.clear();
+    for (const controller of this._urlMediaAbort.values()) controller.abort();
+    this._urlMediaAbort.clear();
+    for (const media of this._urlMedia.values()) media.dispose();
+    this._urlMedia.clear();
+    this._urlMediaLoads.clear();
+    this._urlMediaGeneration.clear();
+    this._urlMediaRefresh.clear();
     // In-flight loads target the now-cleared textures — drop them so setTexture()
     // sees a clean slate and reloads for the new sketch (a stale entry here would
     // otherwise make it think a texture is still on its way and skip the reload).
@@ -2166,6 +2297,7 @@ void main() {
   render(): void {
     this.finalizePendingRecompile();
     this.webcam.update();
+    for (const [uniformName, media] of this._urlMedia) this.updateUrlMedia(uniformName, media);
 
     const gl = this._gl;
     if (!this.program || !this.vao) {

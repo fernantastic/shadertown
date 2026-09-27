@@ -1195,8 +1195,8 @@ export async function setupCodePanel(
   let presetSelection: string | null = null;
   const captureDefaults = (): CaptureSettings => ({
     ...DEFAULT_SETTINGS,
-    width: captureCanvasWidth,
-    height: Math.round(captureCanvasWidth / (host.sketchAspect() ?? captureAspect) / 2) * 2,
+    width: DEFAULT_SETTINGS.width,
+    height: Math.round(DEFAULT_SETTINGS.width / (host.sketchAspect() ?? captureAspect) / 2) * 2,
   });
   let autoLength = true;
   let recording: { cancelled: boolean } | null = null;
@@ -1297,8 +1297,6 @@ export async function setupCodePanel(
       return r;
     };
 
-    section("presets");
-
     const allPresets = (): CapturePreset[] => [...BUILTIN_PRESETS, ...loadPresets(captureSettingsSketchId)];
     const presetSel = document.createElement("select");
     presetSel.className = "code-sketch-input";
@@ -1392,64 +1390,6 @@ export async function setupCodePanel(
       apply("");
     });
     resetRow.appendChild(reset);
-    captureEl.appendChild(resetRow);
-
-    section("framing");
-
-    // With this off the sketch's own aspect wins, so a capture frames what you
-    // have been looking at instead of quietly reframing it.
-    const override = document.createElement("input");
-    override.type = "checkbox";
-    override.checked = settings.overrideAspect;
-    override.title =
-      "Choose the aspect here rather than taking it from the sketch";
-    override.addEventListener("change", () => {
-      settings.overrideAspect = override.checked;
-      apply(null);
-    });
-    row("override aspect", override);
-
-    // Always derived — the sketch decides what it was composed for.
-    // The effective size is derived, never written back: your chosen
-    // resolution stays yours, so ticking the override again returns to it
-    // rather than to whatever the sketch's shape implied.
-    const plan = currentPlan();
-    const out = plan.size;
-
-    const aspect = document.createElement("select");
-    aspect.className = "code-sketch-input";
-    const currentRatio = out.width / out.height;
-    for (const a of ASPECT_RATIOS) {
-      const o = document.createElement("option");
-      o.value = String(a.ratio);
-      o.textContent = a.label;
-      if (Math.abs(a.ratio - currentRatio) < 0.01) o.selected = true;
-      aspect.appendChild(o);
-    }
-    aspect.title = "Aspect of the captured frame";
-    aspect.addEventListener("change", () => {
-      const ratio = parseFloat(aspect.value);
-      settings.height = Math.round(settings.width / ratio / 2) * 2;
-      apply(null);
-    });
-    if (settings.overrideAspect) row("aspect", aspect);
-
-    const crop = document.createElement("select");
-    crop.className = "code-sketch-input";
-    for (const m of CROP_MODES) {
-      const o = document.createElement("option");
-      o.value = m.value;
-      o.textContent = m.label;
-      if (m.value === plan.settings.crop) o.selected = true;
-      crop.appendChild(o);
-    }
-    crop.title = "How the sketch is framed into the selected aspect";
-    crop.addEventListener("change", () => {
-      settings.crop = crop.value as CaptureSettings["crop"];
-      settings.cropCustomized = true;
-      apply(null);
-    });
-    if (settings.overrideAspect) row("crop", crop);
 
     section("output");
 
@@ -1479,7 +1419,57 @@ export async function setupCodePanel(
       settings.height = Math.round(settings.width / ratio / 2) * 2;
       apply(null);
     });
-    row("resolution width", res);
+      row("resolution", res);
+
+
+      const override = document.createElement("input");
+      override.type = "checkbox";
+      override.checked = settings.overrideAspect;
+      override.title =
+        "Choose the aspect here rather than taking it from the sketch";
+      override.addEventListener("change", () => {
+        settings.overrideAspect = override.checked;
+        apply(null);
+      });
+      row("override aspect", override);
+
+      const plan = currentPlan();
+      const out = plan.size;
+
+      const aspect = document.createElement("select");
+      aspect.className = "code-sketch-input";
+      const currentRatio = out.width / out.height;
+      for (const a of ASPECT_RATIOS) {
+        const o = document.createElement("option");
+        o.value = String(a.ratio);
+        o.textContent = a.label;
+        if (Math.abs(a.ratio - currentRatio) < 0.01) o.selected = true;
+        aspect.appendChild(o);
+      }
+      aspect.title = "Aspect of the captured frame";
+      aspect.addEventListener("change", () => {
+        const ratio = parseFloat(aspect.value);
+        settings.height = Math.round(settings.width / ratio / 2) * 2;
+        apply(null);
+      });
+      if (settings.overrideAspect) row("aspect", aspect);
+
+      const crop = document.createElement("select");
+      crop.className = "code-sketch-input";
+      for (const m of CROP_MODES) {
+        const o = document.createElement("option");
+        o.value = m.value;
+        o.textContent = m.label;
+        if (m.value === plan.settings.crop) o.selected = true;
+        crop.appendChild(o);
+      }
+      crop.title = "How the sketch is framed into the selected aspect";
+      crop.addEventListener("change", () => {
+        settings.crop = crop.value as CaptureSettings["crop"];
+        settings.cropCustomized = true;
+        apply(null);
+      });
+      if (settings.overrideAspect) row("crop", crop);
 
     const advanced = document.createElement("details");
     advanced.open = advancedOpen;
@@ -1534,7 +1524,7 @@ export async function setupCodePanel(
 
     const isStill = false;
 
-    section("clip");
+    section("length");
 
     const preset = document.createElement("select");
     preset.className = "code-sketch-input";
@@ -1558,7 +1548,7 @@ export async function setupCodePanel(
       settings.length = parseFloat(preset.value);
       apply();
     });
-    row("preset", preset);
+    row("length", preset);
 
     const timelinesEnabled = !document.body.classList.contains("timelines-disabled");
     const fromTimelines = timelinesEnabled ? host.capture.autoLength() : null;
@@ -1589,13 +1579,12 @@ export async function setupCodePanel(
       settings.length = Math.max(0.1, parseFloat(length.value) || 3);
       apply();
     });
-    row("length (s)", length);
+    row("seconds", length);
 
     // Preview: scrub u_time over the clip rather than watching the sketch run.
     // The slider spans exactly the clip length and the timelines are seeked by
     // position, so this shows the frames a capture would encode — which is the
     // point of having it here rather than reusing the timeline window.
-    section("preview");
     host.capture.setPreview({ length: settings.length });
 
     const previewRow = document.createElement("div");
@@ -1700,30 +1689,30 @@ export async function setupCodePanel(
     captureEl.appendChild(summary);
 
     const actions = document.createElement("div");
-    actions.className = "code-sketch-row";
+    actions.className = "code-sketch-row code-capture-actions";
     const go = document.createElement("button");
     go.className = "code-sketch-add";
-    go.textContent = `capture ${settings.videoFormat}`;
+    go.textContent = `record ${settings.videoFormat.toUpperCase()}`;
     go.addEventListener("click", () => {
       if (recording) return;
       void record();
     });
     actions.appendChild(go);
 
-    const stillBtn = document.createElement("button");
-    stillBtn.className = "code-sketch-add";
-    stillBtn.textContent = `capture ${settings.stillFormat}`;
-    stillBtn.disabled = !!recording;
-    stillBtn.addEventListener("click", () => void captureOneFrame());
-    actions.appendChild(stillBtn);
-
     const gifBtn = document.createElement("button");
     gifBtn.className = "code-sketch-add";
-    gifBtn.textContent = "capture gif";
+    gifBtn.textContent = "record GIF";
     gifBtn.disabled = !!recording;
     gifBtn.addEventListener("click", () => void record("gif"));
     actions.appendChild(gifBtn);
-    captureEl.appendChild(actions);
+      captureEl.appendChild(actions);
+
+    const stillBtn = document.createElement("button");
+    stillBtn.className = "code-sketch-add";
+    stillBtn.textContent = `capture ${settings.stillFormat.toUpperCase()}`;
+    stillBtn.disabled = !!recording;
+    stillBtn.addEventListener("click", () => void captureOneFrame());
+    actions.appendChild(stillBtn);
 
     const cancelRow = document.createElement("div");
     cancelRow.className = "code-sketch-row code-capture-cancel-row";
@@ -1736,6 +1725,7 @@ export async function setupCodePanel(
     });
     cancelRow.appendChild(cancelBtn);
     captureEl.appendChild(cancelRow);
+    captureEl.appendChild(resetRow);
   };
 
   /** Re-render and push the new framing to the canvas. */

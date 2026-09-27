@@ -27,13 +27,13 @@ import type { SnapshotTimeline } from "../tweaking/timeline/SnapshotTimeline";
 
 /** Aspect ratios offered for capture, widest first. */
 export const ASPECT_RATIOS: Array<{ label: string; ratio: number }> = [
-  { label: "21:9", ratio: 21 / 9 },
   { label: "16:9", ratio: 16 / 9 },
-  { label: "3:2", ratio: 3 / 2 },
-  { label: "4:3", ratio: 4 / 3 },
-  { label: "1:1", ratio: 1 },
-  { label: "4:5", ratio: 4 / 5 },
   { label: "9:16", ratio: 9 / 16 },
+  { label: "1:1", ratio: 1 },
+  { label: "4:3", ratio: 4 / 3 },
+  { label: "21:9", ratio: 21 / 9 },
+  { label: "3:2", ratio: 3 / 2 },
+  { label: "4:5", ratio: 4 / 5 },
 ];
 
 export const RESOLUTION_WIDTHS = [1080, 1280, 1920, 2560, 3840];
@@ -137,7 +137,7 @@ export interface CaptureSettings {
 export const DEFAULT_SETTINGS: CaptureSettings = {
   width: 1920,
   height: 1080,
-  length: 3,
+  length: 2 * Math.PI,
   fps: 60,
   bitrate: 40_000_000,
   crop: "stretch",
@@ -338,7 +338,7 @@ export interface CaptureHooks {
   /** Timelines to drive; only the applied ones are seeked. */
   timelines(): SnapshotTimeline[];
   /** Render one frame at the current state. */
-  renderFrame(): void;
+  renderFrame(): void | Promise<void>;
   /** Called after each frame so a UI can show progress. */
   onProgress?(frame: number, total: number): void;
   /** The size to render at, once the aspect override has been resolved. */
@@ -499,7 +499,7 @@ export async function captureToMp4(
       const progress = total > 1 ? frame / (total - 1) : 0;
       for (const tl of timelines) tl.setTime(progress);
 
-      hooks.renderFrame();
+      await hooks.renderFrame();
       await source.add(seconds, 1 / settings.fps);
       hooks.onProgress?.(frame + 1, total);
     }
@@ -542,7 +542,7 @@ export async function captureToGif(
       canvas.time = seconds;
       const progress = total > 1 ? frame / (total - 1) : 0;
       for (const tl of timelines) tl.setTime(progress);
-      hooks.renderFrame();
+      await hooks.renderFrame();
       const pixels = canvas.readPixels();
       const palette = quantize(pixels, 256);
       const index = applyPalette(pixels, palette);
@@ -587,7 +587,7 @@ export async function captureStill(
   canvas.setCaptureViewport(cropViewport(settings, size));
   canvas.captureFullRes = settings.fullRes;
   try {
-    hooks.renderFrame();
+    await hooks.renderFrame();
   } finally {
     canvas.captureFullRes = false;
   }

@@ -282,8 +282,9 @@ function makeCaptureController() {
             canvas: shaderCanvas,
             timelines: () => activeExperiment?.snapshotTimelines ?? [],
             effectiveSize: () => effectiveSize(settings, settings.referenceAspect),
-            renderFrame: () => {
+            renderFrame: async () => {
               activeExperiment?.applyTweaks(0);
+              await shaderCanvas.prepareUrlMedia(shaderCanvas.time);
               shaderCanvas.render();
             },
           },
@@ -291,6 +292,7 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
+        shaderCanvas.resumeUrlMedia();
       }
     },
 
@@ -308,9 +310,10 @@ function makeCaptureController() {
             canvas: shaderCanvas,
             timelines: () => activeExperiment?.snapshotTimelines ?? [],
             effectiveSize: () => effectiveSize(settings, settings.referenceAspect),
-            renderFrame: () => {
+            renderFrame: async () => {
               activeExperiment?.update(shaderCanvas.time, 1 / settings.fps);
               activeExperiment?.applyTweaks(1 / settings.fps);
+              await shaderCanvas.prepareUrlMedia(shaderCanvas.time);
               shaderCanvas.render();
             },
             onProgress,
@@ -320,6 +323,7 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
+        shaderCanvas.resumeUrlMedia();
       }
     },
   };
@@ -953,6 +957,8 @@ function updateAccountUi(): void {
   if (all) all.hidden = onlineUser.role !== "admin";
   const admin = document.getElementById("header-admin");
   if (admin) admin.hidden = onlineUser.role !== "admin";
+  const textureLibrary = document.getElementById("header-library");
+  if (textureLibrary) textureLibrary.hidden = onlineUser.role !== "admin";
 }
 
 function libraryCard(

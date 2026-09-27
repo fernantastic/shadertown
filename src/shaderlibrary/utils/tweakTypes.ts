@@ -3,8 +3,15 @@ import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import {
   allKeys,
   categories,
+  DEFAULT_TEXTURE_KEY,
   previewUrl,
+  getTextureUrlFailure,
+  getRecentTextureUrls,
+  forgetRecentTextureUrl,
+  requestTextureUrlRefresh,
+  setTextureUrlFailure,
   setTexturePreviewOverride,
+  UPLOAD_TEXTURE_KEY,
   WEBCAM_TEXTURE_KEY,
 } from "./textures";
 import { registerColorPicker } from "./colorPicker";
@@ -29,10 +36,23 @@ function stepKey(current: string, dir: number): string {
   return allKeys[n];
 }
 
+function textureUrlFilename(url: string): string {
+  try {
+    const pathname = new URL(url).pathname;
+    const filename = pathname.split("/").filter(Boolean).pop();
+    return filename ? decodeURIComponent(filename) : new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
 const categoryByLabel = new Map<string, string>();
 const categoryTargetByLabel = new Map<string, { category: string }>();
-const browserOpenByLabel = new Map<string, boolean>();
+const textureUrlByLabel = new Map<string, { url: string }>();
+const textureUrlCommitRequests = new Set<string>();
 const textureBrowserClosers = new Map<string, () => void>();
+const libraryScrollInitialized = new Set<string>();
+const libraryScrollRequests = new Set<string>();
 const categoryOptions = Object.fromEntries(["all", "default", ...Object.keys(categories)].map((name) => [name, name]));
 const mousePreviewStorageKey = "restofus:texture-mouse-preview";
 let mousePreviewEnabled = localStorage.getItem(mousePreviewStorageKey) !== "false";
@@ -89,8 +109,28 @@ document.addEventListener("pointerdown", (event) => {
   }
 });
 
+function queueTextureUrlCommit(target: EventTarget | null): void {
+  if (!(target instanceof HTMLInputElement) || !target.closest(".texture_url_controls")) return;
+  const uniformName = target.closest(".texture_picker")?.querySelector<HTMLElement>("[data-texture-selector-uniform]")?.dataset.textureSelectorUniform;
+  if (uniformName) textureUrlCommitRequests.add(uniformName);
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") queueTextureUrlCommit(event.target);
+});
+document.addEventListener("focusout", (event) => queueTextureUrlCommit(event.target));
+
 function textureFilename(key: string): string {
+  if (key.startsWith("data:")) return "URL";
   return key.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? key;
+}
+
+function escapeAttribute(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function isTextureUrl(key: string): boolean {
+  return /^(https?:|data:|blob:)/i.test(key);
 }
 
 function textureUniformName(labelKey: string | number): string {
@@ -117,13 +157,31 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   const browserOpen = GUI.Ref("texture_browser_open", false);
   const textureSource = GUI.Ref(
     "texture_source",
-    prop.value === WEBCAM_TEXTURE_KEY ? "webcam" : "library",
+    prop.value === WEBCAM_TEXTURE_KEY ? "webcam" : prop.value === UPLOAD_TEXTURE_KEY ? "upload" : isTextureUrl(prop.value) ? "url" : "library",
   );
-  const setBrowserOpen = (open: boolean) => {
+  const libraryTexture = GUI.Ref(
+    "texture_library_value",
+    prop.value !== WEBCAM_TEXTURE_KEY && prop.value !== UPLOAD_TEXTURE_KEY && !isTextureUrl(prop.value) ? prop.value : DEFAULT_TEXTURE_KEY,
+  );
+  const recentUrlsOpen = GUI.Ref("texture_recent_urls_open", false);
+  if (prop.value !== WEBCAM_TEXTURE_KEY && prop.value !== UPLOAD_TEXTURE_KEY && !isTextureUrl(prop.value)) {
+    libraryTexture(prop.value);
+  }
+  const setBrowserOpen = (open: boolean, scrollToTexture = false) => {
     browserOpen(open);
-    if (open) textureSource(prop.value === WEBCAM_TEXTURE_KEY ? "webcam" : "library");
-    else setTexturePreviewOverride(uniformName);
+    if (open && (scrollToTexture || !libraryScrollInitialized.has(uniformName))) {
+      libraryScrollInitialized.add(uniformName);
+      libraryScrollRequests.add(uniformName);
+    }
+    if (!open) {
+      recentUrlsOpen(false);
+      setTexturePreviewOverride(uniformName);
+    }
   };
+  if (browserOpen() && !libraryScrollInitialized.has(uniformName)) {
+    libraryScrollInitialized.add(uniformName);
+    libraryScrollRequests.add(uniformName);
+  }
   if (!browserOpen() || textureSource() !== "library") {
     setTexturePreviewOverride(uniformName);
   }
@@ -134,7 +192,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   GUI.Html("span.texture_name", textureFilename(prop.value));
   GUI.EndGroup();
   const categoryKey = uniformName;
-  const currentCategory = categoryByLabel.get(categoryKey) ?? prop.value.split("/")[0];
+  const currentCategory = categoryByLabel.get(categoryKey) ?? libraryTexture().split("/")[0];
   const categoryTarget = categoryTargetByLabel.get(categoryKey) ?? { category: currentCategory };
   categoryTargetByLabel.set(categoryKey, categoryTarget);
   GUI.BeginGroup("category_file_row", "div.row.category_file_row");
@@ -142,24 +200,31 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   if (categoryTarget.category !== currentCategory) {
     categoryByLabel.set(categoryKey, categoryTarget.category);
     const nextKeys = categoryTarget.category === "all" ? allKeys : categoryTarget.category === "default" ? [allKeys[0]] : categories[categoryTarget.category] ?? [];
-    if (nextKeys.length && !nextKeys.includes(prop.value)) {
-      prop.value = nextKeys[0];
+    if (nextKeys.length && !nextKeys.includes(libraryTexture())) {
+      libraryTexture(nextKeys[0]);
       changed = true;
     }
   }
   const fileKeys = categoryTarget.category === "all" ? allKeys : categoryTarget.category === "default" ? [allKeys[0]] : categories[categoryTarget.category] ?? [];
-  changed = GUI.SelectInput(prop, labelKey, Object.fromEntries(fileKeys.map((key) => [key, textureFilename(key)]))) || changed;
+  const fileChanged = GUI.SelectInput(libraryTexture, labelKey, Object.fromEntries(fileKeys.map((key) => [key, textureFilename(key)])));
+  if (fileChanged || changed) {
+    textureSource("library");
+    prop.value = libraryTexture();
+  }
+  changed = fileChanged || changed;
   GUI.EndGroup();
   GUI.BeginGroup("texture_actions", "div.row.texture_actions");
   if (GUI.ToggleButtonInput("<{menu}>", browserOpen)) setBrowserOpen(browserOpen());
   if (GUI.ButtonInput('<{chevronLeft}>')) {
     prop.value = stepKey(prop.value, -1);
     textureSource("library");
+    libraryTexture(prop.value);
     changed = true;
   }
   if (GUI.ButtonInput('<{chevronRight}>')) {
     prop.value = stepKey(prop.value, 1);
     textureSource("library");
+    libraryTexture(prop.value);
     changed = true;
   }
   if (GUI.ButtonInput("R")) {
@@ -167,34 +232,53 @@ registerTypeGUI("Texture", (prop, labelKey) => {
       ? allKeys[(Math.random() * allKeys.length) | 0]
       : prop.value;
     textureSource(prop.value === WEBCAM_TEXTURE_KEY ? "webcam" : "library");
+    if (prop.value !== WEBCAM_TEXTURE_KEY) libraryTexture(prop.value);
     changed = true;
   }
   GUI.EndGroup();
-  if (prop.value === WEBCAM_TEXTURE_KEY && GUI.Button("Ask for webcam")) {
-    askForWebcam();
-  }
   GUI.EndGroup();
   GUI.BeginGroup("texture_preview", "div.texture_preview");
   if (GUI.ButtonInput(
     prop.value === WEBCAM_TEXTURE_KEY
       ? `<video data-webcam-preview data-texture-selector-uniform="${uniformName}" autoplay muted playsinline poster="${previewUrl(prop.value)}"></video>`
-      : `<img src="${previewUrl(prop.value)}" alt="${prop.value}" data-texture-selector-uniform="${uniformName}">`,
+      : isTextureUrl(prop.value)
+      ? `<canvas data-url-texture-preview-uniform="${escapeAttribute(uniformName)}" data-texture-selector-uniform="${escapeAttribute(uniformName)}"></canvas>`
+      : `<img src="${escapeAttribute(previewUrl(prop.value))}" alt="${escapeAttribute(prop.value)}" data-texture-selector-uniform="${escapeAttribute(uniformName)}">`,
   )) {
-    setBrowserOpen(!browserOpen());
+    setBrowserOpen(!browserOpen(), true);
   }
   GUI.EndGroup();
   GUI.EndGroup();
-  const wasOpen = browserOpenByLabel.get(uniformName) ?? false;
   if (browserOpen()) {
+    let selectUrlInput = false;
     GUI.BeginGroup("texture_browser", "div.col.texture_browser");
     GUI.BeginGroup("texture_source_header", "div.row.texture_source_header");
     GUI.BeginToggleGroup("texture_sources", textureSource);
-    GUI.ToggleButtonInput("library");
-    GUI.ToggleButtonInput("webcam");
-    GUI.EndToggleGroup();
-    if (GUI.ButtonInput("<{close}>")) {
-      setBrowserOpen(false);
+    if (GUI.ToggleButtonInput('library::"<span class=\'texture-source-icon\' data-icon=\'symbol thumbnails\'></span>Library".texture_source_button')) {
+      textureSource("library");
+      recentUrlsOpen(false);
+      prop.value = libraryTexture();
+      changed = true;
     }
+    if (GUI.ToggleButtonInput('webcam::"<span class=\'texture-source-icon\' data-icon=\'object camera photo picture film\'></span>Webcam".texture_source_button')) {
+      textureSource("webcam");
+      recentUrlsOpen(false);
+    }
+    if (GUI.ToggleButtonInput('url::"<span class=\'texture-source-icon\' data-icon=\'symbol bang exclamation point punctuation\'></span>URL".texture_source_button')) {
+      textureSource("url");
+      recentUrlsOpen(false);
+      selectUrlInput = true;
+      const target = textureUrlByLabel.get(uniformName);
+      if (target?.url.trim()) prop.value = target.url.trim();
+      changed = true;
+    }
+    if (GUI.ToggleButtonInput('upload::"<span class=\'texture-source-icon\' data-icon=\'symbol plus add addition maths operators\'></span>Upload".texture_source_button')) {
+      textureSource("upload");
+      recentUrlsOpen(false);
+      prop.value = UPLOAD_TEXTURE_KEY;
+      changed = true;
+    }
+    GUI.EndToggleGroup();
     GUI.EndGroup();
     if (textureSource() === "library") {
       const mousePreview = GUI.Ref("@texture_mouse_preview", mousePreviewEnabled);
@@ -214,6 +298,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
         for (const key of keys) {
           if (GUI.ButtonInput(`<img src="${previewUrl(key)}" alt="${textureFilename(key)}" data-texture-preview-uniform="${uniformName}" data-texture-key="${key}" data-selected="${key === prop.value}" loading="lazy" decoding="async">`)) {
             prop.value = key;
+            libraryTexture(key);
             setBrowserOpen(false);
             changed = true;
           }
@@ -222,15 +307,85 @@ registerTypeGUI("Texture", (prop, labelKey) => {
         GUI.EndGroup();
       }
       GUI.EndGroup();
+    } else if (textureSource() === "url") {
+      const urlTarget = textureUrlByLabel.get(uniformName) ?? { url: isTextureUrl(prop.value) && prop.value !== previewUrl(DEFAULT_TEXTURE_KEY) ? prop.value : "" };
+      textureUrlByLabel.set(uniformName, urlTarget);
+      GUI.BeginGroup("texture_url_area", "div.col.texture_url_area");
+      GUI.BeginGroup("texture_url_controls", "div.row.texture_url_controls");
+      GUI.TextInput(urlTarget, "url::.width_full");
+      const texturePicker = document.querySelector<HTMLElement>(`[data-texture-selector-uniform="${CSS.escape(uniformName)}"]`)?.closest(".texture_picker");
+      const urlInput = texturePicker?.querySelector<HTMLInputElement>(".texture_url_controls input");
+      if (urlInput) urlInput.onclick = () => urlInput.select();
+      if (selectUrlInput) requestAnimationFrame(() => {
+        urlInput?.focus();
+        urlInput?.select();
+      });
+      const commitUrl = textureUrlCommitRequests.delete(uniformName);
+      const refreshUrl = GUI.ButtonInput('<{restart}>refresh');
+      GUI.ToggleButtonInput("recent", recentUrlsOpen);
+      if ((commitUrl || refreshUrl) && urlTarget.url.trim()) {
+        const url = urlTarget.url.trim();
+        if (!isTextureUrl(url)) {
+          setTextureUrlFailure(uniformName, url);
+        } else {
+          if (refreshUrl || prop.value === url) requestTextureUrlRefresh(uniformName);
+          prop.value = url;
+          changed = true;
+        }
+      }
+      GUI.EndGroup();
+      if (getTextureUrlFailure(uniformName) === urlTarget.url.trim()) {
+        GUI.Html("div.texture_url_error", "The URL could not be loaded.");
+      }
+      if (recentUrlsOpen()) {
+        GUI.BeginGroup("texture_recent_list", "div.col.texture_recent_list");
+        const recentUrls = getRecentTextureUrls();
+        if (!recentUrls.length) GUI.Html("div.texture_recent_empty", "No recent URLs");
+        for (const [index, url] of recentUrls.entries()) {
+          GUI.BeginGroup(`texture_recent_row_${index}`, "div.row.texture_recent_row");
+          const filename = textureUrlFilename(url);
+          const selectedRecent = GUI.ButtonInput(`recent_${index}::"${escapeAttribute(filename)}".texture_recent_choice`);
+          if (/\.gif(?:$|[?#])/i.test(url)) {
+            const recentChoice = document.querySelectorAll<HTMLButtonElement>(".texture_recent_list .texture_recent_choice")[index];
+            if (recentChoice && !recentChoice.querySelector("img")) {
+              const thumbnail = document.createElement("img");
+              thumbnail.src = url;
+              thumbnail.alt = "";
+              thumbnail.loading = "lazy";
+              recentChoice.prepend(thumbnail);
+            }
+          }
+          if (selectedRecent) {
+            urlTarget.url = url;
+            if (prop.value === url) requestTextureUrlRefresh(uniformName);
+            prop.value = url;
+            recentUrlsOpen(false);
+            changed = true;
+          }
+          if (GUI.ButtonInput("<{close}>")) forgetRecentTextureUrl(url);
+          GUI.EndGroup();
+        }
+        GUI.EndGroup();
+      }
+      GUI.EndGroup();
+    } else if (textureSource() === "upload") {
+      GUI.BeginGroup("texture_upload_area", "div.col.texture_upload_area");
+      GUI.Html("div.texture_source_prompt", "drag an image here");
+      GUI.ButtonInput("upload");
+      GUI.EndGroup();
     } else if (textureSource() === "webcam") {
       setTexturePreviewOverride(uniformName);
       if (prop.value !== WEBCAM_TEXTURE_KEY) {
         prop.value = WEBCAM_TEXTURE_KEY;
         changed = true;
       }
+      GUI.BeginGroup("texture_webcam_area", "div.col.texture_webcam_area");
+      GUI.Html("div.texture_source_prompt", "");
+      if (GUI.ButtonInput("Ask for webcam")) askForWebcam();
+      GUI.EndGroup();
     }
     GUI.EndGroup();
-    if (!wasOpen && textureSource() === "library") {
+    if (textureSource() === "library" && libraryScrollRequests.delete(uniformName)) {
       requestAnimationFrame(() => {
         const selected = document.querySelector<HTMLImageElement>(
           `img[data-texture-preview-uniform="${CSS.escape(uniformName)}"][data-selected="true"]`,
@@ -241,7 +396,6 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   }
   if (browserOpen()) textureBrowserClosers.set(uniformName, () => setBrowserOpen(false));
   else textureBrowserClosers.delete(uniformName);
-  browserOpenByLabel.set(uniformName, browserOpen());
   GUI.EndGroup();
   GUI.PopId();
   return changed;
