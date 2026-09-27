@@ -2,7 +2,7 @@
 
 void main() {
     vec2 uv = gl_FragCoord.xy / u_resolution;
-    vec2 st = (gl_FragCoord.xy - 0.5 * u_resolution) / min(u_resolution.x, u_resolution.y);
+    vec2 uv_aspect_corrected = (gl_FragCoord.xy - 0.5 * u_resolution) / min(u_resolution.x, u_resolution.y);
 
     vec3 col = vec3(0.);
 
