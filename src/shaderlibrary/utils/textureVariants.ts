@@ -3,6 +3,11 @@ export interface TextureVariantUrl {
   path: string;
 }
 
+export function textureAssetUrl(base: string, path: string): string {
+  if (/^(https?:|data:|blob:)/i.test(path)) return path;
+  return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
+}
+
 export function managedTextureVariants(format: "webp" | "jpg" | "png" | "avif" | "hdr", variants: Record<string, string>): Record<string, TextureVariantUrl[]> {
   return { [format]: Object.entries(variants)
     .filter(([name]) => name !== "preview" && (Number.isFinite(Number(name)) || name === format))

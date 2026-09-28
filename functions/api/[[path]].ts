@@ -485,25 +485,22 @@ async function updateLibraryTextureMetadata(request: Request, env: Env, user: Ap
 async function downloadLibrarySource(request: Request, user: AppUser): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
   const source = new URL(request.url).searchParams.get("url") ?? "";
+  if (source.length > 4096) return error("URL is too long");
   let sourceUrl: URL;
   try {
     sourceUrl = new URL(source);
   } catch {
     return error("Invalid URL");
   }
-  const allowed = (candidate: URL) => {
-    const blockedHost = /^(localhost|0\.0\.0\.0|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|\[?::1\]?)$/i;
-    return /^https?:$/.test(candidate.protocol) && !blockedHost.test(candidate.hostname);
-  };
-  if (!allowed(sourceUrl)) return error("URL is not allowed");
+  if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
   let upstream: Response | undefined;
   for (let redirects = 0; redirects <= 4; redirects++) {
-    upstream = await fetch(sourceUrl, { redirect: "manual", headers: { Accept: "image/*" } });
+    upstream = await fetch(sourceUrl, { redirect: "manual", headers: { Accept: "image/*" }, signal: AbortSignal.timeout(30000) });
     if (upstream.status < 300 || upstream.status >= 400) break;
     const location = upstream.headers.get("location");
     if (!location) break;
     sourceUrl = new URL(location, sourceUrl);
-    if (!allowed(sourceUrl)) return error("Redirect URL is not allowed");
+    if (!allowedRemoteMediaUrl(sourceUrl)) return error("Redirect URL is not allowed");
   }
   if (!upstream || upstream.status >= 300 && upstream.status < 400) return error("Source has too many redirects", 422);
   if (!upstream.ok) return error(`Source returned ${upstream.status}`, 422);
@@ -516,6 +513,25 @@ async function downloadLibrarySource(request: Request, user: AppUser): Promise<R
   return new Response(body, { headers: { "Content-Type": type, "Cache-Control": "no-store" } });
 }
 
+function allowedRemoteMediaUrl(candidate: URL): boolean {
+  const host = candidate.hostname.toLowerCase().replace(/\.$/, "");
+  if (!/^https?:$/.test(candidate.protocol) || candidate.username || candidate.password) return false;
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test")) return false;
+  if (host.includes(":")) return false;
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part))) return true;
+  const octets = parts.map(Number);
+  if (octets.some((part) => part < 0 || part > 255)) return false;
+  const [a, b] = octets;
+  return a !== 0 && a !== 10 && a !== 127 && a < 224
+    && !(a === 100 && b >= 64 && b <= 127)
+    && !(a === 169 && b === 254)
+    && !(a === 172 && b >= 16 && b <= 31)
+    && !(a === 192 && b === 0)
+    && !(a === 192 && b === 168)
+    && !(a === 198 && (b === 18 || b === 19));
+}
+
 async function proxyTextureSource(request: Request): Promise<Response> {
   const source = new URL(request.url).searchParams.get("url") ?? "";
   if (source.length > 4096) return error("URL is too long");
@@ -525,15 +541,7 @@ async function proxyTextureSource(request: Request): Promise<Response> {
   } catch {
     return error("Invalid URL");
   }
-  const allowed = (candidate: URL) => {
-    const host = candidate.hostname.toLowerCase();
-    return /^https?:$/.test(candidate.protocol)
-      && !candidate.username && !candidate.password
-      && !/^(localhost|.*\.(localhost|local|internal|test))$/.test(host)
-      && !/^[\d.]+$/.test(host)
-      && !host.includes(":");
-  };
-  if (!allowed(sourceUrl)) return error("URL is not allowed");
+  if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
   let upstream: Response | undefined;
   for (let redirects = 0; redirects <= 4; redirects++) {
     upstream = await fetch(sourceUrl, { redirect: "manual", headers: { Accept: "image/*, video/*" }, signal: AbortSignal.timeout(30000) });
@@ -541,7 +549,7 @@ async function proxyTextureSource(request: Request): Promise<Response> {
     const location = upstream.headers.get("location");
     if (!location) break;
     sourceUrl = new URL(location, sourceUrl);
-    if (!allowed(sourceUrl)) return error("Redirect URL is not allowed");
+    if (!allowedRemoteMediaUrl(sourceUrl)) return error("Redirect URL is not allowed");
   }
   if (!upstream || upstream.status >= 300 && upstream.status < 400) return error("Source has too many redirects", 422);
   if (!upstream.ok) return error(`Source returned ${upstream.status}`, 422);

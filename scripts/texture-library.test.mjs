@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { managedTextureVariants, textureVariantUrl } from "../src/shaderlibrary/utils/textureVariants.ts";
+import { managedTextureVariants, textureAssetUrl, textureVariantUrl } from "../src/shaderlibrary/utils/textureVariants.ts";
 import { inferTextureChannel, inferTextureColorSpace, inferTextureItemId } from "../src/shaderlibrary/utils/textureMetadata.ts";
 
 for (const format of ["webp", "jpg", "png"]) {
@@ -24,6 +25,29 @@ test("managed HDR catalog entries retain their named HDR variant", () => {
     hdr: "/api/assets/library/hdr/citrus@hdr.hdr",
   });
   assert.equal(textureVariantUrl(variants), "/api/assets/library/hdr/citrus@hdr.hdr");
+});
+
+test("managed legacy texture URLs remain absolute", () => {
+  const url = "https://cdn.example.com/textures/brick.webp";
+  assert.equal(textureAssetUrl("", url), url);
+});
+
+test("managed depot paths remain same-origin", () => {
+  assert.equal(textureAssetUrl("", "/api/assets/library/brick.webp"), "/api/assets/library/brick.webp");
+});
+
+test("every legacy texture keeps a resolvable migrated source", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../src/shaderlibrary/assets/shaderlibrary-assets.json", import.meta.url), "utf8"));
+  const formats = ["hdr", "avif", "webp", "jpg", "png"];
+  for (const [key, asset] of Object.entries(manifest.assets)) {
+    const format = formats.find((candidate) => asset.variants[candidate]?.length);
+    assert.ok(format, `${key} has a supported variant`);
+    const selected = [...asset.variants[format]].sort((a, b) => a.w - b.w);
+    const migrated = managedTextureVariants(format, Object.fromEntries(selected.map((variant) => [String(variant.w), `${manifest.baseUrl.replace(/\/$/, "")}/${variant.path.replace(/^\//, "")}`])));
+    const resolved = textureVariantUrl(migrated);
+    assert.ok(resolved, `${key} resolves after migration`);
+    assert.equal(textureAssetUrl("", resolved), resolved);
+  }
 });
 
 test("uploaded texture resolution honors the requested shader width", () => {

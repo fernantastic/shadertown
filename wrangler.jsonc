@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "restofus-tool",
   "compatibility_date": "2026-09-14",
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "pages_build_output_dir": "./dist",
   "durable_objects": {
     "bindings": [

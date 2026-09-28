@@ -1,7 +1,7 @@
 import shaderlibraryManifest from "../assets/shaderlibrary-assets.json";
 import localManifest from "../../projects/restofus/assets/local-assets.json";
 import noWebcamUrl from "../assets/nowebcam.jpg?url";
-import { managedTextureVariants, textureVariantUrl } from "./textureVariants";
+import { managedTextureVariants, textureAssetUrl, textureVariantUrl } from "./textureVariants";
 
 export interface Variant { w: number; path: string }
 export interface TextureAsset { pack: string; w: number; h: number; depth: 8 | 16; alpha: boolean; colorSpace: "srgb" | "data"; tiling: boolean; master: boolean; sha256: string; variants: Record<string, Variant[]> }
@@ -53,7 +53,7 @@ export async function loadDepotTextures(): Promise<void> {
   depotTexturesLoaded = true;
   try {
     const response = await fetch("/api/library");
-    if (!response.ok) return;
+    if (!response.ok) throw new Error(`Library request failed: ${response.status}`);
     const data = await response.json() as {
       packs?: Array<TexturePack & { id: string; keyspace: string }>;
       textures?: Array<{ key: string; category: string; variants: Record<string, string>; format: "webp" | "jpg" | "png" | "avif" | "hdr"; packId: string; colorSpace: "srgb" | "data"; tiling: boolean }>;
@@ -131,7 +131,7 @@ export function previewUrl(key: string): string {
   if (!entry) return urlByKey[DEFAULT_TEXTURE_KEY];
   for (const format of ["avif", "webp", "png"]) {
     const variant = [...(entry.asset.variants[format] ?? [])].sort((a, b) => a.w - b.w).at(-1);
-    if (variant) return assetUrl(entry.baseUrl, variant.path);
+    if (variant) return textureAssetUrl(entry.baseUrl, variant.path);
   }
   return urlByKey[DEFAULT_TEXTURE_KEY];
 }
@@ -146,6 +146,5 @@ export function notices(): string[] {
 const urlByKey: Record<string, string> = { [DEFAULT_TEXTURE_KEY]: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4/58BAAT/Af9dfQKHAAAAAElFTkSuQmCC" };
 const loaderByKey: Record<string, () => Promise<string>> = {};
 function candidates(key: string): string[] { const normalized = key.replace(/\.(webp|avif|jpe?g)$/i, ".png"); return [normalized, normalized.endsWith(".png") ? normalized : `${normalized}.png`]; }
-function assetUrl(base: string, path: string): string { return `${base.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`; }
-export async function splatSpriteUrl(key: string, minWidth = Infinity): Promise<string> { if (/^(https?:|data:|blob:)/i.test(key)) return key; if (key === UPLOAD_TEXTURE_KEY) return urlByKey[DEFAULT_TEXTURE_KEY]; if (key === WEBCAM_TEXTURE_KEY) return NO_WEBCAM_URL; for (const candidate of candidates(key)) { if (urlByKey[candidate]) return urlByKey[candidate]; const entry = assets.get(candidate); if (entry) { const path = textureVariantUrl(entry.asset.variants, minWidth); if (path) return assetUrl(entry.baseUrl, path); } if (loaderByKey[candidate]) return loaderByKey[candidate](); } return urlByKey[DEFAULT_TEXTURE_KEY]; }
-export async function resolvePrecise(key: string): Promise<string | null> { const entry = assets.get(candidates(key)[0]); const png = entry?.asset.variants.png; if (!entry || !png?.length) return splatSpriteUrl(key); return assetUrl(entry.baseUrl, [...png].sort((a, b) => b.w - a.w)[0].path); }
+export async function splatSpriteUrl(key: string, minWidth = Infinity): Promise<string> { if (/^(https?:|data:|blob:)/i.test(key)) return key; if (key === UPLOAD_TEXTURE_KEY) return urlByKey[DEFAULT_TEXTURE_KEY]; if (key === WEBCAM_TEXTURE_KEY) return NO_WEBCAM_URL; for (const candidate of candidates(key)) { if (urlByKey[candidate]) return urlByKey[candidate]; const entry = assets.get(candidate); if (entry) { const path = textureVariantUrl(entry.asset.variants, minWidth); if (path) return textureAssetUrl(entry.baseUrl, path); } if (loaderByKey[candidate]) return loaderByKey[candidate](); } return urlByKey[DEFAULT_TEXTURE_KEY]; }
+export async function resolvePrecise(key: string): Promise<string | null> { const entry = assets.get(candidates(key)[0]); const png = entry?.asset.variants.png; if (!entry || !png?.length) return splatSpriteUrl(key); return textureAssetUrl(entry.baseUrl, [...png].sort((a, b) => b.w - a.w)[0].path); }
