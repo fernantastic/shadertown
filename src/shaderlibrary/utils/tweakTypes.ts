@@ -50,6 +50,7 @@ const categoryByLabel = new Map<string, string>();
 const categoryTargetByLabel = new Map<string, { category: string }>();
 const textureUrlByLabel = new Map<string, { url: string }>();
 const textureUrlCommitRequests = new Set<string>();
+const textureLibrarySelectionRequests = new Map<string, string>();
 const textureBrowserClosers = new Map<string, () => void>();
 const libraryScrollInitialized = new Set<string>();
 const libraryScrollRequests = new Set<string>();
@@ -109,6 +110,13 @@ document.addEventListener("pointerdown", (event) => {
   }
 });
 
+document.addEventListener("click", (event) => {
+  const image = previewImage(event.target);
+  const uniformName = image?.dataset.texturePreviewUniform;
+  const key = image?.dataset.textureKey;
+  if (uniformName && key) textureLibrarySelectionRequests.set(uniformName, key);
+}, true);
+
 function queueTextureUrlCommit(target: EventTarget | null): void {
   if (!(target instanceof HTMLInputElement) || !target.closest(".texture_url_controls")) return;
   const uniformName = target.closest(".texture_picker")?.querySelector<HTMLElement>("[data-texture-selector-uniform]")?.dataset.textureSelectorUniform;
@@ -152,12 +160,20 @@ export function Texture(defaultKey: string): TweakRegister {
 
 registerTypeGUI("Texture", (prop, labelKey) => {
   const uniformName = textureUniformName(labelKey);
+  const sourceForValue = () =>
+    prop.value === WEBCAM_TEXTURE_KEY
+      ? "webcam"
+      : prop.value === UPLOAD_TEXTURE_KEY
+        ? "upload"
+        : isTextureUrl(prop.value)
+          ? "url"
+          : "library";
   GUI.PushId(typeof labelKey === "string" ? labelKey : String(labelKey));
   GUI.BeginGroup("texture_picker", "div.col.texture_picker");
   const browserOpen = GUI.Ref("texture_browser_open", false);
   const textureSource = GUI.Ref(
     "texture_source",
-    prop.value === WEBCAM_TEXTURE_KEY ? "webcam" : prop.value === UPLOAD_TEXTURE_KEY ? "upload" : isTextureUrl(prop.value) ? "url" : "library",
+    sourceForValue(),
   );
   const libraryTexture = GUI.Ref(
     "texture_library_value",
@@ -169,6 +185,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   }
   const setBrowserOpen = (open: boolean, scrollToTexture = false) => {
     browserOpen(open);
+    if (open) textureSource(sourceForValue());
     if (open && (scrollToTexture || !libraryScrollInitialized.has(uniformName))) {
       libraryScrollInitialized.add(uniformName);
       libraryScrollRequests.add(uniformName);
@@ -212,6 +229,15 @@ registerTypeGUI("Texture", (prop, labelKey) => {
     prop.value = libraryTexture();
   }
   changed = fileChanged || changed;
+  const requestedTexture = textureLibrarySelectionRequests.get(uniformName);
+  if (requestedTexture) {
+    textureLibrarySelectionRequests.delete(uniformName);
+    prop.value = requestedTexture;
+    libraryTexture(requestedTexture);
+    textureSource("library");
+    setBrowserOpen(false);
+    changed = true;
+  }
   GUI.EndGroup();
   GUI.BeginGroup("texture_actions", "div.row.texture_actions");
   if (GUI.ToggleButtonInput("<{menu}>", browserOpen)) setBrowserOpen(browserOpen());

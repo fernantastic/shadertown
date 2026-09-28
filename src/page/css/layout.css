@@ -39,8 +39,15 @@ main {
 .texture-cms-side { position: sticky; top: var(--page-padding); max-height: calc(100vh - 2 * var(--page-padding)); overflow: auto; }
 .texture-cms-side nav, .texture-cms-side nav > div { display: grid; }
 .texture-cms-side nav > div { grid-template-columns: minmax(0, 1fr) auto; }
-.texture-cms-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--control-margin); }
+.texture-cms-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--control-margin); }
 .texture-cms-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: var(--page-padding); }
+.texture-cms-item-open { display: grid; width: 100%; padding: 0; text-align: left; }
+.texture-cms-item-open > span:last-child { display: grid; gap: var(--control-margin); padding: var(--control-padding); }
+.texture-cms-item-preview { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: hidden; }
+.texture-cms-item-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.texture-cms-item-preview.stacked { margin: var(--control-margin); width: calc(100% - 2 * var(--control-margin)); }
+.texture-cms-item-preview.stacked img:nth-last-child(2) { transform: translate(-0.3rem, -0.3rem); }
+.texture-cms-item-preview.stacked img:nth-last-child(3) { transform: translate(-0.6rem, -0.6rem); }
 .texture-cms-grid article { min-width: 0; }
 .texture-cms-grid img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
 .texture-cms-grid article > div { display: grid; gap: var(--control-margin); padding: var(--control-padding); }
@@ -50,7 +57,7 @@ main {
 .texture-cms-fields .texture-cms-wide { grid-column: 1 / -1; }
 .texture-cms-dialog footer { margin-top: var(--page-padding); }
 .texture-cms-dialog footer span { flex: 1; }
-#cms-import-list > div { display: grid; grid-template-columns: 3rem minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--control-margin); align-items: center; }
+#cms-import-list > div { display: grid; grid-template-columns: 3rem minmax(8rem, 1fr) minmax(8rem, 1fr) minmax(7rem, 0.7fr) auto minmax(8rem, 1fr) auto; gap: var(--control-margin); align-items: center; }
 #cms-import-list img { width: 3rem; height: 3rem; object-fit: contain; }
 @media (max-width: 750px) { .texture-cms-workspace { grid-template-columns: 1fr; } .texture-cms-side { position: static; max-height: 14rem; } .texture-cms-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .texture-cms-head, .texture-cms-toolbar { align-items: flex-start; flex-wrap: wrap; } .texture-cms-filters { grid-template-columns: 1fr; } }
 

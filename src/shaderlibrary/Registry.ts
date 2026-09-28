@@ -84,7 +84,7 @@ const builtInExperimentLoaders = import.meta.glob<{
 }>("./projects/*/**/index.ts");
 
 const builtInTextureLoaders = import.meta.glob<string>(
-  "./projects/*/**/*.{webp,png,jpg,jpeg}",
+  "./projects/*/**/*.{webp,png,jpg,jpeg,hdr}",
   { query: "?url", eager: false, import: "default" },
 );
 

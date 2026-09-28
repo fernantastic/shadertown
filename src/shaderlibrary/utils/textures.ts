@@ -1,7 +1,7 @@
 import shaderlibraryManifest from "../assets/shaderlibrary-assets.json";
 import localManifest from "../../projects/restofus/assets/local-assets.json";
 import noWebcamUrl from "../assets/nowebcam.jpg?url";
-import { textureVariantUrl } from "./textureVariants";
+import { managedTextureVariants, textureVariantUrl } from "./textureVariants";
 
 export interface Variant { w: number; path: string }
 export interface TextureAsset { pack: string; w: number; h: number; depth: 8 | 16; alpha: boolean; colorSpace: "srgb" | "data"; tiling: boolean; master: boolean; sha256: string; variants: Record<string, Variant[]> }
@@ -56,32 +56,32 @@ export async function loadDepotTextures(): Promise<void> {
     if (!response.ok) return;
     const data = await response.json() as {
       packs?: Array<TexturePack & { id: string; keyspace: string }>;
-      textures?: Array<{ key: string; category: string; variants: Record<string, string>; format: "webp" | "jpg" | "png"; packId: string; colorSpace: "srgb" | "data"; tiling: boolean }>;
+      textures?: Array<{ key: string; category: string; variants: Record<string, string>; format: "webp" | "jpg" | "png" | "avif" | "hdr"; packId: string; colorSpace: "srgb" | "data"; tiling: boolean }>;
     };
     for (const pack of data.packs ?? []) depotPacks[pack.id] = pack;
     for (const texture of data.textures ?? []) {
-      if (!texture.key || assets.has(texture.key)) continue;
+      if (!texture.key) continue;
+      const existing = assets.has(texture.key);
       assets.set(texture.key, {
         baseUrl: "",
         asset: {
           pack: texture.packId,
           w: 0,
           h: 0,
-          depth: 8,
+          depth: texture.format === "hdr" ? 16 : 8,
           alpha: true,
           colorSpace: texture.colorSpace,
           tiling: texture.tiling,
           master: false,
           sha256: "",
-          variants: { [texture.format]: [
-            texture.variants["2048"] && { w: 2048, path: texture.variants["2048"] },
-            texture.variants["4096"] && { w: 4096, path: texture.variants["4096"] },
-          ].filter((variant): variant is Variant => Boolean(variant)) },
+          variants: managedTextureVariants(texture.format, texture.variants),
         },
       });
       if (texture.variants.preview) assetPreviewUrls.set(texture.key, texture.variants.preview);
-      (categories[texture.category] ??= []).push(texture.key);
-      allKeys.push(texture.key);
+      if (!existing) {
+        (categories[texture.category] ??= []).push(texture.key);
+        allKeys.push(texture.key);
+      }
     }
     for (const list of Object.values(categories)) list.sort((a, b) => a.localeCompare(b));
   } catch {

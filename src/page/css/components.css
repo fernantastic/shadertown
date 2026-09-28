@@ -1850,6 +1850,8 @@ button.icon-card:focus-visible {
 .texture-cms-head-actions { flex-wrap: wrap; }
 #cms-dirty { color: var(--accent-color); }
 .texture-cms-stats > div, .texture-cms-side, .texture-cms-main, .texture-cms-grid article { border: 1px solid var(--border-color); background: var(--surface-color); }
+.texture-cms-item-open { color: inherit; border: 0; background: transparent; }
+.texture-cms-item-preview.stacked { overflow: visible; background: var(--panel-color); box-shadow: 0.3rem 0.3rem 0 var(--surface-color), 0.6rem 0.6rem 0 var(--panel-color); }
 .texture-cms-stats strong { font-size: var(--font-size-larger); font-weight: 500; }
 .texture-cms-stats small { color: var(--muted-color); }
 .texture-cms-side, .texture-cms-main { padding: var(--page-padding); }

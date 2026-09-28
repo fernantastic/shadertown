@@ -2,6 +2,7 @@ import { RenderTexture } from "./ShaderPass";
 import {
   getTexturePreviewOverride,
   getTextureUrlRefresh,
+  getAsset,
   rememberRecentTextureUrl,
   NO_WEBCAM_URL,
   setTextureUrlFailure,
@@ -15,6 +16,7 @@ import { groupHasUniform, uniformKeys } from "./UniformParser";
 import type { TweakSchema } from "./tweaking/Tweaking";
 import { Webcam } from "./Webcam";
 import { loadUrlMedia, syncUrlMediaPreview, type UrlMedia } from "./utils/urlMedia";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 
 const coreIncludes = import.meta.glob("./includes/*.frag", {
   query: "?raw",
@@ -966,6 +968,11 @@ export class ShaderCanvas {
     this._textureSources.set(uniformName, key);
     this._urlMediaRefresh.set(uniformName, refresh);
     setTextureUrlFailure(uniformName);
+    if (isUrl && /\.hdr(?:$|[?#])/i.test(key)) {
+      this.webcam.deactivate(uniformName);
+      void this.setTexture(uniformName, key);
+      return;
+    }
     if (isUrl) {
       this.webcam.deactivate(uniformName);
       const controller = new AbortController();
@@ -1031,7 +1038,7 @@ export class ShaderCanvas {
     this.webcam.deactivate(uniformName);
     void splatSpriteUrl(key).then((url) => {
       if (this._textureSources.get(uniformName) === key) {
-        void this.setTexture(uniformName, url);
+        void this.setTexture(uniformName, url, getAsset(key)?.colorSpace);
       }
     });
   }
@@ -1076,7 +1083,15 @@ export class ShaderCanvas {
   }
 
   /** Load a 2D image and bind it as a sampler2D uniform */
-  async setTexture(uniformName: string, url: string): Promise<void> {
+  async setTexture(
+    uniformName: string,
+    url: string,
+    colorSpace: "srgb" | "data" = "data",
+  ): Promise<void> {
+    if (/\.hdr(?:$|[?#])/i.test(url)) {
+      await this.setHdrTexture(uniformName, url);
+      return;
+    }
     // Single source of truth for "is this texture loaded / loading?". Callers
     // (e.g. applyTweaks) fire this every frame; the dedup below makes that safe
     // and cheap, so no external "did I already request this?" cache is needed —
@@ -1147,7 +1162,14 @@ export class ShaderCanvas {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        colorSpace === "srgb" ? gl.SRGB8_ALPHA8 : gl.RGBA,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        img,
+      );
     } finally {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY);
     }
@@ -1167,6 +1189,67 @@ export class ShaderCanvas {
     const unit = existing ? existing.unit : this.nextTextureUnit++;
     this.additionalTextures.set(uniformName, { texture: tex, unit, url });
     this._pendingTextureLoads.delete(uniformName);
+  }
+
+  private async setHdrTexture(uniformName: string, url: string): Promise<void> {
+    if (this.additionalTextures.get(uniformName)?.url === url) return;
+    if (this._pendingTextureLoads.get(uniformName) === url) return;
+    if (this._failedTextureUrls.has(url)) return;
+    this._pendingTextureLoads.set(uniformName, url);
+
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(String(response.status));
+      const image = new HDRLoader().parse(await response.arrayBuffer());
+      if (this._pendingTextureLoads.get(uniformName) !== url) return;
+
+      const gl = this._gl;
+      if (gl.isContextLost()) {
+        this._pendingTextureLoads.delete(uniformName);
+        return;
+      }
+      const texture = gl.createTexture();
+      if (!texture) throw new Error("texture");
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      const mipmaps = gl.getExtension("EXT_color_buffer_float") !== null;
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA16F,
+        image.width,
+        image.height,
+        0,
+        gl.RGBA,
+        gl.HALF_FLOAT,
+        image.data,
+      );
+      gl.texParameteri(
+        gl.TEXTURE_2D,
+        gl.TEXTURE_MIN_FILTER,
+        mipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (mipmaps) gl.generateMipmap(gl.TEXTURE_2D);
+
+      const existing = this.additionalTextures.get(uniformName);
+      if (existing) gl.deleteTexture(existing.texture);
+      this.additionalTextures.set(uniformName, {
+        texture,
+        unit: existing ? existing.unit : this.nextTextureUnit++,
+        url,
+      });
+      this._pendingTextureLoads.delete(uniformName);
+    } catch {
+      if (this._pendingTextureLoads.get(uniformName) === url) {
+        this._pendingTextureLoads.delete(uniformName);
+      }
+      this._failedTextureUrls.add(url);
+      console.warn(
+        `Texture failed to load for ${uniformName} (${url}) — sampler left unbound.`,
+      );
+    }
   }
 
   /** Tear down the previous sketch's shader state. Shared by {@link loadShader}

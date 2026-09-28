@@ -27,11 +27,14 @@ export interface LibraryTexture {
   uploaded: string;
   previewUrl: string;
   variants: Record<string, string>;
-  format: "webp" | "jpg" | "png";
+  format: "webp" | "jpg" | "png" | "avif" | "hdr";
   packId: string;
   colorSpace: "srgb" | "data";
   tiling: boolean;
   source: string;
+  storage: "managed" | "legacy";
+  itemId?: string;
+  channel?: string;
 }
 
 export interface LibraryPack {
@@ -298,15 +301,31 @@ export async function saveLibraryPack(pack: LibraryPack): Promise<void> {
   }));
 }
 
-export async function uploadLibraryTexture(input: { category: string; name: string; variant: "preview" | "2048" | "4096"; format: "webp" | "jpg" | "png"; width: number; height: number; blob: Blob; packId: string; colorSpace: "srgb" | "data"; tiling: boolean; source: string }): Promise<void> {
+export async function uploadLibraryTexture(input: { category: string; name: string; itemId: string; channel: string; variant: "preview" | "2048" | "4096" | "hdr"; format: "webp" | "jpg" | "png" | "hdr"; width: number; height: number; blob: Blob; packId: string; colorSpace: "srgb" | "data"; tiling: boolean; source: string }): Promise<void> {
   const query = new URLSearchParams({ category: input.category, name: input.name, variant: input.variant, format: input.format, width: String(input.width), height: String(input.height) });
-  const metadata = JSON.stringify({ packId: input.packId, colorSpace: input.colorSpace, tiling: input.tiling, source: input.source });
+  const metadata = JSON.stringify({ packId: input.packId, itemId: input.itemId, channel: input.channel, colorSpace: input.colorSpace, tiling: input.tiling, source: input.source });
   const response = await fetch(`/api/admin/library?${query}`, { method: "PUT", headers: { "Content-Type": input.blob.type, "X-Texture-Metadata": encodeURIComponent(metadata) }, body: input.blob });
   await responseJson(response);
 }
 
 export async function deleteLibraryTexture(id: string): Promise<void> {
   await responseJson(await fetch(`/api/admin/library/${encodeURIComponent(id)}`, { method: "DELETE" }));
+}
+
+export async function updateLibraryTextureColorSpace(id: string, colorSpace: "srgb" | "data"): Promise<void> {
+  await responseJson(await fetch(`/api/admin/library/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ colorSpace }),
+  }));
+}
+
+export async function rebuildLibraryIndex(): Promise<{ textures: number; packs: number; revision: string }> {
+  return responseJson(await fetch("/api/admin/library/rebuild", { method: "POST" }));
+}
+
+export async function migrateLegacyLibrary(): Promise<{ textures: number; packs: number; revision: string }> {
+  return responseJson(await fetch("/api/admin/library/migrate-legacy", { method: "POST" }));
 }
 
 export async function adminData(): Promise<{ users: AdminUserRecord[]; sections: SectionRecord[]; categories: Array<{ name: string; description: string }>; classes: string[] }> {

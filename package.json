@@ -18,7 +18,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test:downsampling": "node --experimental-strip-types --test scripts/downsampling.test.mjs",
-    "test:library-manager": "node --experimental-strip-types --test scripts/library-manager.test.mjs",
+    "test:texture-library": "node --experimental-strip-types --test scripts/texture-library.test.mjs",
     "preview": "vite preview",
     "test:export-roundtrip": "node scripts/export-roundtrip.mjs",
     "test:auth": "node scripts/playwright-auth.mjs",

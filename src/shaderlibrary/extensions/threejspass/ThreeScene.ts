@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 
 /**
  * ThreeScene — lightweight wrapper around a Three.js scene, camera and
@@ -154,7 +155,9 @@ export class ThreeScene {
     if (cached) return rawOf(cached);
 
     const equirect = await new Promise<THREE.Texture>((resolve, reject) => {
-      const loader = new THREE.TextureLoader();
+      const loader = /\.hdr(?:$|[?#])/i.test(url)
+        ? new HDRLoader()
+        : new THREE.TextureLoader();
       // External skyboxes require anonymous CORS
       // request — otherwise the cube map taints the canvas and screenshot and
       // video export start throwing. Three defaults to "anonymous", but state
@@ -162,9 +165,9 @@ export class ThreeScene {
       loader.setCrossOrigin("anonymous");
       loader.load(url, resolve, undefined, reject);
     });
-    // JPG/PNG skyboxes are authored in sRGB; tagging keeps the cube visually
-    // close to the previous raw-copy converter under colour management.
-    equirect.colorSpace = THREE.SRGBColorSpace;
+    equirect.colorSpace = /\.hdr(?:$|[?#])/i.test(url)
+      ? THREE.LinearSRGBColorSpace
+      : THREE.SRGBColorSpace;
 
     const rt = new THREE.WebGLCubeRenderTarget(1024, {
       generateMipmaps: true,
