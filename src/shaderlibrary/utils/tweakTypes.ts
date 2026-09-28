@@ -29,11 +29,15 @@ export { Color } from "./colorPicker";
  * reference-based dirty/save detection works.
  */
 
+function stepKeyFrom(keys: readonly string[], current: string, dir: number): string {
+  if (keys.length === 0) return current;
+  const i = keys.indexOf(current);
+  if (i < 0) return dir < 0 ? keys[keys.length - 1] : keys[0];
+  return keys[(i + dir + keys.length) % keys.length];
+}
+
 function stepKey(current: string, dir: number): string {
-  if (allKeys.length === 0) return current;
-  const i = allKeys.indexOf(current);
-  const n = ((i < 0 ? 0 : i) + dir + allKeys.length) % allKeys.length;
-  return allKeys[n];
+  return stepKeyFrom(allKeys, current, dir);
 }
 
 function textureUrlFilename(url: string): string {
@@ -179,9 +183,16 @@ registerTypeGUI("Texture", (prop, labelKey) => {
     "texture_library_value",
     prop.value !== WEBCAM_TEXTURE_KEY && prop.value !== UPLOAD_TEXTURE_KEY && !isTextureUrl(prop.value) ? prop.value : DEFAULT_TEXTURE_KEY,
   );
+  const observedTexture = GUI.Ref("texture_library_observed_value", prop.value);
   const recentUrlsOpen = GUI.Ref("texture_recent_urls_open", false);
-  if (prop.value !== WEBCAM_TEXTURE_KEY && prop.value !== UPLOAD_TEXTURE_KEY && !isTextureUrl(prop.value)) {
+  if (
+    prop.value !== observedTexture() &&
+    prop.value !== WEBCAM_TEXTURE_KEY &&
+    prop.value !== UPLOAD_TEXTURE_KEY &&
+    !isTextureUrl(prop.value)
+  ) {
     libraryTexture(prop.value);
+    observedTexture(prop.value);
   }
   const setBrowserOpen = (open: boolean, scrollToTexture = false) => {
     browserOpen(open);
@@ -212,6 +223,28 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   const currentCategory = categoryByLabel.get(categoryKey) ?? libraryTexture().split("/")[0];
   const categoryTarget = categoryTargetByLabel.get(categoryKey) ?? { category: currentCategory };
   categoryTargetByLabel.set(categoryKey, categoryTarget);
+  const setLibraryTexture = (key: string) => {
+    const category = key.split("/")[0];
+    prop.value = key;
+    libraryTexture(key);
+    observedTexture(key);
+    categoryByLabel.set(categoryKey, category);
+    categoryTarget.category = category;
+    textureSource("library");
+  };
+  const setUrlTexture = (url: string) => {
+    const target = textureUrlByLabel.get(uniformName) ?? { url };
+    target.url = url;
+    textureUrlByLabel.set(uniformName, target);
+    prop.value = url;
+    textureSource("url");
+  };
+  const setLibraryActionTexture = (key: string) => {
+    if (key === WEBCAM_TEXTURE_KEY) {
+      prop.value = key;
+      textureSource("webcam");
+    } else setLibraryTexture(key);
+  };
   GUI.BeginGroup("category_file_row", "div.row.category_file_row");
   let changed = GUI.SelectInput(categoryTarget, "category", categoryOptions);
   if (categoryTarget.category !== currentCategory) {
@@ -227,38 +260,39 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   if (fileChanged || changed) {
     textureSource("library");
     prop.value = libraryTexture();
+    observedTexture(prop.value);
   }
   changed = fileChanged || changed;
   const requestedTexture = textureLibrarySelectionRequests.get(uniformName);
   if (requestedTexture) {
     textureLibrarySelectionRequests.delete(uniformName);
-    prop.value = requestedTexture;
-    libraryTexture(requestedTexture);
-    textureSource("library");
+    setLibraryTexture(requestedTexture);
     setBrowserOpen(false);
     changed = true;
   }
   GUI.EndGroup();
   GUI.BeginGroup("texture_actions", "div.row.texture_actions");
   if (GUI.ToggleButtonInput("<{menu}>", browserOpen)) setBrowserOpen(browserOpen());
-  if (GUI.ButtonInput('<{chevronLeft}>')) {
-    prop.value = stepKey(prop.value, -1);
-    textureSource("library");
-    libraryTexture(prop.value);
+  const actionSource = textureSource();
+  const recentUrls = getRecentTextureUrls();
+  const actionsDisabled = actionSource === "webcam" || actionSource === "upload" || (actionSource === "url" && recentUrls.length === 0);
+  if (GUI.ButtonInput(actionsDisabled ? '<{chevronLeft}>::[disabled]' : '<{chevronLeft}>')) {
+    if (actionSource === "url") setUrlTexture(stepKeyFrom(recentUrls, prop.value, -1));
+    else setLibraryActionTexture(stepKey(prop.value, -1));
     changed = true;
   }
-  if (GUI.ButtonInput('<{chevronRight}>')) {
-    prop.value = stepKey(prop.value, 1);
-    textureSource("library");
-    libraryTexture(prop.value);
+  if (GUI.ButtonInput(actionsDisabled ? '<{chevronRight}>::[disabled]' : '<{chevronRight}>')) {
+    if (actionSource === "url") setUrlTexture(stepKeyFrom(recentUrls, prop.value, 1));
+    else setLibraryActionTexture(stepKey(prop.value, 1));
     changed = true;
   }
-  if (GUI.ButtonInput("R")) {
-    prop.value = allKeys.length
-      ? allKeys[(Math.random() * allKeys.length) | 0]
-      : prop.value;
-    textureSource(prop.value === WEBCAM_TEXTURE_KEY ? "webcam" : "library");
-    if (prop.value !== WEBCAM_TEXTURE_KEY) libraryTexture(prop.value);
+  if (GUI.ButtonInput(actionsDisabled ? "R::[disabled]" : "R")) {
+    if (actionSource === "url") {
+      setUrlTexture(recentUrls[(Math.random() * recentUrls.length) | 0]);
+    } else {
+      const key = allKeys[(Math.random() * allKeys.length) | 0];
+      if (key) setLibraryActionTexture(key);
+    }
     changed = true;
   }
   GUI.EndGroup();
@@ -284,6 +318,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
       textureSource("library");
       recentUrlsOpen(false);
       prop.value = libraryTexture();
+      observedTexture(prop.value);
       changed = true;
     }
     if (GUI.ToggleButtonInput('webcam::"<span class=\'texture-source-icon\' data-icon=\'object camera photo picture film\'></span>Webcam".texture_source_button')) {
@@ -296,12 +331,6 @@ registerTypeGUI("Texture", (prop, labelKey) => {
       selectUrlInput = true;
       const target = textureUrlByLabel.get(uniformName);
       if (target?.url.trim()) prop.value = target.url.trim();
-      changed = true;
-    }
-    if (GUI.ToggleButtonInput('upload::"<span class=\'texture-source-icon\' data-icon=\'symbol plus add addition maths operators\'></span>Upload".texture_source_button')) {
-      textureSource("upload");
-      recentUrlsOpen(false);
-      prop.value = UPLOAD_TEXTURE_KEY;
       changed = true;
     }
     GUI.EndToggleGroup();
@@ -323,8 +352,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
         GUI.BeginGroup(`texture_grid_${category}`, "div.texture_library_grid");
         for (const key of keys) {
           if (GUI.ButtonInput(`<img src="${previewUrl(key)}" alt="${textureFilename(key)}" data-texture-preview-uniform="${uniformName}" data-texture-key="${key}" data-selected="${key === prop.value}" loading="lazy" decoding="async">`)) {
-            prop.value = key;
-            libraryTexture(key);
+            setLibraryTexture(key);
             setBrowserOpen(false);
             changed = true;
           }
