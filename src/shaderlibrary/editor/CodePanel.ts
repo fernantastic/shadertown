@@ -543,6 +543,7 @@ export async function setupCodePanel(
     lineNumbers: "on",
     scrollBeyondLastLine: false,
     renderWhitespace: "none",
+    copyWithSyntaxHighlighting: false,
     tabSize: 4,
     // The panel is narrow and docked; horizontal scrolling to read a long
     // line is worse than wrapping it.
