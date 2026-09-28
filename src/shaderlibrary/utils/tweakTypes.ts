@@ -346,7 +346,6 @@ registerTypeGUI("Texture", (prop, labelKey) => {
       GUI.EndGroup();
       GUI.BeginGroup("texture_library", "div.col.texture_library");
       for (const [category, keys] of Object.entries(categories)) {
-        if (category === WEBCAM_TEXTURE_KEY) continue;
         GUI.BeginGroup(`texture_category_${category}`, "section.col.texture_category");
         GUI.Html("h3.texture_category_heading", category);
         GUI.BeginGroup(`texture_grid_${category}`, "div.texture_library_grid");

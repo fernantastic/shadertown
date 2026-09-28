@@ -19,7 +19,7 @@ export const WEBCAM_TEXTURE_KEY = "webcam";
 export const UPLOAD_TEXTURE_KEY = "upload";
 export const NO_WEBCAM_URL = noWebcamUrl;
 export const DEFAULT_SKYBOX_KEY = "hdr/courtyard.png";
-export const allKeys: string[] = [DEFAULT_TEXTURE_KEY, WEBCAM_TEXTURE_KEY];
+export const allKeys: string[] = [DEFAULT_TEXTURE_KEY];
 const previewOverrides = new Map<string, string>();
 const textureUrlFailures = new Map<string, string>();
 const textureUrlRefreshes = new Map<string, number>();
@@ -105,7 +105,6 @@ export function setTextureUrlFailure(uniformName: string, url?: string): void {
 export function getTextureUrlFailure(uniformName: string): string | undefined {
   return textureUrlFailures.get(uniformName);
 }
-categories[WEBCAM_TEXTURE_KEY] = [WEBCAM_TEXTURE_KEY];
 for (const key of assets.keys()) { const category = key.split("/")[0]; (categories[category] ??= []).push(key); allKeys.push(key); }
 for (const list of Object.values(categories)) list.sort((a, b) => a.localeCompare(b));
 
