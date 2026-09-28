@@ -996,7 +996,7 @@ export class ShaderCanvas {
         const existing = this.additionalTextures.get(uniformName);
         media.update(this.time);
         const flipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean;
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         gl.bindTexture(gl.TEXTURE_2D, texture);
         try {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
@@ -1059,7 +1059,7 @@ export class ShaderCanvas {
     if (!changed) return;
     const gl = this._gl;
     const flipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean;
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.bindTexture(gl.TEXTURE_2D, entry.texture);
     try {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
@@ -1159,7 +1159,7 @@ export class ShaderCanvas {
       return;
     }
     const flipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean;
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     try {
       gl.texImage2D(
@@ -1212,6 +1212,13 @@ export class ShaderCanvas {
       if (!texture) throw new Error("texture");
       gl.bindTexture(gl.TEXTURE_2D, texture);
       const mipmaps = gl.getExtension("EXT_color_buffer_float") !== null;
+      const rowLength = image.width * 4;
+      const data = new Uint16Array(image.data.length);
+      for (let y = 0; y < image.height; y++) {
+        const sourceOffset = y * rowLength;
+        const targetOffset = (image.height - 1 - y) * rowLength;
+        data.set(image.data.subarray(sourceOffset, sourceOffset + rowLength), targetOffset);
+      }
       gl.texImage2D(
         gl.TEXTURE_2D,
         0,
@@ -1221,7 +1228,7 @@ export class ShaderCanvas {
         0,
         gl.RGBA,
         gl.HALF_FLOAT,
-        image.data,
+        data,
       );
       gl.texParameteri(
         gl.TEXTURE_2D,
