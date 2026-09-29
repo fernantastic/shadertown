@@ -5,7 +5,7 @@ import { managedTextureVariants, textureAssetUrl, textureVariantUrl } from "./te
 
 export interface Variant { w: number; path: string }
 export interface TextureAsset { pack: string; w: number; h: number; depth: 8 | 16; alpha: boolean; colorSpace: "srgb" | "data"; tiling: boolean; master: boolean; sha256: string; variants: Record<string, Variant[]> }
-export interface TexturePack { title: string; author: string; url: string; license: string; tags: string[]; requiresNotice?: string }
+export interface TexturePack { title: string; keyspace?: string; author: string; url: string; license: string; tags: string[]; requiresNotice?: string }
 interface TextureManifest { baseUrl: string; packs: Record<string, TexturePack>; assets: Record<string, TextureAsset> }
 
 const manifests = [shaderlibraryManifest, localManifest] as TextureManifest[];
@@ -14,6 +14,7 @@ const depotPacks: Record<string, TexturePack> = {};
 for (const manifest of manifests) for (const [key, asset] of Object.entries(manifest.assets)) if (!assets.has(key)) assets.set(key, { asset, baseUrl: manifest.baseUrl });
 
 export const categories: Record<string, string[]> = {};
+export const textureGroups: Array<{ category: string; keys: string[] }> = [];
 export const DEFAULT_TEXTURE_KEY = "default/yellow.png";
 export const WEBCAM_TEXTURE_KEY = "webcam";
 export const UPLOAD_TEXTURE_KEY = "upload";
@@ -46,6 +47,7 @@ export function forgetRecentTextureUrl(url: string): void {
   try { localStorage.setItem(recentTextureUrlsStorageKey, JSON.stringify(recentTextureUrls)); } catch { }
 }
 const assetPreviewUrls = new Map<string, string>();
+const storedCategoryByKey = new Map<string, string>();
 let depotTexturesLoaded = false;
 
 export async function loadDepotTextures(): Promise<void> {
@@ -61,6 +63,7 @@ export async function loadDepotTextures(): Promise<void> {
     for (const pack of data.packs ?? []) depotPacks[pack.id] = pack;
     for (const texture of data.textures ?? []) {
       if (!texture.key) continue;
+      storedCategoryByKey.set(texture.key, texture.category);
       const existing = assets.has(texture.key);
       assets.set(texture.key, {
         baseUrl: "",
@@ -84,6 +87,7 @@ export async function loadDepotTextures(): Promise<void> {
       }
     }
     for (const list of Object.values(categories)) list.sort((a, b) => a.localeCompare(b));
+    rebuildTextureGroups();
   } catch {
     depotTexturesLoaded = false;
   }
@@ -105,8 +109,33 @@ export function setTextureUrlFailure(uniformName: string, url?: string): void {
 export function getTextureUrlFailure(uniformName: string): string | undefined {
   return textureUrlFailures.get(uniformName);
 }
-for (const key of assets.keys()) { const category = key.split("/")[0]; (categories[category] ??= []).push(key); allKeys.push(key); }
-for (const list of Object.values(categories)) list.sort((a, b) => a.localeCompare(b));
+for (const key of assets.keys()) allKeys.push(key);
+
+export function getTextureCategory(key: string): string {
+  const entry = assets.get(key);
+  if (!entry) return key.split("/")[0];
+  const pack = depotPacks[entry.asset.pack] ?? manifests.find((manifest) => manifest.assets[key])?.packs[entry.asset.pack];
+  return pack?.keyspace ?? storedCategoryByKey.get(key) ?? key.split("/")[0];
+}
+
+function rebuildTextureGroups(): void {
+  for (const category of Object.keys(categories)) delete categories[category];
+  textureGroups.splice(0, textureGroups.length);
+  const groups = new Map<string, { category: string; keys: string[] }>();
+  for (const key of assets.keys()) {
+    const category = getTextureCategory(key);
+    const group = groups.get(category) ?? { category, keys: [] };
+    group.keys.push(key);
+    groups.set(category, group);
+  }
+  for (const group of groups.values()) {
+    group.keys.sort((a, b) => a.localeCompare(b));
+    categories[group.category] = group.keys;
+    textureGroups.push(group);
+  }
+}
+
+rebuildTextureGroups();
 
 export function setTexturePreviewOverride(uniformName: string, key?: string): void {
   if (key) previewOverrides.set(uniformName, key);

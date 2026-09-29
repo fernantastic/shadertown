@@ -3,6 +3,8 @@ import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import {
   allKeys,
   categories,
+  textureGroups,
+  getTextureCategory,
   DEFAULT_TEXTURE_KEY,
   previewUrl,
   getTextureUrlFailure,
@@ -58,7 +60,7 @@ const textureLibrarySelectionRequests = new Map<string, string>();
 const textureBrowserClosers = new Map<string, () => void>();
 const libraryScrollInitialized = new Set<string>();
 const libraryScrollRequests = new Set<string>();
-const categoryOptions = Object.fromEntries(["all", "default", ...Object.keys(categories)].map((name) => [name, name]));
+const categoryOptions = () => Object.fromEntries(["all", "default", ...Object.keys(categories)].map((name) => [name, name]));
 const mousePreviewStorageKey = "restofus:texture-mouse-preview";
 let mousePreviewEnabled = localStorage.getItem(mousePreviewStorageKey) !== "false";
 let texturePointerX = 0;
@@ -220,11 +222,11 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   GUI.Html("span.texture_name", textureFilename(prop.value));
   GUI.EndGroup();
   const categoryKey = uniformName;
-  const currentCategory = categoryByLabel.get(categoryKey) ?? libraryTexture().split("/")[0];
+  const currentCategory = categoryByLabel.get(categoryKey) ?? getTextureCategory(libraryTexture());
   const categoryTarget = categoryTargetByLabel.get(categoryKey) ?? { category: currentCategory };
   categoryTargetByLabel.set(categoryKey, categoryTarget);
   const setLibraryTexture = (key: string) => {
-    const category = key.split("/")[0];
+    const category = getTextureCategory(key);
     prop.value = key;
     libraryTexture(key);
     observedTexture(key);
@@ -246,7 +248,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
     } else setLibraryTexture(key);
   };
   GUI.BeginGroup("category_file_row", "div.row.category_file_row");
-  let changed = GUI.SelectInput(categoryTarget, "category", categoryOptions);
+  let changed = GUI.SelectInput(categoryTarget, "category", categoryOptions());
   if (categoryTarget.category !== currentCategory) {
     categoryByLabel.set(categoryKey, categoryTarget.category);
     const nextKeys = categoryTarget.category === "all" ? allKeys : categoryTarget.category === "default" ? [allKeys[0]] : categories[categoryTarget.category] ?? [];
@@ -345,11 +347,11 @@ registerTypeGUI("Texture", (prop, labelKey) => {
       }
       GUI.EndGroup();
       GUI.BeginGroup("texture_library", "div.col.texture_library");
-      for (const [category, keys] of Object.entries(categories)) {
-        GUI.BeginGroup(`texture_category_${category}`, "section.col.texture_category");
-        GUI.Html("h3.texture_category_heading", category);
-        GUI.BeginGroup(`texture_grid_${category}`, "div.texture_library_grid");
-        for (const key of keys) {
+      for (const group of textureGroups) {
+        GUI.BeginGroup(`texture_category_${group.category}`, "section.col.texture_category");
+        GUI.Html("h3.texture_category_heading", group.category);
+        GUI.BeginGroup(`texture_grid_${group.category}`, "div.texture_library_grid");
+        for (const key of group.keys) {
           if (GUI.ButtonInput(`<img src="${previewUrl(key)}" alt="${textureFilename(key)}" data-texture-preview-uniform="${uniformName}" data-texture-key="${key}" data-selected="${key === prop.value}" loading="lazy" decoding="async">`)) {
             setLibraryTexture(key);
             setBrowserOpen(false);

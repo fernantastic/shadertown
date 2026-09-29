@@ -3,6 +3,7 @@ import {
   getTexturePreviewOverride,
   getTextureUrlRefresh,
   getAsset,
+  previewUrl,
   rememberRecentTextureUrl,
   NO_WEBCAM_URL,
   setTextureUrlFailure,
@@ -1036,10 +1037,16 @@ export class ShaderCanvas {
     }
 
     this.webcam.deactivate(uniformName);
-    void splatSpriteUrl(key).then((url) => {
-      if (this._textureSources.get(uniformName) === key) {
-        void this.setTexture(uniformName, url, getAsset(key)?.colorSpace);
+    void splatSpriteUrl(key).then(async (url) => {
+      if (this._textureSources.get(uniformName) !== key) return;
+      const asset = getAsset(key);
+      const colorSpace = asset?.colorSpace;
+      const thumbnail = previewUrl(key);
+      if (thumbnail !== url) {
+        await this.setTexture(uniformName, thumbnail, colorSpace);
+        if (this._textureSources.get(uniformName) !== key) return;
       }
+      await this.setTexture(uniformName, url, colorSpace);
     });
   }
 
@@ -1179,6 +1186,7 @@ export class ShaderCanvas {
       gl.LINEAR_MIPMAP_LINEAR,
     );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    // Ignore texture tiling metadata for now; loaded textures always repeat.
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -1237,7 +1245,7 @@ export class ShaderCanvas {
       );
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       if (mipmaps) gl.generateMipmap(gl.TEXTURE_2D);
 
       const existing = this.additionalTextures.get(uniformName);
