@@ -165,6 +165,8 @@ export function tweaksFilePayload(
         : undefined,
       aspect: tweaks.sketchAspect ?? undefined,
       downsample: tweaks.sketchDownsample ?? undefined,
+      twoPass: tweaks.sketchTwoPass || undefined,
+      frameFeedback: tweaks.sketchFrameFeedback || undefined,
       fixedResolution: tweaks.canvas.fixedPassResolution,
       // Omitted entirely when nothing is locked, so the common case leaves no
       // trace in the file (same rule as `timelines` above).

@@ -182,7 +182,9 @@ export class ShaderPass {
   /** The three passes, each just a single RenderTexture. */
   private readonly color: RenderTexture;
   private readonly data: RenderTexture;
-  private readonly screen: RenderTexture;
+  private screen: RenderTexture;
+  private feedback: RenderTexture | null = null;
+  private feedbackEnabled = false;
 
   /**
    * The first-pass FBO. Colour is attachment 0; when colour and data are the
@@ -197,17 +199,25 @@ export class ShaderPass {
   /** Texture unit reservations (remain fixed for the life of the pass). */
   private colorUnit: number;
   private dataUnit: number;
+  private feedbackUnit: number;
 
   constructor(gl: WebGL2RenderingContext, colorUnit = 10, dataUnit = 11) {
     this.gl = gl;
     this.colorUnit = colorUnit;
     this.dataUnit = dataUnit;
+    this.feedbackUnit = dataUnit + 1;
     this.color = new RenderTexture(gl, "color");
     this.data = new RenderTexture(gl, "data");
     this.screen = new RenderTexture(gl, "color");
     // Fixed shader-contract uniform names for the first/second pass samplers.
     this.color.uniformName = "u_pass_1";
     this.data.uniformName = "u_pass_1_data";
+  }
+
+  setTextureUnits(color: number, data: number, feedback: number): void {
+    this.colorUnit = color;
+    this.dataUnit = data;
+    this.feedbackUnit = feedback;
   }
 
   /** Re-register externally-bound textures after a shader reload. Base no-op. */
@@ -371,6 +381,20 @@ export class ShaderPass {
   /** Toggle the mip chain for the second-pass (screen) texture. */
   setScreenMipmaps(value: boolean): void {
     this.screen.mipmaps = value;
+    if (this.feedback) this.feedback.mipmaps = value;
+  }
+
+  setFeedbackEnabled(value: boolean): void {
+    if (value === this.feedbackEnabled) return;
+    this.feedbackEnabled = value;
+    this.feedback?.dispose();
+    this.feedback = value ? new RenderTexture(this.gl, "color") : null;
+  }
+
+  resetFeedback(): void {
+    if (!this.feedbackEnabled) return;
+    this.screen.dispose();
+    this.feedback?.dispose();
   }
 
   /** Generate mipmaps for the colour + data textures (no-ops when off). */
@@ -382,14 +406,21 @@ export class ShaderPass {
   /** Create or recreate the screen target at the given pixel size. */
   ensureScreenSize(w: number, h: number): void {
     this.screen.ensureSize(w, h);
+    this.feedback?.ensureSize(w, h);
   }
 
   /** Bind the screen FBO as the current render target. */
   bindScreenFBO(): void {
-    if (!this.screen.fbo) return;
+    const target = this.feedbackEnabled ? this.feedback : this.screen;
+    if (!target?.fbo) return;
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.screen.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+  }
+
+  swapFeedback(): void {
+    if (!this.feedbackEnabled || !this.feedback) return;
+    [this.screen, this.feedback] = [this.feedback, this.screen];
   }
 
   /** Texture from the screen target (second-pass output). Used to present it. */
@@ -413,6 +444,10 @@ export class ShaderPass {
     };
     bind(this.color, this.colorUnit);
     bind(this.data, this.dataUnit);
+    if (this.feedbackEnabled) {
+      this.screen.uniformName = "u_previous_frame";
+      bind(this.screen, this.feedbackUnit);
+    }
   }
 
   /** Release all GPU resources held by this pass. */
@@ -429,6 +464,6 @@ export class ShaderPass {
     this.color.dispose();
     this.data.dispose();
     this.screen.dispose();
+    this.feedback?.dispose();
   }
 }
-

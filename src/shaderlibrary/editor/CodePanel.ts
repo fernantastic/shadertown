@@ -151,8 +151,8 @@ export interface CodePanelHost {
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
   setSketchAspect(ratio: number | null): void;
-  renderSettings(): { mainDownsample: number; downsampleOverridden: boolean; fixedResolution: number | null };
-  setRenderSettings(settings: { mainDownsample?: number | null; fixedResolution?: number | null }): void;
+  renderSettings(): { mainDownsample: number; downsampleOverridden: boolean; fixedResolution: number | null; twoPass: boolean; frameFeedback: boolean };
+  setRenderSettings(settings: { mainDownsample?: number | null; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean }): void;
   renderResolution(): { width: number; height: number } | null;
   /** Capture: render size, mirror window and recording. */
   capture: {
@@ -505,12 +505,14 @@ export async function setupCodePanel(
   const sketchAspect = sketchEl?.querySelector<HTMLSelectElement>("#code-sketch-aspect");
   const downsampleWarning = sketchEl?.querySelector<HTMLElement>("#code-downsample-warning");
   const downsampleResolution = sketchEl?.querySelector<HTMLElement>("#code-downsample-resolution");
+  const twoPassEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-two-pass-enabled");
+  const frameFeedbackEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-frame-feedback-enabled");
   // Monaco owns the element it is created in, so it gets its own child of
   // #code-editor and the actions row sits below it inside the same box —
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !downsampleWarning || !downsampleResolution) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !downsampleWarning || !downsampleResolution || !twoPassEnabled || !frameFeedbackEnabled) {
     return null;
   }
   const renderSettings = [...sketchEl.children];
@@ -1859,6 +1861,9 @@ export async function setupCodePanel(
     fixedResolutionEnabled.checked = state.fixedResolution !== null;
     fixedResolutionRow.hidden = !fixedResolutionEnabled.checked;
     fixedResolution.value = String(state.fixedResolution ?? 512);
+    twoPassEnabled.checked = state.twoPass;
+    frameFeedbackEnabled.checked = state.frameFeedback;
+    frameFeedbackEnabled.disabled = !state.twoPass;
     const globalDownsample = readUserSettings().downsampleOverride;
     const warnings = sketchRenderWarnings(state, globalDownsample ?? null);
     downsampleWarning.hidden = warnings.length === 0;
@@ -1870,6 +1875,8 @@ export async function setupCodePanel(
     mainDownsample.oninput = () => { host.setRenderSettings({ mainDownsample: Number(mainDownsample.value) }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
     fixedResolutionEnabled.onchange = () => { fixedResolutionRow.hidden = !fixedResolutionEnabled.checked; host.setRenderSettings({ fixedResolution: fixedResolutionEnabled.checked ? Number(fixedResolution.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
     fixedResolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(fixedResolution.value) }); renderSettingsDirty = true; syncSketchActions(); };
+    twoPassEnabled.onchange = () => { host.setRenderSettings({ twoPass: twoPassEnabled.checked }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
+    frameFeedbackEnabled.onchange = () => { host.setRenderSettings({ frameFeedback: frameFeedbackEnabled.checked }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
     sketchAspect.onchange = () => {
       const ratio = sketchAspect.value ? parseFloat(sketchAspect.value) : null;
       host.setSketchAspect(ratio);

@@ -464,6 +464,7 @@ export async function captureToMp4(
   canvas.setCaptureSize(size);
   canvas.setCaptureViewport(cropViewport(settings, size));
   canvas.captureFullRes = settings.fullRes;
+  canvas.resetFrameFeedback();
 
   const webm = settings.videoFormat === "webm";
   const output = new Output({
@@ -530,6 +531,7 @@ export async function captureToGif(
   canvas.setCaptureSize(size);
   canvas.setCaptureViewport(cropViewport(settings, size));
   canvas.captureFullRes = settings.fullRes;
+  canvas.resetFrameFeedback();
   const gif = GIFEncoder();
   const timelines = hooks.timelines().filter((tl) => tl.applied);
   const restore = timelines.map((tl) => ({ tl, t: tl.t, playing: tl.playing }));
@@ -586,6 +588,7 @@ export async function captureStill(
   canvas.setCaptureSize(size);
   canvas.setCaptureViewport(cropViewport(settings, size));
   canvas.captureFullRes = settings.fullRes;
+  canvas.resetFrameFeedback();
   try {
     await hooks.renderFrame();
   } finally {

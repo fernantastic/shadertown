@@ -16,6 +16,7 @@ in vec2 vUV;
 
 uniform sampler2D u_pass_1;
 uniform sampler2D u_pass_1_data;
+uniform sampler2D u_previous_frame;
 
 #ifdef USE_SECOND_PASS
 layout(location = 0) out vec4 fragColor;

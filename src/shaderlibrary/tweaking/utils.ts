@@ -43,6 +43,8 @@ export type VariationSnapshot = {
  *  regardless of which variation is selected. */
 export type SketchBaseline = {
   downsample?: number;
+  twoPass?: boolean;
+  frameFeedback?: boolean;
   fixedResolution?: number | null;
   sketch?: Record<string, any>;
   passes?: Record<string, any>;

@@ -56,6 +56,8 @@ export class Tweaking {
   /** The sketch's own framing aspect; null follows the canvas. */
   sketchAspect: number | null = null;
   sketchDownsample: number | null = null;
+  sketchTwoPass = false;
+  sketchFrameFeedback = false;
   /**
    * Value keys Randomize and Mutate must leave alone.
    *

@@ -43,7 +43,7 @@ function expandIncludes(source: string, depth = 0): string {
 
 export function sketchExportHtml(title: string, shader: string, tweaks: unknown, aspect: number | null, thumbnail = "thumbnail.jpg"): string {
   const fragment = expandIncludes(shader);
-  const aspectValue = aspect && Number.isFinite(aspect) ? aspect : 1;
+  const aspectValue = aspect && Number.isFinite(aspect) ? aspect : null;
   return `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -64,7 +64,7 @@ const saved=values(),locations=new Map();
 function locate(name){if(!locations.has(name))locations.set(name,gl.getUniformLocation(program,name));return locations.get(name)}
 function setUniform(name,value){const location=locate(name);if(!location)return;if(Array.isArray(value)){if(value.length===2)gl.uniform2fv(location,value);else if(value.length===3)gl.uniform3fv(location,value);else if(value.length===4)gl.uniform4fv(location,value);else if(value.length===1)gl.uniform1fv(location,value)}else if(typeof value==="number")gl.uniform1f(location,value)}
 let start=performance.now(),mouse=[0,0],drag=[0,0],down=0,last=[0,0];canvas.addEventListener("pointerdown",e=>{down=1;last=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)});canvas.addEventListener("pointerup",()=>down=0);canvas.addEventListener("pointermove",e=>{const r=canvas.getBoundingClientRect();mouse=[(e.clientX-r.left)/r.width,1-(e.clientY-r.top)/r.height];if(down){drag[0]+=(e.clientX-last[0])/r.width;drag[1]-=(e.clientY-last[1])/r.height;last=[e.clientX,e.clientY]}});
-function resize(){const dpr=devicePixelRatio||1,r=Math.min(innerWidth/innerHeight,aspect);canvas.width=Math.max(1,Math.round(innerHeight*r*dpr));canvas.height=Math.max(1,Math.round(innerHeight*dpr));}addEventListener("resize",resize);resize();
+function resize(){const dpr=devicePixelRatio||1;if(aspect){const r=Math.min(innerWidth/innerHeight,aspect);canvas.width=Math.max(1,Math.round(innerHeight*r*dpr));canvas.height=Math.max(1,Math.round(innerHeight*dpr))}else{canvas.width=Math.max(1,Math.round(innerWidth*dpr));canvas.height=Math.max(1,Math.round(innerHeight*dpr))}}addEventListener("resize",resize);resize();
 function frame(now){gl.viewport(0,0,canvas.width,canvas.height);const resolution=[canvas.width,canvas.height];setUniform("u_time",(now-start)/1000);setUniform("u_resolution",resolution);setUniform("u_mouse",mouse);setUniform("u_mouseButton",down);setUniform("u_drag",drag);setUniform("u_aspect",aspect);setUniform("u_pixelScale",1);for(const name in saved)setUniform(name,saved[name]);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);requestAnimationFrame(frame)}requestAnimationFrame(frame);
 </script>
 </html>`;

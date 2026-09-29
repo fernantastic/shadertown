@@ -197,14 +197,18 @@ export interface CanvasPass {
   readonly debugTextureNames?: Readonly<Record<number, string>>;
   readonly debugCubeTextureNames?: Readonly<Record<number, string>>;
   setLabels(color: string, data: string, screen: string): void;
+  setTextureUnits(color: number, data: number, feedback: number): void;
   setMipmaps(color: boolean, data: boolean): void;
   setScreenMipmaps(value: boolean): void;
+  setFeedbackEnabled(value: boolean): void;
+  resetFeedback(): void;
   resize(colorWidth: number, colorHeight: number, dataWidth: number, dataHeight: number): void;
   ensureSize(colorWidth: number, colorHeight: number, dataWidth?: number, dataHeight?: number): void;
   ensureScreenSize(width: number, height: number): void;
   bindColorFBO(): void;
   bindDataFBO(): void;
   bindScreenFBO(): void;
+  swapFeedback(): void;
   bindUniforms(): void;
   generateMipmaps(): void;
   reattachTextures(): void;
@@ -710,6 +714,7 @@ export class ShaderCanvas {
    * renders into this pass's FBO and samples its textures.
    */
   private _pass: CanvasPass | null = null;
+  frameFeedback = false;
   private _prevColorMipmaps = false;
   private _prevDataMipmaps = false;
   /** In single-pass mode, the downsampled color texture (if downsample < 1). */
@@ -735,6 +740,8 @@ export class ShaderCanvas {
     this._pass?.dispose();
     this._pass = pass;
     this._passMode = mode;
+    pass.setTextureUnits(this.nextTextureUnit++, this.nextTextureUnit++, this.nextTextureUnit++);
+    pass.setFeedbackEnabled(this.frameFeedback);
     this._cubemapConfigured = cubemapConfigured;
     // Label the pass textures here, where we know the mode. The dev panel reads
     // these back via getPasses() / getDebugViews().
@@ -753,7 +760,17 @@ export class ShaderCanvas {
     this._pass?.dispose();
     this._pass = null;
     this._passMode = PassMode.Single;
+    this.frameFeedback = false;
     this._cubemapConfigured = false;
+  }
+
+  setFrameFeedback(value: boolean): void {
+    this.frameFeedback = value;
+    this._pass?.setFeedbackEnabled(value);
+  }
+
+  resetFrameFeedback(): void {
+    this._pass?.resetFeedback();
   }
 
   private extParallel: { COMPLETION_STATUS_KHR: number } | null = null;
@@ -1273,6 +1290,7 @@ export class ShaderCanvas {
    *  textures) has to go with it. */
   private resetForLoad(fragSource: string): void {
     this.cancelPendingRecompile();
+    this._pass?.resetFeedback();
     // Clean up previous shader and second-pass resources
     if (this._chain) {
       this.disposeChain();
@@ -1318,6 +1336,7 @@ export class ShaderCanvas {
     for (const [, entry] of this.additionalCubeTextures) {
       entry.unit = this.nextTextureUnit++;
     }
+    this._pass?.setTextureUnits(this.nextTextureUnit++, this.nextTextureUnit++, this.nextTextureUnit++);
     // Re-register the pass's geo textures, which were just cleared above.
     this._pass?.reattachTextures();
   }
@@ -1577,11 +1596,12 @@ export class ShaderCanvas {
     this.cancelPendingRecompile();
 
     // When multi-pass, inject the define for the first-pass program
-    const firstPassSource = this.hasSecondPass
-      ? resolvedSource.replace(
-          /(#version[^\n]+\n)/,
-          "$1#define USE_SECOND_PASS 1\n",
-        )
+    const defines = [
+      this.hasSecondPass ? "#define USE_SECOND_PASS 1" : "",
+      this.frameFeedback ? "#define USE_FRAME_FEEDBACK 1" : "",
+    ].filter(Boolean).join("\n");
+    const firstPassSource = defines
+      ? resolvedSource.replace(/(#version[^\n]+\n)/, `$1${defines}\n`)
       : resolvedSource;
 
     const { program, vs, fs } = this.createProgramAsync(
@@ -1607,24 +1627,28 @@ export class ShaderCanvas {
   /** Compile the second-pass program from the same resolved source.
    *  Renames the original main() to main_first_pass() and appends a
    *  wrapper main() that calls main_pass_two(). */
-  private setupSecondPass(): void {
+  private setupSecondPass(): string | null {
     // Replace the first occurrence of 'void main(...)' with 'void main_first_pass(...)'
     // then append a new main() that calls main_pass_two().
     // Using a simple string search to avoid regex escape-character issues.
+    const defines = [
+      "#define USE_SECOND_PASS 1",
+      this.frameFeedback ? "#define USE_FRAME_FEEDBACK 1" : "",
+    ].filter(Boolean).join("\n");
+    const source = this.resolvedSource.replace(
+      /(#version[^\n]+\n)/,
+      `$1${defines}\n`,
+    );
     const searchStr = "void main(";
     const replaceStr = "void main_first_pass(";
-    const idx = this.resolvedSource.indexOf(searchStr);
+    const idx = source.indexOf(searchStr);
     if (idx === -1) {
-      console.warn(
-        "[ShaderCanvas] Could not find main() for second pass. Disabling.",
-      );
-      this._passMode = PassMode.Single;
-      return;
+      return "Could not find main() for second pass.";
     }
     const secondSource =
-      this.resolvedSource.slice(0, idx) +
+      source.slice(0, idx) +
       replaceStr +
-      this.resolvedSource.slice(idx + searchStr.length) +
+      source.slice(idx + searchStr.length) +
       "\n\nvoid main() { main_pass_two(); }\n";
 
     if (this.secondPassProgram) {
@@ -1638,6 +1662,7 @@ export class ShaderCanvas {
         secondSource.length,
         "chars )",
       );
+      return null;
     } catch (e) {
       console.error("[ShaderCanvas] Second-pass compile FAILED:", e);
       // Log first 200 chars of the generated source for diagnosis
@@ -1645,7 +1670,7 @@ export class ShaderCanvas {
         "[ShaderCanvas] Second-pass source head:",
         secondSource.slice(0, 200),
       );
-      this._passMode = PassMode.Single;
+      return e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -2481,7 +2506,7 @@ void main() {
         // reference aspect (screenSize already has it, being derived from the
         // crop rectangle) before anything is scaled into the output frame.
         const useScreenFbo =
-          crop !== null || screenSize.width < screenW || screenSize.height < screenH;
+          this.frameFeedback || crop !== null || screenSize.width < screenW || screenSize.height < screenH;
 
         // The render target, viewport, and u_resolution must all be the SAME
         // size. When downsampling we render into the screen RenderTexture at
@@ -2514,6 +2539,7 @@ void main() {
         this.program = mainProgram;
 
         if (useScreenFbo) {
+          this._pass.swapFeedback();
           // Upscale the downsampled second-pass output to the full canvas with a
           // textured fullscreen draw. (blitFramebuffer can't target the default
           // framebuffer when it is multisampled — antialias:true — which raises
@@ -2952,14 +2978,22 @@ void main() {
       gl.deleteProgram(p.program);
     }
 
-    if (this.hasSecondPass) {
+    let secondPassError: string | null = null;
+    if (linked && this.hasSecondPass) {
       // Rebuild second-pass program from the new resolved source
       // FBO/textures are managed by the experiment's ShaderPass — no need
       // to recreate them here.
-      this.setupSecondPass();
+      secondPassError = this.setupSecondPass();
+      if (secondPassError) {
+        this.onRecompileError?.(secondPassError);
+        p.onError?.(secondPassError);
+      }
     }
 
-    if (linked) p.onReady();
+    if (linked && !secondPassError) {
+      this._pass?.resetFeedback();
+      p.onReady();
+    }
 
     for (const [name, vals] of prevPending) {
       if (!this.pendingUniforms.has(name)) {

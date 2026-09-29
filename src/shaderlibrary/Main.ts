@@ -5,11 +5,13 @@ import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
 import {
   ShaderCanvas,
+  PassMode,
   includeFiles,
   sketchIncludeFiles,
   registerProjectIncludes,
   registerSketchIncludes,
 } from "./ShaderCanvas";
+import { ShaderPass } from "./ShaderPass";
 import {
   categoryOrder,
   experiments,
@@ -744,6 +746,11 @@ function onlineDefinition(
 
         init(ctx: ExperimentContext): void {
           this.ctx = ctx;
+          const baseline = (sketch.tweaks as TweaksFile).baseline;
+          if (baseline.twoPass) {
+            ctx.canvas.attachPass(new ShaderPass(ctx.canvas.webglContext), PassMode.TwoPass);
+            ctx.canvas.setFrameFeedback(baseline.frameFeedback ?? false);
+          }
           ctx.canvas.loadShader(sketch.shader);
         }
 
@@ -1271,6 +1278,11 @@ async function restoreCurrentRevision(): Promise<void> {
 
 async function exportActiveSketch(): Promise<void> {
   if (!activeExperimentId) return;
+  const payload = tweaks.filePayload();
+  if (payload.baseline.twoPass) {
+    window.alert("Standalone export is not available for second-pass or previous-frame feedback sketches yet.");
+    return;
+  }
   const files = await codePanel?.snapshotFiles() ?? {};
   let shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
   if (!shader) {
@@ -1280,8 +1292,8 @@ async function exportActiveSketch(): Promise<void> {
   }
   const archive: Record<string, string | Uint8Array> = {
     "shader.frag": shader,
-    "tweaks.json": JSON.stringify(tweaks.filePayload(), null, 2),
-    "index.html": sketchExportHtml(runtimeSketch?.title ?? activeExperimentId, shader, tweaks.filePayload(), tweaks.sketchAspect),
+    "tweaks.json": JSON.stringify(payload, null, 2),
+    "index.html": sketchExportHtml(runtimeSketch?.title ?? activeExperimentId, shader, payload, tweaks.sketchAspect),
   };
   const thumbnail = await thumbnailUrlFor(activeExperimentId);
   if (thumbnail) {
@@ -2182,6 +2194,14 @@ async function performLaunch(
   if (runtimeSketch?.id === activeExperimentId && !runtimeSketch.draftRecovered) {
     runtimeSketch.savedTweaksSignature = JSON.stringify(tweaks.filePayload());
   }
+  if (runtimeSketch && tweaks.sketchTwoPass !== shaderCanvas.hasSecondPass) {
+    shaderCanvas.clearPass();
+    if (tweaks.sketchTwoPass) shaderCanvas.attachPass(new ShaderPass(shaderCanvas.webglContext), PassMode.TwoPass);
+    shaderCanvas.setFrameFeedback(tweaks.sketchTwoPass && tweaks.sketchFrameFeedback);
+    shaderCanvas.loadShader(runtimeSketch.shaderSource);
+  } else if (runtimeSketch) {
+    shaderCanvas.setFrameFeedback(tweaks.sketchTwoPass && tweaks.sketchFrameFeedback);
+  }
   applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   startCollaborativeRuntime();
 
@@ -2965,6 +2985,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     Debug.showError(msg);
     codePanel?.setCompileError(msg);
   };
+  shaderCanvas.onRecompileSuccess = () => {
+    Debug.clear();
+    codePanel?.setCompileError(null);
+  };
   resetPassSettings(shaderCanvas);
   input = new Input(canvasEl);
   audio = new Audio();
@@ -3198,14 +3222,38 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             mainDownsample: tweaks?.sketchDownsample ?? readUserSettings().downsampleOverride ?? (window.matchMedia("(max-width: 700px)").matches ? 0.5 : SHADER_PIXEL_SCALE),
             downsampleOverridden: tweaks?.sketchDownsample != null,
             fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
+            twoPass: tweaks?.sketchTwoPass ?? false,
+            frameFeedback: tweaks?.sketchFrameFeedback ?? false,
           }),
           setRenderSettings: (settings) => {
             if (!shaderCanvas) return;
+            const applyTwoPass = (enabled: boolean) => {
+              if (!runtimeSketch || enabled === shaderCanvas.hasSecondPass) return;
+              shaderCanvas.clearPass();
+              if (enabled) shaderCanvas.attachPass(new ShaderPass(shaderCanvas.webglContext), PassMode.TwoPass);
+              Debug.clear();
+              codePanel?.setCompileError(null);
+              shaderCanvas.loadShader(runtimeSketch.shaderSource);
+            };
             if (settings.mainDownsample !== undefined) {
               tweaks.sketchDownsample = settings.mainDownsample;
               applyDownsample(shaderCanvas, tweaks.sketchDownsample);
             }
             if (settings.fixedResolution !== undefined) shaderCanvas.fixedPassResolution = settings.fixedResolution;
+            if (settings.twoPass !== undefined && settings.twoPass !== tweaks.sketchTwoPass) {
+              tweaks.sketchTwoPass = settings.twoPass;
+              if (!settings.twoPass) tweaks.sketchFrameFeedback = false;
+              applyTwoPass(settings.twoPass);
+            }
+            if (settings.frameFeedback !== undefined) {
+              tweaks.sketchFrameFeedback = settings.frameFeedback && tweaks.sketchTwoPass;
+              shaderCanvas.setFrameFeedback(tweaks.sketchFrameFeedback);
+              if (runtimeSketch) {
+                Debug.clear();
+                codePanel?.setCompileError(null);
+                shaderCanvas.loadShader(runtimeSketch.shaderSource);
+              }
+            }
             shaderCanvas.resize();
           },
           renderResolution: () => {
@@ -3224,6 +3272,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               render: {
                 mainDownsample: tweaks.sketchDownsample,
                 fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
+                twoPass: tweaks.sketchTwoPass,
+                frameFeedback: tweaks.sketchFrameFeedback,
               },
             }),
           savedSketchSnapshot: () => runtimeSketch
@@ -3233,6 +3283,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 render: {
                   mainDownsample: runtimeSketch.loadedTweaks.baseline.downsample ?? null,
                   fixedResolution: runtimeSketch.loadedTweaks.baseline.fixedResolution ?? null,
+                  twoPass: runtimeSketch.loadedTweaks.baseline.twoPass ?? false,
+                  frameFeedback: runtimeSketch.loadedTweaks.baseline.frameFeedback ?? false,
                 },
               })
             : null,
@@ -3240,14 +3292,22 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             const snap = JSON.parse(json) as {
               aspect: number | null;
               timelines: typeof tweaks.dataTimelines;
-              render?: { mainDownsample?: number; fixedResolution?: number | null };
+              render?: { mainDownsample?: number; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean };
             };
             tweaks.sketchAspect = snap.aspect;
             tweaks.sketchDownsample = snap.render?.mainDownsample ?? null;
+            tweaks.sketchTwoPass = snap.render?.twoPass ?? false;
+            tweaks.sketchFrameFeedback = snap.render?.frameFeedback ?? false;
             tweaks.dataTimelines = snap.timelines.slice();
             if (snap.render) {
               if (snap.render.mainDownsample !== undefined && shaderCanvas) applyDownsample(shaderCanvas, snap.render.mainDownsample);
               if (shaderCanvas && snap.render.fixedResolution !== undefined) shaderCanvas.fixedPassResolution = snap.render.fixedResolution;
+              if (shaderCanvas && runtimeSketch && tweaks.sketchTwoPass !== shaderCanvas.hasSecondPass) {
+                shaderCanvas.clearPass();
+                if (tweaks.sketchTwoPass) shaderCanvas.attachPass(new ShaderPass(shaderCanvas.webglContext), PassMode.TwoPass);
+                shaderCanvas.loadShader(runtimeSketch.shaderSource);
+              }
+              shaderCanvas?.setFrameFeedback(tweaks.sketchTwoPass && tweaks.sketchFrameFeedback);
               shaderCanvas?.resize();
             }
             // Timelines the snapshot no longer has were added since the last
