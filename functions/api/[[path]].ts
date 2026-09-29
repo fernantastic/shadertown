@@ -1,6 +1,10 @@
+import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
+import { inferTextureChannel, inferTextureItemId } from "../../src/shaderlibrary/utils/textureMetadata";
+
 interface Env {
   DB: D1Database;
   ROOMS: DurableObjectNamespace;
+  TEXTURES: R2Bucket;
 }
 
 interface AppUser {
@@ -71,6 +75,520 @@ function json(data: unknown, status = 200, headers?: HeadersInit): Response {
 
 function error(message: string, status = 400, headers?: HeadersInit): Response {
   return json({ error: message }, status, headers);
+}
+
+const texturePrefix = "library/";
+const texturePacksKey = "library-packs.json";
+const textureIndexKey = "library-index.json";
+
+interface LibraryPack {
+  id: string;
+  keyspace: string;
+  title: string;
+  author: string;
+  url: string;
+  license: string;
+  tags: string[];
+  requiresNotice?: string;
+}
+
+interface LibraryTexture {
+  id: string;
+  key: string;
+  category: string;
+  name: string;
+  size: number;
+  uploaded: string;
+  previewUrl: string;
+  variants: Record<string, string>;
+  variantSizes: Record<string, number>;
+  format: "webp" | "jpg" | "png" | "avif" | "hdr";
+  packId: string;
+  colorSpace: "srgb" | "data";
+  tiling: boolean;
+  source: string;
+  storage: "managed" | "legacy";
+  itemId?: string;
+  channel?: string;
+}
+
+interface LibraryIndex {
+  version: 1;
+  revision: string;
+  generated: string;
+  textures: LibraryTexture[];
+  packs: LibraryPack[];
+}
+
+interface LegacyLibraryManifest {
+  baseUrl: string;
+  packs: Record<string, Omit<LibraryPack, "id">>;
+  assets: Record<string, {
+    pack: string;
+    colorSpace: "srgb" | "data";
+    tiling: boolean;
+    variants: Record<string, Array<{ w: number; path: string }>>;
+  }>;
+}
+
+function textureName(value: string): string {
+  return value.toLowerCase().trim().replace(/\.[^.]+$/, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 100);
+}
+
+function textureCategory(value: string): string {
+  return textureName(value).slice(0, 50);
+}
+
+async function legacyLibraryPacks(env: Env): Promise<Record<string, LibraryPack>> {
+  const object = await env.TEXTURES.get(texturePacksKey);
+  if (!object) return {};
+  return object.json<Record<string, LibraryPack>>().catch(() => ({}));
+}
+
+async function readLibraryIndex(env: Env): Promise<{ index: LibraryIndex; etag: string } | null> {
+  const object = await env.TEXTURES.get(textureIndexKey);
+  if (!object) return null;
+  try {
+    const index = await object.json<LibraryIndex>();
+    if (index.version !== 1 || !Array.isArray(index.textures) || !Array.isArray(index.packs)) return null;
+    for (const texture of index.textures) {
+      texture.storage ??= "managed";
+      texture.itemId ??= inferTextureItemId(texture.name);
+      texture.channel ??= inferTextureChannel(texture.name);
+    }
+    return { index, etag: object.etag };
+  } catch {
+    return null;
+  }
+}
+
+async function scanLibraryIndex(env: Env, existingPacks?: LibraryPack[]): Promise<LibraryIndex> {
+  const objects: R2Object[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await env.TEXTURES.list({ prefix: texturePrefix, cursor, include: ["customMetadata"] });
+    objects.push(...page.objects.filter((object) => /\.(webp|jpe?g|png|hdr)$/i.test(object.key)));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  const grouped = new Map<string, { category: string; name: string; size: number; uploaded: Date; variants: Record<string, string>; variantSizes: Record<string, number>; format: "webp" | "jpg" | "png" | "hdr"; packId: string; colorSpace: "srgb" | "data"; tiling: boolean; source: string; itemId: string; channel: string }>();
+  for (const object of objects) {
+    const relative = object.key.slice(texturePrefix.length);
+    const slash = relative.indexOf("/");
+    if (slash < 1) continue;
+    const category = relative.slice(0, slash);
+    const filename = relative.slice(slash + 1);
+    const match = filename.match(/^(.*)@(preview|2048|4096|hdr)\.(webp|jpe?g|png|hdr)$/i);
+    const name = match?.[1] ?? filename.replace(/\.(webp|jpe?g|png|hdr)$/i, "");
+    const variant = match?.[2]?.toLowerCase() ?? "2048";
+    const matchedFormat = match?.[3]?.toLowerCase().replace("jpeg", "jpg");
+    const format: "webp" | "jpg" | "png" | "hdr" = matchedFormat === "jpg" || matchedFormat === "png" || matchedFormat === "hdr" ? matchedFormat : "webp";
+    const id = `${category}/${name}`;
+    const metadata = object.customMetadata ?? {};
+    const texture = grouped.get(id) ?? { category, name, size: 0, uploaded: object.uploaded, variants: {}, variantSizes: {}, format, packId: metadata.packId ?? "", colorSpace: metadata.colorSpace === "data" ? "data" : "srgb", tiling: metadata.tiling === "true", source: metadata.source ?? "", itemId: metadata.itemId ?? inferTextureItemId(name), channel: metadata.channel ?? inferTextureChannel(name) };
+    texture.size += object.size;
+    if (object.uploaded > texture.uploaded) {
+      texture.uploaded = object.uploaded;
+      texture.format = format;
+    }
+    texture.variants[variant] = `/api/assets/${object.key}?v=${object.uploaded.getTime()}`;
+    texture.variantSizes[variant] = object.size;
+    grouped.set(id, texture);
+  }
+  const textures = [...grouped.entries()].map(([id, texture]) => ({
+    id,
+    key: `${id}.png`,
+    category: texture.category,
+    name: texture.name,
+    size: texture.size,
+    uploaded: texture.uploaded.toISOString(),
+    previewUrl: texture.variants.preview ?? texture.variants["2048"] ?? texture.variants["4096"] ?? texture.variants.hdr,
+    variants: texture.variants,
+    variantSizes: texture.variantSizes,
+    format: texture.format,
+    packId: texture.packId,
+    colorSpace: texture.colorSpace,
+    tiling: texture.tiling,
+    source: texture.source,
+    storage: "managed" as const,
+    itemId: texture.itemId,
+    channel: texture.channel,
+  }));
+  textures.sort((a, b) => a.key.localeCompare(b.key));
+  const now = new Date().toISOString();
+  const packs = existingPacks ?? Object.values(await legacyLibraryPacks(env));
+  return { version: 1, revision: crypto.randomUUID(), generated: now, textures, packs: [...packs].sort((a, b) => a.title.localeCompare(b.title)) };
+}
+
+async function writeLibraryIndex(env: Env, index: LibraryIndex, etag?: string): Promise<boolean> {
+  index.revision = crypto.randomUUID();
+  index.generated = new Date().toISOString();
+  const result = await env.TEXTURES.put(textureIndexKey, JSON.stringify(index), {
+    httpMetadata: { contentType: "application/json", cacheControl: "public, max-age=60, stale-while-revalidate=300" },
+    onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: "*" },
+  });
+  return result !== null;
+}
+
+async function ensureLibraryIndex(env: Env): Promise<LibraryIndex> {
+  const stored = await readLibraryIndex(env);
+  if (stored) return stored.index;
+  const index = await scanLibraryIndex(env);
+  const existing = await env.TEXTURES.head(textureIndexKey);
+  if (await writeLibraryIndex(env, index, existing?.etag)) return index;
+  return (await readLibraryIndex(env))?.index ?? index;
+}
+
+async function updateLibraryIndex(env: Env, update: (index: LibraryIndex) => void): Promise<LibraryIndex> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const stored = await readLibraryIndex(env);
+    const index = structuredClone(stored?.index ?? await scanLibraryIndex(env));
+    update(index);
+    index.textures.sort((a, b) => a.key.localeCompare(b.key));
+    index.packs.sort((a, b) => a.title.localeCompare(b.title));
+    const etag = stored?.etag ?? (await env.TEXTURES.head(textureIndexKey))?.etag;
+    if (await writeLibraryIndex(env, index, etag)) return index;
+  }
+  throw new Error("Library index changed concurrently");
+}
+
+async function libraryPacks(env: Env): Promise<Record<string, LibraryPack>> {
+  const stored = await readLibraryIndex(env);
+  const packs = stored?.index.packs ?? Object.values(await legacyLibraryPacks(env));
+  return Object.fromEntries(packs.map((pack) => [pack.id, pack]));
+}
+
+async function saveLibraryPack(request: Request, env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const body = await requestBody(request);
+  const id = textureName(String(body.id ?? ""));
+  const keyspace = textureCategory(String(body.keyspace ?? ""));
+  const title = String(body.title ?? "").trim().slice(0, 160);
+  if (!id || id !== body.id || !keyspace || !title) return error("Pack ID, keyspace, and title are required");
+  const pack: LibraryPack = {
+    id,
+    keyspace,
+    title,
+    author: String(body.author ?? "").trim().slice(0, 200),
+    url: String(body.url ?? "").trim().slice(0, 500),
+    license: String(body.license ?? "").trim().slice(0, 100),
+    tags: Array.isArray(body.tags) ? body.tags.map(String).map((tag) => tag.trim()).filter(Boolean).slice(0, 30) : [],
+  };
+  const notice = String(body.requiresNotice ?? "").trim().slice(0, 2000);
+  if (notice) pack.requiresNotice = notice;
+  const packs = await libraryPacks(env);
+  packs[id] = pack;
+  await env.TEXTURES.put(texturePacksKey, JSON.stringify(packs), { httpMetadata: { contentType: "application/json", cacheControl: "no-store" } });
+  await updateLibraryIndex(env, (index) => {
+    index.packs = [...index.packs.filter((entry) => entry.id !== id), pack];
+  });
+  return json({ pack });
+}
+
+async function deleteLibraryPack(env: Env, user: AppUser, id: string): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const packs = await libraryPacks(env);
+  if (!packs[id]) return error("Pack not found", 404);
+  const library = await listLibrary(env);
+  const data = await library.json() as { textures: Array<{ packId: string }> };
+  if (data.textures.some((texture) => texture.packId === id)) return error("Delete or move the pack's textures first", 409);
+  delete packs[id];
+  await env.TEXTURES.put(texturePacksKey, JSON.stringify(packs), { httpMetadata: { contentType: "application/json", cacheControl: "no-store" } });
+  await updateLibraryIndex(env, (index) => {
+    index.packs = index.packs.filter((pack) => pack.id !== id);
+  });
+  return json({ ok: true });
+}
+
+async function listLibrary(env: Env): Promise<Response> {
+  const index = await ensureLibraryIndex(env);
+  return json({ textures: index.textures, packs: index.packs, revision: index.revision, generated: index.generated }, 200, { "Cache-Control": "no-cache" });
+}
+
+async function rebuildLibraryIndex(env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const stored = await readLibraryIndex(env);
+  const rebuilt = await scanLibraryIndex(env, stored?.index.packs);
+  const legacyTextures = stored?.index.textures.filter((texture) => texture.storage === "legacy") ?? [];
+  rebuilt.textures = [...legacyTextures, ...rebuilt.textures.filter((texture) => !legacyTextures.some((legacy) => legacy.key === texture.key))];
+  const etag = stored?.etag ?? (await env.TEXTURES.head(textureIndexKey))?.etag;
+  const written = await writeLibraryIndex(env, rebuilt, etag);
+  if (!written) return error("Library changed while rebuilding; try again", 409);
+  return json({ ok: true, textures: rebuilt.textures.length, packs: rebuilt.packs.length, revision: rebuilt.revision });
+}
+
+function legacyTextureEntries(): LibraryTexture[] {
+  const manifest = legacyLibraryManifest as LegacyLibraryManifest;
+  const assetUrl = (path: string) => `${manifest.baseUrl.replace(/\/$/, "")}/${path.replace(/^\//, "")}`;
+  const previewFormats = ["webp", "avif", "jpg", "png"];
+  const textureFormats = ["hdr", "avif", "webp", "jpg", "png"] as const;
+  return Object.entries(manifest.assets).flatMap(([key, asset]) => {
+    const format = textureFormats.find((candidate) => asset.variants[candidate]?.length);
+    if (!format) return [];
+    const selected = [...asset.variants[format]].sort((a, b) => a.w - b.w);
+    const preview = previewFormats.flatMap((candidate) => asset.variants[candidate] ?? []).sort((a, b) => a.w - b.w)[0] ?? selected[0];
+    const variants = Object.fromEntries(selected.map((variant) => [String(variant.w), assetUrl(variant.path)]));
+    const id = key.replace(/\.[^.]+$/, "");
+    const slash = id.indexOf("/");
+    return [{
+      id,
+      key,
+      category: slash > 0 ? id.slice(0, slash) : "textures",
+      name: slash > 0 ? id.slice(slash + 1) : id,
+      size: 0,
+      uploaded: "",
+      previewUrl: assetUrl(preview.path),
+      variants,
+      variantSizes: {},
+      format,
+      packId: asset.pack,
+      colorSpace: asset.colorSpace,
+      tiling: asset.tiling,
+      source: "",
+      storage: "legacy",
+      itemId: inferTextureItemId(id),
+      channel: inferTextureChannel(id),
+    }];
+  });
+}
+
+async function migrateLegacyLibrary(env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const manifest = legacyLibraryManifest as LegacyLibraryManifest;
+  const legacyPacks = Object.entries(manifest.packs).map(([id, pack]) => ({ id, ...pack }));
+  const legacyTextures = legacyTextureEntries();
+  const index = await updateLibraryIndex(env, (current) => {
+    const managedKeys = new Set(current.textures.filter((texture) => texture.storage === "managed").map((texture) => texture.key));
+    current.textures = [...current.textures.filter((texture) => texture.storage === "managed"), ...legacyTextures.filter((texture) => !managedKeys.has(texture.key))];
+    const currentPacks = new Map(current.packs.map((pack) => [pack.id, pack]));
+    for (const pack of legacyPacks) if (!currentPacks.has(pack.id)) currentPacks.set(pack.id, pack);
+    current.packs = [...currentPacks.values()];
+  });
+  await env.TEXTURES.put(texturePacksKey, JSON.stringify(Object.fromEntries(index.packs.map((pack) => [pack.id, pack]))), { httpMetadata: { contentType: "application/json", cacheControl: "no-store" } });
+  return json({ ok: true, textures: legacyTextures.length, packs: legacyPacks.length, revision: index.revision });
+}
+
+async function uploadLibraryTexture(request: Request, env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const url = new URL(request.url);
+  const category = textureCategory(url.searchParams.get("category") ?? "");
+  const name = textureName(url.searchParams.get("name") ?? "");
+  const variant = url.searchParams.get("variant") ?? "";
+  const format = url.searchParams.get("format") ?? "";
+  const contentTypes: Record<string, string> = { webp: "image/webp", jpg: "image/jpeg", png: "image/png", hdr: "image/vnd.radiance" };
+  if (!category || !name || !/^(preview|2048|4096|hdr)$/.test(variant) || !contentTypes[format]) return error("Category, name, variant, and format are required");
+  if (request.headers.get("content-type")?.split(";", 1)[0] !== contentTypes[format]) return error("Image content type does not match its format", 415);
+  const contentLength = Number(request.headers.get("content-length") ?? 0);
+  if (contentLength > 50 * 1024 * 1024) return error("Texture exceeds the 50 MB limit", 413);
+  const body = await request.arrayBuffer();
+  if (!body.byteLength || body.byteLength > 50 * 1024 * 1024) return error("Texture exceeds the 50 MB limit", 413);
+  const objectKey = `${texturePrefix}${category}/${name}@${variant}.${format}`;
+  let metadata: { packId?: string; itemId?: string; channel?: string; colorSpace?: string; tiling?: boolean; source?: string } = {};
+  try {
+    metadata = JSON.parse(decodeURIComponent(request.headers.get("x-texture-metadata") ?? ""));
+  } catch {
+    return error("Invalid texture metadata");
+  }
+  const packId = textureName(metadata.packId ?? "");
+  const itemId = textureName(metadata.itemId ?? name);
+  const channel = textureName(metadata.channel ?? inferTextureChannel(name));
+  const packs = await libraryPacks(env);
+  if (!packId || !packs[packId]) return error("Pack metadata must be saved before uploading");
+  const uploaded = await env.TEXTURES.put(objectKey, body, {
+    httpMetadata: { contentType: contentTypes[format], cacheControl: "public, max-age=31536000" },
+    customMetadata: {
+      width: (url.searchParams.get("width") ?? "").slice(0, 8),
+      height: (url.searchParams.get("height") ?? "").slice(0, 8),
+      packId,
+      colorSpace: metadata.colorSpace === "data" ? "data" : "srgb",
+      tiling: metadata.tiling ? "true" : "false",
+      source: String(metadata.source ?? "").slice(0, 500),
+      storage: "managed",
+      itemId,
+      channel,
+    },
+  });
+  if (!uploaded) return error("Texture upload conflicted; try again", 409);
+  const textureId = `${category}/${name}`;
+  await updateLibraryIndex(env, (index) => {
+    const existing = index.textures.find((texture) => texture.id === textureId);
+    const variants = { ...(existing?.variants ?? {}), [variant]: `/api/assets/${objectKey}?v=${uploaded.uploaded.getTime()}` };
+    const variantSizes = { ...(existing?.variantSizes ?? {}), [variant]: uploaded.size };
+    const texture: LibraryTexture = {
+      id: textureId,
+      key: `${textureId}.png`,
+      category,
+      name,
+      size: Object.values(variantSizes).reduce((sum, size) => sum + size, 0),
+      uploaded: uploaded.uploaded.toISOString(),
+      previewUrl: variants.preview ?? variants["2048"] ?? variants["4096"] ?? variants.hdr,
+      variants,
+      variantSizes,
+      format: format as LibraryTexture["format"],
+      packId,
+      colorSpace: metadata.colorSpace === "data" ? "data" : "srgb",
+      tiling: Boolean(metadata.tiling),
+      source: String(metadata.source ?? "").slice(0, 500),
+      storage: "managed",
+      itemId,
+      channel,
+    };
+    index.textures = [...index.textures.filter((entry) => entry.id !== textureId), texture];
+  });
+  await env.TEXTURES.delete([
+    ...["webp", "jpg", "jpeg", "png", "hdr"].filter((extension) => extension !== format).map((extension) => `${texturePrefix}${category}/${name}@${variant}.${extension}`),
+    ...["webp", "jpg", "jpeg", "png", "hdr"].map((extension) => `${texturePrefix}${category}/${name}.${extension}`),
+  ]);
+  return json({ ok: true }, 201);
+}
+
+async function deleteLibraryTexture(env: Env, user: AppUser, textureId: string): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const slash = textureId.indexOf("/");
+  const category = textureCategory(textureId.slice(0, slash));
+  const name = textureName(textureId.slice(slash + 1));
+  if (slash < 1 || `${category}/${name}` !== textureId) return error("Invalid texture key");
+  await updateLibraryIndex(env, (index) => {
+    index.textures = index.textures.filter((texture) => texture.id !== textureId);
+  });
+  await env.TEXTURES.delete(["preview", "2048", "4096", "hdr"].flatMap((variant) => ["webp", "jpg", "jpeg", "png", "hdr"].map((extension) => `${texturePrefix}${textureId}@${variant}.${extension}`)).concat(["webp", "jpg", "jpeg", "png", "hdr"].map((extension) => `${texturePrefix}${textureId}.${extension}`)));
+  return json({ ok: true });
+}
+
+async function updateLibraryTextureMetadata(request: Request, env: Env, user: AppUser, textureId: string): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const slash = textureId.indexOf("/");
+  const category = textureCategory(textureId.slice(0, slash));
+  const name = textureName(textureId.slice(slash + 1));
+  if (slash < 1 || `${category}/${name}` !== textureId) return error("Invalid texture key");
+  const body = await requestBody(request);
+  if (body.colorSpace !== "srgb" && body.colorSpace !== "data") return error("Invalid color space");
+  const listed = await env.TEXTURES.list({ prefix: `${texturePrefix}${textureId}@` });
+  if (!listed.objects.length) return error("Texture not found", 404);
+  for (const entry of listed.objects) {
+    const object = await env.TEXTURES.get(entry.key);
+    if (!object) continue;
+    await env.TEXTURES.put(entry.key, await object.arrayBuffer(), {
+      httpMetadata: object.httpMetadata,
+      customMetadata: {
+        ...object.customMetadata,
+        colorSpace: body.colorSpace,
+      },
+    });
+  }
+  await updateLibraryIndex(env, (index) => {
+    const texture = index.textures.find((entry) => entry.id === textureId);
+    if (texture) texture.colorSpace = body.colorSpace;
+  });
+  return json({ ok: true });
+}
+
+async function downloadLibrarySource(request: Request, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const source = new URL(request.url).searchParams.get("url") ?? "";
+  if (source.length > 4096) return error("URL is too long");
+  let sourceUrl: URL;
+  try {
+    sourceUrl = new URL(source);
+  } catch {
+    return error("Invalid URL");
+  }
+  if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
+  let upstream: Response | undefined;
+  for (let redirects = 0; redirects <= 4; redirects++) {
+    upstream = await fetch(sourceUrl, { redirect: "manual", headers: { Accept: "image/*" }, signal: AbortSignal.timeout(30000) });
+    if (upstream.status < 300 || upstream.status >= 400) break;
+    const location = upstream.headers.get("location");
+    if (!location) break;
+    sourceUrl = new URL(location, sourceUrl);
+    if (!allowedRemoteMediaUrl(sourceUrl)) return error("Redirect URL is not allowed");
+  }
+  if (!upstream || upstream.status >= 300 && upstream.status < 400) return error("Source has too many redirects", 422);
+  if (!upstream.ok) return error(`Source returned ${upstream.status}`, 422);
+  const type = upstream.headers.get("content-type")?.split(";", 1)[0] ?? "";
+  const length = Number(upstream.headers.get("content-length") ?? 0);
+  if (!type.startsWith("image/")) return error("URL did not return an image", 415);
+  if (length > 20 * 1024 * 1024) return error("Source image exceeds the 20 MB limit", 413);
+  const body = await upstream.arrayBuffer();
+  if (body.byteLength > 20 * 1024 * 1024) return error("Source image exceeds the 20 MB limit", 413);
+  return new Response(body, { headers: { "Content-Type": type, "Cache-Control": "no-store" } });
+}
+
+function allowedRemoteMediaUrl(candidate: URL): boolean {
+  const host = candidate.hostname.toLowerCase().replace(/\.$/, "");
+  if (!/^https?:$/.test(candidate.protocol) || candidate.username || candidate.password) return false;
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".test")) return false;
+  if (host.includes(":")) return false;
+  const parts = host.split(".");
+  if (parts.length !== 4 || parts.some((part) => !/^\d+$/.test(part))) return true;
+  const octets = parts.map(Number);
+  if (octets.some((part) => part < 0 || part > 255)) return false;
+  const [a, b] = octets;
+  return a !== 0 && a !== 10 && a !== 127 && a < 224
+    && !(a === 100 && b >= 64 && b <= 127)
+    && !(a === 169 && b === 254)
+    && !(a === 172 && b >= 16 && b <= 31)
+    && !(a === 192 && b === 0)
+    && !(a === 192 && b === 168)
+    && !(a === 198 && (b === 18 || b === 19));
+}
+
+async function proxyTextureSource(request: Request): Promise<Response> {
+  const source = new URL(request.url).searchParams.get("url") ?? "";
+  if (source.length > 4096) return error("URL is too long");
+  let sourceUrl: URL;
+  try {
+    sourceUrl = new URL(source);
+  } catch {
+    return error("Invalid URL");
+  }
+  if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
+  let upstream: Response | undefined;
+  for (let redirects = 0; redirects <= 4; redirects++) {
+    upstream = await fetch(sourceUrl, { redirect: "manual", headers: { Accept: "image/*, video/*" }, signal: AbortSignal.timeout(30000) });
+    if (upstream.status < 300 || upstream.status >= 400) break;
+    const location = upstream.headers.get("location");
+    if (!location) break;
+    sourceUrl = new URL(location, sourceUrl);
+    if (!allowedRemoteMediaUrl(sourceUrl)) return error("Redirect URL is not allowed");
+  }
+  if (!upstream || upstream.status >= 300 && upstream.status < 400) return error("Source has too many redirects", 422);
+  if (!upstream.ok) return error(`Source returned ${upstream.status}`, 422);
+  let type = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
+  const length = Number(upstream.headers.get("content-length") ?? 0);
+  if (length > 20 * 1024 * 1024) return error("Source media exceeds the 20 MB limit", 413);
+  const reader = upstream.body?.getReader();
+  if (!reader) return error("Source returned no media", 422);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > 20 * 1024 * 1024) {
+      await reader.cancel();
+      return error("Source media exceeds the 20 MB limit", 413);
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  if (!type.startsWith("image/") && !type.startsWith("video/")) {
+    const signature = new TextDecoder().decode(body.subarray(0, 16));
+    if (signature.startsWith("GIF8")) type = "image/gif";
+    else if (body[0] === 0x89 && signature.slice(1, 4) === "PNG") type = "image/png";
+    else if (body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff) type = "image/jpeg";
+    else if (signature.startsWith("RIFF") && signature.slice(8, 12) === "WEBP") type = "image/webp";
+    else if (signature.slice(4, 12).startsWith("ftypavif") || signature.slice(4, 12).startsWith("ftypavis")) type = "image/avif";
+    else if (signature.slice(4, 8) === "ftyp") type = "video/mp4";
+    else if (body[0] === 0x1a && body[1] === 0x45 && body[2] === 0xdf && body[3] === 0xa3) type = "video/webm";
+    else if (signature.startsWith("OggS")) type = "video/ogg";
+    else return error("URL did not return image or video media", 415);
+  }
+  return new Response(body, { headers: { "Content-Type": type, "Cache-Control": "no-store" } });
 }
 
 function hex(bytes: ArrayBuffer | Uint8Array): string {
@@ -1020,6 +1538,14 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/assets/") && request.method === "GET") {
     const assetPath = url.pathname.slice("/api/assets/".length);
+    const object = assetPath.startsWith(texturePrefix) ? await env.TEXTURES.get(assetPath) : null;
+    if (object) {
+      const headers = new Headers();
+      object.writeHttpMetadata(headers);
+      headers.set("etag", object.httpEtag);
+      headers.set("Access-Control-Allow-Origin", "*");
+      return new Response(object.body, { headers });
+    }
     const upstream = await fetch(`https://pub-cd02ffa58e624826855429058fd2fac1.r2.dev/${assetPath}`);
     const headers = new Headers(upstream.headers);
     headers.set("Access-Control-Allow-Origin", "*");
@@ -1028,6 +1554,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   }
   const parts = url.pathname.split("/").filter(Boolean).slice(1);
   try {
+    if (request.method === "GET" && parts.join("/") === "library") return listLibrary(env);
     if (request.method === "POST" && parts.join("/") === "auth/login") return handleLogin(request, env);
     if (request.method === "POST" && parts.join("/") === "auth/logout") return handleLogout(request, env);
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts.length === 2) return getPublicSketch(env, parts[1]);
@@ -1040,6 +1567,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
+    if (request.method === "GET" && parts.join("/") === "texture-source") return proxyTextureSource(request);
     if (request.method === "GET" && parts.join("/") === "auth/me") return json({ user: publicUser(user) });
     if (request.method === "PATCH" && parts.join("/") === "auth/profile") return updateProfile(request, env, user);
     if (request.method === "GET" && parts.join("/") === "sections") {
@@ -1050,6 +1578,14 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts.join("/") === "classes") return classValues(env);
     if (request.method === "PATCH" && parts.join("/") === "admin/categories") return updateCategoryOrder(request, env, user);
     if (request.method === "PATCH" && parts.join("/") === "admin/classes") return updateClassValues(request, env, user);
+    if (request.method === "GET" && parts.join("/") === "admin/library/source") return downloadLibrarySource(request, user);
+    if (request.method === "POST" && parts.join("/") === "admin/library/rebuild") return rebuildLibraryIndex(env, user);
+    if (request.method === "POST" && parts.join("/") === "admin/library/migrate-legacy") return migrateLegacyLibrary(env, user);
+    if (request.method === "PUT" && parts.join("/") === "admin/library/pack") return saveLibraryPack(request, env, user);
+    if (request.method === "DELETE" && parts[0] === "admin" && parts[1] === "library" && parts[2] === "pack" && parts.length === 4) return deleteLibraryPack(env, user, decodeURIComponent(parts[3]));
+    if (request.method === "PUT" && parts.join("/") === "admin/library") return uploadLibraryTexture(request, env, user);
+    if (request.method === "PATCH" && parts[0] === "admin" && parts[1] === "library" && parts.length === 3) return updateLibraryTextureMetadata(request, env, user, decodeURIComponent(parts[2]));
+    if (request.method === "DELETE" && parts[0] === "admin" && parts[1] === "library" && parts.length === 3) return deleteLibraryTexture(env, user, decodeURIComponent(parts[2]));
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "GET") return adminData(env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "POST") return createUser(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "PATCH") return updateStudent(request, env, user, parts[2]);

@@ -7,6 +7,7 @@ import {
   positionWorld, positionWorldDirection, reflectVector,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 
 export { THREE };
 void THREEJS_PASS_EXTENSION;
@@ -217,7 +218,7 @@ export class ThreeWebGPU {
 
   private _loadHdrEquirect(url: string): Promise<THREE.Texture> {
     return new Promise((resolve, reject) => {
-      new THREE.TextureLoader().load(url, resolve, undefined, reject);
+      new HDRLoader().load(url, resolve, undefined, reject);
     });
   }
 
@@ -225,9 +226,8 @@ export class ThreeWebGPU {
     tex1: THREE.Texture,
     tex2: THREE.Texture,
   ): void {
-    // Apply sRGB colour space to match the original authored intent.
-    tex1.colorSpace = THREE.SRGBColorSpace;
-    tex2.colorSpace = THREE.SRGBColorSpace;
+    tex1.colorSpace = THREE.LinearSRGBColorSpace;
+    tex2.colorSpace = THREE.LinearSRGBColorSpace;
 
     // Rotated UVs for each cubemap
     const uv1 = reflectVector.xyz.mul(this._rot1);

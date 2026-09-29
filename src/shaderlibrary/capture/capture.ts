@@ -27,13 +27,13 @@ import type { SnapshotTimeline } from "../tweaking/timeline/SnapshotTimeline";
 
 /** Aspect ratios offered for capture, widest first. */
 export const ASPECT_RATIOS: Array<{ label: string; ratio: number }> = [
-  { label: "21:9", ratio: 21 / 9 },
   { label: "16:9", ratio: 16 / 9 },
-  { label: "3:2", ratio: 3 / 2 },
-  { label: "4:3", ratio: 4 / 3 },
-  { label: "1:1", ratio: 1 },
-  { label: "4:5", ratio: 4 / 5 },
   { label: "9:16", ratio: 9 / 16 },
+  { label: "1:1", ratio: 1 },
+  { label: "4:3", ratio: 4 / 3 },
+  { label: "21:9", ratio: 21 / 9 },
+  { label: "3:2", ratio: 3 / 2 },
+  { label: "4:5", ratio: 4 / 5 },
 ];
 
 export const RESOLUTION_WIDTHS = [1080, 1280, 1920, 2560, 3840];
@@ -95,6 +95,7 @@ export const LENGTH_PRESETS: Array<{ label: string; seconds: number }> = [
   { label: "10s", seconds: 10 },
   { label: "20s", seconds: 20 },
   { label: "30s", seconds: 30 },
+  { label: "π (3.142s)", seconds: Math.PI },
   { label: "2π (6.283s)", seconds: 2 * Math.PI },
   { label: "4π (12.566s)", seconds: 4 * Math.PI },
   { label: "6π (18.850s)", seconds: 6 * Math.PI },
@@ -109,6 +110,7 @@ export interface CaptureSettings {
   /** Bits per second. 0 means "let the encoder choose a high quality". */
   bitrate: number;
   crop: CropMode;
+  cropCustomized: boolean;
   /**
    * Aspect the sketch is treated as having been composed for.
    *
@@ -135,10 +137,11 @@ export interface CaptureSettings {
 export const DEFAULT_SETTINGS: CaptureSettings = {
   width: 1920,
   height: 1080,
-  length: 3,
+  length: 2 * Math.PI,
   fps: 60,
   bitrate: 40_000_000,
-  crop: "cover",
+  crop: "stretch",
+  cropCustomized: false,
   referenceAspect: 16 / 9,
   format: "mp4",
   videoFormat: "mp4",
@@ -169,7 +172,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1920,
       height: 1920,
-      crop: "cover",
       overrideAspect: true,
     },
   },
@@ -178,7 +180,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1080,
       height: 1920,
-      crop: "cover",
       overrideAspect: true,
     },
   },
@@ -187,7 +188,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 1920,
       height: 1080,
-      crop: "cover",
       overrideAspect: true,
     },
   },
@@ -196,7 +196,6 @@ export const BUILTIN_PRESETS: CapturePreset[] = [
     settings: {
       width: 3840,
       height: 2160,
-      crop: "cover",
       overrideAspect: true,
     },
   },
@@ -231,10 +230,13 @@ export function loadSettings(sketchId: string | null, defaults: CaptureSettings 
     // Merged over the defaults so a stored file from an older version, or one
     // missing a key added since, still yields a complete set.
     const saved = JSON.parse(raw) as Omit<Partial<CaptureSettings>, "crop"> & { crop?: CropMode | "none" };
+    const cropCustomized = saved.cropCustomized ?? (saved.crop !== undefined && saved.crop !== "contain");
+    const savedCrop = saved.crop === "none" ? "stretch" : saved.crop ?? defaults.crop;
     return {
       ...defaults,
       ...saved,
-      crop: saved.crop === "none" ? "stretch" : saved.crop ?? defaults.crop,
+      crop: cropCustomized ? savedCrop : defaults.crop,
+      cropCustomized,
     };
   } catch {
     return { ...defaults };
@@ -277,6 +279,19 @@ export function effectiveSize(
     return { width: settings.width, height: settings.height };
   }
   return { width: settings.width, height: Math.round(settings.width / sketchAspect / 2) * 2 };
+}
+
+export function capturePlan(
+  settings: CaptureSettings,
+  canvasAspect: number,
+  fixedAspect: number | null,
+): { settings: CaptureSettings; size: { width: number; height: number } } {
+  const referenceAspect = fixedAspect ?? canvasAspect;
+  const crop = settings.cropCustomized
+    ? settings.crop
+    : fixedAspect === null ? "stretch" : "contain";
+  const resolved = { ...settings, referenceAspect, crop };
+  return { settings: resolved, size: effectiveSize(resolved, referenceAspect) };
 }
 
 export function cropViewport(
@@ -323,7 +338,7 @@ export interface CaptureHooks {
   /** Timelines to drive; only the applied ones are seeked. */
   timelines(): SnapshotTimeline[];
   /** Render one frame at the current state. */
-  renderFrame(): void;
+  renderFrame(): void | Promise<void>;
   /** Called after each frame so a UI can show progress. */
   onProgress?(frame: number, total: number): void;
   /** The size to render at, once the aspect override has been resolved. */
@@ -484,7 +499,7 @@ export async function captureToMp4(
       const progress = total > 1 ? frame / (total - 1) : 0;
       for (const tl of timelines) tl.setTime(progress);
 
-      hooks.renderFrame();
+      await hooks.renderFrame();
       await source.add(seconds, 1 / settings.fps);
       hooks.onProgress?.(frame + 1, total);
     }
@@ -527,13 +542,15 @@ export async function captureToGif(
       canvas.time = seconds;
       const progress = total > 1 ? frame / (total - 1) : 0;
       for (const tl of timelines) tl.setTime(progress);
-      hooks.renderFrame();
+      await hooks.renderFrame();
       const pixels = canvas.readPixels();
       const palette = quantize(pixels, 256);
       const index = applyPalette(pixels, palette);
+      const delay = Math.round((frame + 1) * 100 / settings.fps)
+        - Math.round(frame * 100 / settings.fps);
       gif.writeFrame(index, canvas.canvasEl.width, canvas.canvasEl.height, {
         palette,
-        delay: Math.max(2, Math.round(100 / settings.fps)),
+        delay,
         repeat: 0,
       });
       hooks.onProgress?.(frame + 1, total);
@@ -570,7 +587,7 @@ export async function captureStill(
   canvas.setCaptureViewport(cropViewport(settings, size));
   canvas.captureFullRes = settings.fullRes;
   try {
-    hooks.renderFrame();
+    await hooks.renderFrame();
   } finally {
     canvas.captureFullRes = false;
   }

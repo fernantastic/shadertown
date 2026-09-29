@@ -1540,6 +1540,12 @@ span[data-icon="symbol eye"] {
     -webkit-mask: url("/icons/public-domain-icons/dist/symbol%20eye.svg") center / contain no-repeat;
 }
 
+#dev-panel .gui_root .texture_preview_setting span[data-icon="symbol eye"] {
+    background-color: currentColor;
+    mask: url("/icons/public-domain-icons/dist/symbol%20eye.svg") center / contain no-repeat;
+    -webkit-mask: url("/icons/public-domain-icons/dist/symbol%20eye.svg") center / contain no-repeat;
+}
+
 span[data-icon="symbol falling rocks"] {
     background-color: currentColor;
     mask: url("/icons/public-domain-icons/dist/symbol%20falling%20rocks.svg") center / contain no-repeat;

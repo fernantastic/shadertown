@@ -13,6 +13,7 @@ import docMarkdown from "../page/markdown/doc.md?raw";
 import classMarkdown from "../page/markdown/class.md?raw";
 import professorMarkdown from "../page/markdown/professor.md?raw";
 import iconsHtml from "../page/icons.html?raw";
+import library2Html from "../page/library-2.html?raw";
 import { closePopupOnBackdrop } from "./popup";
 import { renderHelpMarkdown } from "./helpMarkdown";
 
@@ -28,9 +29,10 @@ class ShaderLibrary extends HTMLElement {
     const browsing = window.location.pathname === "/browse" || window.location.pathname === "/";
     const administering = window.location.pathname === "/admin";
     const showingIcons = window.location.pathname === "/icons";
+    const showingLibrary = window.location.pathname === "/library" || window.location.pathname === "/library-2";
     const loggingIn = window.location.pathname === "/login";
     const kiosk = new URLSearchParams(window.location.search).has("kiosk");
-    const page = loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : kiosk ? kioskHtml : editHtml;
+    const page = loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
     const pageWithPopups = `${page}${helpHtml}${userHtml}`;
     this.innerHTML = loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     this.hidden = browsing;
@@ -92,6 +94,13 @@ class ShaderLibrary extends HTMLElement {
       initIcons(this);
       return;
     }
+    if (window.location.pathname === "/library" || window.location.pathname === "/library-2") {
+      const { initLibrary2 } = await import("./Library2");
+      await initLibrary2();
+      return;
+    }
+    const { loadDepotTextures } = await import("./utils/textures");
+    await loadDepotTextures();
     const getElementByIdOrThrow = <T extends HTMLElement>(
       id: string,
     ): T => {

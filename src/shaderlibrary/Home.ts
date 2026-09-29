@@ -14,4 +14,6 @@ function initializeHeader(user: Online.OnlineUser): void {
   if (signin) document.getElementById("header-signin-name")!.textContent = user.displayName;
   const admin = document.getElementById("header-admin");
   if (admin) admin.hidden = user.role !== "admin";
+  const library = document.getElementById("header-library");
+  if (library) library.hidden = user.role !== "admin";
 }
