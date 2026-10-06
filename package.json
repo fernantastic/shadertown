@@ -23,6 +23,7 @@
     "test:export-roundtrip": "node scripts/export-roundtrip.mjs",
     "test:auth": "node scripts/playwright-auth.mjs",
     "test:frame-feedback": "node scripts/verify-frame-feedback.mjs",
+    "test:collaboration-scrubber": "node scripts/verify-collaboration-scrubber.mjs",
     "test:create-user": "node scripts/create-test-user.mjs",
     "db:migrate:local": "pnpm exec wrangler d1 migrations apply restofus-f26 --local",
     "db:migrate:remote": "pnpm exec wrangler d1 migrations apply restofus-f26 --remote",

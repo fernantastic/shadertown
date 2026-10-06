@@ -3021,6 +3021,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           bindCollaborativeModel: (model, editor) => collaboration
             ? collaboration.bindModel(model, editor)
             : Promise.resolve(),
+          isApplyingRemoteChange: () => collaboration?.isApplyingRemoteChange() ?? false,
           onlineMetadata: () => runtimeSketch ? {
             id: runtimeSketch.transient ? null : runtimeSketch.id,
             title: runtimeSketch.title,

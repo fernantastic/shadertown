@@ -105,6 +105,8 @@ export interface CodePanelHost {
     model: Monaco.editor.ITextModel,
     editor: Monaco.editor.IStandaloneCodeEditor,
   ): Promise<void>;
+  /** Whether Yjs is synchronously applying another client's edit to Monaco. */
+  isApplyingRemoteChange(): boolean;
   onlineMetadata(): {
     id: string | null;
     title: string;
@@ -682,7 +684,10 @@ export async function setupCodePanel(
     recompile: () => {
       if (active) void compileNow(active);
     },
+    remoteChangeActive: host.isApplyingRemoteChange,
   });
+  let localEditorInput = false;
+  let localEditorInputTimer: number | undefined;
   // The caret is the trigger, not the click. Clicking is only one way to put
   // the caret on a number — arrow keys and Find are others — and a click that
   // lands a pixel off the token used to do nothing at all.
@@ -690,6 +695,10 @@ export async function setupCodePanel(
     ignoreTypingQuiet = false,
     position?: Monaco.Position,
   ) => {
+    // y-monaco restores this user's selection after a remote transaction.
+    // That restoration is not a local navigation intent and must not dismiss
+    // an interaction anchored to source that still exists.
+    if (scrubber.isOpen() && host.isApplyingRemoteChange()) return;
     // A range selection means you are working with the text, not sitting on one
     // number: the popup would cover what you just selected, and it is anyone's
     // guess which of the selected literals it would claim to be scrubbing.
@@ -725,6 +734,12 @@ export async function setupCodePanel(
   // for everything else the editor uses it for — leaving Find, dismissing a
   // suggestion — whenever no popup happened to be open.
   editor.onKeyDown((e) => {
+    localEditorInput = true;
+    window.clearTimeout(localEditorInputTimer);
+    localEditorInputTimer = window.setTimeout(() => {
+      localEditorInput = false;
+      localEditorInputTimer = undefined;
+    }, 0);
     if (e.keyCode !== monaco.KeyCode.Escape || !scrubber.isOpen()) return;
     e.preventDefault();
     e.stopPropagation();
@@ -960,7 +975,7 @@ export async function setupCodePanel(
         GLSL_LANGUAGE_ID,
         monaco.Uri.parse(`shaderlibrary:///${file.path}`),
       );
-      file.model.onDidChangeContent(() => {
+      file.model.onDidChangeContent((event) => {
         const value = file.model!.getValue();
         if (host.collaborative() && file.kind === "sketch") {
           file.diskText = value;
@@ -977,7 +992,11 @@ export async function setupCodePanel(
         // exactly when the value in the buffer is changing. It also takes over
         // the recompile while a preview is up, because compiling the buffer
         // there would retire the uniform the popup is driving.
-        const scrubbing = scrubber.onBufferChanged();
+        const scrubbing = scrubber.onBufferChanged(
+          event,
+          host.isApplyingRemoteChange() ||
+            (host.collaborative() && scrubber.isOpen() && !localEditorInput),
+        );
         if (!quietEdit && !scrubbing) scheduleRecompile(file);
       });
       if (host.collaborative() && file.kind === "sketch") {

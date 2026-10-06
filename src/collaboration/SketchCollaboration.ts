@@ -51,6 +51,11 @@ export class SketchCollaboration {
   private pointerTargetSelector = "";
   private activeTargets = new Map<number, HTMLElement>();
   private renderPagePresence: (() => void) | null = null;
+  /** True while a transaction received from another Yjs client is being
+   * applied to Monaco. Consumers use this to preserve browser-local UI (for
+   * example the code scrubber) across unrelated collaborative edits. */
+  private applyingRemoteTransaction = false;
+  private remoteTransactionGeneration = 0;
 
   constructor(readonly room: MultiuserRoomSummary, readonly user: OnlineUser) {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -63,6 +68,37 @@ export class SketchCollaboration {
       name: user.displayName,
       color: colorFor(user.username),
     });
+    this.doc.on("beforeTransaction", this.beforeTransaction);
+    this.doc.on("afterTransaction", this.afterTransaction);
+  }
+
+  private beforeTransaction = (transaction: Y.Transaction): void => {
+    this.remoteTransactionGeneration++;
+    // y-monaco always uses its binding as the origin of a local editor edit.
+    // y-websocket origins vary by version and may even report `local: true`,
+    // so classify every non-binding document origin as remote for the brief
+    // period in which it can mutate the bound Monaco model.
+    const fromLocalEditor = [...this.bindings].some(
+      (binding) => transaction.origin === binding,
+    );
+    this.applyingRemoteTransaction = !fromLocalEditor;
+  };
+
+  private afterTransaction = (): void => {
+    const generation = this.remoteTransactionGeneration;
+    // Monaco/y-monaco may deliver resulting content and restored-selection
+    // notifications just after Yjs' own afterTransaction hook. Keep a short
+    // grace period, but do not let an older timer clear a newer transaction's
+    // marker.
+    window.setTimeout(() => {
+      if (generation === this.remoteTransactionGeneration) {
+        this.applyingRemoteTransaction = false;
+      }
+    }, 500);
+  };
+
+  isApplyingRemoteChange(): boolean {
+    return this.applyingRemoteTransaction;
   }
 
   connect(): Promise<void> {
@@ -348,6 +384,8 @@ export class SketchCollaboration {
     this.activeTargets.clear();
     for (const binding of this.bindings) binding.destroy();
     this.bindings.clear();
+    this.doc.off("beforeTransaction", this.beforeTransaction);
+    this.doc.off("afterTransaction", this.afterTransaction);
     this.provider.destroy();
     this.doc.destroy();
     this.presenceRoot?.replaceChildren();
