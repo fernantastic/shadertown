@@ -22,6 +22,7 @@ import {
   prevPreset as prevPresetImpl,
   saveNewSketch,
   saveAutosaveSketch,
+  tweaksCopyPayload,
   saveToFile,
   tweaksFilePayload,
   getVersions,
@@ -231,6 +232,10 @@ export class Tweaking {
     const versions = { ...getVersions(this) };
     if (this.presetVersion) versions[this.presetVersion] = snapshot(this);
     return tweaksFilePayload(this, versions);
+  }
+
+  copyPayload(): TweaksFile {
+    return tweaksCopyPayload(this);
   }
 
   destroy(): void {}

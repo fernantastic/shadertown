@@ -1352,7 +1352,7 @@ async function activeSketchCopySource(files: Record<string, string>): Promise<Sk
     revisionId: current?.transient?.sourceRevisionId ?? current?.loadedRevisionId,
     title: current?.title ?? params.name,
     shader,
-    tweaks: tweaks.filePayload(),
+    tweaks: tweaks.copyPayload(),
     thumbnailUrl: current?.thumbnailUrl ?? null,
     note: current?.note ?? "",
     category: current?.category ?? params.category ?? "",
