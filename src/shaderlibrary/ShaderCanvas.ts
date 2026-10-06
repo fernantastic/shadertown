@@ -2652,8 +2652,7 @@ void main() {
     const name = names[err] ?? `0x${err.toString(16)}`;
     const msg =
       `GL error ${name} during render — likely a framebuffer feedback loop ` +
-      `or a stale texture/FBO bind. Further GL errors for this sketch are ` +
-      `suppressed; run \`npm run test:gl\` to reproduce and localise.`;
+      `or a stale texture/FBO bind. Reload the page.`;
     console.error("[ShaderCanvas] " + msg);
     this.onGlError?.(msg);
   }
