@@ -397,8 +397,27 @@ async function exportAll(): Promise<void> {
 let browseRequest = 0;
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
-type BrowseFilter = "all" | "group";
+type BrowseFilter = "all" | "group" | "assignments";
 type BrowseList = Online.SketchList | "recent";
+
+function assignmentNumber(value: string): number | null {
+  const match = value.match(/(?:^|[^a-z0-9])(?:assignment|week|wk|w|hw)[\s_:#-]*0*(\d{1,2})(?!\d)/i);
+  return match ? Number(match[1]) : null;
+}
+
+function sketchAssignmentNumber(sketch: Online.SketchSummary): number | null {
+  if (sketch.category.trim().toLowerCase() === "inclass") return null;
+  for (const value of [sketch.category, sketch.sourceSketchTitle ?? "", sketch.title]) {
+    const number = assignmentNumber(value);
+    if (number !== null) return number;
+  }
+  return null;
+}
+
+function isInClassSketch(sketch: Online.SketchSummary): boolean {
+  return sketch.category.trim().toLowerCase() === "inclass";
+}
+
 async function render(list: BrowseList, push = true): Promise<void> {
   const requestId = ++browseRequest;
   const title = document.getElementById("library-title")!;
@@ -420,6 +439,8 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
   if (libraryFilter) libraryFilter.hidden = list !== "my" && list !== "class";
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = list === "class";
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = list !== "class";
   if (exportAllButton) exportAllButton.hidden = list !== "my";
   status.textContent = "Loading…";
   container.replaceChildren();
@@ -482,6 +503,45 @@ async function render(list: BrowseList, push = true): Promise<void> {
     const savedSketches = list === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
     if (filter === "all") {
       savedSketches.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
+      status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+      return;
+    }
+    if (filter === "assignments") {
+      const uncategorized: Online.SketchSummary[] = [];
+      const assignmentGroups = new Map<string, { assignment: number; section: string; items: Online.SketchSummary[] }>();
+      const unresolved = savedSketches.filter((sketch) => sketchAssignmentNumber(sketch) === null && !isInClassSketch(sketch));
+      const sourceAssignments = new Map(await Promise.all(unresolved.map(async (sketch) => {
+        try {
+          const pack = await Online.loadSketch(sketch.id);
+          return [sketch.id, assignmentNumber(pack.shader)] as const;
+        } catch {
+          return [sketch.id, null] as const;
+        }
+      })));
+      if (requestId !== browseRequest) return;
+      for (const sketch of savedSketches) {
+        const assignment = sketchAssignmentNumber(sketch) ?? sourceAssignments.get(sketch.id) ?? null;
+        if (assignment === null) {
+          uncategorized.push(sketch);
+          continue;
+        }
+        const section = sketch.sectionName?.trim() || "No section";
+        const key = `${assignment}\u0000${sketch.sectionId ?? section}`;
+        const group = assignmentGroups.get(key) ?? { assignment, section, items: [] };
+        group.items.push(sketch);
+        assignmentGroups.set(key, group);
+      }
+      const appendAssignmentGroup = (headingText: string, items: Online.SketchSummary[]) => {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = headingText;
+        container.appendChild(heading);
+        items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
+      };
+      uncategorized.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
+      [...assignmentGroups.values()]
+        .sort((a, b) => b.assignment - a.assignment || a.section.localeCompare(b.section))
+        .forEach((group) => appendAssignmentGroup(`Assignment ${group.assignment} · ${group.section}`, group.items));
       status.textContent = container.childElementCount ? "" : "No sketches here yet.";
       return;
     }
@@ -556,7 +616,9 @@ function filterStorageKey(list: BrowseList): string {
 function selectedFilter(list: BrowseList): BrowseFilter {
   if (list === "professor") return "group";
   const value = localStorage.getItem(filterStorageKey(list));
-  return value === "all" || value === "group" ? value : list === "my" || list === "class" ? "all" : "group";
+  if (list === "class" && value === "group") return "all";
+  if (value === "assignments" && list !== "class") return list === "my" ? "all" : "group";
+  return value === "all" || value === "group" || value === "assignments" ? value : list === "my" || list === "class" ? "all" : "group";
 }
 
 export async function initBrowse(): Promise<void> {
