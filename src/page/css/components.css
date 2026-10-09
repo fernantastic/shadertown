@@ -501,7 +501,8 @@
     background: var(--panel-color);
 }
 
-#code-auto {
+#code-auto,
+#code-show-others {
     font-family: var(--font-monospace);
     font-size: var(--font-size-medium);
     letter-spacing: 0.06em;
@@ -510,7 +511,8 @@
     user-select: none;
 }
 
-#code-auto input {
+#code-auto input,
+#code-show-others input {
     accent-color: var(--muted-color);
 }
 
@@ -1432,6 +1434,15 @@
 
 [class*="yRemoteSelectionHead-"]::after {
     background: var(--accent-color);
+}
+
+.monaco-editor.hide-remote-users [class*="yRemoteSelection-"] {
+    color: transparent !important;
+    background: transparent !important;
+}
+
+.monaco-editor.hide-remote-users [class*="yRemoteSelectionHead-"] {
+    visibility: hidden;
 }
 
 #account-form {

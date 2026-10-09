@@ -399,7 +399,8 @@ body.kiosk-idle #kiosk-gui {
     gap: 4px;
 }
 
-#code-auto input {
+#code-auto input,
+#code-show-others input {
     margin: 0;
 }
 

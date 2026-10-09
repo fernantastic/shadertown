@@ -621,6 +621,8 @@ export async function setupCodePanel(
   const saveBtn = document.getElementById("code-save") as HTMLButtonElement;
   const autoLabel = document.getElementById("code-auto") as HTMLLabelElement;
   const autoInput = document.getElementById("code-auto-input") as HTMLInputElement;
+  const showOthersLabel = document.getElementById("code-show-others") as HTMLLabelElement;
+  const showOthersInput = document.getElementById("code-show-others-input") as HTMLInputElement;
 
   // Auto-compile is on by default — the shader following along as you type is
   // the point — but a heavy sketch can make every keystroke stutter, so it's
@@ -635,6 +637,21 @@ export async function setupCodePanel(
     syncActions();
     // Turning it back on should catch up rather than wait for a keystroke.
     if (autoCompile && active?.pending) void compileNow(active);
+  });
+
+  showOthersLabel.hidden = !host.isAdmin() || !host.collaborative();
+  let showOthers = localStorage.getItem("code_show_others") !== "0";
+  showOthersInput.checked = showOthers;
+  showOthersLabel.classList.toggle("on", showOthers);
+  const syncRemoteVisibility = () => {
+    editor.getDomNode()?.classList.toggle("hide-remote-users", host.isAdmin() && host.collaborative() && !showOthers);
+  };
+  syncRemoteVisibility();
+  showOthersInput.addEventListener("change", () => {
+    showOthers = showOthersInput.checked;
+    localStorage.setItem("code_show_others", showOthers ? "1" : "0");
+    showOthersLabel.classList.toggle("on", showOthers);
+    syncRemoteVisibility();
   });
 
   // Editor font size. The panel is narrow, so being able to trade legibility
@@ -836,6 +853,8 @@ export async function setupCodePanel(
 
   const renderTabs = () => {
     syncActions();
+    showOthersLabel.hidden = !host.isAdmin() || !host.collaborative();
+    syncRemoteVisibility();
     const saveSketchTab = document.getElementById("code-save-sketch");
     const revertSketchTab = document.getElementById("code-revert-sketch") as HTMLButtonElement | null;
     const moreButton = document.getElementById("code-more");
