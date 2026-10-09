@@ -5,6 +5,11 @@
     "use_new_terminal": true,
   },
   {
+    "label": "Develop: Remote Rest of Us DB + Hot Reload",
+    "command": "pnpm run dev:remote",
+    "use_new_terminal": true,
+  },
+  {
     "label": "Build: Production",
     "command": "pnpm run build",
     "use_new_terminal": true,

@@ -24,6 +24,7 @@ import { defineConfig } from "vite";
 // intermediate state in the library breaks the app immediately.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const localLib = path.resolve(here, "src/shaderlibrary");
+const apiTarget = process.env.DEV_API_TARGET ?? "http://127.0.0.1:8788";
 
 // A static import would resolve through node_modules before any of the above
 // could run, so the plugin is pulled in dynamically to honour the same choice.
@@ -91,7 +92,7 @@ export default defineConfig({
     port: 3001,
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8788",
+        target: apiTarget,
         changeOrigin: true,
         ws: true,
       },

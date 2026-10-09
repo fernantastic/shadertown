@@ -85,3 +85,60 @@ If a test fails, check whether the UI setup reached the editor and opened the
 scrubber before interpreting it as a product failure. Preserve the failure
 output, confirm the invalid marker was removed, and restore the local realtime
 test room to a clean state before rerunning if the failure interrupted cleanup.
+
+## Local browser testing
+
+For local Vite hot reload with the local D1 database, start the Pages backend
+and Vite frontend in separate terminals:
+
+```powershell
+pnpm build
+pnpm dev:backend
+pnpm dev
+```
+
+The browser URL is `http://127.0.0.1:3001` when another Vite server is already
+using port 5173; otherwise use the URL Vite prints. In another terminal,
+create a disposable user and authenticate Playwright:
+
+```powershell
+$setup = node scripts/create-test-user.mjs 2>&1
+$testUser = $setup[-1] | ConvertFrom-Json
+$env:BASE_URL = 'http://127.0.0.1:3001'
+$env:TEST_USERNAME = $testUser.username
+$env:TEST_PASSWORD = $testUser.password
+pnpm test:auth
+```
+
+## Local browser testing with remote data
+
+Use the same launcher as the VS Code/Zed task, `pnpm run dev:remote`. It builds
+the assets and starts the Vite frontend with the local Worker configured for
+the remote Rest of Us bindings. Prefer the `Develop: Remote Rest of Us DB + Hot
+Reload` editor task or run the command from an interactive terminal in which
+`wrangler login` is active. If Wrangler reports that it cannot establish a
+remote proxy session, re-authenticate with `pnpm exec wrangler login` and
+restart the task; do not add or request an API token for local interactive use.
+
+Wait for both processes to start and use the Vite `Local` URL printed in its
+terminal output (normally `http://127.0.0.1:3001`; if that port is occupied,
+Vite selects another port). Open that local URL with `/browse` in the browser.
+This is the local hot-reload app backed by the remote `restofus-f26` D1,
+`shaderlibrary-assets` R2, and `restofus-tool-realtime` service. Treat it as
+live shared data: avoid creating, editing, or deleting user content unless the
+task explicitly requires it.
+
+For Playwright browser access, use an existing `playwright/.auth/state.json`
+only if it is valid for the remote app. To verify the local page with its
+remote-backed session, run:
+
+```powershell
+pnpm exec node scripts/verify-local-remote.mjs
+```
+
+The script opens the testing site with that saved state, transfers its session
+cookies to the local Vite origin, and checks that local `/browse` stays
+authenticated. For direct Playwright navigation, use the printed local Vite
+URL and the same storage state. Never commit credentials or the ignored
+`playwright/.auth/` storage state. Do not provision a remote test user or run
+mutating browser tests unless the task explicitly calls for it.
