@@ -5,7 +5,9 @@
 - [WebGL Reference Card](http://www.khronos.org/files/webgl/webgl-reference-card-1_0.pdf), Khronos, handy sheet (Page 3 and 4 recommended)
 - See Links for more...
 
-## Show values in the Graph
+## Show values in the Graph (Experimental)
+
+Open the tweak panel's Debug tab, and open the Graph at the bottom.
 
 These are ways to show values in the debug panel's graph:
 

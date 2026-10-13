@@ -19,6 +19,7 @@ Shader code, app design and visuals are crafted lovingly by hand.
 - [Public Domain Icons](https://github.com/apancik/public-domain-icons)
 - [Monaco Editor](https://github.com/microsoft/monaco-editor): GLSL code editing.
 - [Yjs](https://github.com/yjs/yjs), [y-monaco](https://github.com/yjs/y-monaco), [y-protocols](https://github.com/yjs/y-protocols), and [y-websocket](https://github.com/yjs/y-websocket): collaborative editing.
+- [glsl-grapher](https://github.com/fordhurley/glsl-grapher), Ford Hurley
 - [Three.js](https://github.com/mrdoob/three.js): 3D rendering.
 - [Mediabunny](https://github.com/Vanilagy/mediabunny): media export.
 - Easing functions from [Anime.js](https://github.com/juliangarnier/anime).

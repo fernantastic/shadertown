@@ -4,9 +4,44 @@
     border-top: 1px solid var(--border-color);
 }
 
+#function-graph .code-panel-resize-handle[data-graph-resize-handle] {
+    position: relative;
+    width: 100%;
+    height: 6px;
+    cursor: ns-resize;
+    background: transparent !important;
+    transition: background 0.15s ease;
+    touch-action: none;
+}
+
+#function-graph .code-panel-resize-handle[data-graph-resize-handle]::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 2px;
+    transform: translateX(-50%);
+    width: 2px;
+    height: 2px;
+    border-radius: var(--radius);
+    background: var(--border-color) !important;
+    transition: background 0.15s ease;
+}
+
+#function-graph .code-panel-resize-handle[data-graph-resize-handle]:hover,
+#function-graph .code-panel-resize-handle[data-graph-resize-handle].dragging {
+    background: var(--panel-color) !important;
+}
+
+#function-graph .code-panel-resize-handle[data-graph-resize-handle]:hover::after,
+#function-graph .code-panel-resize-handle[data-graph-resize-handle].dragging::after {
+    background: var(--muted-color) !important;
+}
+
 #function-graph .function-graph-plot {
     position: relative;
     width: 100%;
+    height: var(--graph-height, auto);
+    margin-inline: auto;
     aspect-ratio: 1;
     color: #222;
     font-family: var(--font-monospace);
@@ -22,6 +57,7 @@
     font-size: var(--font-size-small);
     line-height: 1.35;
     overflow-wrap: anywhere;
+    min-height: 2.4em;
 }
 
 #function-graph .function-graph-canvas {
@@ -41,6 +77,19 @@
 
 #function-graph.collapsed .function-graph-plot {
     display: none;
+}
+
+#function-graph.collapsed .function-graph-resize-handle,
+#function-graph.collapsed .function-graph-controls [data-graph-preset] {
+    display: none;
+}
+
+#function-graph.collapsed .function-graph-status {
+    display: none;
+}
+
+#function-graph[hidden] {
+    display: none !important;
 }
 
 #function-graph .function-graph-labels {

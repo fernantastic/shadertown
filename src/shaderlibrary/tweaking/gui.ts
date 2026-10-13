@@ -238,6 +238,8 @@ export function renderPanel(tweaks: Tweaking): void {
   const tabName = showValues ? "Values" : showPasses ? "Passes" : showDebug ? "Debug" : "Help";
   saveTabScroll(tweaks, tabName);
   tweaks.activeTab = tabName;
+  const graph = document.getElementById("function-graph");
+  if (graph) graph.hidden = !showDebug;
 
   GUI.BeginScrollSection("tweaks_scroll");
   if (showValues) {

@@ -4,7 +4,7 @@ the branch online is the one we deploy to production, manually.
 the branch testing is where sometimes we make changes to test. we can deploy to testing.restofus-tool.pages.dev from here, with a script.
 
 
-don't commit or push unless asked for
+never deploy, commit, or push without direct instruction
 
 don't add comments
 

@@ -103,11 +103,12 @@
 </div>
   <div id="dev-panel">
     <div id="dev-panel-resize-handle"></div>
-    <div id="function-graph">
+    <div id="function-graph" class="html" hidden>
+        <div class="code-panel-resize-handle" data-graph-resize-handle role="separator" aria-label="Resize graph"></div>
       <div class="function-graph-controls">
-        <button type="button" data-graph-collapse aria-label="Collapse graph" aria-expanded="true">&#8595;</button>
-        <button type="button" data-graph-preset="zero-one">0 &rarr; 1</button>
-        <button type="button" data-graph-preset="negative-one-one">&minus;1 &rarr; 1</button>
+        <button class="code-tab" type="button" data-graph-collapse aria-label="Collapse graph" aria-expanded="true">&#8595;</button>
+        <button class="code-tab" type="button" data-graph-preset="zero-one">0 &rarr; 1</button>
+        <button class="code-tab" type="button" data-graph-preset="negative-one-one">&minus;1 &rarr; 1</button>
       </div>
       <div class="function-graph-status" role="status" hidden></div>
       <div class="function-graph-plot">

@@ -185,3 +185,11 @@ a:hover {
 .modal {
     padding: var(--control-padding);
 }
+
+code {
+    padding: .3rem;
+    margin: .5rem;
+    border: solid 1px;
+    background-color: #8d8d8d87;
+    line-height: calc(var(--font-size-larger) * 1.3);
+}

@@ -10,6 +10,7 @@ type Limits = {
 type GraphFunction = {
   source: string;
   call: string;
+  queueIndex?: number;
 };
 
 type ParsedGraphs = {
@@ -156,13 +157,25 @@ function inlineGraph(source: string, markerIndex: number, expression: string, in
 
 function parseGraphs(source: string): ParsedGraphs {
   const result: ParsedGraphs = { graphs: [], errors: [] };
+  const instructions: Array<{ index: number; expression?: string; functionStart?: number }> = [];
   const marker = /^[\t ]*\/\/\s*graph(?:[\t ]+([^\r\n]*))?[\t ]*(?:\r?\n|$)/gm;
   let match: RegExpExecArray | null;
   while ((match = marker.exec(source))) {
     const expression = match[1]?.trim();
-    const parsed = expression
-      ? inlineGraph(source, match.index, expression, result.graphs.length)
-      : functionGraph(source, marker.lastIndex);
+    instructions.push(expression
+      ? { index: match.index, expression }
+      : { index: match.index, functionStart: marker.lastIndex });
+  }
+  const trailing = /float\s+([A-Za-z_]\w*)\s*=\s*([^;\r\n]+);\s*\/\/\s*graph\b/g;
+  while ((match = trailing.exec(source))) {
+    instructions.push({ index: match.index, expression: match[2].trim() });
+  }
+  instructions.sort((a, b) => a.index - b.index);
+  for (const [queueIndex, instruction] of instructions.entries()) {
+    const parsed = instruction.expression !== undefined
+      ? inlineGraph(source, instruction.index, instruction.expression, result.graphs.length)
+      : functionGraph(source, instruction.functionStart as number);
+    for (const graph of parsed.graphs) graph.queueIndex = queueIndex;
     result.graphs.push(...parsed.graphs);
     result.errors.push(...parsed.errors);
   }
@@ -190,7 +203,7 @@ function shaderSource(graphs: GraphFunction[]): string {
     : "";
   const layers = graphs.map((graph, index) => `
   float fill${index} = step(graphPosition.y, graphValue${index}(graphPosition.x));
-  color = mix(color, ${graphColor(index)}, fill${index} * 0.62);`).join("");
+  color = mix(color, ${graphColor(graph.queueIndex ?? index)}, fill${index} * 0.62);`).join("");
   return `${commonFragmentSource}
 in vec2 graphPosition;
 uniform vec4 limits;
@@ -240,11 +253,14 @@ export class GraphPanel {
   private readonly status: HTMLElement;
   private readonly gl: WebGL2RenderingContext | null;
   private readonly vertexShader: WebGLShader | null;
+  private readonly vertexBuffer: WebGLBuffer | null;
   private readonly resizeObserver: ResizeObserver;
   private limits: Limits = { minX: 0, maxX: 1, minY: 0, maxY: 1 };
   private program: WebGLProgram | null = null;
   private source = "";
   private pointer: { x: number; y: number } | null = null;
+  private resizePointer: { y: number; size: number } | null = null;
+  private heightRatio = 1;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -254,11 +270,22 @@ export class GraphPanel {
     this.status = root.querySelector(".function-graph-status") as HTMLElement;
     this.gl = this.canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
     this.vertexShader = this.gl ? compile(this.gl, this.gl.VERTEX_SHADER, vertexSource).shader : null;
+    this.vertexBuffer = this.gl?.createBuffer() ?? null;
+    if (this.gl && this.vertexBuffer) {
+      this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.vertexBuffer);
+      this.gl.bufferData(this.gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), this.gl.STATIC_DRAW);
+    }
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.canvas);
+    if (root.parentElement) this.resizeObserver.observe(root.parentElement);
     root.querySelector<HTMLButtonElement>("[data-graph-collapse]")?.addEventListener("click", () => this.toggle());
     root.querySelector<HTMLButtonElement>("[data-graph-preset='zero-one']")?.addEventListener("click", () => this.setLimits(0, 1));
     root.querySelector<HTMLButtonElement>("[data-graph-preset='negative-one-one']")?.addEventListener("click", () => this.setLimits(-1, 1));
+    const handle = root.querySelector<HTMLElement>("[data-graph-resize-handle]");
+    handle?.addEventListener("pointerdown", (event) => { this.resizePointer = { y: event.clientY, size: this.canvas.closest<HTMLElement>(".function-graph-plot")?.clientHeight || this.canvas.clientHeight || root.clientWidth }; handle.classList.add("dragging"); handle.setPointerCapture(event.pointerId); });
+    handle?.addEventListener("pointermove", (event) => { if (this.resizePointer) { const width = this.root.clientWidth; const max = Math.min(width, this.availablePlotHeight()); const min = Math.min(160, max); const height = Math.max(min, Math.min(max, this.resizePointer.size - (event.clientY - this.resizePointer.y))); this.heightRatio = height / width; this.root.style.setProperty("--graph-height", `${height}px`); } });
+    handle?.addEventListener("pointerup", () => { this.resizePointer = null; handle.classList.remove("dragging"); });
+    handle?.addEventListener("pointercancel", () => { this.resizePointer = null; handle.classList.remove("dragging"); });
     this.canvas.addEventListener("pointerdown", (event) => {
       this.pointer = { x: event.clientX, y: event.clientY };
       this.canvas.setPointerCapture(event.pointerId);
@@ -274,18 +301,19 @@ export class GraphPanel {
     if (source === this.source) return;
     this.source = source;
     const parsed = parseGraphs(source);
-    this.setStatus(parsed.errors.length ? parsed.errors.join(" | ") : null);
+    if (parsed.errors.length) this.setStatus(parsed.errors.join(" | "));
+    else this.setStatus(parsed.graphs.length ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
     this.setProgram(parsed.graphs);
   }
 
-  private setStatus(error: string | null): void {
-    this.status.hidden = !error;
-    this.status.textContent = error ? `Graph error: ${error}` : "";
+  private setStatus(error: string | null, isError = true): void {
+    this.status.hidden = this.root.classList.contains("collapsed");
+    this.status.textContent = error ? (isError ? `Graph error: ${error}` : error) : "";
   }
 
   private setProgram(graphs: GraphFunction[]): void {
     const gl = this.gl;
-    if (!gl || !this.vertexShader) return;
+    if (!gl || !this.vertexShader || !this.vertexBuffer) return;
     let compiled = compile(gl, gl.FRAGMENT_SHADER, shaderSource(graphs));
     if (!compiled.shader && graphs.length) {
       this.setStatus(compiled.error);
@@ -307,9 +335,7 @@ export class GraphPanel {
     }
     if (this.program) gl.deleteProgram(this.program);
     this.program = program;
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
     const position = gl.getAttribLocation(program, "position");
     gl.enableVertexAttribArray(position);
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
@@ -331,11 +357,12 @@ export class GraphPanel {
     this.root.classList.toggle("collapsed", collapsed);
     const button = this.root.querySelector<HTMLButtonElement>("[data-graph-collapse]");
     if (button) {
-      button.textContent = collapsed ? "↑" : "↓";
+      button.textContent = `${collapsed ? "↑" : "↓"} graph`;
       button.title = collapsed ? "Expand graph" : "Collapse graph";
       button.setAttribute("aria-expanded", String(!collapsed));
     }
     if (!collapsed) requestAnimationFrame(() => this.resize());
+    this.status.hidden = collapsed;
   }
 
   private move(event: PointerEvent): void {
@@ -356,11 +383,13 @@ export class GraphPanel {
 
   private resize(): void {
     if (this.root.classList.contains("collapsed")) return;
+    this.root.style.setProperty("--graph-height", `${Math.min(this.root.clientWidth * this.heightRatio, this.availablePlotHeight())}px`);
     const pixelRatio = window.devicePixelRatio || 1;
-    const size = Math.max(1, Math.round(this.canvas.clientWidth * pixelRatio));
-    if (this.canvas.width !== size || this.canvas.height !== size) {
-      this.canvas.width = size;
-      this.canvas.height = size;
+    const width = Math.max(1, Math.round(this.canvas.clientWidth * pixelRatio));
+    const height = Math.max(1, Math.round(this.canvas.clientHeight * pixelRatio));
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
     }
     const labelsWidth = Math.max(1, Math.round(this.labelsCanvas.clientWidth * pixelRatio));
     const labelsHeight = Math.max(1, Math.round(this.labelsCanvas.clientHeight * pixelRatio));
@@ -369,6 +398,16 @@ export class GraphPanel {
       this.labelsCanvas.height = labelsHeight;
     }
     this.render();
+  }
+
+  private availablePlotHeight(): number {
+    const panel = this.root.parentElement;
+    const plot = this.root.querySelector<HTMLElement>(".function-graph-plot");
+    if (!panel || !plot) return this.root.clientWidth;
+    const panelTop = panel.getBoundingClientRect().top;
+    const tabsBottom = panel.querySelector<HTMLElement>(".tabs_row")?.getBoundingClientRect().bottom ?? panelTop;
+    const graphChrome = this.root.offsetHeight - plot.offsetHeight;
+    return Math.max(0, panel.clientHeight - (tabsBottom - panelTop) - graphChrome);
   }
 
   private format(value: number): string {

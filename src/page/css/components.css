@@ -463,8 +463,7 @@
     touch-action: pan-x;
 }
 
-#code-header .code-tab:hover,
-#code-tabs .code-tab:hover {
+.code-tab:hover {
     color: var(--muted-color);
 }
 
@@ -1767,7 +1766,7 @@ button {
     border-color: var(--button-bright-border) !important;
 }
 
-#dev-panel button {
+#dev-panel button:not(.code-tab) {
     font-family: var(--font-monospace) !important;
     color: var(--button-bright-color) !important;
     background: var(--button-bright-background) !important;
@@ -1795,7 +1794,8 @@ button {
     text-align: left;
 }
 
-#code-panel button {
+#code-panel button,
+#function-graph .code-tab {
     font-family: var(--font-monospace);
     font-size: var(--font-size-medium);
     touch-action: manipulation;
