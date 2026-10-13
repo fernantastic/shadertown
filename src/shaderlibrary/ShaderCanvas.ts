@@ -422,6 +422,11 @@ export class ShaderCanvas {
   /** Cumulative drag offset in aspect-correct sketch coordinates, fed into u_drag. */
   public dragX = 0;
   public dragY = 0;
+  public scrollX = 0;
+  public scrollY = 0;
+  public zoomTowardsMouseX = 0;
+  public zoomTowardsMouseY = 0;
+  public zoomTowardsMouseScale = 1;
   public fps = 0;
   public simulateTilt = false;
   public fixedPassResolution: number | null = null;
@@ -1705,6 +1710,8 @@ export class ShaderCanvas {
     this.applyUniform("u_mouse", [this.mouseX, this.mouseY]);
     this.applyUniform("u_mouseButton", [this.mouseButton]);
     this.applyUniform("u_drag", [this.dragX, this.dragY]);
+    this.applyUniform("u_scroll", [this.scrollX, this.scrollY]);
+    this.applyUniform("u_zoom_towards_mouse", [this.zoomTowardsMouseX, this.zoomTowardsMouseY, this.zoomTowardsMouseScale]);
     this.applyUniform("u_aspect", [resW / resH]);
 
     for (const [name, values] of this.pendingUniforms) {
@@ -2375,6 +2382,8 @@ void main() {
     this.applyUniform("u_mouse", [this.mouseX, this.mouseY]);
     this.applyUniform("u_mouseButton", [this.mouseButton]);
     this.applyUniform("u_drag", [this.dragX, this.dragY]);
+    this.applyUniform("u_scroll", [this.scrollX, this.scrollY]);
+    this.applyUniform("u_zoom_towards_mouse", [this.zoomTowardsMouseX, this.zoomTowardsMouseY, this.zoomTowardsMouseScale]);
 
     for (const [n, vals] of this.pendingUniforms) this.applyUniform(n, vals);
 
@@ -2652,8 +2661,7 @@ void main() {
     const name = names[err] ?? `0x${err.toString(16)}`;
     const msg =
       `GL error ${name} during render — likely a framebuffer feedback loop ` +
-      `or a stale texture/FBO bind. Further GL errors for this sketch are ` +
-      `suppressed; run \`npm run test:gl\` to reproduce and localise.`;
+      `or a stale texture/FBO bind. Reload the page.`;
     console.error("[ShaderCanvas] " + msg);
     this.onGlError?.(msg);
   }

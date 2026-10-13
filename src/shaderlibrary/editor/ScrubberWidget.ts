@@ -85,6 +85,8 @@ export interface ScrubberEnv {
   setQuiet(quiet: boolean): void;
   /** Recompile from the buffer as it stands. */
   recompile(): void;
+  /** A collaborator's document update is still settling through Monaco. */
+  remoteChangeActive(): boolean;
 }
 
 /** Recompile debounce while scrubbing a constant (preview mode needs none). */
@@ -164,6 +166,10 @@ export class ScrubberWidget {
    */
   private previewSpan: { line: number; startCol: number; endCol: number } | null =
     null;
+  /** Offset of the target in the pre-edit model. Remote Monaco deltas move it
+   * without adding a decoration (which would recurse through y-monaco's own
+   * awareness decorations). */
+  private anchorOffset: number | null = null;
 
   constructor(private readonly env: ScrubberEnv) {
     this.node = document.createElement("div");
@@ -206,6 +212,7 @@ export class ScrubberWidget {
 
   /** The caret moved: open on a number, close otherwise. */
   onCaret(position: Monaco.Position): void {
+    if (this.target && this.env.remoteChangeActive()) return;
     const model = this.env.editor.getModel();
     if (!model) return this.hide();
 
@@ -266,11 +273,98 @@ export class ScrubberWidget {
    * you typed a digit. {@link onEdit} decides what the shader actually needs —
    * usually nothing at all.
    */
-  onBufferChanged(): boolean {
+  onBufferChanged(
+    event?: Monaco.editor.IModelContentChangedEvent,
+    remote = false,
+  ): boolean {
     if (!this.target || this.writing) return false;
     const owns = this.mode === "preview" && this.target.kind !== "identifier";
+    if (remote && owns && event) {
+      // A remote edit elsewhere in the shader should update the running
+      // program, but it is not a request to dismiss this browser's popup.
+      // Rebase the preview on the new shared source. If the edited range
+      // touched the number itself, retain the conservative old behaviour.
+      if (!this.moveAnchorThroughRemoteEdit(event)) {
+        this.hide();
+      } else {
+        // Monaco can expose a transient intermediate token while a remote
+        // multi-character insertion is arriving as several deltas. Failure to
+        // parse that momentary model is not a conflict: retain the last valid
+        // preview and let the next delta retry the rebase.
+        this.rebasePreview();
+      }
+      return true;
+    }
     window.setTimeout(() => this.onEdit(), 0);
     return owns;
+  }
+
+  private targetLength(): number | null {
+    const t = this.target;
+    if (!t || t.kind === "identifier") return null;
+    const span = t.kind === "scalar" ? t.literal : t.vector;
+    return span.endCol - span.startCol;
+  }
+
+  private moveAnchorThroughRemoteEdit(
+    event: Monaco.editor.IModelContentChangedEvent,
+  ): boolean {
+    const anchor = this.anchorOffset;
+    const length = this.targetLength();
+    if (anchor === null || length === null) return false;
+    const end = anchor + length;
+    let shift = 0;
+    for (const change of event.changes) {
+      const changeStart = change.rangeOffset;
+      const changeEnd = changeStart + change.rangeLength;
+      const touches = change.rangeLength === 0
+        ? changeStart >= anchor && changeStart <= end
+        : changeStart < end && changeEnd > anchor;
+      if (touches) return false;
+      if (changeEnd <= anchor) shift += change.text.length - change.rangeLength;
+    }
+    this.anchorOffset = anchor + shift;
+    return true;
+  }
+
+  /** Re-read the tracked token and compile the local preview over the newest
+   * collaborative source. Nothing from the transformed source is written to
+   * Monaco or Yjs. */
+  private rebasePreview(): boolean {
+    const model = this.env.editor.getModel();
+    const t = this.target;
+    if (!model || !t || t.kind === "identifier" || this.anchorOffset === null) return false;
+
+    const position = model.getPositionAt(this.anchorOffset);
+    const line = position.lineNumber;
+    const column = position.column;
+    const lineText = model.getLineContent(line);
+    if (t.kind === "scalar") {
+      const literal = literalAt(lineText, line, column);
+      if (!literal || literal.startCol !== column) return false;
+      t.literal = literal;
+      this.values = [literal.value];
+    } else {
+      const vector = vectorAt(lineText, line, column);
+      if (!vector || vector.startCol !== column) return false;
+      t.vector = vector;
+      this.values = vector.values.slice();
+    }
+
+    this.baseSource = model.getValue();
+    const span = t.kind === "scalar" ? t.literal : t.vector;
+    this.previewSpan = {
+      line: span.line,
+      startCol: span.startCol,
+      endCol: span.endCol,
+    };
+    // A collaborator may temporarily leave the shared shader invalid while
+    // typing. Keep the popup and the last successfully compiled preview alive
+    // in that case; a later remote edit will try this rebase again.
+    this.startPreview(this.env.compileSource(this.previewSource()), true);
+    this.render();
+    this.show(span.line, span.startCol);
+    return true;
   }
 
   /**
@@ -488,13 +582,22 @@ export class ScrubberWidget {
     this.show(target.ident.line, target.ident.startCol);
   }
 
-  private startPreview(compilation: Promise<boolean>): void {
+  private startPreview(
+    compilation: Promise<boolean>,
+    preserveOnFailure = false,
+  ): void {
     const generation = ++this.previewGeneration;
-    this.previewReady = false;
+    const wasReady = this.previewReady;
+    if (!preserveOnFailure) this.previewReady = false;
     void compilation.then(
       (ready) => {
         if (generation !== this.previewGeneration || !this.target) return;
         if (!ready) {
+          if (preserveOnFailure) {
+            this.previewReady = wasReady;
+            this.render();
+            return;
+          }
           this.hide();
           return;
         }
@@ -503,7 +606,13 @@ export class ScrubberWidget {
         this.render();
       },
       () => {
-        if (generation === this.previewGeneration && this.target) this.hide();
+        if (generation !== this.previewGeneration || !this.target) return;
+        if (preserveOnFailure) {
+          this.previewReady = wasReady;
+          this.render();
+        } else {
+          this.hide();
+        }
       },
     );
   }
@@ -566,6 +675,10 @@ export class ScrubberWidget {
 
     this.render();
     const anchor = target.kind === "scalar" ? target.literal : target.vector;
+    this.anchorOffset = model.getOffsetAt({
+      lineNumber: anchor.line,
+      column: anchor.startCol,
+    });
     this.show(anchor.line, anchor.startCol);
   }
 
@@ -1113,6 +1226,7 @@ export class ScrubberWidget {
     if (this.target && !this.baked) this.commit();
     this.baked = false;
     this.hideWidget();
+    this.anchorOffset = null;
     this.target = null;
     this.values = [];
     this.original = [];

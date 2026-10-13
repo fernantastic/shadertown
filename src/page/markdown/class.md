@@ -1,5 +1,6 @@
 
 ## Tools
+- [GLSL Grapher](https://fordhurley.com/glsl-grapher/), Ford Hurley
 - [Function Grapher](https://www.mathsisfun.com/data/function-grapher.html), mathisfun.com
 - [Function calculator](https://www.desmos.com/calculator)
 
@@ -27,6 +28,9 @@
 - [A perceptual color space for image processing](https://bottosson.github.io/posts/oklab/), Björn Ottosson, OKLab color space
 - [Techniques I discovered through 14 years of shader programming](https://bsky.app/profile/xordev.com/post/3mek4txod2s2g), Xor
 - [Rotation matrix derivation](https://www.youtube.com/watch?v=EZufiIwwqFA), The Why of Psi, Video (5min), rotation over an angle
+
+## Color
+- [The Book of Shaders: Color](https://thebookofshaders.com/06/), Patricio Gonzalez Vivo & Jen Lowe
 
 ## Shaders
 - [Procedural Noise Collection](https://fragcoord.xyz/s/pxmcvnpc), @lumiey, MIT

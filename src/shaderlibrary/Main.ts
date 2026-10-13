@@ -1,6 +1,6 @@
 import "../page/css/style.css";
 import { Audio } from "./Audio";
-import { Input } from "./Input";
+import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
 import {
@@ -1352,7 +1352,7 @@ async function activeSketchCopySource(files: Record<string, string>): Promise<Sk
     revisionId: current?.transient?.sourceRevisionId ?? current?.loadedRevisionId,
     title: current?.title ?? params.name,
     shader,
-    tweaks: tweaks.filePayload(),
+    tweaks: tweaks.copyPayload(),
     thumbnailUrl: current?.thumbnailUrl ?? null,
     note: current?.note ?? "",
     category: current?.category ?? params.category ?? "",
@@ -2731,6 +2731,11 @@ function loop(): void {
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;
   shaderCanvas.mouseButton = input.pointer(0).isDown ? 1 : 0;
+  shaderCanvas.scrollX = input.scrollOffset.x * SCROLL_UNITS_PER_PIXEL;
+  shaderCanvas.scrollY = input.scrollOffset.y * SCROLL_UNITS_PER_PIXEL;
+  shaderCanvas.zoomTowardsMouseX = input.zoomTowardsMouse.x;
+  shaderCanvas.zoomTowardsMouseY = input.zoomTowardsMouse.y;
+  shaderCanvas.zoomTowardsMouseScale = input.zoomTowardsMouse.z;
   if (!runtimeSketch?.room) {
     shaderCanvas.dragX = input.pointer(0).dragOffset.x;
     shaderCanvas.dragY = input.pointer(0).dragOffset.y;
@@ -3021,6 +3026,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           bindCollaborativeModel: (model, editor) => collaboration
             ? collaboration.bindModel(model, editor)
             : Promise.resolve(),
+          isApplyingRemoteChange: () => collaboration?.isApplyingRemoteChange() ?? false,
           onlineMetadata: () => runtimeSketch ? {
             id: runtimeSketch.transient ? null : runtimeSketch.id,
             title: runtimeSketch.title,

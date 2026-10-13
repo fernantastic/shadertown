@@ -29,3 +29,116 @@ CSS instructions
 - Add to `elements.css` only when a behavior or visual rule must apply to a normal HTML element throughout the application. Prefer a component class when the rule belongs to one feature.
 - Avoid inline styles and page-specific style blocks. Prefer existing classes, attributes, semantic elements, and state classes already used by the application.
 - When a new style is unavoidable, first reuse or extend an existing class and keep the change minimal so the established visual language remains consistent.
+
+
+## Collaborative code scrubber regression test
+
+Use the two-browser Playwright test when changing collaboration, Monaco editor
+events, shader recompilation, or the code scrubber. The test opens one shared
+sketch in two independent browser contexts, opens the scrubber on the
+`0.37` number in `vec3(0.37, ...)` in browser 1, then has browser 2 append an
+invalid token. Browser 1 must show the resulting shader error while keeping
+its scrubber open. The test also fails on uncaught browser errors, including
+Monaco's recursive `deltaDecorations` error.
+
+Run this against an isolated local Pages and realtime server. Collaborative
+edits reach every connected user immediately, so do not point the test at the
+production Party Shaders room. The test attempts to remove its invalid edit
+during cleanup, but cleanup cannot be guaranteed if the process or machine is
+interrupted.
+
+From PowerShell, build the current code and start the local server in one
+terminal:
+
+```powershell
+pnpm build
+pnpm exec wrangler pages dev -c wrangler.jsonc -c realtime/wrangler.jsonc --port 8790
+```
+
+In a second terminal, create a disposable user in the local D1 database and
+run the test against that server. The E2E test uses the same login for both
+contexts unless separate `TEST_USERNAME_2` and `TEST_PASSWORD_2` values are
+provided.
+
+```powershell
+$setup = node scripts/create-test-user.mjs 2>&1
+$testUser = $setup[-1] | ConvertFrom-Json
+$env:BASE_URL = 'http://127.0.0.1:8790'
+$env:TEST_USERNAME = $testUser.username
+$env:TEST_PASSWORD = $testUser.password
+pnpm test:collaboration-scrubber
+```
+
+The command should print:
+
+```text
+collaboration scrubber remained open across a remote compile error
+```
+
+To test another sketch, set `SKETCH_ID` to its ID. The current test locates
+`vec3 col = vec3(0.37, ...)`, so the selected sketch must contain that numeric
+literal unless the test selector is updated too. `BASE_URL` may target another
+isolated test deployment with disposable data and users; review its data scope
+before running because this test edits the shared document.
+
+If a test fails, check whether the UI setup reached the editor and opened the
+scrubber before interpreting it as a product failure. Preserve the failure
+output, confirm the invalid marker was removed, and restore the local realtime
+test room to a clean state before rerunning if the failure interrupted cleanup.
+
+## Local browser testing
+
+For local Vite hot reload with the local D1 database, start the Pages backend
+and Vite frontend in separate terminals:
+
+```powershell
+pnpm build
+pnpm dev:backend
+pnpm dev
+```
+
+The browser URL is `http://127.0.0.1:3001` when another Vite server is already
+using port 5173; otherwise use the URL Vite prints. In another terminal,
+create a disposable user and authenticate Playwright:
+
+```powershell
+$setup = node scripts/create-test-user.mjs 2>&1
+$testUser = $setup[-1] | ConvertFrom-Json
+$env:BASE_URL = 'http://127.0.0.1:3001'
+$env:TEST_USERNAME = $testUser.username
+$env:TEST_PASSWORD = $testUser.password
+pnpm test:auth
+```
+
+## Local browser testing with remote data
+
+Use the same launcher as the VS Code/Zed task, `pnpm run dev:remote`. It builds
+the assets and starts the Vite frontend with the local Worker configured for
+the remote Rest of Us bindings. Prefer the `Develop: Remote Rest of Us DB + Hot
+Reload` editor task or run the command from an interactive terminal in which
+`wrangler login` is active. If Wrangler reports that it cannot establish a
+remote proxy session, re-authenticate with `pnpm exec wrangler login` and
+restart the task; do not add or request an API token for local interactive use.
+
+Wait for both processes to start and use the Vite `Local` URL printed in its
+terminal output (normally `http://127.0.0.1:3001`; if that port is occupied,
+Vite selects another port). Open that local URL with `/browse` in the browser.
+This is the local hot-reload app backed by the remote `restofus-f26` D1,
+`shaderlibrary-assets` R2, and `restofus-tool-realtime` service. Treat it as
+live shared data: avoid creating, editing, or deleting user content unless the
+task explicitly requires it.
+
+For Playwright browser access, use an existing `playwright/.auth/state.json`
+only if it is valid for the remote app. To verify the local page with its
+remote-backed session, run:
+
+```powershell
+pnpm exec node scripts/verify-local-remote.mjs
+```
+
+The script opens the testing site with that saved state, transfers its session
+cookies to the local Vite origin, and checks that local `/browse` stays
+authenticated. For direct Playwright navigation, use the printed local Vite
+URL and the same storage state. Never commit credentials or the ignored
+`playwright/.auth/` storage state. Do not provision a remote test user or run
+mutating browser tests unless the task explicitly calls for it.

@@ -178,6 +178,24 @@ export function tweaksFilePayload(
   };
 }
 
+export function tweaksCopyPayload(tweaks: Tweaking): TweaksFile {
+  const versions = { ...getVersions(tweaks) };
+  if (tweaks.presetVersion) versions[tweaks.presetVersion] = snapshot(tweaks, false, true);
+  const payload = tweaksFilePayload(tweaks, versions);
+  const liveValues = (group: TweakGroup): Record<string, any> => {
+    const ns = group.nameSpace as Record<string, any>;
+    const out: Record<string, any> = {};
+    for (const key in ns) {
+      if (ns[key].used && !isRuntimeKey(ns, key)) out[key] = ns[key].value;
+    }
+    return nestFlat(out);
+  };
+  payload.main = tweaks.presetVersion || payload.main;
+  payload.baseline.sketch = liveValues(tweaks.valuesGroup);
+  payload.baseline.passes = liveValues(tweaks.passesGroup);
+  return payload;
+}
+
 export async function saveNewSketch(
   tweaks: Tweaking,
   newId: string,

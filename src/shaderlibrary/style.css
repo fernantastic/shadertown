@@ -525,7 +525,7 @@ body {
     width: 6px;
     height: 100%;
     cursor: col-resize;
-    z-index: 15;
+    z-index: 100;
     display: none;
     background: transparent;
     transition: background 0.15s ease;

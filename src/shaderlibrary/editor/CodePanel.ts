@@ -105,6 +105,8 @@ export interface CodePanelHost {
     model: Monaco.editor.ITextModel,
     editor: Monaco.editor.IStandaloneCodeEditor,
   ): Promise<void>;
+  /** Whether Yjs is synchronously applying another client's edit to Monaco. */
+  isApplyingRemoteChange(): boolean;
   onlineMetadata(): {
     id: string | null;
     title: string;
@@ -619,6 +621,8 @@ export async function setupCodePanel(
   const saveBtn = document.getElementById("code-save") as HTMLButtonElement;
   const autoLabel = document.getElementById("code-auto") as HTMLLabelElement;
   const autoInput = document.getElementById("code-auto-input") as HTMLInputElement;
+  const showOthersLabel = document.getElementById("code-show-others") as HTMLLabelElement;
+  const showOthersInput = document.getElementById("code-show-others-input") as HTMLInputElement;
 
   // Auto-compile is on by default — the shader following along as you type is
   // the point — but a heavy sketch can make every keystroke stutter, so it's
@@ -633,6 +637,21 @@ export async function setupCodePanel(
     syncActions();
     // Turning it back on should catch up rather than wait for a keystroke.
     if (autoCompile && active?.pending) void compileNow(active);
+  });
+
+  showOthersLabel.hidden = !host.isAdmin() || !host.collaborative();
+  let showOthers = localStorage.getItem("code_show_others") !== "0";
+  showOthersInput.checked = showOthers;
+  showOthersLabel.classList.toggle("on", showOthers);
+  const syncRemoteVisibility = () => {
+    editor.getDomNode()?.classList.toggle("hide-remote-users", host.isAdmin() && host.collaborative() && !showOthers);
+  };
+  syncRemoteVisibility();
+  showOthersInput.addEventListener("change", () => {
+    showOthers = showOthersInput.checked;
+    localStorage.setItem("code_show_others", showOthers ? "1" : "0");
+    showOthersLabel.classList.toggle("on", showOthers);
+    syncRemoteVisibility();
   });
 
   // Editor font size. The panel is narrow, so being able to trade legibility
@@ -682,7 +701,10 @@ export async function setupCodePanel(
     recompile: () => {
       if (active) void compileNow(active);
     },
+    remoteChangeActive: host.isApplyingRemoteChange,
   });
+  let localEditorInput = false;
+  let localEditorInputTimer: number | undefined;
   // The caret is the trigger, not the click. Clicking is only one way to put
   // the caret on a number — arrow keys and Find are others — and a click that
   // lands a pixel off the token used to do nothing at all.
@@ -690,6 +712,10 @@ export async function setupCodePanel(
     ignoreTypingQuiet = false,
     position?: Monaco.Position,
   ) => {
+    // y-monaco restores this user's selection after a remote transaction.
+    // That restoration is not a local navigation intent and must not dismiss
+    // an interaction anchored to source that still exists.
+    if (scrubber.isOpen() && host.isApplyingRemoteChange()) return;
     // A range selection means you are working with the text, not sitting on one
     // number: the popup would cover what you just selected, and it is anyone's
     // guess which of the selected literals it would claim to be scrubbing.
@@ -725,6 +751,12 @@ export async function setupCodePanel(
   // for everything else the editor uses it for — leaving Find, dismissing a
   // suggestion — whenever no popup happened to be open.
   editor.onKeyDown((e) => {
+    localEditorInput = true;
+    window.clearTimeout(localEditorInputTimer);
+    localEditorInputTimer = window.setTimeout(() => {
+      localEditorInput = false;
+      localEditorInputTimer = undefined;
+    }, 0);
     if (e.keyCode !== monaco.KeyCode.Escape || !scrubber.isOpen()) return;
     e.preventDefault();
     e.stopPropagation();
@@ -821,6 +853,8 @@ export async function setupCodePanel(
 
   const renderTabs = () => {
     syncActions();
+    showOthersLabel.hidden = !host.isAdmin() || !host.collaborative();
+    syncRemoteVisibility();
     const saveSketchTab = document.getElementById("code-save-sketch");
     const revertSketchTab = document.getElementById("code-revert-sketch") as HTMLButtonElement | null;
     const moreButton = document.getElementById("code-more");
@@ -960,7 +994,7 @@ export async function setupCodePanel(
         GLSL_LANGUAGE_ID,
         monaco.Uri.parse(`shaderlibrary:///${file.path}`),
       );
-      file.model.onDidChangeContent(() => {
+      file.model.onDidChangeContent((event) => {
         const value = file.model!.getValue();
         if (host.collaborative() && file.kind === "sketch") {
           file.diskText = value;
@@ -977,7 +1011,11 @@ export async function setupCodePanel(
         // exactly when the value in the buffer is changing. It also takes over
         // the recompile while a preview is up, because compiling the buffer
         // there would retire the uniform the popup is driving.
-        const scrubbing = scrubber.onBufferChanged();
+        const scrubbing = scrubber.onBufferChanged(
+          event,
+          host.isApplyingRemoteChange() ||
+            (host.collaborative() && scrubber.isOpen() && !localEditorInput),
+        );
         if (!quietEdit && !scrubbing) scheduleRecompile(file);
       });
       if (host.collaborative() && file.kind === "sketch") {
