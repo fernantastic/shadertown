@@ -127,6 +127,8 @@ export const BUILTIN_UNIFORMS = [
   "u_mouse",
   "u_mouseButton",
   "u_drag",
+  "u_scroll",
+  "u_zoom_towards_mouse",
   "u_cameraOffset",
   "u_sky1",
   "u_previous_frame",

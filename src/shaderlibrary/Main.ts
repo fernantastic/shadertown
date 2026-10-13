@@ -1,6 +1,6 @@
 import "../page/css/style.css";
 import { Audio } from "./Audio";
-import { Input } from "./Input";
+import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
 import {
@@ -2731,6 +2731,11 @@ function loop(): void {
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;
   shaderCanvas.mouseButton = input.pointer(0).isDown ? 1 : 0;
+  shaderCanvas.scrollX = input.scrollOffset.x * SCROLL_UNITS_PER_PIXEL;
+  shaderCanvas.scrollY = input.scrollOffset.y * SCROLL_UNITS_PER_PIXEL;
+  shaderCanvas.zoomTowardsMouseX = input.zoomTowardsMouse.x;
+  shaderCanvas.zoomTowardsMouseY = input.zoomTowardsMouse.y;
+  shaderCanvas.zoomTowardsMouseScale = input.zoomTowardsMouse.z;
   if (!runtimeSketch?.room) {
     shaderCanvas.dragX = input.pointer(0).dragOffset.x;
     shaderCanvas.dragY = input.pointer(0).dragOffset.y;

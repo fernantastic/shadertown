@@ -6,6 +6,8 @@ uniform vec2 u_resolution;
 uniform vec2 u_mouse;
 uniform float u_mouseButton; // 1.0 while a pointer button is held, else 0.0
 uniform vec2 u_drag;
+uniform vec2 u_scroll;
+uniform vec3 u_zoom_towards_mouse;
 uniform float u_aspect;
 uniform float u_pixelScale;
 uniform samplerCube u_sky1;

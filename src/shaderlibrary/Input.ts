@@ -6,6 +6,8 @@ export type DragEvent = {
   dy: number;
 };
 
+export const SCROLL_UNITS_PER_PIXEL = -0.0012;
+
 export type PointerData = {
   pos: PointerPos;
   isDown: boolean;
@@ -44,12 +46,15 @@ export class Input {
    *  default forever. Kept across `reset()`, so a press held through one is
    *  still recognised as the same pointer when it is released. */
   private pointerSlots = new Map<number, number>();
+  private touchPositions = new Map<number, PointerPos>();
 
   private downHandlers: DownHandler[] = [];
   private upHandlers: UpHandler[] = [];
   private clickHandlers: ClickHandler[] = [];
   private dragHandlers: DragHandler[] = [];
   private boundHandlers: Array<() => void> = [];
+  scrollOffset = { x: 0, y: 0 };
+  zoomTowardsMouse = { x: 0, y: 0, z: 1 };
 
   /** Tilt values in [-1, 1], from device orientation. */
   tiltX = 0;
@@ -111,6 +116,9 @@ export class Input {
 
   reset(): void {
     const prev = this.pointers;
+    this.scrollOffset = { x: 0, y: 0 };
+    this.zoomTowardsMouse = { x: 0, y: 0, z: 1 };
+    this.touchPositions.clear();
     this.pointers = [];
     for (let i = 0; i < 8; i++) {
       // Carry over whether this pointer is physically down. A press that spans
@@ -220,6 +228,9 @@ export class Input {
       pointer.suppressed = false;
       pointer.lastPos = this.normalize(event.clientX, event.clientY);
       pointer.pos = pointer.lastPos;
+      if (event.pointerType === "touch") {
+        this.touchPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      }
       // this.canvas.setPointerCapture(event.pointerId);
 
       const pos = this.normalize(event.clientX, event.clientY);
@@ -242,6 +253,13 @@ export class Input {
           handler({ ...pos, dx, dy });
         }
         pointer.lastPos = pos;
+      }
+      if (event.pointerType === "touch" && pointer.isDown && !pointer.suppressed) {
+        const previous = this.touchPositions.get(event.pointerId);
+        if (previous) {
+          this.accumulateScroll(previous.x - event.clientX, previous.y - event.clientY, event.clientX, event.clientY);
+        }
+        this.touchPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
       }
       pointer.pos = pos;
     };
@@ -285,6 +303,7 @@ export class Input {
       // Free the slot so the next finger down can take it. A mouse simply
       // claims the same one again on its next move, its id being stable.
       this.pointerSlots.delete(event.pointerId);
+      this.touchPositions.delete(event.pointerId);
       if (this.canvas.hasPointerCapture(event.pointerId)) {
         this.canvas.releasePointerCapture(event.pointerId);
       }
@@ -295,12 +314,45 @@ export class Input {
     this.canvas.addEventListener("pointerup", onUp);
     this.canvas.addEventListener("pointercancel", onUp);
 
+    const onWheel = (event: WheelEvent) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const lineHeight = Number.parseFloat(getComputedStyle(this.canvas).lineHeight) || 16;
+      const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? lineHeight
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? Math.max(1, rect.height)
+          : 1;
+      this.accumulateScroll(event.deltaX * scale, event.deltaY * scale, event.clientX, event.clientY);
+      event.preventDefault();
+    };
+
+    const onTouchMove = (event: TouchEvent) => event.preventDefault();
+    this.canvas.addEventListener("wheel", onWheel, { passive: false });
+    this.canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+
     this.boundHandlers.push(
       () => this.canvas.removeEventListener("pointerdown", onDown),
       () => this.canvas.removeEventListener("pointermove", onMove),
       () => this.canvas.removeEventListener("pointerup", onUp),
       () => this.canvas.removeEventListener("pointercancel", onUp),
+      () => this.canvas.removeEventListener("wheel", onWheel),
+      () => this.canvas.removeEventListener("touchmove", onTouchMove),
     );
+  }
+
+  private accumulateScroll(deltaX: number, deltaY: number, clientX: number, clientY: number): void {
+    const oldScale = this.zoomTowardsMouse.z;
+    this.scrollOffset.x += deltaX;
+    this.scrollOffset.y += deltaY;
+    const newScale = Math.exp(-this.scrollOffset.y * SCROLL_UNITS_PER_PIXEL);
+    const cursor = this.normalize(clientX, clientY);
+    const coordinateScale = Math.max(1, Math.min(this.canvas.width, this.canvas.height));
+    const pointer = this.pointer(0);
+    const cursorX = (cursor.x - 0.5) * this.canvas.width / coordinateScale;
+    const cursorY = (cursor.y - 0.5) * this.canvas.height / coordinateScale;
+    this.zoomTowardsMouse.x += (cursorX - pointer.dragOffset.x) * (oldScale - newScale);
+    this.zoomTowardsMouse.y += (cursorY - pointer.dragOffset.y) * (oldScale - newScale);
+    this.zoomTowardsMouse.z = newScale;
   }
 
   /**

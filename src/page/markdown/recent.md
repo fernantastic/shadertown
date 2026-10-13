@@ -33,6 +33,14 @@ mouse position, normalized to 0–1
 
 cumulative mouse drag offset  
 
+`vec2 u_scroll`
+
+cumulative canvas scroll gesture in FragCoord-style zoom units; each CSS pixel contributes -0.0012, with positive input following page scroll direction
+
+`vec3 u_zoom_towards_mouse`
+
+xy: additive aspect-correct source-space offset; z: UV sampling scale equal to `exp(-u_scroll.y)`
+
 `PI`   
 
 `TAU` 
