@@ -467,6 +467,10 @@ body.kiosk-idle #kiosk-gui {
     display: none;
 }
 
+#dev-panel.collapsed #function-graph {
+    display: none;
+}
+
 #dev-panel-resize-handle.collapsed {
     display: none;
 }
@@ -481,10 +485,28 @@ body.kiosk-idle #kiosk-gui {
 #dev-panel .gui_root.gui_panel {
     display: flex;
     flex-direction: column;
-    height: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
     width: 100%;
     overflow: hidden;
     box-sizing: border-box;
+}
+
+#function-graph {
+    flex: none;
+    order: 2;
+    width: 100%;
+}
+
+#dev-panel .function-graph-controls {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    min-height: var(--gui-panel-min-height);
+}
+
+.function-graph-controls button:first-child {
+    margin-right: auto;
 }
 
 #dev-panel .gui_root .tl-keyframe-btn .icon.gui_icon_dot {

@@ -55,6 +55,7 @@ export interface CodePanelHost {
    * error message, null when the shader compiled, or undefined when cancelled.
    */
   applyEdit(path: string, content: string): Promise<string | null | undefined>;
+  sourceChanged(path: string, content: string): void;
   /** Write a uniform through the tweak group, as the panel's controls do.
    *  Always an array, so a vec3 and a float take the same path. */
   setUniform(name: string, values: number[]): void;
@@ -213,6 +214,7 @@ export interface CodePanelHandle {
   confirmNavigation(): Promise<boolean>;
   setNavigatingAway(value: boolean): void;
   setCompileError(error: string | null): void;
+  setGraphCompileError(error: string | null): void;
 }
 
 interface OpenFile {
@@ -554,6 +556,7 @@ export async function setupCodePanel(
     wordWrap: "on",
   });
   const compileErrors = editor.createDecorationsCollection();
+  const graphCompileErrors = editor.createDecorationsCollection();
   let compileErrorFrame: number | undefined;
   const applyCompileErrorLines = () => {
     editorMountEl.querySelectorAll(".view-line.compile-error").forEach((line) => {
@@ -582,6 +585,23 @@ export async function setupCodePanel(
   let recompileTimer: number | undefined;
   let compileQueue: Promise<void> = Promise.resolve();
   let pendingCompileError: string | null = null;
+  let pendingGraphCompileError: string | null = null;
+
+  const setGraphCompileError = (error: string | null) => {
+    pendingGraphCompileError = error;
+    if (!active?.model || editor.getModel() !== active.model) return;
+    const lineCount = active.model.getLineCount();
+    const lines = error ? shaderErrorLines(error, active.label) : [];
+    graphCompileErrors.set(lines.filter((line) => line > 0 && line <= lineCount).map((line) => ({
+      range: new monaco.Range(line, 1, line, 1),
+      options: {
+        isWholeLine: true,
+        inlineClassName: "graph-compile-error",
+        lineNumberClassName: "graph-compile-error",
+      },
+    })));
+    syncCompileErrorLines();
+  };
 
   const setCompileError = (error: string | null) => {
     pendingCompileError = error;
@@ -994,8 +1014,10 @@ export async function setupCodePanel(
         GLSL_LANGUAGE_ID,
         monaco.Uri.parse(`shaderlibrary:///${file.path}`),
       );
+      host.sourceChanged(file.path, text);
       file.model.onDidChangeContent((event) => {
         const value = file.model!.getValue();
+        host.sourceChanged(file.path, value);
         if (host.collaborative() && file.kind === "sketch") {
           file.diskText = value;
           file.dirty = false;
@@ -1043,6 +1065,7 @@ export async function setupCodePanel(
     const name = metadata?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
     setStatus(metadata?.historical ? `viewing historical revision of ${String(name)}` : "");
     if (pendingCompileError) setCompileError(pendingCompileError);
+    setGraphCompileError(pendingGraphCompileError);
   };
 
   const compileNow = (file: OpenFile): Promise<void> => {
@@ -2616,6 +2639,7 @@ export async function setupCodePanel(
       navigatingAway = value;
     },
     setCompileError,
+    setGraphCompileError,
   };
 }
 

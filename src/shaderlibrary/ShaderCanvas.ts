@@ -2309,6 +2309,7 @@ void main() {
 
 
   private _debugFuncPrograms = new Map<string, WebGLProgram>();
+  private _graphPrograms = new Map<string, WebGLProgram>();
   private _debugFuncVersion = 0;
 
   /** Increment when resolvedSource changes so cached programs rebuild. */
@@ -2318,6 +2319,11 @@ void main() {
       this.uniformCache.delete(prog);
     }
     this._debugFuncPrograms.clear();
+    for (const program of this._graphPrograms.values()) {
+      this._gl.deleteProgram(program);
+      this.uniformCache.delete(program);
+    }
+    this._graphPrograms.clear();
     this._debugFuncVersion++;
   }
 
@@ -2420,6 +2426,91 @@ void main() {
     if (prevProgram) gl.useProgram(prevProgram);
 
     return pixels;
+  }
+
+  renderGraphSource(
+    source: string,
+    width: number,
+    height: number,
+    limits: { minX: number; minY: number; maxX: number; maxY: number },
+    spacing: [number, number],
+    sourceLineMap: Array<number | null>,
+  ): { pixels: Uint8Array | null; error: string | null } {
+    const gl = this._gl;
+    let program = this._graphPrograms.get(source);
+    if (!program) {
+      const previousLineMap = this.shaderLineMap;
+      try {
+        program = this.compileProgram(VERT_SOURCE, this.preprocessShader(source));
+        this._graphPrograms.set(source, program);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const mappedMessage = message.replace(/shader:(\d+):/g, (match, line) => {
+          const sourceLine = sourceLineMap[Number(line) - 1];
+          return sourceLine ? `shader:${sourceLine}:` : match;
+        });
+        return { pixels: null, error: mappedMessage };
+      } finally {
+        this.shaderLineMap = previousLineMap;
+      }
+    }
+    if (!program) return { pixels: null, error: "Could not compile the graph shader" };
+    const texture = gl.createTexture();
+    const framebuffer = gl.createFramebuffer();
+    if (!texture || !framebuffer) {
+      return { pixels: null, error: "Could not create the graph render target" };
+    }
+    const previousProgram = this.program;
+    const previousFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+    const previousViewport = gl.getParameter(gl.VIEWPORT);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.useProgram(program);
+    this.program = program;
+    this.applyUniform("u_time", [this.time]);
+    this.applyUniform("u_resolution", [width, height]);
+    this.applyUniform("u_aspect", [width / height]);
+    this.applyUniform("u_pixelScale", [1]);
+    this.applyUniform("u_mouse", [this.mouseX, this.mouseY]);
+    this.applyUniform("u_mouseButton", [this.mouseButton]);
+    this.applyUniform("u_drag", [this.dragX, this.dragY]);
+    this.applyUniform("u_scroll", [this.scrollX, this.scrollY]);
+    this.applyUniform("u_zoom_towards_mouse", [this.zoomTowardsMouseX, this.zoomTowardsMouseY, this.zoomTowardsMouseScale]);
+    this.applyUniform("graphPanelLimits", [limits.minX, limits.minY, limits.maxX, limits.maxY]);
+    this.applyUniform("graphPanelResolution", [width, height]);
+    this.applyUniform("graphPanelGridSpacing", spacing);
+    for (const [name, values] of this.pendingUniforms) this.applyUniform(name, values);
+    for (const [name, entry] of this.additionalCubeTextures) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, entry.texture);
+      const location = this.getUniformLocation(name);
+      if (location) gl.uniform1i(location, entry.unit);
+    }
+    for (const [name, entry] of this.additionalTextures) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      gl.bindTexture(gl.TEXTURE_2D, entry.texture);
+      const location = this.getUniformLocation(name);
+      if (location) gl.uniform1i(location, entry.unit);
+    }
+    this.webcam.bind((name) => this.getUniformLocation(name));
+    gl.viewport(0, 0, width, height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+    const pixels = new Uint8Array(width * height * 4);
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, previousFramebuffer);
+    gl.viewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+    gl.deleteTexture(texture);
+    gl.deleteFramebuffer(framebuffer);
+    this.program = previousProgram;
+    if (previousProgram) gl.useProgram(previousProgram);
+    return { pixels, error: null };
   }
 
   /** Called by the main loop every frame. Do not call manually.

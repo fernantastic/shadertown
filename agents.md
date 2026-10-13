@@ -4,7 +4,7 @@ the branch online is the one we deploy to production, manually.
 the branch testing is where sometimes we make changes to test. we can deploy to testing.restofus-tool.pages.dev from here, with a script.
 
 
-don't commit or push unless asked for
+never deploy, commit, or push without direct instruction
 
 don't add comments
 
@@ -87,6 +87,8 @@ output, confirm the invalid marker was removed, and restore the local realtime
 test room to a clean state before rerunning if the failure interrupted cleanup.
 
 ## Local browser testing
+
+The authentication steps in this section apply only to the local development server backed by the local D1 database. The disposable user must be created in that same local D1 database and must not be created in, or used to authenticate against, a remote testing or production deployment. Keep Wrangler's local persistence directory consistent between database setup and the running Pages backend so they use the same local database.
 
 For local Vite hot reload with the local D1 database, start the Pages backend
 and Vite frontend in separate terminals:

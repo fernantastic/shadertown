@@ -101,7 +101,22 @@
   <div id="timeline-panel-resize-handle"></div>
   <div id="timeline-panel"></div>
 </div>
-  <div id="dev-panel"><div id="dev-panel-resize-handle"></div></div>
+  <div id="dev-panel">
+    <div id="dev-panel-resize-handle"></div>
+    <div id="function-graph" class="html" hidden>
+        <div class="code-panel-resize-handle" data-graph-resize-handle role="separator" aria-label="Resize graph"></div>
+      <div class="function-graph-controls">
+        <button class="code-tab" type="button" data-graph-collapse aria-label="Collapse graph" aria-expanded="true">&#8595;</button>
+        <button class="code-tab" type="button" data-graph-preset="zero-one">0 &rarr; 1</button>
+        <button class="code-tab" type="button" data-graph-preset="negative-one-one">&minus;1 &rarr; 1</button>
+      </div>
+      <div class="function-graph-status" role="status" hidden></div>
+      <div class="function-graph-plot">
+        <canvas class="function-graph-canvas" aria-label="Graph of the function marked with //graph"></canvas>
+        <canvas class="function-graph-labels" aria-hidden="true"></canvas>
+      </div>
+    </div>
+  </div>
 </div>
 <div id="room-pointers"></div>
 <dialog id="unsaved-changes-popup" class="popup" aria-labelledby="unsaved-changes-title">
