@@ -498,7 +498,7 @@ body.kiosk-idle #kiosk-gui {
     width: 100%;
 }
 
-.function-graph-controls {
+#dev-panel .function-graph-controls {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;

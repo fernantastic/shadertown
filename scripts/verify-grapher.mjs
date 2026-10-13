@@ -36,8 +36,10 @@ const setSource = (source) => page.evaluate((value) => window.graphPanel.setSour
 const setup = async () => {
   await page.goto(`${baseUrl}/src/page/edit.html`, { waitUntil: "networkidle" });
   await page.addStyleTag({ url: `${baseUrl}/src/page/css/style.css` });
+  await page.addStyleTag({ content: ".gui_root :not(.html *), .gui_root :not(.html *)::before, .gui_root :not(.html *)::after { display: block; }" });
   await page.evaluate(async () => {
     const panel = document.querySelector("#dev-panel");
+    panel.classList.add("gui_root");
     panel.classList.add("visible");
     panel.style.width = "360px";
     panel.style.height = "900px";
@@ -54,7 +56,11 @@ try {
   const canvas = graph.locator(".function-graph-canvas");
   const labelsCanvas = graph.locator(".function-graph-labels");
   const graphStatus = graph.locator(".function-graph-status");
+  const controls = graph.locator(".function-graph-controls");
   expect(await canvas.evaluate((element) => !!element.getContext("webgl2")), "graph WebGL 2 context was unavailable");
+  expect(await controls.evaluate((element) => getComputedStyle(element).display === "flex"), "GUI panel styles overrode the graph controls row layout");
+  const controlButtonTops = await controls.locator("button").evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().top)));
+  expect(new Set(controlButtonTops).size === 1, `graph controls did not stay in one row: ${JSON.stringify(controlButtonTops)}`);
   expect(await labelsCanvas.evaluate((element) => getComputedStyle(element).pointerEvents === "none"), "label overlay intercepted pointer input");
   const initialBox = await canvas.boundingBox();
   expect(initialBox && Math.abs(initialBox.width - initialBox.height) < 1, "graph was not square");
@@ -245,8 +251,10 @@ float falling(float x) { return 1.0 - x; }`);
 
   await page.reload();
   await page.addStyleTag({ url: `${baseUrl}/src/page/css/style.css` });
+  await page.addStyleTag({ content: ".gui_root :not(.html *), .gui_root :not(.html *)::before, .gui_root :not(.html *)::after { display: block; }" });
   await page.evaluate(async () => {
     const panel = document.querySelector("#dev-panel");
+    panel.classList.add("gui_root");
     panel.classList.add("visible");
     panel.style.width = "360px";
     panel.style.height = "900px";
