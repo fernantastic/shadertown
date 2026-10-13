@@ -2752,6 +2752,7 @@ function loop(): void {
   activeExperiment?.applyTweaks(delta);
   applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   shaderCanvas.render();
+  graphPanel?.update();
   shaderCanvas.pollGlError(); // dev-only: report GL errors loudly (no-op in prod)
 
   // Hide the loading overlay once the shader program is actually linked and

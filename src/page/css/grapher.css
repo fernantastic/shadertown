@@ -58,6 +58,9 @@
     line-height: 1.35;
     overflow-wrap: anywhere;
     min-height: 2.4em;
+    -webkit-user-select: text;
+    -ms-user-select: text;
+    user-select: text;
 }
 
 #function-graph .function-graph-canvas {

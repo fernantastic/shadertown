@@ -282,11 +282,13 @@ void main() {
   float graphPanelYGrid = graphPanelGridLine(graphPanelPosition.y, graphPanelGridSpacing.y, graphPanelSpan.y / graphPanelResolution.y);
   float graphPanelUnitXGrid = graphPanelGridLine(graphPanelPosition.x - 1.0, 1.0, graphPanelSpan.x / graphPanelResolution.x);
   float graphPanelUnitYGrid = graphPanelGridLine(graphPanelPosition.y - 1.0, 1.0, graphPanelSpan.y / graphPanelResolution.y);
+  float graphPanelNegativeUnitXGrid = graphPanelGridLine(graphPanelPosition.x + 1.0, 1.0, graphPanelSpan.x / graphPanelResolution.x);
+  float graphPanelNegativeUnitYGrid = graphPanelGridLine(graphPanelPosition.y + 1.0, 1.0, graphPanelSpan.y / graphPanelResolution.y);
   float graphPanelXAxis = 1.0 - step(graphPanelSpan.y / graphPanelResolution.y * 1.5, abs(graphPanelPosition.y));
   float graphPanelYAxis = 1.0 - step(graphPanelSpan.x / graphPanelResolution.x * 1.5, abs(graphPanelPosition.x));
   vec3 graphPanelColor = mix(vec3(0.976), vec3(0.82), max(graphPanelXGrid, graphPanelYGrid) * 0.6);
   graphPanelColor = mix(graphPanelColor, vec3(0.2), max(graphPanelXAxis, graphPanelYAxis));
-  graphPanelColor = mix(graphPanelColor, vec3(0.58), max(graphPanelUnitXGrid, graphPanelUnitYGrid) * 0.72);
+  graphPanelColor = mix(graphPanelColor, vec3(0.58), max(max(graphPanelUnitXGrid, graphPanelUnitYGrid), max(graphPanelNegativeUnitXGrid, graphPanelNegativeUnitYGrid)) * 0.72);
   ${layers}
   fragColor = vec4(graphPanelColor, 1.0);
 }`;
@@ -368,6 +370,8 @@ export class GraphPanel {
   private pointer: { x: number; y: number } | null = null;
   private resizePointer: { y: number; size: number } | null = null;
   private heightRatio = 1;
+  private lastTimedRender = 0;
+  private hasRenderError = false;
 
   constructor(root: HTMLElement, renderer: GraphRenderer, onError: GraphErrorHandler = () => {}) {
     this.root = root;
@@ -403,11 +407,20 @@ export class GraphPanel {
   setSource(source: string): void {
     if (source === this.source) return;
     this.source = source;
+    this.hasRenderError = false;
     const parsed = instrumentedGraphSource(source);
     this.graphSource = parsed.source;
     this.graphSourceLineMap = parsed.sourceLineMap;
     if (parsed.error) this.setStatus(parsed.error);
     else this.setStatus(parsed.count ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
+    this.render();
+  }
+
+  update(): void {
+    const now = performance.now();
+    if (now - this.lastTimedRender < 1000 / 30) return;
+    this.lastTimedRender = now;
+    if (this.root.hidden || this.root.classList.contains("collapsed") || !this.graphSource || this.hasRenderError) return;
     this.render();
   }
 
@@ -593,19 +606,21 @@ export class GraphPanel {
     drawGrid(this.niceSpacing(ySpan), minY, maxY, (value) => (maxY - value) / ySpan * height, false);
     context.strokeStyle = "#999";
     context.lineWidth = 1.5;
-    if (minX <= 1 && maxX >= 1) {
-      const x = ((1 - minX) / xSpan) * width;
-      context.beginPath();
-      context.moveTo(Math.round(x) + 0.5, 0);
-      context.lineTo(Math.round(x) + 0.5, height);
-      context.stroke();
-    }
-    if (minY <= 1 && maxY >= 1) {
-      const y = ((maxY - 1) / ySpan) * height;
-      context.beginPath();
-      context.moveTo(0, Math.round(y) + 0.5);
-      context.lineTo(width, Math.round(y) + 0.5);
-      context.stroke();
+    for (const unit of [-1, 1]) {
+      if (minX <= unit && maxX >= unit) {
+        const x = ((unit - minX) / xSpan) * width;
+        context.beginPath();
+        context.moveTo(Math.round(x) + 0.5, 0);
+        context.lineTo(Math.round(x) + 0.5, height);
+        context.stroke();
+      }
+      if (minY <= unit && maxY >= unit) {
+        const y = ((maxY - unit) / ySpan) * height;
+        context.beginPath();
+        context.moveTo(0, Math.round(y) + 0.5);
+        context.lineTo(width, Math.round(y) + 0.5);
+        context.stroke();
+      }
     }
     if (minY <= 0 && maxY >= 0) {
       const y = (maxY / ySpan) * height;
@@ -642,8 +657,12 @@ export class GraphPanel {
         [this.niceSpacing(this.limits.maxX - this.limits.minX), this.niceSpacing(this.limits.maxY - this.limits.minY)],
         this.graphSourceLineMap,
       );
-      if (result.error) this.setStatus(result.error);
+      if (result.error) {
+        this.hasRenderError = true;
+        this.setStatus(result.error);
+      }
       if (result.pixels) {
+        this.hasRenderError = false;
         const rowSize = this.canvas.width * 4;
         const flipped = new Uint8ClampedArray(result.pixels.length);
         for (let y = 0; y < this.canvas.height; y++) {
