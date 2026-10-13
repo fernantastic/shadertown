@@ -3011,7 +3011,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   } else {
     setupDevPanel();
     const graphRoot = document.getElementById("function-graph");
-    if (graphRoot) graphPanel = new GraphPanel(graphRoot);
+    if (graphRoot) graphPanel = new GraphPanel(
+      graphRoot,
+      (source, width, height, limits, spacing, sourceLineMap) => shaderCanvas.renderGraphSource(source, width, height, limits, spacing, sourceLineMap),
+      (error) => codePanel?.setGraphCompileError(error),
+    );
     if (timelinesEnabled) setupTimelinePanel();
     setupOrientationPanels();
     if (!anonymousPublicViewer) setupNewSketchButton();

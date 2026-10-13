@@ -1,6 +1,6 @@
 import commonFragmentSource from "../includes/common.frag?raw";
 
-type Limits = {
+export type Limits = {
   minX: number;
   maxX: number;
   minY: number;
@@ -20,6 +20,17 @@ type ParsedGraphs = {
 
 type CompiledShader = {
   shader: WebGLShader | null;
+  error: string | null;
+};
+
+export type GraphRenderResult = { pixels: Uint8Array | null; error: string | null };
+export type GraphRenderer = (source: string, width: number, height: number, limits: Limits, spacing: [number, number], sourceLineMap: Array<number | null>) => GraphRenderResult;
+export type GraphErrorHandler = (error: string | null) => void;
+
+type InstrumentedGraph = {
+  source: string;
+  sourceLineMap: Array<number | null>;
+  count: number;
   error: string | null;
 };
 
@@ -197,6 +208,101 @@ function graphColor(queueIndex: number): string {
   return `vec3(${channel(0)}, ${channel(4)}, ${channel(2)})`;
 }
 
+function instrumentedGraphSource(source: string): InstrumentedGraph {
+  const main = /\bvoid\s+main\s*\(\s*\)\s*\{/.exec(source);
+  const mainOpen = main ? main.index + main[0].lastIndexOf("{") : -1;
+  const mainClose = main ? matchingBrace(source, mainOpen) : -1;
+  if (main && mainClose < 0) return { source: "", sourceLineMap: [], count: 0, error: "main() has an unmatched brace" };
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+  const values: Array<{ index: number; expression: string; inline: boolean }> = [];
+  const marker = /^[\t ]*\/\/\s*graph(?:[\t ]+([^\r\n]*))?[\t ]*(?:\r?\n|$)/gm;
+  let match: RegExpExecArray | null;
+  while ((match = marker.exec(source))) {
+    const expression = match[1]?.trim();
+    const insideMain = !!main && match.index > mainOpen && match.index < mainClose;
+    if (expression) {
+      const index = values.length;
+      values.push({ index: match.index, expression: insideMain ? `graphPanelCapture${index}` : expression, inline: insideMain });
+      replacements.push({ start: match.index, end: marker.lastIndex, value: insideMain ? `graphPanelCapture${index} = float(${expression});\n` : "\n" });
+    } else {
+      const parsed = functionGraph(source, marker.lastIndex);
+      if (parsed.errors.length) return { source: "", sourceLineMap: [], count: 0, error: parsed.errors[0] };
+      values.push({ index: match.index, expression: parsed.graphs[0].call, inline: false });
+      replacements.push({ start: match.index, end: marker.lastIndex, value: "\n" });
+    }
+  }
+  const trailing = /float\s+([A-Za-z_]\w*)\s*=\s*([^;\r\n]+);[\t ]*(\/\/[\t ]*graph\b[^\r\n]*)/g;
+  while ((match = trailing.exec(source))) {
+    const index = values.length;
+    const commentStart = match.index + match[0].lastIndexOf(match[3]);
+    const insideMain = !!main && match.index > mainOpen && match.index < mainClose;
+    values.push({ index: match.index, expression: insideMain ? `graphPanelCapture${index}` : match[1], inline: insideMain });
+    replacements.push({ start: commentStart, end: trailing.lastIndex, value: insideMain ? `graphPanelCapture${index} = float(${match[1]});` : "" });
+  }
+  values.sort((a, b) => a.index - b.index);
+  if (!values.length) return { source: "", sourceLineMap: [], count: 0, error: null };
+  replacements.sort((a, b) => b.start - a.start);
+  let transformed = source;
+  for (const replacement of replacements) transformed = transformed.slice(0, replacement.start) + replacement.value + transformed.slice(replacement.end);
+  transformed = transformed.replaceAll("gl_FragCoord", "graphPanelFragCoord");
+  if (main) transformed = transformed.replace(/\bvoid\s+main\s*\(\s*\)/, "void graphPanelUserMain()");
+  const captures = values.map((_, index) => `float graphPanelCapture${index} = 0.0;`).join("\n");
+  const evaluationLines = values.map((value, index) => `float graphPanelValue${index} = float(${value.expression});`);
+  const evaluations = evaluationLines.join("\n  ");
+  const layers = values.map((_, index) => `
+  float graphPanelFill${index} = step(graphPanelPosition.y, graphPanelValue${index});
+  graphPanelColor = mix(graphPanelColor, ${graphColor(index)}, graphPanelFill${index} * 0.62);`).join("");
+  const hasGlobalX = declaresFloat(main ? source.slice(0, main.index) : source, "x");
+  const hasGlobalY = declaresFloat(main ? source.slice(0, main.index) : source, "y");
+  const graphPrelude = `
+uniform vec4 graphPanelLimits;
+uniform vec2 graphPanelResolution;
+uniform vec2 graphPanelGridSpacing;
+vec4 graphPanelFragCoord;
+${hasGlobalX ? "" : "float x;"}
+${hasGlobalY ? "" : "float y;"}
+${captures}`;
+  const graphMain = `
+
+float graphPanelGridLine(float value, float spacing, float width) {
+  float distanceToLine = abs(fract(value / spacing + 0.5) - 0.5) * spacing;
+  return 1.0 - step(width, distanceToLine);
+}
+
+void main() {
+  vec2 graphPanelPosition = mix(graphPanelLimits.xy, graphPanelLimits.zw, gl_FragCoord.xy / graphPanelResolution);
+  float graphX = graphPanelPosition.x;
+  ${hasGlobalX ? "" : "x = graphX;"}
+  ${hasGlobalY ? "" : "y = graphPanelPosition.y;"}
+  graphPanelFragCoord = vec4(graphX * u_resolution.x, 0.5 * u_resolution.y, 0.0, 1.0);
+  ${main ? "graphPanelUserMain();" : ""}
+  ${evaluations}
+  vec2 graphPanelSpan = graphPanelLimits.zw - graphPanelLimits.xy;
+  float graphPanelXGrid = graphPanelGridLine(graphPanelPosition.x, graphPanelGridSpacing.x, graphPanelSpan.x / graphPanelResolution.x);
+  float graphPanelYGrid = graphPanelGridLine(graphPanelPosition.y, graphPanelGridSpacing.y, graphPanelSpan.y / graphPanelResolution.y);
+  float graphPanelUnitXGrid = graphPanelGridLine(graphPanelPosition.x - 1.0, 1.0, graphPanelSpan.x / graphPanelResolution.x);
+  float graphPanelUnitYGrid = graphPanelGridLine(graphPanelPosition.y - 1.0, 1.0, graphPanelSpan.y / graphPanelResolution.y);
+  float graphPanelXAxis = 1.0 - step(graphPanelSpan.y / graphPanelResolution.y * 1.5, abs(graphPanelPosition.y));
+  float graphPanelYAxis = 1.0 - step(graphPanelSpan.x / graphPanelResolution.x * 1.5, abs(graphPanelPosition.x));
+  vec3 graphPanelColor = mix(vec3(0.976), vec3(0.82), max(graphPanelXGrid, graphPanelYGrid) * 0.6);
+  graphPanelColor = mix(graphPanelColor, vec3(0.2), max(graphPanelXAxis, graphPanelYAxis));
+  graphPanelColor = mix(graphPanelColor, vec3(0.58), max(graphPanelUnitXGrid, graphPanelUnitYGrid) * 0.72);
+  ${layers}
+  fragColor = vec4(graphPanelColor, 1.0);
+}`;
+  const prelude = `${graphPrelude}\n`;
+  const generatedSource = `${prelude}${transformed}\n${graphMain}`;
+  const generatedLines = generatedSource.split("\n");
+  const fallbackLine = source.slice(0, values[0].index).split("\n").length;
+  const sourceLineMap = generatedLines.map(() => fallbackLine);
+  const preludeLineCount = prelude.split("\n").length - 1;
+  const originalLines = source.split("\n").length;
+  for (let index = 0; index < originalLines; index++) sourceLineMap[preludeLineCount + index] = index + 1;
+  const evaluationLine = `${prelude}${transformed}\n${graphMain.slice(0, graphMain.indexOf(evaluations))}`.split("\n").length - 1;
+  for (let index = 0; index < values.length; index++) sourceLineMap[evaluationLine + index] = source.slice(0, values[index].index).split("\n").length;
+  return { source: generatedSource, sourceLineMap, count: values.length, error: null };
+}
+
 function shaderSource(graphs: GraphFunction[]): string {
   const evaluator = graphs.length
     ? graphs.map((graph, index) => `${graph.source}\nfloat graphValue${index}(float graphX) { return ${graph.call}; }`).join("\n")
@@ -248,33 +354,30 @@ function compile(gl: WebGLRenderingContext, type: number, source: string): Compi
 export class GraphPanel {
   private readonly root: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
+  private readonly canvasContext: CanvasRenderingContext2D | null;
   private readonly labelsCanvas: HTMLCanvasElement;
   private readonly labelsContext: CanvasRenderingContext2D | null;
   private readonly status: HTMLElement;
-  private readonly gl: WebGL2RenderingContext | null;
-  private readonly vertexShader: WebGLShader | null;
-  private readonly vertexBuffer: WebGLBuffer | null;
+  private readonly renderer: GraphRenderer;
+  private readonly onError: GraphErrorHandler;
   private readonly resizeObserver: ResizeObserver;
   private limits: Limits = { minX: 0, maxX: 1, minY: 0, maxY: 1 };
-  private program: WebGLProgram | null = null;
+  private graphSource = "";
+  private graphSourceLineMap: Array<number | null> = [];
   private source = "";
   private pointer: { x: number; y: number } | null = null;
   private resizePointer: { y: number; size: number } | null = null;
   private heightRatio = 1;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, renderer: GraphRenderer, onError: GraphErrorHandler = () => {}) {
     this.root = root;
+    this.renderer = renderer;
+    this.onError = onError;
     this.canvas = root.querySelector(".function-graph-canvas") as HTMLCanvasElement;
+    this.canvasContext = this.canvas.getContext("2d");
     this.labelsCanvas = root.querySelector(".function-graph-labels") as HTMLCanvasElement;
     this.labelsContext = this.labelsCanvas.getContext("2d");
     this.status = root.querySelector(".function-graph-status") as HTMLElement;
-    this.gl = this.canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true });
-    this.vertexShader = this.gl ? compile(this.gl, this.gl.VERTEX_SHADER, vertexSource).shader : null;
-    this.vertexBuffer = this.gl?.createBuffer() ?? null;
-    if (this.gl && this.vertexBuffer) {
-      this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.vertexBuffer);
-      this.gl.bufferData(this.gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), this.gl.STATIC_DRAW);
-    }
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.canvas);
     if (root.parentElement) this.resizeObserver.observe(root.parentElement);
@@ -294,52 +397,24 @@ export class GraphPanel {
     this.canvas.addEventListener("pointerup", () => (this.pointer = null));
     this.canvas.addEventListener("pointercancel", () => (this.pointer = null));
     this.applyCollapsed(localStorage.getItem("graph_panel_collapsed") === "true");
-    this.setProgram([]);
+    this.render();
   }
 
   setSource(source: string): void {
     if (source === this.source) return;
     this.source = source;
-    const parsed = parseGraphs(source);
-    if (parsed.errors.length) this.setStatus(parsed.errors.join(" | "));
-    else this.setStatus(parsed.graphs.length ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
-    this.setProgram(parsed.graphs);
+    const parsed = instrumentedGraphSource(source);
+    this.graphSource = parsed.source;
+    this.graphSourceLineMap = parsed.sourceLineMap;
+    if (parsed.error) this.setStatus(parsed.error);
+    else this.setStatus(parsed.count ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
+    this.render();
   }
 
   private setStatus(error: string | null, isError = true): void {
     this.status.hidden = this.root.classList.contains("collapsed");
     this.status.textContent = error ? (isError ? `Graph error: ${error}` : error) : "";
-  }
-
-  private setProgram(graphs: GraphFunction[]): void {
-    const gl = this.gl;
-    if (!gl || !this.vertexShader || !this.vertexBuffer) return;
-    let compiled = compile(gl, gl.FRAGMENT_SHADER, shaderSource(graphs));
-    if (!compiled.shader && graphs.length) {
-      this.setStatus(compiled.error);
-      compiled = compile(gl, gl.FRAGMENT_SHADER, shaderSource([]));
-    }
-    const fragmentShader = compiled.shader;
-    if (!fragmentShader) return;
-    const program = gl.createProgram();
-    if (!program) return;
-    gl.attachShader(program, this.vertexShader);
-    gl.attachShader(program, fragmentShader);
-    gl.linkProgram(program);
-    gl.deleteShader(fragmentShader);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      if (graphs.length) this.setStatus(gl.getProgramInfoLog(program)?.trim() || "The graph program did not link");
-      gl.deleteProgram(program);
-      if (graphs.length) this.setProgram([]);
-      return;
-    }
-    if (this.program) gl.deleteProgram(this.program);
-    this.program = program;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
-    const position = gl.getAttribLocation(program, "position");
-    gl.enableVertexAttribArray(position);
-    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-    this.render();
+    this.onError(isError ? error : null);
   }
 
   private setLimits(min: number, max: number): void {
@@ -482,21 +557,104 @@ export class GraphPanel {
     }
   }
 
+  private renderEmptyGrid(): void {
+    const context = this.canvasContext;
+    if (!context) return;
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    if (!width || !height) return;
+    const { minX, maxX, minY, maxY } = this.limits;
+    const xSpan = maxX - minX;
+    const ySpan = maxY - minY;
+    const pixelRatio = window.devicePixelRatio || 1;
+    context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.fillStyle = "#f9f9f9";
+    context.fillRect(0, 0, width, height);
+    const drawGrid = (spacing: number, start: number, end: number, coordinate: (value: number) => number, vertical: boolean) => {
+      for (let value = Math.ceil(start / spacing) * spacing; value <= end + spacing * 1e-6; value += spacing) {
+        const position = coordinate(value);
+        if (position < 0 || position > (vertical ? width : height)) continue;
+        const unitLine = Math.abs(value - 1) < spacing * 1e-6;
+        context.strokeStyle = unitLine ? "#999" : "#d1d1d1";
+        context.lineWidth = unitLine ? 1.5 : 1;
+        context.beginPath();
+        if (vertical) {
+          context.moveTo(Math.round(position) + 0.5, 0);
+          context.lineTo(Math.round(position) + 0.5, height);
+        } else {
+          context.moveTo(0, Math.round(position) + 0.5);
+          context.lineTo(width, Math.round(position) + 0.5);
+        }
+        context.stroke();
+      }
+    };
+    drawGrid(this.niceSpacing(xSpan), minX, maxX, (value) => (value - minX) / xSpan * width, true);
+    drawGrid(this.niceSpacing(ySpan), minY, maxY, (value) => (maxY - value) / ySpan * height, false);
+    context.strokeStyle = "#999";
+    context.lineWidth = 1.5;
+    if (minX <= 1 && maxX >= 1) {
+      const x = ((1 - minX) / xSpan) * width;
+      context.beginPath();
+      context.moveTo(Math.round(x) + 0.5, 0);
+      context.lineTo(Math.round(x) + 0.5, height);
+      context.stroke();
+    }
+    if (minY <= 1 && maxY >= 1) {
+      const y = ((maxY - 1) / ySpan) * height;
+      context.beginPath();
+      context.moveTo(0, Math.round(y) + 0.5);
+      context.lineTo(width, Math.round(y) + 0.5);
+      context.stroke();
+    }
+    if (minY <= 0 && maxY >= 0) {
+      const y = (maxY / ySpan) * height;
+      context.strokeStyle = "#444";
+      context.lineWidth = 1.5;
+      context.beginPath();
+      context.moveTo(0, Math.round(y) + 0.5);
+      context.lineTo(width, Math.round(y) + 0.5);
+      context.stroke();
+    }
+    if (minX <= 0 && maxX >= 0) {
+      const x = (-minX / xSpan) * width;
+      context.strokeStyle = "#444";
+      context.lineWidth = 1.5;
+      context.beginPath();
+      context.moveTo(Math.round(x) + 0.5, 0);
+      context.lineTo(Math.round(x) + 0.5, height);
+      context.stroke();
+    }
+  }
+
   private render(): void {
-    const gl = this.gl;
-    const program = this.program;
-    if (!gl || !program) return;
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.useProgram(program);
-    gl.uniform4f(gl.getUniformLocation(program, "limits"), this.limits.minX, this.limits.minY, this.limits.maxX, this.limits.maxY);
-    gl.uniform2f(gl.getUniformLocation(program, "resolution"), this.canvas.width, this.canvas.height);
-    gl.uniform2f(gl.getUniformLocation(program, "u_resolution"), this.canvas.width, this.canvas.height);
-    gl.uniform2f(
-      gl.getUniformLocation(program, "graphGridSpacing"),
-      this.niceSpacing(this.limits.maxX - this.limits.minX),
-      this.niceSpacing(this.limits.maxY - this.limits.minY),
-    );
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    const context = this.canvasContext;
+    if (context && this.canvas.width && this.canvas.height) {
+      context.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    }
+    let renderedGraph = false;
+    if (context && this.graphSource && this.canvas.width && this.canvas.height) {
+      const result = this.renderer(
+        this.graphSource,
+        this.canvas.width,
+        this.canvas.height,
+        this.limits,
+        [this.niceSpacing(this.limits.maxX - this.limits.minX), this.niceSpacing(this.limits.maxY - this.limits.minY)],
+        this.graphSourceLineMap,
+      );
+      if (result.error) this.setStatus(result.error);
+      if (result.pixels) {
+        const rowSize = this.canvas.width * 4;
+        const flipped = new Uint8ClampedArray(result.pixels.length);
+        for (let y = 0; y < this.canvas.height; y++) {
+          flipped.set(result.pixels.subarray(y * rowSize, (y + 1) * rowSize), (this.canvas.height - y - 1) * rowSize);
+        }
+        context.putImageData(new ImageData(flipped, this.canvas.width, this.canvas.height), 0, 0);
+        this.setStatus(null);
+        renderedGraph = true;
+      }
+    }
+    if (!renderedGraph) this.renderEmptyGrid();
     this.renderLabels();
   }
 }

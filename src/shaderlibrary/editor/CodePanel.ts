@@ -214,6 +214,7 @@ export interface CodePanelHandle {
   confirmNavigation(): Promise<boolean>;
   setNavigatingAway(value: boolean): void;
   setCompileError(error: string | null): void;
+  setGraphCompileError(error: string | null): void;
 }
 
 interface OpenFile {
@@ -555,6 +556,7 @@ export async function setupCodePanel(
     wordWrap: "on",
   });
   const compileErrors = editor.createDecorationsCollection();
+  const graphCompileErrors = editor.createDecorationsCollection();
   let compileErrorFrame: number | undefined;
   const applyCompileErrorLines = () => {
     editorMountEl.querySelectorAll(".view-line.compile-error").forEach((line) => {
@@ -583,6 +585,23 @@ export async function setupCodePanel(
   let recompileTimer: number | undefined;
   let compileQueue: Promise<void> = Promise.resolve();
   let pendingCompileError: string | null = null;
+  let pendingGraphCompileError: string | null = null;
+
+  const setGraphCompileError = (error: string | null) => {
+    pendingGraphCompileError = error;
+    if (!active?.model || editor.getModel() !== active.model) return;
+    const lineCount = active.model.getLineCount();
+    const lines = error ? shaderErrorLines(error, active.label) : [];
+    graphCompileErrors.set(lines.filter((line) => line > 0 && line <= lineCount).map((line) => ({
+      range: new monaco.Range(line, 1, line, 1),
+      options: {
+        isWholeLine: true,
+        inlineClassName: "compile-error",
+        lineNumberClassName: "compile-error",
+      },
+    })));
+    syncCompileErrorLines();
+  };
 
   const setCompileError = (error: string | null) => {
     pendingCompileError = error;
@@ -1046,6 +1065,7 @@ export async function setupCodePanel(
     const name = metadata?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
     setStatus(metadata?.historical ? `viewing historical revision of ${String(name)}` : "");
     if (pendingCompileError) setCompileError(pendingCompileError);
+    setGraphCompileError(pendingGraphCompileError);
   };
 
   const compileNow = (file: OpenFile): Promise<void> => {
@@ -2619,6 +2639,7 @@ export async function setupCodePanel(
       navigatingAway = value;
     },
     setCompileError,
+    setGraphCompileError,
   };
 }
 
