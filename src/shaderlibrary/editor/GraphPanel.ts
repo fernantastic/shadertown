@@ -91,6 +91,19 @@ function matchingBrace(source: string, open: number): number {
   return -1;
 }
 
+function functionBodyAt(source: string, position: number): { open: number; close: number; name: string; parameters: string } | null {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\r\n]/g, " "))
+    .replace(/\/\/[^\r\n]*/g, (comment) => " ".repeat(comment.length));
+  const signature = /\b(?:void|float|int|bool|[bi]?vec[234]|mat[234](?:x[234])?)\s+([A-Za-z_]\w*)\s*\(([^;{}]*)\)\s*\{/g;
+  let match: RegExpExecArray | null;
+  while ((match = signature.exec(code))) {
+    const open = match.index + match[0].lastIndexOf("{");
+    const close = matchingBrace(source, open);
+    if (close > position && open < position) return { open, close, name: match[1], parameters: match[2] };
+  }
+  return null;
+}
+
 function zeroValue(type: string): string | null {
   if (type === "float") return "0.0";
   if (type === "int") return "0";
@@ -215,15 +228,21 @@ function instrumentedGraphSource(source: string): InstrumentedGraph {
   if (main && mainClose < 0) return { source: "", sourceLineMap: [], count: 0, error: "main() has an unmatched brace" };
   const replacements: Array<{ start: number; end: number; value: string }> = [];
   const values: Array<{ index: number; expression: string; inline: boolean }> = [];
+  const helperCalls = new Set<string>();
   const marker = /^[\t ]*\/\/\s*graph(?:[\t ]+([^\r\n]*))?[\t ]*(?:\r?\n|$)/gm;
   let match: RegExpExecArray | null;
   while ((match = marker.exec(source))) {
     const expression = match[1]?.trim();
-    const insideMain = !!main && match.index > mainOpen && match.index < mainClose;
+    const enclosingFunction = functionBodyAt(source, match.index);
+    const insideFunction = enclosingFunction !== null;
+    if (enclosingFunction && enclosingFunction.name !== "main") {
+      if (enclosingFunction.parameters.trim()) return { source: "", sourceLineMap: [], count: 0, error: `Cannot graph values inside ${enclosingFunction.name}(): only no-argument functions can be called independently` };
+      helperCalls.add(`${enclosingFunction.name}();`);
+    }
     if (expression) {
       const index = values.length;
-      values.push({ index: match.index, expression: insideMain ? `graphPanelCapture${index}` : expression, inline: insideMain });
-      replacements.push({ start: match.index, end: marker.lastIndex, value: insideMain ? `graphPanelCapture${index} = float(${expression});\n` : "\n" });
+      values.push({ index: match.index, expression: insideFunction ? `graphPanelCapture${index}` : expression, inline: insideFunction });
+      replacements.push({ start: match.index, end: marker.lastIndex, value: insideFunction ? `graphPanelCapture${index} = float(${expression});\n` : "\n" });
     } else {
       const parsed = functionGraph(source, marker.lastIndex);
       if (parsed.errors.length) return { source: "", sourceLineMap: [], count: 0, error: parsed.errors[0] };
@@ -235,9 +254,14 @@ function instrumentedGraphSource(source: string): InstrumentedGraph {
   while ((match = trailing.exec(source))) {
     const index = values.length;
     const commentStart = match.index + match[0].lastIndexOf(match[3]);
-    const insideMain = !!main && match.index > mainOpen && match.index < mainClose;
-    values.push({ index: match.index, expression: insideMain ? `graphPanelCapture${index}` : match[1], inline: insideMain });
-    replacements.push({ start: commentStart, end: trailing.lastIndex, value: insideMain ? `graphPanelCapture${index} = float(${match[1]});` : "" });
+    const enclosingFunction = functionBodyAt(source, match.index);
+    const insideFunction = enclosingFunction !== null;
+    if (enclosingFunction && enclosingFunction.name !== "main") {
+      if (enclosingFunction.parameters.trim()) return { source: "", sourceLineMap: [], count: 0, error: `Cannot graph values inside ${enclosingFunction.name}(): only no-argument functions can be called independently` };
+      helperCalls.add(`${enclosingFunction.name}();`);
+    }
+    values.push({ index: match.index, expression: insideFunction ? `graphPanelCapture${index}` : match[1], inline: insideFunction });
+    replacements.push({ start: commentStart, end: trailing.lastIndex, value: insideFunction ? `graphPanelCapture${index} = float(${match[1]});` : "" });
   }
   values.sort((a, b) => a.index - b.index);
   if (!values.length) return { source: "", sourceLineMap: [], count: 0, error: null };
@@ -275,6 +299,7 @@ void main() {
   ${hasGlobalX ? "" : "x = graphX;"}
   ${hasGlobalY ? "" : "y = graphPanelPosition.y;"}
   graphPanelFragCoord = vec4(graphX * u_resolution.x, 0.5 * u_resolution.y, 0.0, 1.0);
+  ${[...helperCalls].join("\n  ")}
   ${main ? "graphPanelUserMain();" : ""}
   ${evaluations}
   vec2 graphPanelSpan = graphPanelLimits.zw - graphPanelLimits.xy;
