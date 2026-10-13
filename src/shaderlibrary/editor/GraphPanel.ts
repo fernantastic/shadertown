@@ -235,8 +235,7 @@ function instrumentedGraphSource(source: string): InstrumentedGraph {
     const expression = match[1]?.trim();
     const enclosingFunction = functionBodyAt(source, match.index);
     const insideFunction = enclosingFunction !== null;
-    if (enclosingFunction && enclosingFunction.name !== "main") {
-      if (enclosingFunction.parameters.trim()) return { source: "", sourceLineMap: [], count: 0, error: `Cannot graph values inside ${enclosingFunction.name}(): only no-argument functions can be called independently` };
+    if (enclosingFunction && enclosingFunction.name !== "main" && !enclosingFunction.parameters.trim()) {
       helperCalls.add(`${enclosingFunction.name}();`);
     }
     if (expression) {
@@ -256,8 +255,7 @@ function instrumentedGraphSource(source: string): InstrumentedGraph {
     const commentStart = match.index + match[0].lastIndexOf(match[3]);
     const enclosingFunction = functionBodyAt(source, match.index);
     const insideFunction = enclosingFunction !== null;
-    if (enclosingFunction && enclosingFunction.name !== "main") {
-      if (enclosingFunction.parameters.trim()) return { source: "", sourceLineMap: [], count: 0, error: `Cannot graph values inside ${enclosingFunction.name}(): only no-argument functions can be called independently` };
+    if (enclosingFunction && enclosingFunction.name !== "main" && !enclosingFunction.parameters.trim()) {
       helperCalls.add(`${enclosingFunction.name}();`);
     }
     values.push({ index: match.index, expression: insideFunction ? `graphPanelCapture${index}` : match[1], inline: insideFunction });
