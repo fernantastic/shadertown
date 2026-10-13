@@ -596,8 +596,8 @@ export async function setupCodePanel(
       range: new monaco.Range(line, 1, line, 1),
       options: {
         isWholeLine: true,
-        inlineClassName: "compile-error",
-        lineNumberClassName: "compile-error",
+        inlineClassName: "graph-compile-error",
+        lineNumberClassName: "graph-compile-error",
       },
     })));
     syncCompileErrorLines();

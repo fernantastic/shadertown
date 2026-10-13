@@ -542,6 +542,12 @@
     background-color: var(--error-background);
 }
 
+.monaco-editor .view-line.graph-compile-error,
+.monaco-editor .margin-view-overlays .graph-compile-error,
+.monaco-editor .view-line .graph-compile-error {
+    background-color: color-mix(in srgb, var(--accent-color) 28%, transparent);
+}
+
 #code-status.ok {
     color: var(--accent-color);
 }
