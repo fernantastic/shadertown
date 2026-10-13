@@ -1774,6 +1774,17 @@ button {
     border-color: var(--button-bright-border-border) !important;
 }
 
+.function-graph-controls {
+    background: var(--panel-color);
+    border-bottom: 1px solid var(--border-color);
+    padding: var(--control-margin);
+    gap: var(--control-margin);
+}
+
+#function-graph.collapsed .function-graph-controls {
+    border-bottom: 0;
+}
+
 #dev-panel .gui_root .tabs_row > .toggle_button_input.is_active {
     color: var(--button-dark-color) !important;
     background: var(--button-dark-background) !important;

@@ -1,0 +1,54 @@
+#function-graph {
+    --graph-inset: 1.75rem;
+    background: #f9f9f9;
+    border-top: 1px solid var(--border-color);
+}
+
+#function-graph .function-graph-plot {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 1;
+    color: #222;
+    font-family: var(--font-monospace);
+    font-size: var(--font-size-small);
+}
+
+#function-graph .function-graph-status {
+    padding: var(--control-padding);
+    color: var(--error-color);
+    background: var(--panel-color);
+    border-bottom: 1px solid var(--border-color);
+    font-family: var(--font-monospace);
+    font-size: var(--font-size-small);
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+#function-graph .function-graph-canvas {
+    position: absolute;
+    inset: var(--graph-inset);
+    display: block;
+    width: calc(100% - 2 * var(--graph-inset));
+    height: calc(100% - 2 * var(--graph-inset));
+    background: #f9f9f9;
+    cursor: grab;
+    touch-action: none;
+}
+
+#function-graph .function-graph-canvas:active {
+    cursor: grabbing;
+}
+
+#function-graph.collapsed .function-graph-plot {
+    display: none;
+}
+
+#function-graph .function-graph-labels {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    touch-action: none;
+}

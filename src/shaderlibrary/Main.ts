@@ -34,6 +34,7 @@ import type { SnapshotTimeline } from "./tweaking/timeline/SnapshotTimeline";
 import { Tweaking } from "./tweaking/Tweaking";
 import { setRuntimeTweaksFile, type TweaksFile } from "./tweaking/utils";
 import { setupCodePanel, type CodePanelHandle } from "./editor/CodePanel";
+import { GraphPanel } from "./editor/GraphPanel";
 import type { SketchMetadataChanges } from "./sketchSettings";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
@@ -529,6 +530,7 @@ let navigationGeneration = 0;
 let launchQueue: Promise<void> = Promise.resolve();
 /** The code panel, once its chunk has loaded (dev only). */
 let codePanel: CodePanelHandle | null = null;
+let graphPanel: GraphPanel | null = null;
 interface RuntimeSketch {
   id: string;
   project: (typeof projects)[number];
@@ -3008,6 +3010,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     document.head.appendChild(style);
   } else {
     setupDevPanel();
+    const graphRoot = document.getElementById("function-graph");
+    if (graphRoot) graphPanel = new GraphPanel(graphRoot);
     if (timelinesEnabled) setupTimelinePanel();
     setupOrientationPanels();
     if (!anonymousPublicViewer) setupNewSketchButton();
@@ -3160,6 +3164,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             return current.shaderSource;
           },
           applyEdit: applyShaderEdit,
+          sourceChanged: (path, content) => {
+            if (runtimeSketch && path === runtimeSketch.shaderPath) graphPanel?.setSource(content);
+          },
           toggleMenu: () => setMenuOpen(!isMenuOpen()),
           capture: makeCaptureController(),
           // Routed through the Experiment rather than the canvas: setUniform

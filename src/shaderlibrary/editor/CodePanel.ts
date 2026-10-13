@@ -55,6 +55,7 @@ export interface CodePanelHost {
    * error message, null when the shader compiled, or undefined when cancelled.
    */
   applyEdit(path: string, content: string): Promise<string | null | undefined>;
+  sourceChanged(path: string, content: string): void;
   /** Write a uniform through the tweak group, as the panel's controls do.
    *  Always an array, so a vec3 and a float take the same path. */
   setUniform(name: string, values: number[]): void;
@@ -994,8 +995,10 @@ export async function setupCodePanel(
         GLSL_LANGUAGE_ID,
         monaco.Uri.parse(`shaderlibrary:///${file.path}`),
       );
+      host.sourceChanged(file.path, text);
       file.model.onDidChangeContent((event) => {
         const value = file.model!.getValue();
+        host.sourceChanged(file.path, value);
         if (host.collaborative() && file.kind === "sketch") {
           file.diskText = value;
           file.dirty = false;
