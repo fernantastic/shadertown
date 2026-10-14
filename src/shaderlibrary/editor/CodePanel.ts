@@ -637,6 +637,79 @@ export async function setupCodePanel(
   let navigatingAway = false;
 
   const compileBtn = document.getElementById("code-compile") as HTMLButtonElement;
+  const searchButton = document.getElementById("code-search-button") as HTMLButtonElement;
+  const searchBar = document.getElementById("code-search") as HTMLElement;
+  const searchInput = document.getElementById("code-search-input") as HTMLInputElement;
+  const searchCount = document.getElementById("code-search-count") as HTMLOutputElement;
+  const searchMatches = editor.createDecorationsCollection();
+  let matches: Monaco.editor.FindMatch[] = [];
+  let matchIndex = -1;
+  const selectMatch = (direction = 0, reveal = true) => {
+    if (matches.length) {
+      matchIndex = (matchIndex + direction + matches.length) % matches.length;
+      const range = matches[matchIndex].range;
+      if (reveal) {
+        editor.setSelection(range);
+        editor.revealRangeInCenterIfOutsideViewport(range);
+      }
+    }
+    searchCount.textContent = searchInput.value ? `${matches.length ? matchIndex + 1 : 0}/${matches.length}` : "";
+  };
+  const refreshSearch = (reveal = false) => {
+    if (searchBar.hidden) return;
+    const model = editor.getModel();
+    matches = searchInput.value && model ? model.findMatches(searchInput.value, false, false, false, null, false) : [];
+    matchIndex = matches.length ? 0 : -1;
+    searchMatches.set(matches.map(match => ({ range: match.range, options: { inlineClassName: "code-search-match" } })));
+    selectMatch(0, reveal);
+  };
+  const closeSearch = () => {
+    searchBar.hidden = true;
+    searchButton.setAttribute("aria-expanded", "false");
+    searchMatches.clear();
+    editor.focus();
+  };
+  const openSearch = () => {
+    const selection = editor.getSelection();
+    const selected = selection && editor.getModel()?.getValueInRange(selection);
+    if (selected && !selected.includes("\n")) searchInput.value = selected;
+    searchBar.hidden = false;
+    searchButton.setAttribute("aria-expanded", "true");
+    refreshSearch();
+    searchInput.focus({ preventScroll: true });
+    searchInput.select();
+  };
+  searchButton.addEventListener("click", () => searchBar.hidden ? openSearch() : closeSearch());
+  searchInput.addEventListener("input", () => refreshSearch());
+  searchInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      selectMatch(event.shiftKey ? -1 : 1);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSearch();
+    }
+  });
+  document.getElementById("code-search-close")?.addEventListener("click", closeSearch);
+  editor.onDidChangeModel(() => queueMicrotask(refreshSearch));
+  editor.onDidChangeModelContent(() => queueMicrotask(refreshSearch));
+  editor.addAction({
+    id: "shaderlibrary.search",
+    label: "Search shader code",
+    keybindings: [monaco.KeyMod.WinCtrl | monaco.KeyCode.KeyF, monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyF],
+    run: openSearch,
+  });
+  panel.addEventListener("keydown", event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f" && !editorParentEl.hidden && editorParentEl.checkVisibility()) {
+      event.preventDefault();
+      event.stopPropagation();
+      openSearch();
+    } else if (event.key === "Escape" && !searchBar.hidden) {
+      event.preventDefault();
+      closeSearch();
+    }
+  });
   const resetBtn = document.getElementById("code-reset") as HTMLButtonElement;
   const saveBtn = document.getElementById("code-save") as HTMLButtonElement;
   const autoLabel = document.getElementById("code-auto") as HTMLLabelElement;
