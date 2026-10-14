@@ -32,6 +32,9 @@
 ## Color
 - [The Book of Shaders: Color](https://thebookofshaders.com/06/), Patricio Gonzalez Vivo & Jen Lowe
 
+## Clouds
+- [Real-time dreamy Cloudscapes with Volumetric Raymarching](https://blog.maximeheckel.com/posts/real-time-cloudscapes-with-volumetric-raymarching/), Maxime Heckel
+
 ## Shaders
 - [Procedural Noise Collection](https://fragcoord.xyz/s/pxmcvnpc), @lumiey, MIT
 - [Plasma Storm](https://glslop.com/shader/upa8xyrl), @ufffd, made with claude
