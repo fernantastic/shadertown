@@ -27,6 +27,7 @@
     "test:frame-feedback": "node scripts/verify-frame-feedback.mjs",
     "test:grapher": "node scripts/verify-grapher.mjs",
     "test:collaboration-scrubber": "node scripts/verify-collaboration-scrubber.mjs",
+    "test:collaboration-textures": "node scripts/verify-collaboration-textures.mjs",
     "test:create-user": "node scripts/create-test-user.mjs",
     "db:migrate:local": "pnpm exec wrangler d1 migrations apply restofus-f26 --local",
     "db:migrate:remote": "pnpm exec wrangler d1 migrations apply restofus-f26 --remote",
