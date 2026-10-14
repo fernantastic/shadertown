@@ -23,7 +23,7 @@ type CompiledShader = {
   error: string | null;
 };
 
-export type GraphRenderResult = { pixels: Uint8Array | null; error: string | null };
+export type GraphRenderResult = { pixels: Uint8Array | null; error: string | null; unchanged?: boolean };
 export type GraphRenderer = (source: string, width: number, height: number, limits: Limits, spacing: [number, number], sourceLineMap: Array<number | null>) => GraphRenderResult;
 export type GraphErrorHandler = (error: string | null) => void;
 
@@ -390,6 +390,9 @@ export class GraphPanel {
   private graphSource = "";
   private graphSourceLineMap: Array<number | null> = [];
   private source = "";
+  private sourceDirty = false;
+  private graphImage: ImageData | null = null;
+  private labelsState = "";
   private pointer: { x: number; y: number } | null = null;
   private resizePointer: { y: number; size: number } | null = null;
   private heightRatio = 1;
@@ -430,21 +433,22 @@ export class GraphPanel {
   setSource(source: string): void {
     if (source === this.source) return;
     this.source = source;
+    this.sourceDirty = true;
     this.hasRenderError = false;
-    const parsed = instrumentedGraphSource(source);
-    this.graphSource = parsed.source;
-    this.graphSourceLineMap = parsed.sourceLineMap;
-    if (parsed.error) this.setStatus(parsed.error);
-    else this.setStatus(parsed.count ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
     this.render();
   }
 
   update(): void {
+    if (!this.isVisible()) return;
     const now = performance.now();
     if (now - this.lastTimedRender < 1000 / 30) return;
     this.lastTimedRender = now;
-    if (this.root.hidden || this.root.classList.contains("collapsed") || !this.graphSource || this.hasRenderError) return;
+    if (!this.sourceDirty && (!this.graphSource || this.hasRenderError)) return;
     this.render();
+  }
+
+  private isVisible(): boolean {
+    return !this.root.hidden && !this.root.classList.contains("collapsed") && this.canvas.checkVisibility() && this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0;
   }
 
   private setStatus(error: string | null, isError = true): void {
@@ -493,7 +497,7 @@ export class GraphPanel {
   }
 
   private resize(): void {
-    if (this.root.classList.contains("collapsed")) return;
+    if (!this.isVisible()) return;
     this.root.style.setProperty("--graph-height", `${Math.min(this.root.clientWidth * this.heightRatio, this.availablePlotHeight())}px`);
     const pixelRatio = window.devicePixelRatio || 1;
     const width = Math.max(1, Math.round(this.canvas.clientWidth * pixelRatio));
@@ -666,10 +670,21 @@ export class GraphPanel {
   }
 
   private render(): void {
-    const context = this.canvasContext;
-    if (context && this.canvas.width && this.canvas.height) {
-      context.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    if (!this.isVisible()) return;
+    if (this.sourceDirty) {
+      this.sourceDirty = false;
+      const parsed = instrumentedGraphSource(this.source);
+      this.graphSource = parsed.source;
+      this.graphSourceLineMap = parsed.sourceLineMap;
+      if (parsed.error) this.setStatus(parsed.error);
+      else this.setStatus(parsed.count ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
     }
+    const labelsState = JSON.stringify([this.limits, this.canvas.clientWidth, this.canvas.clientHeight, this.canvas.offsetLeft, this.canvas.offsetTop, this.labelsCanvas.width, this.labelsCanvas.height, window.devicePixelRatio]);
+    if (labelsState !== this.labelsState) {
+      this.labelsState = labelsState;
+      this.renderLabels();
+    }
+    const context = this.canvasContext;
     let renderedGraph = false;
     if (context && this.graphSource && this.canvas.width && this.canvas.height) {
       const result = this.renderer(
@@ -680,6 +695,7 @@ export class GraphPanel {
         [this.niceSpacing(this.limits.maxX - this.limits.minX), this.niceSpacing(this.limits.maxY - this.limits.minY)],
         this.graphSourceLineMap,
       );
+      if (result.unchanged) return;
       if (result.error) {
         this.hasRenderError = true;
         this.setStatus(result.error);
@@ -687,16 +703,18 @@ export class GraphPanel {
       if (result.pixels) {
         this.hasRenderError = false;
         const rowSize = this.canvas.width * 4;
-        const flipped = new Uint8ClampedArray(result.pixels.length);
+        if (!this.graphImage || this.graphImage.width !== this.canvas.width || this.graphImage.height !== this.canvas.height) {
+          this.graphImage = new ImageData(this.canvas.width, this.canvas.height);
+        }
+        const flipped = this.graphImage.data;
         for (let y = 0; y < this.canvas.height; y++) {
           flipped.set(result.pixels.subarray(y * rowSize, (y + 1) * rowSize), (this.canvas.height - y - 1) * rowSize);
         }
-        context.putImageData(new ImageData(flipped, this.canvas.width, this.canvas.height), 0, 0);
+        context.putImageData(this.graphImage, 0, 0);
         this.setStatus(null);
         renderedGraph = true;
       }
     }
     if (!renderedGraph) this.renderEmptyGrid();
-    this.renderLabels();
   }
 }

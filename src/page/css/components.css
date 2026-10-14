@@ -500,6 +500,29 @@
     background: var(--panel-color);
 }
 
+#code-search {
+    background: var(--accent-color);
+}
+
+#code-search-input {
+    color: var(--bright-color);
+}
+
+#code-search label,
+#code-search-count {
+    font-family: var(--font-monospace);
+    font-size: var(--font-size-medium);
+    white-space: nowrap;
+}
+
+#code-search-button .icon-label {
+    margin: 0;
+}
+
+#code-editor .code-search-match {
+    background: var(--accent-border);
+}
+
 #code-auto,
 #code-show-others {
     font-family: var(--font-monospace);
@@ -1441,12 +1464,12 @@
     background: var(--accent-color);
 }
 
-.monaco-editor.hide-remote-users [class*="yRemoteSelection-"] {
+#code-editor-mount.hide-remote-users [class*="yRemoteSelection-"] {
     color: transparent !important;
     background: transparent !important;
 }
 
-.monaco-editor.hide-remote-users [class*="yRemoteSelectionHead-"] {
+#code-editor-mount.hide-remote-users [class*="yRemoteSelectionHead-"] {
     visibility: hidden;
 }
 

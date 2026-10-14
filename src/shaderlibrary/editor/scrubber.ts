@@ -75,8 +75,18 @@ function signStart(lineText: string, start: number): number {
 
 /** Where a line's code ends and a `//` comment begins. */
 function codeEndOf(line: string): number {
+  const graph = graphExpressionStart(line);
+  if (graph !== null) {
+    const i = line.indexOf("//", graph);
+    return i === -1 ? line.length : i;
+  }
   const i = line.indexOf("//");
   return i === -1 ? line.length : i;
+}
+
+function graphExpressionStart(line: string): number | null {
+  const marker = /^[\t ]*\/\/\s*graph[\t ]+/.exec(line);
+  return marker ? marker[0].length : null;
 }
 
 /**
@@ -86,6 +96,7 @@ function codeEndOf(line: string): number {
  * compile, a wrong "no" just means you scrub the literal instead.
  */
 function isPromotable(line: string, startCol: number): boolean {
+  if (graphExpressionStart(line) !== null) return false;
   const trimmed = line.trimStart();
 
   // Preprocessor lines are resolved before compilation, so a uniform is
@@ -126,7 +137,11 @@ export function literalAt(
     if (m.index >= codeEnd) break; // inside a trailing comment
     // A unary minus belongs to the literal, so the popup covers it and every
     // rewrite replaces it rather than writing a second sign in front of it.
-    const start = signStart(lineText, m.index);
+    const graph = graphExpressionStart(lineText);
+    const expression = graph === null
+      ? lineText
+      : " ".repeat(graph) + lineText.slice(graph);
+    const start = signStart(expression, m.index);
     const signed = start !== m.index;
     // Monaco columns are 1-based, and a click at the very end of the token
     // should still count as being on it.

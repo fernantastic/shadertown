@@ -51,9 +51,16 @@
                 <input type="checkbox" id="code-show-others-input" />
                 <small>show others</small>
                 </label>
+                <button id="code-search-button" class="code-icon-button" type="button" title="Search shader code (Ctrl+F)" aria-label="Search shader code" aria-expanded="false"><span class="icon-label" data-icon="object search search find magnify magnifying"></span></button>
                 <button id="code-font-dec" title="Smaller editor font" aria-label="Smaller editor font">-</button>
                 <button id="code-font-inc" title="Larger editor font" aria-label="Larger editor font">+</button>
                 </div>
+            </div>
+            <div id="code-search" hidden>
+              <label for="code-search-input">Search: </label>
+              <input id="code-search-input" type="search" placeholder="..." aria-label="Search shader text" autocomplete="off" spellcheck="false">
+              <output id="code-search-count" aria-live="polite"></output>
+              <button id="code-search-close" type="button" aria-label="Close search" title="Close search (Escape)">×</button>
             </div>
             <div id="code-editor-mount"></div>
             </div>

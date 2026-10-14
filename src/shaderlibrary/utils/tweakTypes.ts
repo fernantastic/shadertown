@@ -195,6 +195,10 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   ) {
     libraryTexture(prop.value);
     observedTexture(prop.value);
+    const category = getTextureCategory(prop.value);
+    categoryByLabel.set(uniformName, category);
+    const categoryTarget = categoryTargetByLabel.get(uniformName);
+    if (categoryTarget) categoryTarget.category = category;
   }
   const setBrowserOpen = (open: boolean, scrollToTexture = false) => {
     browserOpen(open);
@@ -249,7 +253,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
   };
   GUI.BeginGroup("category_file_row", "div.row.category_file_row");
   let changed = GUI.SelectInput(categoryTarget, "category", categoryOptions());
-  if (categoryTarget.category !== currentCategory) {
+  if (changed && categoryTarget.category !== currentCategory) {
     categoryByLabel.set(categoryKey, categoryTarget.category);
     const nextKeys = categoryTarget.category === "all" ? allKeys : categoryTarget.category === "default" ? [allKeys[0]] : categories[categoryTarget.category] ?? [];
     if (nextKeys.length && !nextKeys.includes(libraryTexture())) {

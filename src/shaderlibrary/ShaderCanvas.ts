@@ -1726,19 +1726,7 @@ export class ShaderCanvas {
     // attachment → feedback loop) and off each other (a cube + 2D sampler on the
     // same unit → "two textures of different types use the same sampler
     // location"). See getSamplerUniforms / the dummy-texture fields above.
-    const du = this.getDummyUnits();
-    gl.activeTexture(gl.TEXTURE0 + du.tex2D);
-    gl.bindTexture(gl.TEXTURE_2D, this.getDummyTexture());
-    gl.activeTexture(gl.TEXTURE0 + du.cube);
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.getDummyCubeTexture());
-    for (const s of this.getSamplerUniforms(program)) {
-      const unit = s.isCube ? du.cube : du.tex2D;
-      if (s.size > 1) {
-        gl.uniform1iv(s.loc, new Array(s.size).fill(unit));
-      } else {
-        gl.uniform1i(s.loc, unit);
-      }
-    }
+    this.bindSamplerPlaceholders(program);
 
     for (const [name, entry] of this.additionalCubeTextures) {
       gl.activeTexture(gl.TEXTURE0 + entry.unit);
@@ -1777,6 +1765,23 @@ export class ShaderCanvas {
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
+  }
+
+  private bindSamplerPlaceholders(program: WebGLProgram): void {
+    const gl = this._gl;
+    const du = this.getDummyUnits();
+    gl.activeTexture(gl.TEXTURE0 + du.tex2D);
+    gl.bindTexture(gl.TEXTURE_2D, this.getDummyTexture());
+    gl.activeTexture(gl.TEXTURE0 + du.cube);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.getDummyCubeTexture());
+    for (const s of this.getSamplerUniforms(program)) {
+      const unit = s.isCube ? du.cube : du.tex2D;
+      if (s.size > 1) {
+        gl.uniform1iv(s.loc, new Array(s.size).fill(unit));
+      } else {
+        gl.uniform1i(s.loc, unit);
+      }
+    }
   }
 
   /**
@@ -2310,6 +2315,12 @@ void main() {
 
   private _debugFuncPrograms = new Map<string, WebGLProgram>();
   private _graphPrograms = new Map<string, WebGLProgram>();
+  private _previewPrograms = new Set<WebGLProgram>();
+  private _graphTarget: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number; pixels: Uint8Array } | null = null;
+  private _graphLastState = "";
+  private _graphLastProgram: WebGLProgram | null = null;
+  private _graphLastTextures: WebGLTexture[] = [];
+  private _graphUniformNames = new Map<WebGLProgram, string[]>();
   private _debugFuncVersion = 0;
 
   /** Increment when resolvedSource changes so cached programs rebuild. */
@@ -2317,13 +2328,24 @@ void main() {
     for (const prog of this._debugFuncPrograms.values()) {
       this._gl.deleteProgram(prog);
       this.uniformCache.delete(prog);
+      this._samplerUniformCache.delete(prog);
+      this._previewPrograms.delete(prog);
     }
     this._debugFuncPrograms.clear();
     for (const program of this._graphPrograms.values()) {
       this._gl.deleteProgram(program);
       this.uniformCache.delete(program);
+      this._samplerUniformCache.delete(program);
+      this._previewPrograms.delete(program);
     }
     this._graphPrograms.clear();
+    this._graphUniformNames.clear();
+    if (this._graphTarget) {
+      this._gl.deleteTexture(this._graphTarget.texture);
+      this._gl.deleteFramebuffer(this._graphTarget.framebuffer);
+      this._graphTarget = null;
+    }
+    this._graphLastProgram = null;
     this._debugFuncVersion++;
   }
 
@@ -2348,6 +2370,7 @@ void main() {
    *  Preview size should be modest (128×128 default). */
   renderDebugFunction(name: string, width: number, height: number): Uint8Array | null {
     const gl = this._gl;
+    const prevFBO = gl.getParameter(gl.FRAMEBUFFER_BINDING);
     let program = this._debugFuncPrograms.get(name);
     if (!program) {
       const fs = this._generateDebugFuncFS(name);
@@ -2355,6 +2378,7 @@ void main() {
       try {
         program = this.compileProgram(VERT_SOURCE, fs);
         this._debugFuncPrograms.set(name, program);
+        this._previewPrograms.add(program);
       } catch {
         return null;
       }
@@ -2374,11 +2398,11 @@ void main() {
 
     // Save state
     const prevProgram = this.program;
-    const prevFBO = gl.getParameter(gl.FRAMEBUFFER_BINDING);
     const prevViewport = gl.getParameter(gl.VIEWPORT);
 
     gl.useProgram(program);
     this.program = program;
+    this.bindSamplerPlaceholders(program);
     // Cache is per-program; no clear needed (the debug-func program is cached).
 
     this.applyUniform("u_time", [this.time]);
@@ -2435,7 +2459,7 @@ void main() {
     limits: { minX: number; minY: number; maxX: number; maxY: number },
     spacing: [number, number],
     sourceLineMap: Array<number | null>,
-  ): { pixels: Uint8Array | null; error: string | null } {
+  ): { pixels: Uint8Array | null; error: string | null; unchanged?: boolean } {
     const gl = this._gl;
     let program = this._graphPrograms.get(source);
     if (!program) {
@@ -2443,6 +2467,7 @@ void main() {
       try {
         program = this.compileProgram(VERT_SOURCE, this.preprocessShader(source));
         this._graphPrograms.set(source, program);
+        this._previewPrograms.add(program);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const mappedMessage = message.replace(/shader:(\d+):/g, (match, line) => {
@@ -2455,22 +2480,58 @@ void main() {
       }
     }
     if (!program) return { pixels: null, error: "Could not compile the graph shader" };
-    const texture = gl.createTexture();
-    const framebuffer = gl.createFramebuffer();
-    if (!texture || !framebuffer) {
-      return { pixels: null, error: "Could not create the graph render target" };
+    const builtins: Record<string, number[]> = {
+      u_time: [this.time], u_resolution: [width, height], u_aspect: [width / height], u_pixelScale: [1],
+      u_mouse: [this.mouseX, this.mouseY], u_mouseButton: [this.mouseButton], u_drag: [this.dragX, this.dragY],
+      u_scroll: [this.scrollX, this.scrollY], u_zoom_towards_mouse: [this.zoomTowardsMouseX, this.zoomTowardsMouseY, this.zoomTowardsMouseScale],
+      graphPanelLimits: [limits.minX, limits.minY, limits.maxX, limits.maxY], graphPanelResolution: [width, height], graphPanelGridSpacing: spacing,
+    };
+    const uniforms: unknown[] = [];
+    let names = this._graphUniformNames.get(program);
+    if (!names) {
+      names = [];
+      const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < count; i++) names.push(gl.getActiveUniform(program, i)!.name.replace(/\[0\]$/, ""));
+      this._graphUniformNames.set(program, names);
     }
+    for (const name of names) {
+      uniforms.push([name, this.pendingUniforms.get(name) ?? builtins[name]]);
+    }
+    const state = JSON.stringify([width, height, uniforms]);
+    const textures = [...this.additionalTextures.values(), ...this.additionalCubeTextures.values()].map(entry => entry.texture);
+    const dynamicTextures = names.some(name => this._urlMedia.has(name) || this._textureSources.get(name) === WEBCAM_TEXTURE_KEY || (this.useGeoPass && (this.externalTextures.has(name) || this.externalCubeTextures.has(name))));
+    if (!dynamicTextures && this._graphLastProgram === program && this._graphLastState === state && textures.length === this._graphLastTextures.length && textures.every((texture, index) => texture === this._graphLastTextures[index])) {
+      return { pixels: null, error: null, unchanged: true };
+    }
+    if (!this._graphTarget) {
+      const texture = gl.createTexture();
+      const framebuffer = gl.createFramebuffer();
+      if (!texture || !framebuffer) {
+        if (texture) gl.deleteTexture(texture);
+        if (framebuffer) gl.deleteFramebuffer(framebuffer);
+        return { pixels: null, error: "Could not create the graph render target" };
+      }
+      this._graphTarget = { texture, framebuffer, width: 0, height: 0, pixels: new Uint8Array(0) };
+    }
+    const target = this._graphTarget;
+    const { texture, framebuffer } = target;
     const previousProgram = this.program;
     const previousFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING);
     const previousViewport = gl.getParameter(gl.VIEWPORT);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    if (target.width !== width || target.height !== height) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      target.width = width;
+      target.height = height;
+      target.pixels = new Uint8Array(width * height * 4);
+    }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     gl.useProgram(program);
     this.program = program;
+    this.bindSamplerPlaceholders(program);
     this.applyUniform("u_time", [this.time]);
     this.applyUniform("u_resolution", [width, height]);
     this.applyUniform("u_aspect", [width / height]);
@@ -2502,14 +2563,15 @@ void main() {
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
-    const pixels = new Uint8Array(width * height * 4);
+    const pixels = target.pixels;
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, previousFramebuffer);
     gl.viewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
-    gl.deleteTexture(texture);
-    gl.deleteFramebuffer(framebuffer);
     this.program = previousProgram;
     if (previousProgram) gl.useProgram(previousProgram);
+    this._graphLastProgram = program;
+    this._graphLastState = state;
+    this._graphLastTextures = textures;
     return { pixels, error: null };
   }
 
@@ -2997,7 +3059,9 @@ void main() {
     // u_resolution and u_time are driven from here each frame and exist
     // nowhere else the UI can read them, so without this the code panel has
     // no way to show or scrub their actual values.
-    this.lastUniformValues.set(name, values.slice());
+    if (!this.program || !this._previewPrograms.has(this.program)) {
+      this.lastUniformValues.set(name, values.slice());
+    }
 
     const loc = this.getUniformLocation(name);
     if (!loc) {

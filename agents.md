@@ -112,6 +112,69 @@ $env:TEST_PASSWORD = $testUser.password
 pnpm test:auth
 ```
 
+## Local browser testing on macOS
+
+Use this flow to open a sketch in Playwright with the local D1 database. It
+does not use the testing or production database. Start the normal local server
+in one terminal; it applies local migrations, builds the app, and starts Pages
+on port 8788:
+
+```sh
+pnpm run dev:local
+```
+
+Leave it running and wait for Wrangler to report that the local server is
+ready. If port 8788 is already in use, check whether the existing listener is
+this local Pages server and reuse it when appropriate. Otherwise stop only the
+server you started or choose an unused port by running the equivalent steps:
+
+```sh
+pnpm run db:migrate:local
+pnpm run build
+pnpm exec wrangler pages dev dist --port 8790
+```
+
+In another terminal, create a disposable account in the same local D1
+database. Save the JSON output; it contains the generated password needed for
+the browser login:
+
+```sh
+node scripts/create-test-user.mjs
+```
+
+Then use Playwright to log in and open the sketch. Replace the username,
+password, and sketch ID with the values for this run. The saved browser state
+is ignored by git:
+
+```sh
+TEST_USERNAME='e2e-test' \
+TEST_PASSWORD='password-from-create-test-user' \
+BASE_URL='http://127.0.0.1:8788' \
+STORAGE_STATE='playwright/.auth/local-state.json' \
+node scripts/playwright-auth.mjs
+```
+
+```sh
+BASE_URL='http://127.0.0.1:8788' \
+STORAGE_STATE='playwright/.auth/local-state.json' \
+SKETCH_ID='d120d278-045b-4643-a56a-88bab894bce1' \
+node --input-type=module -e '
+import { chromium } from "playwright";
+const browser = await chromium.launch({ headless: true, executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" });
+const context = await browser.newContext({ storageState: process.env.STORAGE_STATE });
+const page = await context.newPage();
+await page.goto(`${process.env.BASE_URL}/sketch/${encodeURIComponent(process.env.SKETCH_ID)}`, { waitUntil: "networkidle" });
+await page.locator("#canvas").waitFor({ state: "visible" });
+console.log(JSON.stringify({ url: page.url(), title: await page.title(), canvasVisible: await page.locator("#canvas").isVisible() }, null, 2));
+await browser.close();
+'
+```
+
+If Playwright reports that its bundled Chromium is missing, use the installed
+Google Chrome executable shown above. Keep the auth state in
+`playwright/.auth/`; never commit credentials or browser state. Opening a
+sketch is read-only; do not save edits unless the task explicitly requires it.
+
 ## Local browser testing with remote data
 
 Use the same launcher as the VS Code/Zed task, `pnpm run dev:remote`. It builds
