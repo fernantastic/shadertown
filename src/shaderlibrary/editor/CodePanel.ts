@@ -737,7 +737,7 @@ export async function setupCodePanel(
   showOthersInput.checked = showOthers;
   showOthersLabel.classList.toggle("on", showOthers);
   const syncRemoteVisibility = () => {
-    editor.getDomNode()?.classList.toggle("hide-remote-users", host.isAdmin() && host.collaborative() && !showOthers);
+    editorMountEl.classList.toggle("hide-remote-users", host.isAdmin() && host.collaborative() && !showOthers);
   };
   syncRemoteVisibility();
   showOthersInput.addEventListener("change", () => {

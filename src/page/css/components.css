@@ -1464,12 +1464,12 @@
     background: var(--accent-color);
 }
 
-.monaco-editor.hide-remote-users [class*="yRemoteSelection-"] {
+#code-editor-mount.hide-remote-users [class*="yRemoteSelection-"] {
     color: transparent !important;
     background: transparent !important;
 }
 
-.monaco-editor.hide-remote-users [class*="yRemoteSelectionHead-"] {
+#code-editor-mount.hide-remote-users [class*="yRemoteSelectionHead-"] {
     visibility: hidden;
 }
 

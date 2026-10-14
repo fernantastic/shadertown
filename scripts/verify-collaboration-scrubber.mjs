@@ -74,10 +74,7 @@ try {
   }
   await showOthers.check();
   await input2.focus();
-  await page2.keyboard.press("ControlOrMeta+Home");
-  await page2.keyboard.press("ArrowDown");
-  await page2.keyboard.press("Home");
-  await page2.keyboard.press("Shift+End");
+  await page2.keyboard.press("ControlOrMeta+A");
   await page1.waitForFunction(() => [...document.querySelectorAll('.monaco-editor [class*="yRemoteSelection-"]')].some((node) => {
     const style = getComputedStyle(node);
     return node.checkVisibility() && style.backgroundColor !== "rgba(0, 0, 0, 0)";
@@ -87,6 +84,31 @@ try {
   if (hiddenHighlights.some((item) => item.visible && (item.background !== "rgba(0, 0, 0, 0)" || item.border !== "0px"))) {
     throw new Error(`Admin still sees remote highlights with show others off: ${JSON.stringify(hiddenHighlights)}`);
   }
+  const assertOthersHidden = async (stage) => {
+    const highlights = await remoteHighlights(page1);
+    if (await showOthers.isChecked() || highlights.some((item) => item.visible && (item.background !== "rgba(0, 0, 0, 0)" || item.border !== "0px"))) {
+      throw new Error(`Remote highlights returned ${stage}: ${JSON.stringify(highlights)}`);
+    }
+  };
+  for (let iteration = 0; iteration < 3; iteration++) {
+    await input1.focus();
+    await assertOthersHidden("when focusing the editor");
+    await page1.keyboard.press("ControlOrMeta+Enter");
+    await page1.locator("#code-status.ok").waitFor({ state: "visible" });
+    await page1.waitForTimeout(200);
+    await assertOthersHidden("after compiling");
+    await showOthers.focus();
+    await assertOthersHidden("when leaving the editor");
+    await input1.focus();
+    await assertOthersHidden("when refocusing after compiling");
+  }
+  await page1.locator("#code-font-inc").click();
+  await assertOthersHidden("after changing the font size");
+  await page1.locator("#code-font-dec").click();
+  await showOthers.check();
+  await page1.waitForFunction(() => [...document.querySelectorAll(".yRemoteSelection")].some((node) => node.checkVisibility() && getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)"));
+  await showOthers.uncheck();
+  await assertOthersHidden("after toggling show others back off");
 
   // Click the first number in the sketch's `vec3(0.37, ...)`, matching the
   // manual reproduction rather than relying on Monaco's platform-dependent
