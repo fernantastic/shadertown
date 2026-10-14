@@ -2315,6 +2315,7 @@ void main() {
 
   private _debugFuncPrograms = new Map<string, WebGLProgram>();
   private _graphPrograms = new Map<string, WebGLProgram>();
+  private _previewPrograms = new Set<WebGLProgram>();
   private _graphTarget: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number; pixels: Uint8Array } | null = null;
   private _graphLastState = "";
   private _graphLastProgram: WebGLProgram | null = null;
@@ -2328,12 +2329,14 @@ void main() {
       this._gl.deleteProgram(prog);
       this.uniformCache.delete(prog);
       this._samplerUniformCache.delete(prog);
+      this._previewPrograms.delete(prog);
     }
     this._debugFuncPrograms.clear();
     for (const program of this._graphPrograms.values()) {
       this._gl.deleteProgram(program);
       this.uniformCache.delete(program);
       this._samplerUniformCache.delete(program);
+      this._previewPrograms.delete(program);
     }
     this._graphPrograms.clear();
     this._graphUniformNames.clear();
@@ -2375,6 +2378,7 @@ void main() {
       try {
         program = this.compileProgram(VERT_SOURCE, fs);
         this._debugFuncPrograms.set(name, program);
+        this._previewPrograms.add(program);
       } catch {
         return null;
       }
@@ -2463,6 +2467,7 @@ void main() {
       try {
         program = this.compileProgram(VERT_SOURCE, this.preprocessShader(source));
         this._graphPrograms.set(source, program);
+        this._previewPrograms.add(program);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const mappedMessage = message.replace(/shader:(\d+):/g, (match, line) => {
@@ -3054,7 +3059,9 @@ void main() {
     // u_resolution and u_time are driven from here each frame and exist
     // nowhere else the UI can read them, so without this the code panel has
     // no way to show or scrub their actual values.
-    this.lastUniformValues.set(name, values.slice());
+    if (!this.program || !this._previewPrograms.has(this.program)) {
+      this.lastUniformValues.set(name, values.slice());
+    }
 
     const loc = this.getUniformLocation(name);
     if (!loc) {
