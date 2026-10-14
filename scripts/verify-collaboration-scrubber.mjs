@@ -5,7 +5,7 @@ const sketchId = process.env.SKETCH_ID ?? "c6e3847d-f1e2-491a-a066-20593f06cb77"
 const storageState = process.env.STORAGE_STATE;
 const marker = `abc_scrubber_test_${Date.now()}`;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
 const errors = [];
 
 async function contextFor(suffix = "") {
@@ -43,6 +43,18 @@ function watch(page, name) {
   page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
 }
 
+async function remoteHighlights(page) {
+  return page.locator('.monaco-editor [class*="yRemoteSelection"]').evaluateAll((nodes) => nodes.map((node) => {
+    const style = getComputedStyle(node);
+    return {
+      className: node.className,
+      visible: node.checkVisibility() && style.visibility !== "hidden",
+      background: style.backgroundColor,
+      border: style.borderLeftWidth,
+    };
+  }));
+}
+
 let context1;
 let context2;
 let inserted = false;
@@ -55,6 +67,26 @@ try {
   watch(page2, "user 2");
   const input1 = await openEditor(page1);
   const input2 = await openEditor(page2);
+
+  const showOthers = page1.locator("#code-show-others-input");
+  if (!await page1.locator("#code-show-others").isVisible()) {
+    throw new Error("Browser 1 must be logged in as an admin for the show others regression");
+  }
+  await showOthers.check();
+  await input2.focus();
+  await page2.keyboard.press("ControlOrMeta+Home");
+  await page2.keyboard.press("ArrowDown");
+  await page2.keyboard.press("Home");
+  await page2.keyboard.press("Shift+End");
+  await page1.waitForFunction(() => [...document.querySelectorAll('.monaco-editor [class*="yRemoteSelection-"]')].some((node) => {
+    const style = getComputedStyle(node);
+    return node.checkVisibility() && style.backgroundColor !== "rgba(0, 0, 0, 0)";
+  }));
+  await showOthers.uncheck();
+  const hiddenHighlights = await remoteHighlights(page1);
+  if (hiddenHighlights.some((item) => item.visible && (item.background !== "rgba(0, 0, 0, 0)" || item.border !== "0px"))) {
+    throw new Error(`Admin still sees remote highlights with show others off: ${JSON.stringify(hiddenHighlights)}`);
+  }
 
   // Click the first number in the sketch's `vec3(0.37, ...)`, matching the
   // manual reproduction rather than relying on Monaco's platform-dependent
@@ -70,37 +102,56 @@ try {
   if (!await page1.locator(".code-scrubber").isVisible()) {
     throw new Error("User 1's code scrubber did not remain open after its initial preview");
   }
+  await page1.evaluate(() => {
+    window.scrubberDetached = false;
+    const popup = document.querySelector(".code-scrubber");
+    window.scrubberObserver = new MutationObserver((records) => {
+      if (records.some((record) => [...record.removedNodes].some((node) => node === popup || node.contains?.(popup)))) {
+        window.scrubberDetached = true;
+      }
+    });
+    window.scrubberObserver.observe(popup.parentElement, { childList: true });
+  });
 
   // A syntax error from the other client must propagate and fail compilation
   // without dismissing user 1's browser-local interaction.
   await input2.focus();
-  await page2.keyboard.press("ControlOrMeta+End");
+  await page2.locator(".view-line").filter({ hasText: /^\s*}\s*$/ }).last().click();
+  await page2.keyboard.press("ArrowRight");
   await page2.keyboard.insertText(`\n${marker}\n`);
   inserted = true;
   await page1.locator("#code-status.error").waitFor({ state: "visible", timeout: 10_000 });
   if (!await page1.locator(".code-scrubber").isVisible()) {
     throw new Error("User 1's code scrubber closed after user 2 introduced a compile error");
   }
+  if (await page1.evaluate(() => window.scrubberDetached)) {
+    throw new Error("Remote compilation detached the open scrubber");
+  }
+  const updatedHighlights = await remoteHighlights(page1);
+  if (updatedHighlights.some((item) => item.visible && (item.background !== "rgba(0, 0, 0, 0)" || item.border !== "0px"))) {
+    throw new Error(`Remote edit restored hidden highlights: ${JSON.stringify(updatedHighlights)}`);
+  }
 
-  const recursive = errors.find((message) => message.includes("deltaDecorations recursively"));
-  if (recursive) throw new Error(recursive);
+  if (errors.length) throw new Error(errors.join("\n"));
   console.log("collaboration scrubber remained open across a remote compile error");
+  console.log("admin show others off hid remote selections and cursors across a remote edit");
 } finally {
   // Collaborative edits are immediate, so always undo the deliberately bad
   // source before closing—even when an assertion above fails.
-  if (inserted && context2) {
-    const page = context2.pages().at(-1);
-    await page?.locator(
-      '.monaco-editor [role="textbox"][aria-label="Editor content"]',
-    ).first().focus().catch(() => {});
-    await page?.keyboard.press("ControlOrMeta+End").catch(() => {});
-    await page?.keyboard.press("Backspace").catch(() => {});
-    await page?.keyboard.press("Shift+Home").catch(() => {});
-    await page?.keyboard.press("Backspace").catch(() => {});
-    await page?.keyboard.press("Backspace").catch(() => {});
-    await page?.waitForTimeout(1000).catch(() => {});
+  try {
+    if (inserted && context2) {
+      const page = context2.pages().at(-1);
+      if (page) {
+        await page.locator(".view-line").filter({ hasText: marker }).click();
+        await page.keyboard.press("Home");
+        await page.keyboard.press("Shift+End");
+        await page.keyboard.press("Backspace");
+        await page.waitForFunction((value) => !document.querySelector(".monaco-editor .view-lines")?.textContent.includes(value), marker);
+      }
+    }
+  } finally {
+    await context1?.close();
+    await context2?.close();
+    await browser.close();
   }
-  await context1?.close();
-  await context2?.close();
-  await browser.close();
 }

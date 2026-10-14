@@ -1194,18 +1194,25 @@ export class ScrubberWidget {
   }
 
   private show(line: number, column: number): void {
-    this.hideWidget();
     const monaco = this.env.monaco;
+    const getPosition = () => ({
+      position: { lineNumber: line, column },
+      preference: [
+        monaco.editor.ContentWidgetPositionPreference.BELOW,
+        monaco.editor.ContentWidgetPositionPreference.ABOVE,
+      ],
+    });
+    if (this.widget) {
+      const current = this.widget.getPosition()?.position;
+      if (current?.lineNumber === line && current.column === column) return;
+      this.widget.getPosition = getPosition;
+      this.env.editor.layoutContentWidget(this.widget);
+      return;
+    }
     this.widget = {
       getId: () => "shaderlibrary.scrubber",
       getDomNode: () => this.node,
-      getPosition: () => ({
-        position: { lineNumber: line, column },
-        preference: [
-          monaco.editor.ContentWidgetPositionPreference.BELOW,
-          monaco.editor.ContentWidgetPositionPreference.ABOVE,
-        ],
-      }),
+      getPosition,
     };
     this.env.editor.addContentWidget(this.widget);
   }
