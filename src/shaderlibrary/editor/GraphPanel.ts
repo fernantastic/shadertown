@@ -390,6 +390,7 @@ export class GraphPanel {
   private graphSource = "";
   private graphSourceLineMap: Array<number | null> = [];
   private source = "";
+  private sourceDirty = false;
   private pointer: { x: number; y: number } | null = null;
   private resizePointer: { y: number; size: number } | null = null;
   private heightRatio = 1;
@@ -430,21 +431,22 @@ export class GraphPanel {
   setSource(source: string): void {
     if (source === this.source) return;
     this.source = source;
+    this.sourceDirty = true;
     this.hasRenderError = false;
-    const parsed = instrumentedGraphSource(source);
-    this.graphSource = parsed.source;
-    this.graphSourceLineMap = parsed.sourceLineMap;
-    if (parsed.error) this.setStatus(parsed.error);
-    else this.setStatus(parsed.count ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
     this.render();
   }
 
   update(): void {
+    if (!this.isVisible()) return;
     const now = performance.now();
     if (now - this.lastTimedRender < 1000 / 30) return;
     this.lastTimedRender = now;
-    if (this.root.hidden || this.root.classList.contains("collapsed") || !this.graphSource || this.hasRenderError) return;
+    if (!this.sourceDirty && (!this.graphSource || this.hasRenderError)) return;
     this.render();
+  }
+
+  private isVisible(): boolean {
+    return !this.root.hidden && !this.root.classList.contains("collapsed") && this.canvas.checkVisibility() && this.canvas.clientWidth > 0 && this.canvas.clientHeight > 0;
   }
 
   private setStatus(error: string | null, isError = true): void {
@@ -493,7 +495,7 @@ export class GraphPanel {
   }
 
   private resize(): void {
-    if (this.root.classList.contains("collapsed")) return;
+    if (!this.isVisible()) return;
     this.root.style.setProperty("--graph-height", `${Math.min(this.root.clientWidth * this.heightRatio, this.availablePlotHeight())}px`);
     const pixelRatio = window.devicePixelRatio || 1;
     const width = Math.max(1, Math.round(this.canvas.clientWidth * pixelRatio));
@@ -666,6 +668,15 @@ export class GraphPanel {
   }
 
   private render(): void {
+    if (!this.isVisible()) return;
+    if (this.sourceDirty) {
+      this.sourceDirty = false;
+      const parsed = instrumentedGraphSource(this.source);
+      this.graphSource = parsed.source;
+      this.graphSourceLineMap = parsed.sourceLineMap;
+      if (parsed.error) this.setStatus(parsed.error);
+      else this.setStatus(parsed.count ? "" : "Graph a value with //graph [instruction, e.g. sin(x)]", false);
+    }
     const context = this.canvasContext;
     if (context && this.canvas.width && this.canvas.height) {
       context.clearRect(0, 0, this.canvas.width, this.canvas.height);

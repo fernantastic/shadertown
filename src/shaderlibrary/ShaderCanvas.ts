@@ -1726,19 +1726,7 @@ export class ShaderCanvas {
     // attachment → feedback loop) and off each other (a cube + 2D sampler on the
     // same unit → "two textures of different types use the same sampler
     // location"). See getSamplerUniforms / the dummy-texture fields above.
-    const du = this.getDummyUnits();
-    gl.activeTexture(gl.TEXTURE0 + du.tex2D);
-    gl.bindTexture(gl.TEXTURE_2D, this.getDummyTexture());
-    gl.activeTexture(gl.TEXTURE0 + du.cube);
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.getDummyCubeTexture());
-    for (const s of this.getSamplerUniforms(program)) {
-      const unit = s.isCube ? du.cube : du.tex2D;
-      if (s.size > 1) {
-        gl.uniform1iv(s.loc, new Array(s.size).fill(unit));
-      } else {
-        gl.uniform1i(s.loc, unit);
-      }
-    }
+    this.bindSamplerPlaceholders(program);
 
     for (const [name, entry] of this.additionalCubeTextures) {
       gl.activeTexture(gl.TEXTURE0 + entry.unit);
@@ -1777,6 +1765,23 @@ export class ShaderCanvas {
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
+  }
+
+  private bindSamplerPlaceholders(program: WebGLProgram): void {
+    const gl = this._gl;
+    const du = this.getDummyUnits();
+    gl.activeTexture(gl.TEXTURE0 + du.tex2D);
+    gl.bindTexture(gl.TEXTURE_2D, this.getDummyTexture());
+    gl.activeTexture(gl.TEXTURE0 + du.cube);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.getDummyCubeTexture());
+    for (const s of this.getSamplerUniforms(program)) {
+      const unit = s.isCube ? du.cube : du.tex2D;
+      if (s.size > 1) {
+        gl.uniform1iv(s.loc, new Array(s.size).fill(unit));
+      } else {
+        gl.uniform1i(s.loc, unit);
+      }
+    }
   }
 
   /**
@@ -2348,6 +2353,7 @@ void main() {
    *  Preview size should be modest (128×128 default). */
   renderDebugFunction(name: string, width: number, height: number): Uint8Array | null {
     const gl = this._gl;
+    const prevFBO = gl.getParameter(gl.FRAMEBUFFER_BINDING);
     let program = this._debugFuncPrograms.get(name);
     if (!program) {
       const fs = this._generateDebugFuncFS(name);
@@ -2374,11 +2380,11 @@ void main() {
 
     // Save state
     const prevProgram = this.program;
-    const prevFBO = gl.getParameter(gl.FRAMEBUFFER_BINDING);
     const prevViewport = gl.getParameter(gl.VIEWPORT);
 
     gl.useProgram(program);
     this.program = program;
+    this.bindSamplerPlaceholders(program);
     // Cache is per-program; no clear needed (the debug-func program is cached).
 
     this.applyUniform("u_time", [this.time]);
@@ -2471,6 +2477,7 @@ void main() {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     gl.useProgram(program);
     this.program = program;
+    this.bindSamplerPlaceholders(program);
     this.applyUniform("u_time", [this.time]);
     this.applyUniform("u_resolution", [width, height]);
     this.applyUniform("u_aspect", [width / height]);
