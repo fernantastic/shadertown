@@ -5,6 +5,7 @@ import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
 import type { Experiment } from "../Experiment";
 import type { ShaderCanvas } from "../ShaderCanvas";
 import type { DebugFunctionInfo } from "../UniformParser";
+import type { PointProbe } from "../editor/PointProbe";
 import {
   launchExperiment,
   refreshShaderUniforms as refreshShaderUniformsImpl,
@@ -45,6 +46,7 @@ export class Tweaking {
   valueFolders: string[] = [];
   passFolders: string[] = [];
   debugRenderFn: (() => void) | null = null;
+  pointProbe: PointProbe | null = null;
 
   presetVersion = "";
   mainVariation = "";

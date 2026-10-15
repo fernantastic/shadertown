@@ -1,4 +1,5 @@
 import { RenderTexture } from "./ShaderPass";
+import { PointSampler } from "./editor/PointProbe";
 import {
   getTexturePreviewOverride,
   getTextureUrlRefresh,
@@ -209,7 +210,7 @@ export interface CanvasPass {
   bindDataFBO(): void;
   bindScreenFBO(): void;
   swapFeedback(): void;
-  bindUniforms(): void;
+  bindUniforms(previousFrame?: boolean): void;
   generateMipmaps(): void;
   reattachTextures(): void;
   dispose(): void;
@@ -2322,9 +2323,112 @@ void main() {
   private _graphLastTextures: WebGLTexture[] = [];
   private _graphUniformNames = new Map<WebGLProgram, string[]>();
   private _debugFuncVersion = 0;
+  private _pointSamplers: PointSampler[] = [];
+
+  releasePointSample(key: string): void {
+    for (const sampler of this._pointSamplers) sampler.releaseSample(key);
+  }
+
+  samplePoints(x: number, y: number, request: boolean, key = "cursor") {
+    const gl = this._gl;
+    const previousProgram = this.program;
+    const lineMap = this.shaderLineMap;
+    const stages: Array<{ source: string; size: { width: number; height: number }; bind?: () => void; name: string }> = [];
+    try {
+      if (this._chain) {
+        for (const [index, pass] of this._chain.entries()) {
+          stages.push({
+            source: this.preprocessShader(pass.source), size: this.passPixelSize("main"), name: pass.name,
+            bind: () => {
+              for (let j = 0; j < index; j++) {
+                const input = this._chain![j];
+                gl.activeTexture(gl.TEXTURE0 + input.unit);
+                gl.bindTexture(gl.TEXTURE_2D, input.target!.texture);
+                const location = this.getUniformLocation(`u_pass_${input.name}`);
+                if (location) gl.uniform1i(location, input.unit);
+              }
+            },
+          });
+        }
+      } else {
+        const defines = [this.hasSecondPass ? "#define USE_SECOND_PASS 1" : "", this.frameFeedback ? "#define USE_FRAME_FEEDBACK 1" : ""].join("\n");
+        const source = this.resolvedSource.replace(/(#version[^\n]+\n)/, `$1${defines}\n`);
+        stages.push({ source, size: this.passPixelSize("main"), name: "main" });
+        if (this.hasSecondPass) {
+          stages.push({
+            source: source.replace(/\bvoid\s+main\s*\(/, "void rouPointFirstMain(") + "\nvoid main() { main_pass_two(); }\n",
+            size: this.passPixelSize("second"), name: "second", bind: () => this._pass?.bindUniforms(true),
+          });
+        }
+      }
+      const results = stages.map((stage, index) => {
+        let sampler = this._pointSamplers[index];
+        if (!sampler) {
+          sampler = new PointSampler(gl,
+            (source) => {
+              const previousMap = this.shaderLineMap;
+              this.shaderLineMap = [];
+              try {
+                const program = this.compileProgram(VERT_SOURCE, source);
+                this._previewPrograms.add(program);
+                return program;
+              } finally {
+                this.shaderLineMap = previousMap;
+              }
+            },
+            (program) => {
+              gl.deleteProgram(program);
+              this.uniformCache.delete(program);
+              this._samplerUniformCache.delete(program);
+              this._previewPrograms.delete(program);
+            },
+            (program, base, size) => this.drawWithProgram(program, () => {
+              this.applyUniform("rouPointBase", base);
+              this.applyUniform("rouPointResolution", [size.width, size.height]);
+              stages[index].bind?.();
+            }, size),
+          );
+          this._pointSamplers[index] = sampler;
+        }
+        sampler.setDraw((program, base, size) => this.drawWithProgram(program, () => {
+          this.applyUniform("rouPointBase", base);
+          this.applyUniform("rouPointResolution", [size.width, size.height]);
+          stage.bind?.();
+        }, size));
+        return sampler.sample(stage.source, x, y, stage.size, request, key);
+      });
+      const combinePasses = !this._chain && results.length === 2 && results[0].labels.length === results[1].labels.length;
+      const labels = combinePasses ? results[0].labels : results.flatMap((result, index) => result.labels.map((label) => stages.length > 1 ? `${stages[index].name}: ${label}` : label));
+      const error = results.find((result) => result.error)?.error;
+      const errors = combinePasses
+        ? labels.map((_, index) => results.map((result) => result.errors?.[index]).find(Boolean))
+        : results.flatMap((result) => result.labels.map((_, index) => result.errors?.[index] ?? result.error));
+      const pixels = results.some((result) => result.pixels) ? new Uint32Array(labels.length * 32) : undefined;
+      if (pixels) {
+        let offset = 0;
+        for (const result of results) {
+          const data = result.pixels;
+          if (data) for (let index = 0; index < result.labels.length; index++) {
+            const metadata = result.labels.length * 16 + index * 8;
+            const target = (combinePasses ? index : offset + index) * 8;
+            if (combinePasses && !data[metadata + 2] && pixels[labels.length * 16 + target + 2]) continue;
+            pixels.set(data.subarray(index * 8, index * 8 + 4), target);
+            pixels.set(data.subarray(metadata, metadata + 4), labels.length * 16 + target);
+          }
+          offset += result.labels.length;
+        }
+      }
+      return { labels, pixels, error, errors };
+    } finally {
+      this.program = previousProgram;
+      this.shaderLineMap = lineMap;
+    }
+  }
 
   /** Increment when resolvedSource changes so cached programs rebuild. */
   clearDebugFunctionCache(): void {
+    for (const sampler of this._pointSamplers) sampler.reset();
+    this._pointSamplers = [];
     for (const prog of this._debugFuncPrograms.values()) {
       this._gl.deleteProgram(prog);
       this.uniformCache.delete(prog);

@@ -1990,3 +1990,43 @@ button.icon-card:focus-visible {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.point-probe-dot {
+    width: var(--point-probe-dot-size);
+    height: var(--point-probe-dot-size);
+    margin: calc(var(--point-probe-dot-size) / -2);
+    border: 1px solid var(--dark-color);
+    border-radius: 50%;
+    background: var(--bright-color);
+}
+
+.point-probe-values {
+    padding: var(--component-padding);
+    border: 1px solid var(--border-color);
+    background: var(--panel-color);
+    color: var(--text-color);
+    font-family: var(--font-monospace);
+    font-size: var(--font-size-small);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.point-probe-pinned .point-probe-dot {
+    background: var(--accent-color);
+}
+
+#dev-panel .point-tests-help,
+#dev-panel .point-test-status {
+    color: var(--muted-color);
+    font-size: var(--font-size-small);
+}
+
+#dev-panel .point-test-error {
+    color: var(--error-color);
+    font-size: var(--font-size-small);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.point-probe-pinning {
+    cursor: crosshair;
+}

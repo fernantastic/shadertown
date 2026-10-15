@@ -2044,3 +2044,44 @@ body.online-readonly #code-save-sketch {
     grid-template-columns: 1fr auto;
 }
 }
+.point-probe {
+    position: fixed;
+    inset: 0;
+    z-index: var(--popup-layer);
+    pointer-events: none;
+}
+
+.point-probe-dot,
+.point-probe-values {
+    position: absolute;
+    inset: 0 auto auto 0;
+}
+
+.point-probe-values {
+    max-width: 100vw;
+    max-height: 100vh;
+    overflow: hidden;
+    margin: 0;
+}
+
+#dev-panel .point-test-row {
+    display: flex;
+    align-items: center;
+    gap: var(--control-margin);
+}
+
+#dev-panel .point-test-label {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#dev-panel .point-test-pin {
+    flex: 0 0 auto;
+}
+
+#dev-panel .point-tests-help,
+#dev-panel .point-test-status,
+#dev-panel .point-test-error {
+    margin: var(--control-margin) 0;
+}

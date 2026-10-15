@@ -1,0 +1,476 @@
+export type PointSource = { source: string; labels: string[]; errors: Array<string | undefined> };
+type PointDraw = (program: WebGLProgram, base: [number, number], size: { width: number; height: number }) => void;
+
+export function instrumentPoints(source: string, disabled = new Set<number>()): PointSource {
+  const labels: string[] = [];
+  const errors: Array<string | undefined> = [];
+  const globalCaptures: string[] = [];
+  let depth = 0;
+  const tokens = /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|[{}]|\b(?:gl_FragCoord|vUV|main)\b/g;
+  let transformed = source.replace(tokens, (token, offset: number) => {
+    if (token === "{") { depth++; return token; }
+    if (token === "}") { depth--; return token; }
+    if (token.startsWith("/*")) return token;
+    if (token.startsWith("//")) {
+      const marker = /^\/\/\s*point\b\s*(.*?)\s*$/.exec(token);
+      if (!marker) return token;
+      let expression = marker[1].replace(/;\s*$/, "").trim();
+      if (!expression) {
+        const lineStart = source.lastIndexOf("\n", offset - 1) + 1;
+        const declaration = /\b(?:float|int|uint|bool|[biu]?vec[234])\s+([A-Za-z_]\w*)\s*(?:=[^;]*)?;\s*$/.exec(source.slice(lineStart, offset));
+        if (!declaration) {
+          errors[labels.length] = "Use //point expression, or put //point after a scalar or vector declaration.";
+          labels.push("(empty point)");
+          return "";
+        }
+        expression = declaration[1];
+      }
+      const index = labels.length;
+      labels.push(expression);
+      if (disabled.has(index)) return "";
+      expression = expression.replace(/\b(gl_FragCoord|vUV)\b/g, (name) => name === "vUV" ? "rouPointUV" : "rouPointCoord");
+      const capture = `rouPointCapture(${index}, (${expression}));`;
+      if (depth === 0) { globalCaptures.push(capture); return ""; }
+      return capture;
+    }
+    if (token === "main") return "rouPointUserMain";
+    return token === "vUV" ? "rouPointUV" : "rouPointCoord";
+  });
+  if (!labels.length) return { source: "", labels, errors };
+  transformed = transformed
+    .replace(/(?:layout\s*\([^)]*\)\s*)?out\s+(?:(?:lowp|mediump|highp)\s+)?vec4\s+(fragColor|fragData)\s*;/g, "vec4 $1;")
+    .replace(/\bin\s+vec2\s+rouPointUV\s*;/g, "");
+  const overloads: string[] = [];
+  for (const [kind, scalar, vector] of [[1, "float", "vec"], [2, "int", "ivec"], [3, "uint", "uvec"], [4, "bool", "bvec"]] as const) {
+    for (let size = 1; size <= 4; size++) {
+      const type = size === 1 ? scalar : `${vector}${size}`;
+      const values = Array.from({ length: 4 }, (_, component) => {
+        if (component >= size) return "0u";
+        const value = size === 1 ? "value" : `value.${"xyzw"[component]}`;
+        return kind === 1 ? `floatBitsToUint(${value})` : kind === 2 ? `uint(${value})` : kind === 4 ? `(${value} ? 1u : 0u)` : value;
+      });
+      overloads.push(`void rouPointCapture(int index, ${type} value) { rouPointValues[index] = uvec4(${values.join(", ")}); rouPointTypes[index] = uvec4(${size}u, ${kind}u, 1u, 0u); }`);
+    }
+  }
+  const prelude = `
+precision highp int;
+uniform vec2 rouPointBase;
+uniform vec2 rouPointResolution;
+vec4 rouPointCoord;
+vec2 rouPointUV;
+uvec4 rouPointValues[${labels.length}];
+uvec4 rouPointTypes[${labels.length}];
+layout(location = 0) out highp uvec4 rouPointOutput;
+${overloads.join("\n")}
+`;
+  transformed = transformed.replace(/precision\s+(?:lowp|mediump|highp)\s+float\s*;/, (precision) => precision + prelude);
+  return {
+    labels,
+    errors,
+    source: transformed + `
+void main() {
+  vec2 local = mod(gl_FragCoord.xy, 2.0);
+  rouPointCoord = vec4(rouPointBase + local, 0.5, 1.0);
+  rouPointUV = rouPointCoord.xy / rouPointResolution;
+  for (int i = 0; i < ${labels.length}; i++) { rouPointValues[i] = uvec4(0u); rouPointTypes[i] = uvec4(0u); }
+  rouPointUserMain();
+  ${globalCaptures.join("\n  ")}
+  int index = int(gl_FragCoord.x) / 2;
+  rouPointOutput = gl_FragCoord.y < 2.0 ? rouPointValues[index] : rouPointTypes[index];
+}
+`,
+  };
+}
+
+export type PointSample = { labels: string[]; pixels?: Uint32Array; error?: string; errors?: Array<string | undefined> };
+type PointTarget = {
+  texture: WebGLTexture;
+  framebuffer: WebGLFramebuffer;
+  buffer: WebGLBuffer;
+  fence: WebGLSync | null;
+  pixels: Uint32Array;
+  result: Uint32Array;
+  ready: boolean;
+  allocated: boolean;
+  offset: { x: number; y: number };
+};
+
+export class PointSampler {
+  private source = "";
+  private labels: string[] = [];
+  private error: string | undefined;
+  private errors: Array<string | undefined> = [];
+  private program: WebGLProgram | null = null;
+  private targets = new Map<string, PointTarget>();
+
+  constructor(
+    private gl: WebGL2RenderingContext,
+    private compile: (source: string) => WebGLProgram,
+    private release: (program: WebGLProgram) => void,
+    private draw: PointDraw,
+  ) {}
+
+  setDraw(draw: PointDraw): void { this.draw = draw; }
+
+  reset(): void {
+    const gl = this.gl;
+    if (this.program) this.release(this.program);
+    for (const key of this.targets.keys()) this.releaseSample(key);
+    this.program = null;
+    this.source = "";
+    this.labels = [];
+    this.error = undefined;
+    this.errors = [];
+  }
+
+  releaseSample(key: string): void {
+    const target = this.targets.get(key);
+    if (!target) return;
+    const gl = this.gl;
+    if (target.fence) gl.deleteSync(target.fence);
+    gl.deleteTexture(target.texture);
+    gl.deleteFramebuffer(target.framebuffer);
+    gl.deleteBuffer(target.buffer);
+    this.targets.delete(key);
+  }
+
+  sample(source: string, x: number, y: number, size: { width: number; height: number }, request: boolean, key = "cursor") {
+    const gl = this.gl;
+    if (source !== this.source) {
+      this.reset();
+      this.source = source;
+      try {
+        let instrumented = instrumentPoints(source);
+        this.labels = instrumented.labels;
+        this.errors = instrumented.errors;
+        if (this.labels.length) {
+          if (this.labels.length * 2 > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error("Too many point markers.");
+          const disabled = new Set<number>();
+          for (;;) {
+            try {
+              this.program = this.compile(instrumented.source);
+              break;
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              const lines = instrumented.source.split("\n");
+              const failures = new Map<number, string[]>();
+              for (const diagnostic of message.split("\n")) {
+                const line = /(?:ERROR:\s*)?0:(\d+):/.exec(diagnostic);
+                if (!line) continue;
+                const sourceLine = lines[Number(line[1]) - 1] ?? "";
+                for (const capture of sourceLine.matchAll(/rouPointCapture\((\d+),/g)) {
+                  const index = Number(capture[1]);
+                  if (disabled.has(index)) continue;
+                  const messages = failures.get(index) ?? [];
+                  messages.push(diagnostic.replace(/(?:ERROR:\s*)?0:\d+:\s*/, "").trim());
+                  failures.set(index, messages);
+                }
+              }
+              if (!failures.size) throw error;
+              for (const [index, messages] of failures) {
+                disabled.add(index);
+                this.errors[index] = [...new Set(messages)].join("\n");
+              }
+              instrumented = instrumentPoints(source, disabled);
+            }
+          }
+        }
+      } catch (error) {
+        this.error = error instanceof Error ? error.message : String(error);
+        if (!this.labels.length) this.labels = ["point"];
+      }
+    }
+    const result: PointSample = { labels: this.labels, error: this.error, errors: this.errors };
+    if (this.error || !this.program || !this.labels.length) return result;
+    let target = this.targets.get(key);
+    if (!target) {
+      if (!request) return result;
+      const texture = gl.createTexture();
+      const framebuffer = gl.createFramebuffer();
+      const buffer = gl.createBuffer();
+      if (!texture || !framebuffer || !buffer) {
+        if (texture) gl.deleteTexture(texture);
+        if (framebuffer) gl.deleteFramebuffer(framebuffer);
+        if (buffer) gl.deleteBuffer(buffer);
+        result.error = "Could not allocate the point sampler.";
+        return result;
+      }
+      target = { texture, framebuffer, buffer, fence: null, pixels: new Uint32Array(this.labels.length * 32), result: new Uint32Array(this.labels.length * 32), ready: false, allocated: false, offset: { x: 0, y: 0 } };
+      this.targets.set(key, target);
+    }
+    if (target.ready) result.pixels = target.result;
+    const previousBuffer = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+    if (target.fence) {
+      const status = gl.clientWaitSync(target.fence, 0, 0);
+      if (status === gl.TIMEOUT_EXPIRED) return result;
+      gl.deleteSync(target.fence);
+      target.fence = null;
+      if (status === gl.WAIT_FAILED) {
+        this.error = "Could not read the point sample.";
+        result.error = this.error;
+        return result;
+      }
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, target.buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, target.pixels);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, previousBuffer);
+      const width = this.labels.length * 2;
+      for (let index = 0; index < this.labels.length; index++) {
+        const from = ((target.offset.y * width) + index * 2 + target.offset.x) * 4;
+        target.result.set(target.pixels.subarray(from, from + 4), index * 8);
+        target.result.set(target.pixels.subarray(from + width * 8, from + width * 8 + 4), width * 8 + index * 8);
+      }
+      result.pixels = target.result;
+      target.ready = true;
+    }
+    if (!request) return result;
+    const width = this.labels.length * 2;
+    const previousDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    const previousRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const previousViewport = gl.getParameter(gl.VIEWPORT);
+    const previousProgram = gl.getParameter(gl.CURRENT_PROGRAM);
+    const previousVAO = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+    const previousActive = gl.getParameter(gl.ACTIVE_TEXTURE);
+    const previousTexture = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    const previousMask = gl.getParameter(gl.COLOR_WRITEMASK);
+    const capabilities = [gl.BLEND, gl.SCISSOR_TEST, gl.DEPTH_TEST, gl.STENCIL_TEST, gl.CULL_FACE, gl.RASTERIZER_DISCARD, gl.DITHER];
+    const enabled = capabilities.map((capability) => gl.isEnabled(capability));
+    const packing = [gl.PACK_ALIGNMENT, gl.PACK_ROW_LENGTH, gl.PACK_SKIP_PIXELS, gl.PACK_SKIP_ROWS];
+    const packValues = packing.map((name) => gl.getParameter(name));
+    try {
+      capabilities.forEach((capability) => gl.disable(capability));
+      gl.colorMask(true, true, true, true);
+      gl.bindTexture(gl.TEXTURE_2D, target.texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      if (!target.allocated) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, 4, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("Point render target is incomplete.");
+      gl.viewport(0, 0, width, 4);
+      gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array(4));
+      const px = Math.max(0, Math.min(size.width - 1, Math.floor(x * size.width)));
+      const py = Math.max(0, Math.min(size.height - 1, Math.floor(y * size.height)));
+      target.offset = { x: px % 2, y: py % 2 };
+      this.draw(this.program, [px - target.offset.x, py - target.offset.y], size);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, target.buffer);
+      if (!target.allocated) gl.bufferData(gl.PIXEL_PACK_BUFFER, target.pixels.byteLength, gl.STREAM_READ);
+      target.allocated = true;
+      packing.forEach((name, index) => gl.pixelStorei(name, index === 0 ? 4 : 0));
+      gl.readPixels(0, 0, width, 4, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
+      target.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (!target.fence) throw new Error("Could not queue the point sample.");
+      gl.flush();
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : String(error);
+      result.error = this.error;
+    } finally {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, previousDraw);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previousRead);
+      gl.viewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+      gl.useProgram(previousProgram);
+      gl.bindVertexArray(previousVAO);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, previousBuffer);
+      packing.forEach((name, index) => gl.pixelStorei(name, packValues[index]));
+      gl.activeTexture(previousActive);
+      gl.bindTexture(gl.TEXTURE_2D, previousTexture);
+      gl.colorMask(previousMask[0], previousMask[1], previousMask[2], previousMask[3]);
+      capabilities.forEach((capability, index) => enabled[index] ? gl.enable(capability) : gl.disable(capability));
+    }
+    return result;
+  }
+}
+
+export type PointTest = {
+  key: string;
+  label: string;
+  error?: string;
+  pinned: boolean;
+};
+
+type PointPin = { x: number; y: number; overlay: PointOverlay };
+
+function pointValue(sample: PointSample, index: number): string | null {
+  const pixels = sample.pixels;
+  if (!pixels) return null;
+  const valueOffset = index * 8;
+  const metadataOffset = sample.labels.length * 16 + valueOffset;
+  if (!pixels[metadataOffset + 2]) return "(not reached / discarded)";
+  const size = pixels[metadataOffset];
+  const kind = pixels[metadataOffset + 1];
+  const floats = new Float32Array(pixels.buffer, pixels.byteOffset, pixels.length);
+  const ints = new Int32Array(pixels.buffer, pixels.byteOffset, pixels.length);
+  const components = Array.from({ length: size }, (_, component) => {
+    const offset = valueOffset + component;
+    if (kind === 4) return pixels[offset] ? "true" : "false";
+    if (kind === 2) return String(ints[offset]);
+    if (kind === 3) return String(pixels[offset]);
+    const value = floats[offset];
+    return Number.isFinite(value) ? String(Number(value.toFixed(4))) : String(value);
+  });
+  return `(${components.join(", ")})`;
+}
+
+class PointOverlay {
+  readonly element = document.createElement("div");
+  private dot = document.createElement("span");
+  private values = document.createElement("pre");
+  private dotPosition: Animation;
+  private valuesPosition: Animation;
+  private offset: number;
+
+  constructor(pinned = false) {
+    this.element.className = pinned ? "point-probe point-probe-pinned" : "point-probe";
+    this.dot.className = "point-probe-dot";
+    this.values.className = "point-probe-values";
+    this.element.hidden = true;
+    this.element.append(this.dot, this.values);
+    document.body.append(this.element);
+    this.dotPosition = this.dot.animate([{ left: "0px", top: "0px" }], { duration: 1, fill: "both" });
+    this.valuesPosition = this.values.animate([{ left: "0px", top: "0px" }], { duration: 1, fill: "both" });
+    this.dotPosition.pause();
+    this.valuesPosition.pause();
+    this.offset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--point-probe-offset"));
+  }
+
+  show(text: string, x: number, y: number): void {
+    this.values.textContent = text;
+    this.element.hidden = false;
+    (this.dotPosition.effect as KeyframeEffect).setKeyframes({ left: [`${x}px`, `${x}px`], top: [`${y}px`, `${y}px`] });
+    const size = this.values.getBoundingClientRect();
+    const left = Math.max(0, Math.min(x, window.innerWidth - size.width));
+    const top = y + size.height + this.offset < window.innerHeight ? y + this.offset : Math.max(0, y - size.height - this.offset);
+    (this.valuesPosition.effect as KeyframeEffect).setKeyframes({ left: [`${left}px`, `${left}px`], top: [`${top}px`, `${top}px`] });
+  }
+
+  hide(): void { this.element.hidden = true; }
+
+  dispose(): void {
+    this.dotPosition.cancel();
+    this.valuesPosition.cancel();
+    this.element.remove();
+  }
+}
+
+export class PointProbe {
+  readonly tests: PointTest[] = [];
+  pinning: string | null = null;
+  private cursor = new PointOverlay();
+  private pins = new Map<string, PointPin>();
+  private pointer: { x: number; y: number } | null = null;
+  private lastSample = 0;
+  private lastScope = "";
+  private panelState = "";
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private enabled: () => boolean,
+    private sample: (x: number, y: number, request: boolean, key: string) => PointSample,
+    private release: (key: string) => void,
+    private scope: () => string,
+    private changed: () => void,
+  ) {
+    canvas.addEventListener("pointermove", (event) => { this.pointer = { x: event.clientX, y: event.clientY }; });
+    canvas.addEventListener("pointerleave", () => { this.pointer = null; this.cursor.hide(); });
+    window.addEventListener("blur", () => { this.pointer = null; this.cursor.hide(); this.cancelPinning(); });
+    window.addEventListener("keydown", (event) => { if (event.key === "Escape") this.cancelPinning(); });
+    canvas.addEventListener("pointerdown", (event) => {
+      if (!this.pinning || !this.enabled()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+    canvas.addEventListener("click", (event) => {
+      if (!this.pinning || !this.enabled()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const key = this.pinning;
+      this.pins.set(key, { x: (event.clientX - rect.left) / rect.width, y: 1 - (event.clientY - rect.top) / rect.height, overlay: new PointOverlay(true) });
+      const test = this.tests.find((test) => test.key === key);
+      if (test) test.pinned = true;
+      this.cancelPinning();
+      this.changed();
+    }, true);
+  }
+
+  togglePin(key: string): void {
+    const pin = this.pins.get(key);
+    if (pin) {
+      pin.overlay.dispose();
+      this.pins.delete(key);
+      this.release(key);
+      const test = this.tests.find((test) => test.key === key);
+      if (test) test.pinned = false;
+    } else if (this.pinning === key) {
+      this.cancelPinning();
+    } else {
+      this.pinning = key;
+      this.canvas.classList.add("point-probe-pinning");
+    }
+    this.changed();
+  }
+
+  private cancelPinning(): void {
+    if (!this.pinning) return;
+    this.pinning = null;
+    this.canvas.classList.remove("point-probe-pinning");
+    this.changed();
+  }
+
+  update(): void {
+    const scope = this.scope();
+    if (scope !== this.lastScope) {
+      this.lastScope = scope;
+      for (const [key, pin] of this.pins) { pin.overlay.dispose(); this.release(key); }
+      this.pins.clear();
+      this.tests.length = 0;
+      this.cancelPinning();
+    }
+    if (!this.enabled()) {
+      this.cursor.hide();
+      for (const pin of this.pins.values()) pin.overlay.hide();
+      this.cancelPinning();
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const pointer = this.pointer;
+    const hovered = pointer && pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom;
+    const now = performance.now();
+    const request = now - this.lastSample >= 1000 / 30;
+    if (request) this.lastSample = now;
+    const result = this.sample(hovered ? (pointer.x - rect.left) / rect.width : 0.5, hovered ? 1 - (pointer.y - rect.top) / rect.height : 0.5, !!hovered && request, "cursor");
+    const occurrences = new Map<string, number>();
+    const keys = result.labels.map((label) => {
+      const occurrence = occurrences.get(label) ?? 0;
+      occurrences.set(label, occurrence + 1);
+      return JSON.stringify([label, occurrence]);
+    });
+    for (const [key, pin] of this.pins) {
+      if (keys.includes(key)) continue;
+      pin.overlay.dispose();
+      this.pins.delete(key);
+      this.release(key);
+      if (this.pinning === key) this.cancelPinning();
+    }
+    if (this.pinning && !keys.includes(this.pinning)) this.cancelPinning();
+    this.tests.splice(0, this.tests.length, ...result.labels.map((label, index) => ({
+      key: keys[index], label, error: result.errors?.[index] ?? result.error, pinned: this.pins.has(keys[index]),
+    })));
+    const cursorLines: string[] = [];
+    for (const [index, test] of this.tests.entries()) {
+      const value = pointValue(result, index);
+      if (!test.error) cursorLines.push(`${test.label} ${value ?? "(sampling...)"}`);
+      const pin = this.pins.get(test.key);
+      if (!pin) continue;
+      const pinned = this.sample(pin.x, pin.y, request, test.key);
+      test.error = pinned.errors?.[index] ?? pinned.error ?? test.error;
+      if (test.error) pin.overlay.hide();
+      else pin.overlay.show(`${test.label} ${pointValue(pinned, index) ?? "(sampling...)"}`, rect.left + pin.x * rect.width, rect.top + (1 - pin.y) * rect.height);
+    }
+    if (hovered && cursorLines.length) this.cursor.show(cursorLines.join("\n"), pointer.x, pointer.y);
+    else this.cursor.hide();
+    const panelState = JSON.stringify([this.tests, this.pinning]);
+    if (panelState !== this.panelState) { this.panelState = panelState; this.changed(); }
+  }
+}

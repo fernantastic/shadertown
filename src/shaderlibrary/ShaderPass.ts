@@ -432,7 +432,7 @@ export class ShaderPass {
    * Bind the colour + data passes as sampler uniforms (by their uniformName) in
    * the current program. Call from within a draw call (program already active).
    */
-  bindUniforms(): void {
+  bindUniforms(previousFrame = false): void {
     const gl = this.gl;
     const prog = gl.getParameter(gl.CURRENT_PROGRAM);
     const bind = (rt: RenderTexture, unit: number) => {
@@ -445,8 +445,11 @@ export class ShaderPass {
     bind(this.color, this.colorUnit);
     bind(this.data, this.dataUnit);
     if (this.feedbackEnabled) {
-      this.screen.uniformName = "u_previous_frame";
-      bind(this.screen, this.feedbackUnit);
+      const previous = previousFrame ? this.feedback : this.screen;
+      if (previous) {
+        previous.uniformName = "u_previous_frame";
+        bind(previous, this.feedbackUnit);
+      }
     }
   }
 

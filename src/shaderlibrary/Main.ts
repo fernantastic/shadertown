@@ -35,6 +35,8 @@ import { Tweaking } from "./tweaking/Tweaking";
 import { setRuntimeTweaksFile, type TweaksFile } from "./tweaking/utils";
 import { setupCodePanel, type CodePanelHandle } from "./editor/CodePanel";
 import { GraphPanel } from "./editor/GraphPanel";
+import { PointProbe } from "./editor/PointProbe";
+import { GUI } from "./thirdparty/tweaks/tweaks/gui";
 import type { SketchMetadataChanges } from "./sketchSettings";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
@@ -531,6 +533,7 @@ let launchQueue: Promise<void> = Promise.resolve();
 /** The code panel, once its chunk has loaded (dev only). */
 let codePanel: CodePanelHandle | null = null;
 let graphPanel: GraphPanel | null = null;
+let pointProbe: PointProbe | null = null;
 interface RuntimeSketch {
   id: string;
   project: (typeof projects)[number];
@@ -2753,6 +2756,7 @@ function loop(): void {
   applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   shaderCanvas.render();
   graphPanel?.update();
+  pointProbe?.update();
   shaderCanvas.pollGlError(); // dev-only: report GL errors loudly (no-op in prod)
 
   // Hide the loading overlay once the shader program is actually linked and
@@ -3011,6 +3015,16 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     document.head.appendChild(style);
   } else {
     setupDevPanel();
+    const pointCanvas = document.getElementById("canvas") as HTMLCanvasElement | null;
+    if (pointCanvas) pointProbe = new PointProbe(
+      pointCanvas,
+      () => tweaks.activeTab === "Debug" && !!document.getElementById("function-graph")?.getClientRects().length,
+      (x, y, request, key) => shaderCanvas.samplePoints(x, y, request, key),
+      (key) => shaderCanvas.releasePointSample(key),
+      () => runtimeSketch?.id ?? activeExperimentId ?? "",
+      () => GUI.requestRender(),
+    );
+    tweaks.pointProbe = pointProbe;
     const graphRoot = document.getElementById("function-graph");
     if (graphRoot) graphPanel = new GraphPanel(
       graphRoot,

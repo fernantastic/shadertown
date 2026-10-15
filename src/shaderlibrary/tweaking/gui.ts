@@ -651,6 +651,7 @@ function renderDebugTab(tweaks: Tweaking): void {
     }
   }
   renderBuiltinUniforms(tweaks);
+  renderPointTests(tweaks);
 
   if (hasDynamic) {
     GUI.Label("Dynamic uniforms (shader-driven, read-only):");
@@ -684,6 +685,26 @@ function renderDebugTab(tweaks: Tweaking): void {
         GUI.EndGroup();
       }
     }
+  }
+}
+
+function renderPointTests(tweaks: Tweaking): void {
+  const probe = tweaks.pointProbe;
+  if (!probe) return;
+  const escape = (value: string) => value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
+  GUI.Header("Point tests");
+  GUI.Html("p.point-tests-help", "Test a number under the cursor using <code>//point uv</code>.");
+  for (const [index, test] of probe.tests.entries()) {
+    GUI.BeginGroup(`dbg_point_${index}`, "div.col.point-test");
+    GUI.BeginGroup(`dbg_point_row_${index}`, "div.row.point-test-row");
+    GUI.Html("span.point-test-label", escape(test.label));
+    const pinning = probe.pinning === test.key;
+    const action = test.pinned ? "Unpin" : pinning ? "Cancel" : "Pin";
+    if (GUI.ButtonInput(`${action}::.width_3.point-test-pin`)) probe.togglePin(test.key);
+    GUI.EndGroup();
+    if (pinning) GUI.Html("p.point-test-status", "Click on the canvas to pin.");
+    if (test.error) GUI.Html("p.point-test-error", escape(test.error));
+    GUI.EndGroup();
   }
 }
 
