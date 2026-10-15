@@ -57,7 +57,15 @@
     --texture-library-page-width: 64rem;
     --popup-backdrop-tile-size: 38px 45px;
     --popup-layer: 2147483647;
-    --point-probe-dot-size: 6px;
+    --point-probe-dot-size: 18px;
+    --point-probe-pin-size: var(--point-probe-dot-size);
+    --point-probe-font-size: calc(var(--font-size-small) * 1.26);
+    --point-color-0: #ff9ba9;
+    --point-color-1: #8ed6ff;
+    --point-color-2: #b8e986;
+    --point-color-3: #f9d77e;
+    --point-color-4: #c8a9ff;
+    --point-color-5: #80e0cf;
     --point-probe-offset: 20px;
     --thumbnail-aspect-ratio: 1 / 1.3;
     --header-gradient: linear-gradient(90deg, rgba(131, 58, 180, 1) 0%, rgba(253, 29, 29, 1) 50%, rgba(252, 176, 69, 1) 100%);

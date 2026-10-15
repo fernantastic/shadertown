@@ -2064,6 +2064,12 @@ body.online-readonly #code-save-sketch {
     margin: 0;
 }
 
+.point-probe-pinned .point-probe-dot {
+    width: var(--point-probe-pin-size);
+    height: var(--point-probe-pin-size);
+    margin: calc(var(--point-probe-pin-size) / -2);
+}
+
 #dev-panel .point-test-row {
     display: flex;
     align-items: center;

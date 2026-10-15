@@ -18,6 +18,7 @@ import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
 import { ScrubberWidget } from "./ScrubberWidget";
 import { formatFloat, uniformDeclSites } from "./scrubber";
+import { pointMarkers, pointComment, pointCoordinateSource, type PointReference } from "./PointMarkers";
 import {
   ASPECT_RATIOS,
   BUILTIN_PRESETS,
@@ -55,6 +56,7 @@ export interface CodePanelHost {
    * error message, null when the shader compiled, or undefined when cancelled.
    */
   applyEdit(path: string, content: string): Promise<string | null | undefined>;
+  applyPointCoordinates(path: string, content: string): boolean;
   sourceChanged(path: string, content: string): void;
   /** Write a uniform through the tweak group, as the panel's controls do.
    *  Always an array, so a vec3 and a float take the same path. */
@@ -208,6 +210,8 @@ export interface UniformInfo {
 }
 
 export interface CodePanelHandle {
+  selectPoint(reference: PointReference): Promise<void>;
+  setPointPin(reference: PointReference, coordinates: [number, number] | null): Promise<void>;
   /** Rebuild the tab strip for the currently launched sketch. */
   refresh(): void;
   snapshotFiles(): Promise<Record<string, string>>;
@@ -1174,6 +1178,12 @@ export async function setupCodePanel(
     file.pending = true;
     syncActions();
     if (!autoCompile) {
+      if (file.model && host.applyPointCoordinates(file.path, file.model.getValue())) {
+        file.pending = false;
+        setStatus("");
+        syncActions();
+        return;
+      }
       // Manual mode: mark that the running shader is behind the buffer, and
       // leave it to you to decide when to interrupt it.
       setStatus(`edited, press compile`);
@@ -2703,8 +2713,53 @@ export async function setupCodePanel(
     renderTabs();
     if (sketchView) renderSketchView();
   });
+  const locatePoint = async (reference: PointReference) => {
+    const experimentId = host.activeExperimentId();
+    const candidates = allFiles.filter((file) => file.path.endsWith(".frag") && (reference.file === "shader" || file.path.endsWith(`/${reference.file}`)));
+    const matches: Array<{ file: OpenFile; marker: ReturnType<typeof pointMarkers>[number] }> = [];
+    for (const file of candidates) {
+      const text = file.model?.getValue() ?? await scanText(file.path);
+      const lines = text.split(/\r?\n/);
+      if (!reference.lines.length || reference.lines.some(([line, expected]) => pointCoordinateSource(lines[line - 1] ?? "") !== pointCoordinateSource(expected))) continue;
+      const marker = pointMarkers(text).find((marker) => marker.line === reference.line && marker.column === reference.column && marker.label === reference.label);
+      if (marker) matches.push({ file, marker });
+    }
+    if (host.activeExperimentId() !== experimentId) throw new Error("The sketch changed. Select the point again.");
+    if (matches.length !== 1) throw new Error("The point's source changed or is ambiguous. Compile the current code and try again.");
+    const { file } = matches[0];
+    await openFile(file);
+    if (host.activeExperimentId() !== experimentId || !file.model || file.model.isDisposed() || editor.getModel() !== file.model) throw new Error("The source changed while opening it. Try again.");
+    const lines = file.model.getValue().split(/\r?\n/);
+    if (reference.lines.some(([line, expected]) => pointCoordinateSource(lines[line - 1] ?? "") !== pointCoordinateSource(expected))) throw new Error("The source changed while opening it. Compile the current code and try again.");
+    const marker = pointMarkers(file.model.getValue()).find((marker) => marker.line === reference.line && marker.column === reference.column && marker.label === reference.label);
+    if (!marker) throw new Error("The point was removed. Compile the current code and try again.");
+    return { model: file.model, marker };
+  };
+  const selectPoint = async (reference: PointReference) => {
+    const { model, marker } = await locatePoint(reference);
+    const start = model.getPositionAt(marker.start);
+    const end = model.getPositionAt(marker.end);
+    const range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
+    editor.setSelection(range);
+    editor.revealRangeInCenterIfOutsideViewport(range);
+    editor.focus();
+  };
+  const setPointPin = async (reference: PointReference, coordinates: [number, number] | null) => {
+    const metadata = host.onlineMetadata();
+    if (host.publicViewer() || metadata && (!metadata.editable || metadata.historical)) throw new Error("This source is read-only. Fork the sketch to change its code-defined pins.");
+    if (coordinates?.some((value) => !Number.isFinite(value) || value < 0 || value > 1)) throw new Error("Point coordinates must be between 0 and 1.");
+    const { model, marker } = await locatePoint(reference);
+    scrubber.hide();
+    const start = model.getPositionAt(marker.start);
+    const end = model.getPositionAt(marker.end);
+    editor.pushUndoStop();
+    editor.executeEdits("point-pin", [{ range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column), text: pointComment(marker, coordinates) }]);
+    editor.pushUndoStop();
+  };
   void refresh();
   return {
+    selectPoint,
+    setPointPin,
     refresh,
     snapshotFiles: () => liveSketchFiles(host.activeExperimentId() ?? ""),
     confirmNavigation,

@@ -75,7 +75,7 @@ function signStart(lineText: string, start: number): number {
 
 /** Where a line's code ends and a `//` comment begins. */
 function codeEndOf(line: string): number {
-  const graph = graphExpressionStart(line);
+  const graph = debugExpressionStart(line);
   if (graph !== null) {
     const i = line.indexOf("//", graph);
     return i === -1 ? line.length : i;
@@ -84,9 +84,11 @@ function codeEndOf(line: string): number {
   return i === -1 ? line.length : i;
 }
 
-function graphExpressionStart(line: string): number | null {
+function debugExpressionStart(line: string): number | null {
   const marker = /^[\t ]*\/\/\s*graph[\t ]+/.exec(line);
-  return marker ? marker[0].length : null;
+  if (marker) return marker[0].length;
+  const point = /\/\/\s*point\b/.exec(line);
+  return point && point.index === line.indexOf("//") ? point.index + point[0].length : null;
 }
 
 /**
@@ -96,7 +98,8 @@ function graphExpressionStart(line: string): number | null {
  * compile, a wrong "no" just means you scrub the literal instead.
  */
 function isPromotable(line: string, startCol: number): boolean {
-  if (graphExpressionStart(line) !== null) return false;
+  const debug = debugExpressionStart(line);
+  if (debug !== null && startCol - 1 >= debug) return false;
   const trimmed = line.trimStart();
 
   // Preprocessor lines are resolved before compilation, so a uniform is
@@ -137,8 +140,8 @@ export function literalAt(
     if (m.index >= codeEnd) break; // inside a trailing comment
     // A unary minus belongs to the literal, so the popup covers it and every
     // rewrite replaces it rather than writing a second sign in front of it.
-    const graph = graphExpressionStart(lineText);
-    const expression = graph === null
+    const graph = debugExpressionStart(lineText);
+    const expression = graph === null || m.index < graph
       ? lineText
       : " ".repeat(graph) + lineText.slice(graph);
     const start = signStart(expression, m.index);

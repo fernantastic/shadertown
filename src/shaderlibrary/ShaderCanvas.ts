@@ -1,5 +1,6 @@
 import { RenderTexture } from "./ShaderPass";
 import { PointSampler } from "./editor/PointProbe";
+import { pointCoordinateSource, pointMarkers, type PointReference } from "./editor/PointMarkers";
 import {
   getTexturePreviewOverride,
   getTextureUrlRefresh,
@@ -786,6 +787,7 @@ export class ShaderCanvas {
     fs: WebGLShader;
     fragSource: string;
     resolvedSource: string;
+    pointMode: string;
     onReady: () => void;
     onError?: (message: string) => void;
     onCancel?: () => void;
@@ -1579,7 +1581,26 @@ export class ShaderCanvas {
     onCancel?: () => void,
   ): void {
     const resolvedSource = this.preprocessShader(fragSource);
+    if (this.setPointCoordinates(fragSource, resolvedSource)) {
+      onReady();
+      return;
+    }
     this.queueShaderRecompile(fragSource, resolvedSource, onReady, onError, onCancel);
+  }
+
+  updatePointCoordinates(fragSource: string): boolean {
+    const previousMap = this.shaderLineMap;
+    const resolvedSource = this.preprocessShader(fragSource);
+    if (this.setPointCoordinates(fragSource, resolvedSource)) return true;
+    this.shaderLineMap = previousMap;
+    return false;
+  }
+
+  private setPointCoordinates(fragSource: string, resolvedSource: string): boolean {
+    if (!this.program || this.pendingRecompile || this._pointProgramMode !== `${this.hasSecondPass}:${this.frameFeedback}` || resolvedSource === this.resolvedSource || pointCoordinateSource(resolvedSource) !== pointCoordinateSource(this.resolvedSource)) return false;
+    this.fragSource = fragSource;
+    this.resolvedSource = resolvedSource;
+    return true;
   }
 
   private cancelPendingRecompile(): void {
@@ -1620,6 +1641,7 @@ export class ShaderCanvas {
       fs,
       fragSource,
       resolvedSource,
+      pointMode: `${this.hasSecondPass}:${this.frameFeedback}`,
       onReady,
       onError,
       onCancel,
@@ -2324,6 +2346,28 @@ void main() {
   private _graphUniformNames = new Map<WebGLProgram, string[]>();
   private _debugFuncVersion = 0;
   private _pointSamplers: PointSampler[] = [];
+  private _pointProgramMode = "";
+  private _pointReferences = new Map<string, PointReference[]>();
+
+  private pointReferences(source: string): PointReference[] {
+    const cached = this._pointReferences.get(source);
+    if (cached) return cached;
+    const lines = new Map<string, Array<[number, string]>>();
+    source.split("\n").forEach((text, index) => {
+      const location = this.shaderLineMap[index];
+      if (!location || location.originalLine < 1) return;
+      const fileLines = lines.get(location.file) ?? [];
+      fileLines.push([location.originalLine, text.replace(/\r$/, "")]);
+      lines.set(location.file, fileLines);
+    });
+    const references = pointMarkers(source).map((marker) => {
+      const location = this.shaderLineMap[marker.line - 1];
+      return { ...marker, file: location?.file ?? "shader", line: location?.originalLine ?? marker.line, lines: lines.get(location?.file ?? "shader") ?? [] };
+    });
+    if (this._pointReferences.size >= 8) this._pointReferences.clear();
+    this._pointReferences.set(source, references);
+    return references;
+  }
 
   releasePointSample(key: string): void {
     for (const sampler of this._pointSamplers) sampler.releaseSample(key);
@@ -2333,12 +2377,13 @@ void main() {
     const gl = this._gl;
     const previousProgram = this.program;
     const lineMap = this.shaderLineMap;
-    const stages: Array<{ source: string; size: { width: number; height: number }; bind?: () => void; name: string }> = [];
+    const stages: Array<{ source: string; points: PointReference[]; size: { width: number; height: number }; bind?: () => void; name: string }> = [];
     try {
       if (this._chain) {
         for (const [index, pass] of this._chain.entries()) {
+          const source = this.preprocessShader(pass.source);
           stages.push({
-            source: this.preprocessShader(pass.source), size: this.passPixelSize("main"), name: pass.name,
+            source, points: this.pointReferences(source), size: this.passPixelSize("main"), name: pass.name,
             bind: () => {
               for (let j = 0; j < index; j++) {
                 const input = this._chain![j];
@@ -2353,11 +2398,12 @@ void main() {
       } else {
         const defines = [this.hasSecondPass ? "#define USE_SECOND_PASS 1" : "", this.frameFeedback ? "#define USE_FRAME_FEEDBACK 1" : ""].join("\n");
         const source = this.resolvedSource.replace(/(#version[^\n]+\n)/, `$1${defines}\n`);
-        stages.push({ source, size: this.passPixelSize("main"), name: "main" });
+        const points = this.pointReferences(this.resolvedSource);
+        stages.push({ source, points, size: this.passPixelSize("main"), name: "main" });
         if (this.hasSecondPass) {
           stages.push({
             source: source.replace(/\bvoid\s+main\s*\(/, "void rouPointFirstMain(") + "\nvoid main() { main_pass_two(); }\n",
-            size: this.passPixelSize("second"), name: "second", bind: () => this._pass?.bindUniforms(true),
+            points, size: this.passPixelSize("second"), name: "second", bind: () => this._pass?.bindUniforms(true),
           });
         }
       }
@@ -2399,6 +2445,7 @@ void main() {
       });
       const combinePasses = !this._chain && results.length === 2 && results[0].labels.length === results[1].labels.length;
       const labels = combinePasses ? results[0].labels : results.flatMap((result, index) => result.labels.map((label) => stages.length > 1 ? `${stages[index].name}: ${label}` : label));
+      const points = combinePasses ? stages[0].points : stages.flatMap((stage) => stage.points);
       const error = results.find((result) => result.error)?.error;
       const errors = combinePasses
         ? labels.map((_, index) => results.map((result) => result.errors?.[index]).find(Boolean))
@@ -2418,7 +2465,7 @@ void main() {
           offset += result.labels.length;
         }
       }
-      return { labels, pixels, error, errors };
+      return { labels, pixels, error, errors, points };
     } finally {
       this.program = previousProgram;
       this.shaderLineMap = lineMap;
@@ -2427,6 +2474,7 @@ void main() {
 
   /** Increment when resolvedSource changes so cached programs rebuild. */
   clearDebugFunctionCache(): void {
+    this._pointReferences.clear();
     for (const sampler of this._pointSamplers) sampler.reset();
     this._pointSamplers = [];
     for (const prog of this._debugFuncPrograms.values()) {
@@ -3220,6 +3268,7 @@ void main() {
       this.pendingUniforms.clear();
       this.fragSource = p.fragSource;
       this.resolvedSource = p.resolvedSource;
+      this._pointProgramMode = p.pointMode;
       gl.deleteShader(p.vs);
       gl.deleteShader(p.fs);
       console.log("[ShaderCanvas] Async recompile OK");

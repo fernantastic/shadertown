@@ -2005,13 +2005,25 @@ button.icon-card:focus-visible {
     background: var(--panel-color);
     color: var(--text-color);
     font-family: var(--font-monospace);
-    font-size: var(--font-size-small);
+    font-size: var(--point-probe-font-size);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
 
 .point-probe-pinned .point-probe-dot {
-    background: var(--accent-color);
+    background: var(--point-color);
+}
+
+.point-color-0 { --point-color: var(--point-color-0); }
+.point-color-1 { --point-color: var(--point-color-1); }
+.point-color-2 { --point-color: var(--point-color-2); }
+.point-color-3 { --point-color: var(--point-color-3); }
+.point-color-4 { --point-color: var(--point-color-4); }
+.point-color-5 { --point-color: var(--point-color-5); }
+
+.point-probe-values > span,
+#dev-panel .point-test-label {
+    color: var(--point-color);
 }
 
 #dev-panel .point-tests-help,

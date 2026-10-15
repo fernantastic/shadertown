@@ -1,8 +1,11 @@
+import { pointMarkers, pointCoordinateSource, canvasPointCoordinates, type PointReference } from "./PointMarkers";
+
 export type PointSource = { source: string; labels: string[]; errors: Array<string | undefined> };
 type PointDraw = (program: WebGLProgram, base: [number, number], size: { width: number; height: number }) => void;
 
 export function instrumentPoints(source: string, disabled = new Set<number>()): PointSource {
   const labels: string[] = [];
+  const markers = new Map(pointMarkers(source).map((marker) => [marker.start, marker]));
   const errors: Array<string | undefined> = [];
   const globalCaptures: string[] = [];
   let depth = 0;
@@ -12,21 +15,13 @@ export function instrumentPoints(source: string, disabled = new Set<number>()): 
     if (token === "}") { depth--; return token; }
     if (token.startsWith("/*")) return token;
     if (token.startsWith("//")) {
-      const marker = /^\/\/\s*point\b\s*(.*?)\s*$/.exec(token);
+      const marker = markers.get(offset);
       if (!marker) return token;
-      let expression = marker[1].replace(/;\s*$/, "").trim();
-      if (!expression) {
-        const lineStart = source.lastIndexOf("\n", offset - 1) + 1;
-        const declaration = /\b(?:float|int|uint|bool|[biu]?vec[234])\s+([A-Za-z_]\w*)\s*(?:=[^;]*)?;\s*$/.exec(source.slice(lineStart, offset));
-        if (!declaration) {
-          errors[labels.length] = "Use //point expression, or put //point after a scalar or vector declaration.";
-          labels.push("(empty point)");
-          return "";
-        }
-        expression = declaration[1];
-      }
       const index = labels.length;
-      labels.push(expression);
+      labels.push(marker.label);
+      errors[index] = marker.error;
+      if (!marker.expression) return "";
+      let expression = marker.expression;
       if (disabled.has(index)) return "";
       expression = expression.replace(/\b(gl_FragCoord|vUV)\b/g, (name) => name === "vUV" ? "rouPointUV" : "rouPointCoord");
       const capture = `rouPointCapture(${index}, (${expression}));`;
@@ -82,7 +77,7 @@ void main() {
   };
 }
 
-export type PointSample = { labels: string[]; pixels?: Uint32Array; error?: string; errors?: Array<string | undefined> };
+export type PointSample = { points?: PointReference[]; labels: string[]; pixels?: Uint32Array; error?: string; errors?: Array<string | undefined> };
 type PointTarget = {
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
@@ -97,9 +92,11 @@ type PointTarget = {
 
 export class PointSampler {
   private source = "";
+  private rawSource = "";
   private labels: string[] = [];
   private error: string | undefined;
   private errors: Array<string | undefined> = [];
+  private captureErrors: Array<string | undefined> = [];
   private program: WebGLProgram | null = null;
   private targets = new Map<string, PointTarget>();
 
@@ -118,9 +115,11 @@ export class PointSampler {
     for (const key of this.targets.keys()) this.releaseSample(key);
     this.program = null;
     this.source = "";
+    this.rawSource = "";
     this.labels = [];
     this.error = undefined;
     this.errors = [];
+    this.captureErrors = [];
   }
 
   releaseSample(key: string): void {
@@ -136,48 +135,57 @@ export class PointSampler {
 
   sample(source: string, x: number, y: number, size: { width: number; height: number }, request: boolean, key = "cursor") {
     const gl = this.gl;
-    if (source !== this.source) {
-      this.reset();
-      this.source = source;
-      try {
-        let instrumented = instrumentPoints(source);
-        this.labels = instrumented.labels;
-        this.errors = instrumented.errors;
-        if (this.labels.length) {
-          if (this.labels.length * 2 > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error("Too many point markers.");
-          const disabled = new Set<number>();
-          for (;;) {
-            try {
-              this.program = this.compile(instrumented.source);
-              break;
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              const lines = instrumented.source.split("\n");
-              const failures = new Map<number, string[]>();
-              for (const diagnostic of message.split("\n")) {
-                const line = /(?:ERROR:\s*)?0:(\d+):/.exec(diagnostic);
-                if (!line) continue;
-                const sourceLine = lines[Number(line[1]) - 1] ?? "";
-                for (const capture of sourceLine.matchAll(/rouPointCapture\((\d+),/g)) {
-                  const index = Number(capture[1]);
-                  if (disabled.has(index)) continue;
-                  const messages = failures.get(index) ?? [];
-                  messages.push(diagnostic.replace(/(?:ERROR:\s*)?0:\d+:\s*/, "").trim());
-                  failures.set(index, messages);
+    if (source !== this.rawSource) {
+      const canonical = pointCoordinateSource(source);
+      if (canonical === this.source) {
+        this.rawSource = source;
+        const markers = pointMarkers(source);
+        this.errors = markers.map((marker, index) => marker.error ?? this.captureErrors[index]);
+      } else {
+        this.reset();
+        this.source = canonical;
+        this.rawSource = source;
+        try {
+          let instrumented = instrumentPoints(source);
+          this.labels = instrumented.labels;
+          this.errors = instrumented.errors;
+          if (this.labels.length) {
+            if (this.labels.length * 2 > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error("Too many point markers.");
+            const disabled = new Set<number>();
+            for (;;) {
+              try {
+                this.program = this.compile(instrumented.source);
+                break;
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                const lines = instrumented.source.split("\n");
+                const failures = new Map<number, string[]>();
+                for (const diagnostic of message.split("\n")) {
+                  const line = /(?:ERROR:\s*)?0:(\d+):/.exec(diagnostic);
+                  if (!line) continue;
+                  const sourceLine = lines[Number(line[1]) - 1] ?? "";
+                  for (const capture of sourceLine.matchAll(/rouPointCapture\((\d+),/g)) {
+                    const index = Number(capture[1]);
+                    if (disabled.has(index)) continue;
+                    const messages = failures.get(index) ?? [];
+                    messages.push(diagnostic.replace(/(?:ERROR:\s*)?0:\d+:\s*/, "").trim());
+                    failures.set(index, messages);
+                  }
                 }
+                if (!failures.size) throw error;
+                for (const [index, messages] of failures) {
+                  disabled.add(index);
+                  this.errors[index] = [...new Set(messages)].join("\n");
+                  this.captureErrors[index] = this.errors[index];
+                }
+                instrumented = instrumentPoints(source, disabled);
               }
-              if (!failures.size) throw error;
-              for (const [index, messages] of failures) {
-                disabled.add(index);
-                this.errors[index] = [...new Set(messages)].join("\n");
-              }
-              instrumented = instrumentPoints(source, disabled);
             }
           }
+        } catch (error) {
+          this.error = error instanceof Error ? error.message : String(error);
+          if (!this.labels.length) this.labels = ["point"];
         }
-      } catch (error) {
-        this.error = error instanceof Error ? error.message : String(error);
-        if (!this.labels.length) this.labels = ["point"];
       }
     }
     const result: PointSample = { labels: this.labels, error: this.error, errors: this.errors };
@@ -285,9 +293,14 @@ export type PointTest = {
   label: string;
   error?: string;
   pinned: boolean;
+  reference?: PointReference;
+  busy: boolean;
+  color: string;
 };
 
 type PointPin = { x: number; y: number; overlay: PointOverlay };
+type PointLabel = { text: string; color: string };
+const pointColors = ["point-color-3", "point-color-0", "point-color-5", "point-color-2", "point-color-4", "point-color-1"];
 
 function pointValue(sample: PointSample, index: number): string | null {
   const pixels = sample.pixels;
@@ -317,8 +330,10 @@ class PointOverlay {
   private dotPosition: Animation;
   private valuesPosition: Animation;
   private offset: number;
+  private lines: HTMLSpanElement[] = [];
+  private color: string | null = null;
 
-  constructor(pinned = false) {
+  constructor(private pinned = false) {
     this.element.className = pinned ? "point-probe point-probe-pinned" : "point-probe";
     this.dot.className = "point-probe-dot";
     this.values.className = "point-probe-values";
@@ -332,8 +347,24 @@ class PointOverlay {
     this.offset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--point-probe-offset"));
   }
 
-  show(text: string, x: number, y: number): void {
-    this.values.textContent = text;
+  show(labels: PointLabel[], x: number, y: number): void {
+    while (this.lines.length > labels.length) this.lines.pop()!.remove();
+    labels.forEach((label, index) => {
+      let line = this.lines[index];
+      if (!line) {
+        line = document.createElement("span");
+        this.lines.push(line);
+        this.values.append(line);
+      }
+      const text = label.text + (index === labels.length - 1 ? "" : "\n");
+      if (line.textContent !== text) line.textContent = text;
+      line.className = label.color;
+    });
+    if (this.pinned && labels[0]?.color !== this.color) {
+      if (this.color) this.element.classList.remove(this.color);
+      this.color = labels[0]?.color ?? null;
+      if (this.color) this.element.classList.add(this.color);
+    }
     this.element.hidden = false;
     (this.dotPosition.effect as KeyframeEffect).setKeyframes({ left: [`${x}px`, `${x}px`], top: [`${y}px`, `${y}px`] });
     const size = this.values.getBoundingClientRect();
@@ -360,6 +391,8 @@ export class PointProbe {
   private lastSample = 0;
   private lastScope = "";
   private panelState = "";
+  private actionErrors = new Map<string, string>();
+  private busy = new Map<string, symbol>();
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -368,6 +401,10 @@ export class PointProbe {
     private release: (key: string) => void,
     private scope: () => string,
     private changed: () => void,
+    private actions: {
+      select: (reference: PointReference) => Promise<void>;
+      edit: (reference: PointReference, coordinates: [number, number] | null) => Promise<void>;
+    },
   ) {
     canvas.addEventListener("pointermove", (event) => { this.pointer = { x: event.clientX, y: event.clientY }; });
     canvas.addEventListener("pointerleave", () => { this.pointer = null; this.cursor.hide(); });
@@ -385,28 +422,51 @@ export class PointProbe {
       const rect = canvas.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       const key = this.pinning;
-      this.pins.set(key, { x: (event.clientX - rect.left) / rect.width, y: 1 - (event.clientY - rect.top) / rect.height, overlay: new PointOverlay(true) });
+      const coordinates = canvasPointCoordinates(event.clientX, event.clientY, rect);
       const test = this.tests.find((test) => test.key === key);
-      if (test) test.pinned = true;
+      if (test?.reference) {
+        this.runAction(key, () => this.actions.edit(test.reference!, coordinates));
+      }
       this.cancelPinning();
       this.changed();
     }, true);
   }
 
   togglePin(key: string): void {
-    const pin = this.pins.get(key);
-    if (pin) {
-      pin.overlay.dispose();
-      this.pins.delete(key);
-      this.release(key);
-      const test = this.tests.find((test) => test.key === key);
-      if (test) test.pinned = false;
-    } else if (this.pinning === key) {
+    if (this.busy.has(key)) return;
+    const test = this.tests.find((test) => test.key === key);
+    if (!test?.reference) return;
+    if (test.pinned) {
+      this.cancelPinning();
+      this.runAction(key, () => this.actions.edit(test.reference!, null));
+      return;
+    }
+    if (this.pinning === key) {
       this.cancelPinning();
     } else {
       this.pinning = key;
       this.canvas.classList.add("point-probe-pinning");
     }
+    this.changed();
+  }
+
+  selectPoint(key: string): void {
+    const reference = this.tests.find((test) => test.key === key)?.reference;
+    if (reference) this.runAction(key, () => this.actions.select(reference));
+  }
+
+  private runAction(key: string, action: () => Promise<void>): void {
+    if (this.busy.has(key)) return;
+    const scope = this.scope();
+    const token = Symbol();
+    this.busy.set(key, token);
+    this.actionErrors.delete(key);
+    void action().catch((error) => {
+      if (scope === this.scope() && this.busy.get(key) === token) this.actionErrors.set(key, error instanceof Error ? error.message : String(error));
+    }).finally(() => {
+      if (this.busy.get(key) === token) this.busy.delete(key);
+      this.changed();
+    });
     this.changed();
   }
 
@@ -424,6 +484,8 @@ export class PointProbe {
       for (const [key, pin] of this.pins) { pin.overlay.dispose(); this.release(key); }
       this.pins.clear();
       this.tests.length = 0;
+      this.actionErrors.clear();
+      this.busy.clear();
       this.cancelPinning();
     }
     if (!this.enabled()) {
@@ -439,7 +501,8 @@ export class PointProbe {
     const now = performance.now();
     const request = now - this.lastSample >= 1000 / 30;
     if (request) this.lastSample = now;
-    const result = this.sample(hovered ? (pointer.x - rect.left) / rect.width : 0.5, hovered ? 1 - (pointer.y - rect.top) / rect.height : 0.5, !!hovered && request, "cursor");
+    const coordinates = hovered ? canvasPointCoordinates(pointer.x, pointer.y, rect) : [0.5, 0.5];
+    const result = this.sample(coordinates[0], coordinates[1], !!hovered && request, "cursor");
     const occurrences = new Map<string, number>();
     const keys = result.labels.map((label) => {
       const occurrence = occurrences.get(label) ?? 0;
@@ -454,23 +517,41 @@ export class PointProbe {
       if (this.pinning === key) this.cancelPinning();
     }
     if (this.pinning && !keys.includes(this.pinning)) this.cancelPinning();
+    for (const [index, key] of keys.entries()) {
+      const coordinates = result.points?.[index]?.coordinates;
+      let pin = this.pins.get(key);
+      if (coordinates) {
+        if (!pin) {
+          pin = { x: coordinates[0], y: coordinates[1], overlay: new PointOverlay(true) };
+          this.pins.set(key, pin);
+        }
+        pin.x = coordinates[0];
+        pin.y = coordinates[1];
+      } else if (pin) {
+        pin.overlay.dispose();
+        this.pins.delete(key);
+        this.release(key);
+      }
+    }
     this.tests.splice(0, this.tests.length, ...result.labels.map((label, index) => ({
-      key: keys[index], label, error: result.errors?.[index] ?? result.error, pinned: this.pins.has(keys[index]),
+      key: keys[index], label, error: result.errors?.[index] ?? result.error ?? result.points?.[index]?.error ?? this.actionErrors.get(keys[index]),
+      pinned: this.pins.has(keys[index]), reference: result.points?.[index], busy: this.busy.has(keys[index]),
+      color: pointColors[index % pointColors.length],
     })));
-    const cursorLines: string[] = [];
+    const cursorLines: PointLabel[] = [];
     for (const [index, test] of this.tests.entries()) {
       const value = pointValue(result, index);
-      if (!test.error) cursorLines.push(`${test.label} ${value ?? "(sampling...)"}`);
+      if (!test.error) cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color });
       const pin = this.pins.get(test.key);
       if (!pin) continue;
       const pinned = this.sample(pin.x, pin.y, request, test.key);
       test.error = pinned.errors?.[index] ?? pinned.error ?? test.error;
       if (test.error) pin.overlay.hide();
-      else pin.overlay.show(`${test.label} ${pointValue(pinned, index) ?? "(sampling...)"}`, rect.left + pin.x * rect.width, rect.top + (1 - pin.y) * rect.height);
+      else pin.overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(pinned, index) ?? "(sampling...)"}`, color: test.color }], rect.left + pin.x * rect.width, rect.top + (1 - pin.y) * rect.height);
     }
-    if (hovered && cursorLines.length) this.cursor.show(cursorLines.join("\n"), pointer.x, pointer.y);
+    if (hovered && cursorLines.length) this.cursor.show(cursorLines, pointer.x, pointer.y);
     else this.cursor.hide();
-    const panelState = JSON.stringify([this.tests, this.pinning]);
+    const panelState = JSON.stringify([this.tests.map(({ key, label, error, pinned, busy, color, reference }) => [key, label, error, pinned, busy, color, reference?.line]), this.pinning]);
     if (panelState !== this.panelState) { this.panelState = panelState; this.changed(); }
   }
 }

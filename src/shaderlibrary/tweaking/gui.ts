@@ -694,13 +694,15 @@ function renderPointTests(tweaks: Tweaking): void {
   const escape = (value: string) => value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
   GUI.Header("Point tests");
   GUI.Html("p.point-tests-help", "Test a number under the cursor using <code>//point uv</code>.");
+  GUI.Html("p.point-tests-help", "Pin in code with <code>//point(0.2, 0.5) uv</code>.");
   for (const [index, test] of probe.tests.entries()) {
     GUI.BeginGroup(`dbg_point_${index}`, "div.col.point-test");
     GUI.BeginGroup(`dbg_point_row_${index}`, "div.row.point-test-row");
-    GUI.Html("span.point-test-label", escape(test.label));
+    GUI.Html(`span.point-test-label.${test.color}`, escape(`${test.reference?.line ?? "?"}: ${test.label}`));
     const pinning = probe.pinning === test.key;
     const action = test.pinned ? "Unpin" : pinning ? "Cancel" : "Pin";
-    if (GUI.ButtonInput(`${action}::.width_3.point-test-pin`)) probe.togglePin(test.key);
+    if (GUI.ButtonInput(`Select::.width_3.point-test-select${!test.reference || test.busy ? "[disabled]" : ""}`) && test.reference && !test.busy) probe.selectPoint(test.key);
+    if (GUI.ButtonInput(`${action}::.width_3.point-test-pin${!test.reference || test.busy ? "[disabled]" : ""}`) && test.reference && !test.busy) probe.togglePin(test.key);
     GUI.EndGroup();
     if (pinning) GUI.Html("p.point-test-status", "Click on the canvas to pin.");
     if (test.error) GUI.Html("p.point-test-error", escape(test.error));

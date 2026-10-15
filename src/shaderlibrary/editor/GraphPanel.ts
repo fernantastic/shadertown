@@ -1,4 +1,5 @@
 import commonFragmentSource from "../includes/common.frag?raw";
+import { pointCoordinateSource } from "./PointMarkers";
 
 export type Limits = {
   minX: number;
@@ -431,6 +432,7 @@ export class GraphPanel {
   }
 
   setSource(source: string): void {
+    source = pointCoordinateSource(source);
     if (source === this.source) return;
     this.source = source;
     this.sourceDirty = true;

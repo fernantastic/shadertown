@@ -3023,6 +3023,16 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       (key) => shaderCanvas.releasePointSample(key),
       () => runtimeSketch?.id ?? activeExperimentId ?? "",
       () => GUI.requestRender(),
+      {
+        select: async (reference) => {
+          if (!codePanel) throw new Error("The code panel is still loading. Try again.");
+          await codePanel.selectPoint(reference);
+        },
+        edit: async (reference, coordinates) => {
+          if (!codePanel) throw new Error("The code panel is still loading. Try again.");
+          await codePanel.setPointPin(reference, coordinates);
+        },
+      },
     );
     tweaks.pointProbe = pointProbe;
     const graphRoot = document.getElementById("function-graph");
@@ -3183,6 +3193,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             return current.shaderSource;
           },
           applyEdit: applyShaderEdit,
+          applyPointCoordinates: (path, content) => !shaderCanvas.hasChain && (runtimeSketch ? path === runtimeSketch.shaderPath : path.endsWith(`/${activeExperimentId}/shader.frag`)) && shaderCanvas.updatePointCoordinates(content),
           sourceChanged: (path, content) => {
             if (runtimeSketch && path === runtimeSketch.shaderPath) graphPanel?.setSource(content);
           },
