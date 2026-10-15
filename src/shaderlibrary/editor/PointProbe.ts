@@ -545,7 +545,7 @@ export class PointProbe {
     const cursorLines: PointLabel[] = [];
     for (const [index, test] of this.tests.entries()) {
       const value = pointValue(result, index);
-      if (!test.error) cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color });
+      if (!test.pinned && !test.error) cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color });
       const pin = this.pins.get(test.key);
       if (!pin) continue;
       const pinned = this.sample(pin.x, pin.y, request, test.key);
