@@ -3000,6 +3000,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   shaderCanvas.onRecompileSuccess = () => {
     Debug.clear();
     codePanel?.setCompileError(null);
+    pointProbe?.prepare();
   };
   resetPassSettings(shaderCanvas);
   input = new Input(canvasEl);

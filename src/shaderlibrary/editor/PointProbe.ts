@@ -477,6 +477,10 @@ export class PointProbe {
     this.changed();
   }
 
+  prepare(): void {
+    if (this.enabled()) this.sample(0.5, 0.5, false, "cursor");
+  }
+
   update(): void {
     const scope = this.scope();
     if (scope !== this.lastScope) {
