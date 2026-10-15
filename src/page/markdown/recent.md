@@ -43,24 +43,21 @@ Helper for zoom towards the mouse pointer
 `EPSILON (0.0001)`
 
 
-## Debugging: Show values under the cursor
+## Debug: Show values under the cursor
 
 With the Debug tab open, you can test a value on the cursor using:
 
-`
-//point [expression]
-float foo = uv.x;
-// point foo
-// point uv.x
-`
+`//point [expression]`
+`// point foo`
+`// point uv.x`
 
 Pin a point to the screen using
 `
 // point(0.3, 0.5) uv.x
 `
-Or using the Debug panel GUI
+Or use the Debug panel GUI
 
-## Debugging: Showing values in the Graph (Experimental)
+## Debug: Showing values in the Graph (Experimental)
 
 Open the tweak panel's Debug tab, and open the Graph at the bottom.
 
