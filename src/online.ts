@@ -50,6 +50,7 @@ export interface LibraryPack {
 
 export interface SketchSummary {
   id: string;
+  shortId?: string;
   title: string;
   visibility: "private" | "class" | "professor";
   className: string;

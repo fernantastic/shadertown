@@ -112,7 +112,7 @@ async function createPartySketch(): Promise<void> {
       editableBy: "everyone",
       visibility: "professor",
     });
-    window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
+    window.location.href = `/sketch/${encodeURIComponent(sketch.shortId ?? sketch.id)}`;
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }
@@ -133,7 +133,7 @@ async function renderRooms(): Promise<void> {
     const open = document.createElement("button");
     open.type = "button";
     open.textContent = "Open";
-    open.onclick = () => window.location.assign(`/sketch/${encodeURIComponent(room.id)}`);
+    open.onclick = () => window.location.assign(`/sketch/${encodeURIComponent(room.shortId ?? room.id)}`);
     row.append(name, detail, open);
     const remove = document.createElement("button");
     remove.type = "button";

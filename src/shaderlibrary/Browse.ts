@@ -359,7 +359,7 @@ async function createPartySketch(): Promise<void> {
       visibility: "professor",
     });
     await copyThumbnail(sketch.id);
-    window.location.href = `/sketch/${encodeURIComponent(sketch.id)}`;
+    window.location.href = `/sketch/${encodeURIComponent(sketch.shortId ?? sketch.id)}`;
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }
@@ -469,7 +469,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         heading.textContent = headingText;
         container.appendChild(heading);
         for (const sketch of items) {
-          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned));
+          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned));
         }
       };
       if (teacher.length) appendPartyGroup("Class Party shaders", teacher);
@@ -481,7 +481,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       sketch.title,
       [sketch.ownerName, sketch.sectionName, smaller ? "" : relativeTime(sketch.savedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
-      `/sketch/${encodeURIComponent(sketch.id)}`,
+      `/sketch/${encodeURIComponent(sketch.shortId ?? sketch.id)}`,
       new Date(sketch.savedAt).toLocaleString(),
       smaller ? undefined : sketch,
       !smaller && list === "my" && sketch.manageable ? () => void openSketchSettings(sketch, () => void render("my")) : undefined,

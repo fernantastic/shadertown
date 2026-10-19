@@ -644,9 +644,11 @@ function publicSlugFromLocation(): string | null {
   return new URLSearchParams(window.location.search).get("public");
 }
 
+const sketchShortIds = new Map<string, string>();
+
 function urlForSketch(id: string, revisionId?: string): URL {
   const url = new URL(window.location.href);
-  url.pathname = `/sketch/${encodeURIComponent(id)}`;
+  url.pathname = `/sketch/${encodeURIComponent(sketchShortIds.get(id) ?? id)}`;
   url.searchParams.delete("exp");
   url.searchParams.delete("fork");
   url.searchParams.delete("source");
@@ -661,6 +663,7 @@ function onlineDefinition(
   roomClient?: SketchCollaboration | null,
   transient?: TransientSketch,
 ): ExperimentDefinition {
+  if (sketch.shortId) sketchShortIds.set(sketch.id, sketch.shortId);
   const project = onlineProject();
   const path = `${project.experimentsRootPath}/${sketch.id}/shader.frag`;
   const loadedShaderSource = sketch.shader;
@@ -1660,6 +1663,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
             console.error("Saved thumbnail failed:", err);
           }
           if (runtimeSketch !== current || activeExperimentId !== current.id) return true;
+          if (created.shortId) sketchShortIds.set(created.id, created.shortId);
           const savedUrl = urlForSketch(createdId);
           ownedUrl = savedUrl.toString();
           replaceHistoryState({ expId: createdId }, ownedUrl);
@@ -3063,6 +3067,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           isApplyingRemoteChange: () => collaboration?.isApplyingRemoteChange() ?? false,
           onlineMetadata: () => runtimeSketch ? {
             id: runtimeSketch.transient ? null : runtimeSketch.id,
+            shortId: sketchShortIds.get(runtimeSketch.id),
             title: runtimeSketch.title,
             note: runtimeSketch.note,
             category: runtimeSketch.category,

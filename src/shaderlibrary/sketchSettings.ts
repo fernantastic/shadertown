@@ -5,6 +5,7 @@ export interface SketchRenderSettingsState {
 
 export interface SketchMetadata {
   id: string | null;
+  shortId?: string;
   title: string;
   note: string;
   category: string;
@@ -155,7 +156,7 @@ export function createSketchMetadataSettings(
     heading("Share");
     const classLinkSection = document.createElement("div");
     classLinkSection.className = "code-sketch-public-link";
-    const classLink = new URL(`/sketch/${encodeURIComponent(metadata.id)}`, window.location.origin).toString();
+    const classLink = new URL(`/sketch/${encodeURIComponent(metadata.shortId ?? metadata.id)}`, window.location.origin).toString();
     const copyClassLink = document.createElement("button");
     copyClassLink.type = "button";
     copyClassLink.className = "code-sketch-save";

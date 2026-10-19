@@ -19,6 +19,7 @@ interface AppUser {
 
 interface SketchRow {
   id: string;
+  short_id: string;
   owner_id: string;
   section_id: string | null;
   title: string;
@@ -722,13 +723,14 @@ async function sketchById(env: Env, id: string): Promise<SketchRow | null> {
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN multiuser_rooms r ON r.sketch_id = k.id
      LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
-     WHERE k.id = ?`,
-  ).bind(id).first<SketchRow>();
+     WHERE k.id = ? OR k.short_id = ?`,
+  ).bind(id, id).first<SketchRow>();
 }
 
 function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
   return {
     id: row.id,
+    shortId: row.short_id,
     title: row.title,
     visibility: row.visibility,
     className: row.class,
@@ -752,7 +754,7 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     manageable: canManage(user, row),
     hasPublicLink: !!row.public_slug,
     publicLink: canManage(user, row) && row.public_slug
-      ? `/sketch/${encodeURIComponent(row.id)}?public=${encodeURIComponent(row.public_slug)}`
+      ? `/sketch/${encodeURIComponent(row.short_id)}?public=${encodeURIComponent(row.public_slug)}`
       : null,
     room: roomActive(row) ? {
       id: row.room_id,
@@ -1120,7 +1122,7 @@ async function createPublicLink(env: Env, user: AppUser, sketch: SketchRow): Pro
   const row = await env.DB.prepare("SELECT public_slug FROM sketches WHERE id = ?")
     .bind(sketch.id).first<{ public_slug: string }>();
   if (!row?.public_slug) return error("Could not create public link", 500);
-  return json({ publicLink: `/sketch/${encodeURIComponent(sketch.id)}?public=${encodeURIComponent(row.public_slug)}` });
+  return json({ publicLink: `/sketch/${encodeURIComponent(sketch.short_id)}?public=${encodeURIComponent(row.public_slug)}` });
 }
 
 async function revokePublicLink(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
