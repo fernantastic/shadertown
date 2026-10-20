@@ -18,8 +18,8 @@ function escapeHtml(value: string): string {
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const id = String(params.id ?? "");
   const sketch = await env.DB.prepare(
-    "SELECT title, thumbnail IS NOT NULL AS has_thumbnail FROM sketches WHERE id = ?",
-  ).bind(id).first<{ title: string; has_thumbnail: number }>();
+    "SELECT id, title, thumbnail IS NOT NULL AS has_thumbnail FROM sketches WHERE id = ? OR short_id = ?",
+  ).bind(id, id).first<{ id: string; title: string; has_thumbnail: number }>();
   const asset = await env.ASSETS.fetch(new URL("/index.html", request.url));
   if (!sketch || !asset.ok) return asset;
 
@@ -28,7 +28,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   const description = "I Took This Shaders Class. You Won't Believe What Happened Next.";
   const url = escapeHtml(pageUrl.toString());
   const image = sketch.has_thumbnail
-    ? escapeHtml(new URL(`/api/previews/${encodeURIComponent(id)}/thumbnail`, pageUrl.origin).toString())
+    ? escapeHtml(new URL(`/api/previews/${encodeURIComponent(sketch.id)}/thumbnail`, pageUrl.origin).toString())
     : null;
   const tags = [
     `<meta name="description" content="${description}" />`,
