@@ -86,6 +86,7 @@ export const THUMBNAIL_ASPECT_RATIO = {
 export const SHADER_PIXEL_SCALE = 0.7;
 
 let timelinesEnabled = true;
+let pointsOnlyOnDebugTab = false;
 let autosaveDisabled = false;
 let defaultSketchVisibility: Online.SketchSummary["visibility"] = "private";
 let defaultSketchEditableBy: Online.SketchSummary["editableBy"] = "only_me";
@@ -100,6 +101,7 @@ async function loadFeatures(): Promise<void> {
       autosave?: boolean;
       timelines?: boolean;
       showDebugViewOptions?: boolean;
+      pointsOnlyOnDebugTab?: boolean;
       showDetailedPassSettings?: boolean;
       hideVariations?: boolean;
       hidePasses?: boolean;
@@ -119,6 +121,7 @@ async function loadFeatures(): Promise<void> {
     }
     allowUsersToSetEditableBy = features.sketchPermissions?.allowUsersToSetEditableBy === true;
     timelinesEnabled = features.timelines !== false;
+    pointsOnlyOnDebugTab = features.pointsOnlyOnDebugTab === true;
     document.body.classList.toggle(
       "debug-view-options-disabled",
       features.showDebugViewOptions !== true,
@@ -3023,7 +3026,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     const pointCanvas = document.getElementById("canvas") as HTMLCanvasElement | null;
     if (pointCanvas) pointProbe = new PointProbe(
       pointCanvas,
-      () => tweaks.activeTab === "Debug" && !!document.getElementById("function-graph")?.getClientRects().length,
+      () => !!document.getElementById("code-panel")?.getClientRects().length && (!pointsOnlyOnDebugTab || (tweaks.activeTab === "Debug" && !!document.getElementById("function-graph")?.getClientRects().length)),
       (x, y, request, key) => shaderCanvas.samplePoints(x, y, request, key),
       (key) => shaderCanvas.releasePointSample(key),
       () => runtimeSketch?.id ?? activeExperimentId ?? "",

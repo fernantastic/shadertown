@@ -2,6 +2,7 @@
   "autosave": false,
   "timelines": false,
   "showDebugViewOptions": false,
+  "pointsOnlyOnDebugTab": false,
   "showDetailedPassSettings": false,
   "hideVariations": true,
   "hidePasses": true,
