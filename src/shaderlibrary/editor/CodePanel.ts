@@ -17,6 +17,7 @@ import type * as Monaco from "monaco-editor";
 import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
 import { clearerErrors } from "./clearerErrors";
+import { includeFiles, sketchIncludeFiles } from "../ShaderCanvas";
 import { setClearerErrors } from "../Debug";
 import { ScrubberWidget } from "./ScrubberWidget";
 import { formatFloat, uniformDeclSites } from "./scrubber";
@@ -672,7 +673,10 @@ export async function setupCodePanel(
     if (!active?.model || editor.getModel() !== active.model) return;
     if (error && !document.body.classList.contains("clearer-errors-disabled")) {
       const model = active.model;
-      const hints = clearerErrors(model.getValue(), error, active.label);
+      const hints = clearerErrors(model.getValue(), error, active.label, {
+        resolveInclude: name => sketchIncludeFiles[host.activeExperimentId() ?? ""]?.[name] ?? includeFiles[`./includes/${name}`],
+        implicitIncludes: ["common.frag"],
+      });
       setClearerErrors(hints.map(hint => [hint.message, hint.suggestion].filter(Boolean).join("\n")));
       clearerHighlights.set(hints.flatMap(hint => [
         { ...hint, className: "clearer-error-token" },

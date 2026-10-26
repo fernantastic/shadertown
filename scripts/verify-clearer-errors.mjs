@@ -161,6 +161,55 @@ try {
   assert.doesNotMatch(instructions, /call on line|function declaration/);
   assert.match(instructions, /Suggestion: line 3 > Make radius a float\./);
   await caretScenarios();
+  await scenario("inline constructor from the reported screenshot", "float radius = 1.;\n float d3 = sdCircle(vec2(0.0), vec2(.4));", /Change vec2\(\.4\) to \.4(?:\n|$)/);
+  assert.match(await page.locator("#debug-error .clearer-errors").innerText(), /Change vec2\(\.4\) to \.4$/);
+  assert.equal(await page.locator(".clearer-error-token").count(), 1);
+  assert.equal(await page.locator(".clearer-error-related").count(), 0);
+  await caret(4, sourceInEditor.split("\n")[3].lastIndexOf("vec2") + 3);
+  await hoverText("should be float");
+  await page.mouse.move(1200, 900);
+  await page.waitForTimeout(400);
+  await hoverText("should be float");
+  await page.screenshot({ path: `${artifacts}/inline-constructor.png` });
+  await passed("constructor token supports the persistent caret popup");
+  await scenario("multi-component constructor needs a float value", "float d = sdCircle(vec2(0.0), vec2(.4, .5));", /Use a float value instead of vec2\(\.4, \.5\)/);
+  await scenario("nested constructor needs a float value", "float d = sdCircle(vec2(0.0), vec2(sin(.4)));", /Use a float value/);
+  await scenario("comma-separated local shadow does not blame the global", "float a = 0.0, radius = 0.5;\n float d = sdCircle(vec3(0.0), radius);", /vec3\(0.0\) should be vec2/, fn + "vec2 radius = vec2(0.5);\n");
+  assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /Make radius|radius should/);
+  await scenario("comma-separated vector declaration is resolved", "vec2 a = vec2(0.0, 1.0), radius = vec2(0.5);\n float d = sdCircle(a, radius);", /Make radius a float/);
+  await scenario("custom local type blocks the outer binding", "Radius radius; radius.value = 0.5;\n float d = sdCircle(vec2(0.0), radius);", null, fn + "vec2 radius = vec2(0.5);\nstruct Radius { float value; };\n");
+  await scenario("local array blocks the outer binding", "float a = 0.0, radius[2];\n float d = sdCircle(vec2(0.0), radius);", null, fn + "vec2 radius = vec2(0.5);\n");
+  await scenario("loop-local radius does not resolve to the global", "for (float radius = 0.5; radius < 1.0; radius += 0.1) {\n float d = sdCircle(vec3(0.0), radius);\n }", /vec3\(0.0\) should be vec2/, fn + "vec2 radius = vec2(0.5);\n");
+  assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /radius should|Make radius/);
+  await scenario("loop-local binding ends with the loop", "for (float radius = 0.5; radius < 1.0; radius += 0.1) {}\n float d = sdCircle(vec2(0.0), radius);", /Make radius a float/, fn + "vec2 radius = vec2(0.5);\n");
+  await scenario("single-statement loop resolves its local radius", "for (float radius = 0.5; radius < 1.0; radius += 0.1)\n sdCircle(vec3(0.0), radius);", /vec3\(0.0\) should be vec2/, fn + "vec2 radius = vec2(0.5);\n");
+  assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /radius should|Make radius/);
+  await scenario("empty function parameter does not leak", "float d = sdCircle(vec3(0.0), radius);", /vec3\(0.0\) should be vec2/, fn + "float radius = 0.5;\nvoid unused(vec2 radius) {}\n");
+  assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /radius should|Make radius/);
+  for (const label of ["case 1:", "default:"]) {
+    await scenario(`${label} declaration does not blame an outer radius`, `switch (1) { ${label}\n float radius = .4;\n float d = sdCircle(vec3(0.), radius);\n break; }`, /vec3\(0.\) should be vec2/, fn + "vec2 radius = vec2(.5);\n");
+    assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /radius should|Make radius/);
+  }
+  const conditionPrefix = "float checkCondition(vec2 p, bool radius) { return length(p); }\nvec2 radius = vec2(.5);\n";
+  await scenario("while-condition declaration resolves the local bool", "while (bool radius = false) {\n float d = checkCondition(vec3(0.), radius);\n break; }", /vec3\(0.\) should be vec2/, conditionPrefix);
+  assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /radius should|Make radius/);
+  await scenario("for-condition declaration resolves the local bool", "for (; bool radius = false;) {\n float d = checkCondition(vec3(0.), radius);\n break; }", /vec3\(0.\) should be vec2/, conditionPrefix);
+  assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /radius should|Make radius/);
+  await scenario("included overload falls back to compiler diagnostics", "float radius = .4;\n float d = sd_sphere(vec2(0.), radius);", null, '#include "iq.frag"\nfloat sd_sphere(vec3 p, vec2 radius) { return length(p) - radius.x; }\n');
+  await scenario("unrelated include preserves local diagnostics", "float d = sdCircle(vec2(0.), vec2(.4));", /Change vec2\(\.4\) to \.4(?:\n|$)/, '#include "iq.frag"\n' + fn);
+  for (const qualifier of ["out", "inout"]) {
+    const outputPrefix = `float sdOutput(vec2 p, ${qualifier} float r) { r = 0.5; return length(p); }\n`;
+    await scenario(`${qualifier} constructor requires a writable variable`, "float d = sdOutput(vec2(0.0), vec2(.4));", /Use a writable float variable/, outputPrefix);
+    assert.doesNotMatch(await page.locator("#debug-error .clearer-errors").innerText(), /Change vec2/);
+    await caret(3, sourceInEditor.split("\n")[2].lastIndexOf("vec2") + 3);
+    await hoverText("needs a writable float variable");
+    await scenario(`${qualifier} literal still requires a writable variable`, "float d = sdOutput(vec2(0.0), .4);", /Use a writable float variable/, outputPrefix);
+    await scenario(`${qualifier} const variable requires a writable variable`, "const float radius = .4;\n float d = sdOutput(vec2(0.0), radius);", /Use a writable float variable/, outputPrefix);
+    await edit(`${outputPrefix}void main() { float radius = .4; float d = sdOutput(vec2(0.0), radius); fragColor = vec4(d); }`);
+    await page.locator("#code-status.ok").waitFor();
+    assert.equal(await page.locator("#debug-error").isVisible(), false);
+    await passed(`${qualifier} writable-variable replacement compiles successfully`);
+  }
   await scenario("wrong vector size", "vec3 p = vec3(0.0);\n float d = sdCircle(p, 0.5);", /p should be vec2, but is declared as vec3/);
   await scenario("multiple errors retain separate popup text", "vec2 radius = vec2(0.5);\n vec2 position = vec2(0.0);\n float d = sdCircle(vec2(0.0), radius);\n float other = takePosition(position);", /Make position a vec3\./, fn + "float takePosition(vec3 p) { return p.x; }\n");
   await caret(4, 3);

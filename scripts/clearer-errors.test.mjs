@@ -82,6 +82,185 @@ test("nearest visible declaration wins and sibling blocks are excluded", () => {
   assert.equal(analyze("{ vec2 radius = vec2(0.5); } float radius = 0.5; float d = sdCircle(vec2(0.0), radius);").hints.length, 0);
 });
 
+test("comma-separated local declarations shadow outer variables", () => {
+  const prefix = fn + "vec2 radius = vec2(0.5);\n";
+  const { hints } = analyze("float a = 0.0, radius = 0.5; float d = sdCircle(vec3(0.0), radius);", undefined, prefix);
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].message, /vec3\(0.0\) should be vec2/);
+  assert.doesNotMatch(hints[0].message, /radius/);
+});
+
+test("for-loop declarations shadow global variables only during the loop", () => {
+  const prefix = fn + "vec2 radius = vec2(0.5);\n";
+  const inside = analyze("for (float radius = .5; radius < 1.; radius += .1) { float d = sdCircle(vec3(0.), radius); }", undefined, prefix);
+  assert.equal(inside.hints.length, 1);
+  assert.doesNotMatch(inside.hints[0].message, /radius/);
+  const after = analyze("for (float radius = .5; radius < 1.; radius += .1) {} float d = sdCircle(vec2(0.), radius);", undefined, prefix);
+  assert.equal(after.hints.length, 1);
+  assert.match(after.hints[0].message, /radius should be float/);
+});
+
+test("single-statement and nested loop bodies keep their own bindings", () => {
+  const prefix = fn + "vec2 radius = vec2(0.5);\n";
+  for (const body of [
+    "for (float radius = .5; radius < 1.; radius += .1) sdCircle(vec3(0.), radius);",
+    "for (float radius = .5; radius < 1.; radius += .1) if (radius > .6) sdCircle(vec3(0.), radius); else sdCircle(vec3(0.), radius);",
+    "for (float radius = .5; radius < 1.; radius += .1) for (int i = 0; i < 2; i++) sdCircle(vec3(0.), radius);",
+  ]) {
+    const { hints } = analyze(body, undefined, prefix);
+    assert.ok(hints.length > 0);
+    assert.ok(hints.every(hint => !/radius should/.test(hint.message)));
+  }
+});
+
+test("nested loop bindings stop at the matching body", () => {
+  const prefix = fn + "vec2 radius = vec2(0.5);\n";
+  const { hints } = analyze("for (vec2 radius = vec2(.5); radius.x < 1.; radius.x += .1) { for (float radius = .5; radius < 1.; radius += .1) {} float d = sdCircle(vec2(0.), radius); }", undefined, prefix);
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].message, /radius should be float, but is declared as vec2/);
+  assert.match(hints[0].suggestion, /Make radius a float/);
+});
+
+test("empty functions cannot contribute parameter bindings to other scopes", () => {
+  const prefix = fn + "float radius = .5;\nvoid unused(vec2 radius) {}\n";
+  const { hints } = analyze("float d = sdCircle(vec3(0.), radius);", undefined, prefix);
+  assert.equal(hints.length, 1);
+  assert.doesNotMatch(hints[0].message, /radius/);
+});
+
+test("case and default labels retain local declarations", () => {
+  for (const label of ["case 1:", "default:"]) {
+    const { hints } = analyze(`switch (1) { ${label} float radius = .4; float d = sdCircle(vec3(0.), radius); break; }`, undefined, fn + "vec2 radius = vec2(.5);\n");
+    assert.equal(hints.length, 1);
+    assert.doesNotMatch(hints[0].message, /radius/);
+  }
+});
+
+test("while condition declarations shadow outer bindings and expire with the loop", () => {
+  const prefix = "float checkCondition(vec2 p, bool radius) { return length(p); }\nvec2 radius = vec2(.5);\n";
+  const before = analyze("while (bool radius = false) { float d = checkCondition(vec3(0.), radius); break; }", "'checkCondition' : no matching overloaded function found", prefix);
+  assert.equal(before.hints.length, 1);
+  assert.doesNotMatch(before.hints[0].message, /radius/);
+  const after = analyze("while (bool radius = false) {} float d = checkCondition(vec2(0.), radius);", "'checkCondition' : no matching overloaded function found", prefix);
+  assert.equal(after.hints.length, 1);
+  assert.match(after.hints[0].message, /radius should be bool/);
+});
+
+test("for condition declarations also shadow outer bindings", () => {
+  const prefix = "float checkCondition(vec2 p, bool radius) { return length(p); }\nvec2 radius = vec2(.5);\n";
+  const { hints } = analyze("for (; bool radius = false;) { float d = checkCondition(vec3(0.), radius); break; }", "'checkCondition' : no matching overloaded function found", prefix);
+  assert.equal(hints.length, 1);
+  assert.doesNotMatch(hints[0].message, /radius/);
+});
+
+test("included overloads prevent advice based on an incomplete signature set", () => {
+  const source = '#include "overload.frag"\n' + fn + "void main() { float radius = .4; float d = sdCircle(vec3(0.), radius); }";
+  const context = { resolveInclude: name => name === "overload.frag" ? "float sdCircle(vec2 p, vec2 radius) { return 0.; }" : undefined };
+  assert.equal(clearerErrors(source, "ERROR: shader:3: 'sdCircle' : no matching overloaded function found", "shader", context).length, 0);
+});
+
+test("unrelated includes preserve useful local diagnostics", () => {
+  const source = '#include "unrelated.frag"\n' + fn + "void main() { float d = sdCircle(vec2(0.), vec2(.4)); }";
+  const context = { resolveInclude: name => name === "unrelated.frag" ? "float unrelated(float x) { return x; }" : undefined };
+  const hints = clearerErrors(source, "ERROR: shader:3: 'sdCircle' : no matching overloaded function found", "shader", context);
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].suggestion, /to \.4$/);
+});
+
+test("nested and implicit includes are included in overload checks", () => {
+  const source = fn + "void main() { float d = sdCircle(vec3(0.), vec2(.4)); }";
+  const sources = { "common.frag": '#include "nested.frag"', "nested.frag": "float sdCircle(vec2 p, vec2 r) { return 0.; }" };
+  const context = { resolveInclude: name => sources[name], implicitIncludes: ["common.frag"] };
+  assert.equal(clearerErrors(source, "ERROR: shader:2: 'sdCircle' : no matching overloaded function found", "shader", context).length, 0);
+});
+
+test("unresolved includes and included macros fail conservatively", () => {
+  const source = '#include "external.frag"\n' + fn + "void main() { vec2 radius = vec2(.4); float d = sdCircle(vec3(0.), radius); }";
+  const error = "ERROR: shader:3: 'sdCircle' : no matching overloaded function found";
+  assert.equal(clearerErrors(source, error, "shader").length, 0);
+  const hints = clearerErrors(source, error, "shader", { resolveInclude: () => "#define radius radius.x" });
+  assert.ok(hints.every(hint => !/radius should/.test(hint.message)));
+});
+
+test("out and inout constructor arguments require a writable variable", () => {
+  for (const qualifier of ["out", "inout"]) {
+    const prefix = `float sdCircle(vec2 p, ${qualifier} float r) { r = .5; return length(p); }\n`;
+    for (const value of ["vec2(.4)", "float(.4)", ".4"]) {
+      const { hints } = analyze(`float d = sdCircle(vec2(0.), ${value});`, undefined, prefix);
+      assert.equal(hints.length, 1);
+      assert.equal(hints[0].hoverMessage, "needs a writable float variable");
+      assert.match(hints[0].suggestion, /Use a writable float variable/);
+      assert.doesNotMatch(hints[0].suggestion, /Change/);
+    }
+  }
+});
+
+test("out and inout reject readonly variables without blaming valid writable ones", () => {
+  const prefix = "float sdCircle(vec2 p, out float r) { r = .5; return length(p); }\n";
+  assert.equal(analyze("const float radius = .4; float d = sdCircle(vec2(0.), radius);", undefined, prefix).hints[0].hoverMessage, "needs a writable float variable");
+  assert.equal(analyze("float radius = .4; float d = sdCircle(vec2(0.), radius);", undefined, prefix).hints.length, 0);
+});
+
+test("out literal compiler diagnostics still get a writable-variable explanation", () => {
+  const prefix = "float sdCircle(vec2 p, out float r) { r = .5; return length(p); }\n";
+  const { hints } = analyze("float d = sdCircle(vec2(0.), .4);", "'sdCircle' : Constant value cannot be passed for 'out' or 'inout' parameters.", prefix);
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].message, /writable float variable/);
+});
+
+test("malformed empty arguments do not crash diagnostics", () => {
+  assert.doesNotThrow(() => analyze("float d = sdCircle(, .4);"));
+});
+
+test("all names in a comma declaration retain their type and scope", () => {
+  const { source, hints } = analyze("vec2 a = vec2(0.0, 1.0), radius = vec2(0.5); float d = sdCircle(a, radius);");
+  assert.equal(hints.length, 1);
+  assert.equal(source.slice(hints[0].related.start, hints[0].related.end), "radius");
+  assert.match(hints[0].suggestion, /Make radius a float/);
+  assert.doesNotMatch(hints[0].suggestion, /Change/);
+});
+
+test("comma declarations without initializers still resolve", () => {
+  const { hints } = analyze("vec2 a, radius; float d = sdCircle(vec2(0.0), radius);");
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].message, /radius should be float/);
+});
+
+test("unknown local types and arrays block an outer binding", () => {
+  const prefix = fn + "vec2 radius = vec2(0.5);\nstruct Radius { float value; };\n";
+  assert.equal(analyze("Radius radius; float d = sdCircle(vec2(0.0), radius);", undefined, prefix).hints.length, 0);
+  assert.equal(analyze("float a = 0.0, radius[2]; float d = sdCircle(vec2(0.0), radius);", undefined, prefix).hints.length, 0);
+});
+
+test("a shadow in a sibling block does not mask the global binding", () => {
+  const { hints } = analyze("{ float a = 0.0, radius = 0.5; } float d = sdCircle(vec2(0.0), radius);", undefined, fn + "vec2 radius = vec2(0.5);\n");
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].message, /radius should be float/);
+});
+
+test("inline vector constructor boxes its type and suggests the scalar literal", () => {
+  const { source, hints } = analyze("float radius = 1.; float d = sdCircle(vec2(0.0), vec2(.4));");
+  assert.equal(hints.length, 1);
+  assert.equal(source.slice(hints[0].start, hints[0].end), "vec2");
+  assert.equal(hints[0].start, source.lastIndexOf("vec2"));
+  assert.equal(hints[0].hoverMessage, "should be float");
+  assert.match(hints[0].suggestion, /Change vec2\(\.4\) to \.4$/);
+  assert.equal(hints[0].related, undefined);
+});
+
+test("multi-component and nested constructors do not invent scalar replacements", () => {
+  const multiple = analyze("float d = sdCircle(vec2(0.0), vec2(.4, .5));").hints;
+  assert.equal(multiple.length, 1);
+  assert.match(multiple[0].suggestion, /Use a float value/);
+  const nested = analyze("float d = sdCircle(vec2(0.0), vec2(sin(.4)));").hints;
+  assert.equal(nested.length, 1);
+  assert.match(nested[0].suggestion, /Use a float value/);
+});
+
+test("constructor expressions with operators remain conservative", () => {
+  assert.equal(analyze("float d = sdCircle(vec2(0.0), vec2(.4) + vec2(.5));").hints.length, 0);
+});
+
 test("other files, unrelated errors and successful compiles produce no hints", () => {
   const source = fn + "void main() { vec2 radius = 0.5; float d = sdCircle(vec2(0.0), radius); }";
   assert.equal(clearerErrors(source, "ERROR: other.frag:2: no matching overloaded function found", "shader").length, 0);
