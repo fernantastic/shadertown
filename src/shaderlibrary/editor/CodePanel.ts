@@ -564,6 +564,59 @@ export async function setupCodePanel(
   });
   const compileErrors = editor.createDecorationsCollection();
   const clearerHighlights = editor.createDecorationsCollection();
+  let clearerCaretHover = false;
+  let clearerCaretDismissed = false;
+  let clearerCaretFrame: number | undefined;
+  const keepClearerCaretHover = (keepOpen: boolean) => {
+    const controller = editor.getContribution<Monaco.editor.IEditorContribution & {
+      shouldKeepOpenOnEditorMouseMoveOrLeave: boolean;
+    }>("editor.contrib.contentHover");
+    if (controller) controller.shouldKeepOpenOnEditorMouseMoveOrLeave = keepOpen;
+  };
+  const syncClearerCaretHover = () => {
+    if (clearerCaretFrame !== undefined) window.cancelAnimationFrame(clearerCaretFrame);
+    clearerCaretFrame = window.requestAnimationFrame(() => {
+      clearerCaretFrame = undefined;
+      const position = editor.getPosition();
+      const selection = editor.getSelection();
+      const visiblePosition = position && editor.getScrolledVisiblePosition(position);
+      const highlighted = !clearerCaretDismissed && editor.hasTextFocus() && selection?.isEmpty() && position
+        && visiblePosition && visiblePosition.top + visiblePosition.height > 0
+        && visiblePosition.top < editor.getLayoutInfo().height
+        && !document.body.classList.contains("clearer-errors-disabled")
+        && clearerHighlights.getRanges().some(range => range.containsPosition(position));
+      if (highlighted) {
+        clearerCaretHover = true;
+        editor.trigger("clearer-errors", "editor.action.showHover", { focus: "noAutoFocus" });
+        keepClearerCaretHover(true);
+      } else if (clearerCaretHover) {
+        clearerCaretHover = false;
+        keepClearerCaretHover(false);
+        editor.trigger("clearer-errors", "editor.action.hideHover", undefined);
+      }
+    });
+  };
+  editor.onDidChangeCursorSelection(() => {
+    clearerCaretDismissed = false;
+    syncClearerCaretHover();
+  });
+  editor.onDidFocusEditorText(() => {
+    clearerCaretDismissed = false;
+    syncClearerCaretHover();
+  });
+  editor.onDidBlurEditorText(syncClearerCaretHover);
+  editor.onDidChangeModel(syncClearerCaretHover);
+  editor.onMouseUp(syncClearerCaretHover);
+  editor.onDidScrollChange(syncClearerCaretHover);
+  editor.onDidLayoutChange(syncClearerCaretHover);
+  editor.onKeyDown(event => {
+    if (event.keyCode !== monaco.KeyCode.Escape || !clearerCaretHover) return;
+    clearerCaretDismissed = true;
+    syncClearerCaretHover();
+  });
+  editor.onDidDispose(() => {
+    if (clearerCaretFrame !== undefined) window.cancelAnimationFrame(clearerCaretFrame);
+  });
   const graphCompileErrors = editor.createDecorationsCollection();
   let compileErrorFrame: number | undefined;
   const applyCompileErrorLines = () => {
@@ -614,6 +667,7 @@ export async function setupCodePanel(
   const setCompileError = (error: string | null) => {
     pendingCompileError = error;
     clearerHighlights.clear();
+    syncClearerCaretHover();
     setClearerErrors([]);
     if (!active?.model || editor.getModel() !== active.model) return;
     if (error && !document.body.classList.contains("clearer-errors-disabled")) {
@@ -622,7 +676,7 @@ export async function setupCodePanel(
       setClearerErrors(hints.map(hint => [hint.message, hint.suggestion].filter(Boolean).join("\n")));
       clearerHighlights.set(hints.flatMap(hint => [
         { ...hint, className: "clearer-error-token" },
-        ...(hint.related ? [{ ...hint.related, message: hint.message, suggestion: hint.suggestion, className: "clearer-error-related" }] : []),
+        ...(hint.related ? [{ ...hint.related, hoverMessage: hint.hoverMessage, className: "clearer-error-related" }] : []),
       ].map(mark => {
         const start = model.getPositionAt(mark.start);
         const end = model.getPositionAt(mark.end);
@@ -630,7 +684,7 @@ export async function setupCodePanel(
           range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column),
           options: {
             inlineClassName: mark.className,
-            hoverMessage: { value: [mark.message, mark.suggestion, error].filter(Boolean).join("\n\n").replace(/[\\`*_{}\[\]()<>#+.!|~-]/g, "\\$&") },
+            hoverMessage: { value: mark.hoverMessage.replace(/[\\`*_{}\[\]()<>#+.!|~-]/g, "\\$&") },
           },
         };
       })));
@@ -724,6 +778,7 @@ export async function setupCodePanel(
   editor.onDidChangeModel(() => queueMicrotask(refreshSearch));
   editor.onDidChangeModelContent(() => {
     clearerHighlights.clear();
+    syncClearerCaretHover();
     setClearerErrors([]);
     queueMicrotask(refreshSearch);
   });

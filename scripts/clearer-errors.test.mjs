@@ -9,19 +9,20 @@ const analyze = (body, diagnostic = "'sdCircle' : no matching overloaded functio
   return { source, hints: clearerErrors(source, `ERROR: shader:${line}: ${diagnostic}`, "shader") };
 };
 
-test("scalar initializer gives a precise type replacement and call reference", () => {
+test("scalar initializer gives a precise replacement and short hover", () => {
   const { source, hints } = analyze("vec2 radius = 0.5; float d = sdCircle(vec2(0.0), radius);");
   assert.equal(hints.length, 1);
+  assert.equal(hints[0].hoverMessage, "should be float");
   assert.equal(source.slice(hints[0].start, hints[0].end), "vec2");
   assert.match(hints[0].suggestion, /Suggestion: line 3 > Change vec2 radius = 0.5; to float radius = 0.5;/);
-  assert.match(hints[0].message, /function declaration on line 1/);
+  assert.doesNotMatch(hints[0].message, /call on line|function declaration/);
   assert.equal(source.slice(hints[0].related.start, hints[0].related.end), "radius");
 });
 
 test("vector initializer is preserved and suggestion targets the argument", () => {
   const { hints } = analyze("vec2 radius = vec2(0.5); float d = sdCircle(vec2(0.0), radius);");
   assert.equal(hints.length, 1);
-  assert.match(hints[0].suggestion, /Pass a float value/);
+  assert.match(hints[0].suggestion, /Suggestion: line 3 > Make radius a float\./);
   assert.doesNotMatch(hints[0].suggestion, /Change/);
 });
 
@@ -33,6 +34,19 @@ test("nested constructor commas do not count as function arguments", () => {
 test("too many and zero arguments", () => {
   assert.match(analyze("float d = sdCircle();").hints[0].message, /received 0/);
   assert.match(analyze("float d = sdCircle(vec2(0.0), 0.5, 1.0);").hints[0].message, /received 3/);
+});
+
+test("argument hovers use the requested counts and pluralization", () => {
+  assert.equal(analyze("float d = sdCircle(vec2(0.0));").hints[0].hoverMessage, "needs 1 more argument");
+  assert.equal(analyze("float d = sdCircle();").hints[0].hoverMessage, "needs 2 more arguments");
+  assert.equal(analyze("float d = sdCircle(vec2(0.0), 0.5, 1.0);").hints[0].hoverMessage, "1 too many argument");
+  assert.equal(analyze("float d = sdCircle(vec2(0.0), 0.5, 1.0, 2.0);").hints[0].hoverMessage, "2 too many arguments");
+});
+
+test("component hovers distinguish missing components and mixed swizzles", () => {
+  assert.equal(analyze("vec2 uv = vec2(0.0); float z = uv.z;", "field selection").hints[0].hoverMessage, "no .z on a vec2");
+  assert.equal(analyze("vec2 uv = vec2(0.0); vec2 p = uv.xr;", "field selection").hints[0].hoverMessage, "wrong swizzle, use xy or rg");
+  assert.equal(analyze("vec3 uv = vec3(0.0); vec2 p = uv.xr;", "field selection").hints[0].hoverMessage, "wrong swizzle, use xyz or rgb");
 });
 
 test("wrong vector size", () => {
@@ -80,7 +94,7 @@ test("multiline signatures, qualifiers and CRLF preserve line numbers", () => {
   const hints = clearerErrors(source, "ERROR: shader:7: 'sdCircle' : no matching overloaded function found", "shader");
   assert.equal(hints.length, 1);
   assert.match(hints[0].suggestion, /line 6/);
-  assert.match(hints[0].message, /call on line 7/);
+  assert.doesNotMatch(hints[0].message, /call on line|function declaration/);
 });
 
 test("function parameters override globals and belong only to their own body", () => {
@@ -99,6 +113,29 @@ test("vector parameters can be traced to their declaration", () => {
 test("preprocessor definitions and conditional source fall back", () => {
   assert.equal(analyze("float d = sdCircle();", undefined, "#define sdCircle(x) x\n" + fn).hints.length, 0);
   assert.equal(analyze("float d = sdCircle();", undefined, "#ifdef SOMETHING\n" + fn + "#endif\n").hints.length, 0);
+});
+
+test("unrelated SMOOTHNESS macro preserves both reported radius diagnostics", () => {
+  const prefix = "#define SMOOTHNESS 0.006\nfloat smoothEdge(in float distance) { return smoothstep(-SMOOTHNESS, SMOOTHNESS, -distance); }\n" + fn;
+  const scalar = analyze("vec2 radius = 0.4; float d = sdCircle(vec2(0.0), radius);", undefined, prefix);
+  assert.equal(scalar.hints.length, 1);
+  assert.match(scalar.hints[0].suggestion, /Change vec2 radius = 0.4; to float radius = 0.4;/);
+  const vector = analyze("vec2 radius = vec2(2.,1.); float d = sdCircle(vec2(0.0), radius);", undefined, prefix);
+  assert.equal(vector.hints.length, 1);
+  assert.match(vector.hints[0].message, /radius should be float, but is declared as vec2/);
+  assert.match(vector.hints[0].suggestion, /Make radius a float\./);
+});
+
+test("macros affecting arguments, parameter types or GLSL types fall back", () => {
+  assert.equal(analyze("vec2 radius = vec2(0.5); float d = sdCircle(vec2(0.0), radius);", undefined, "#define radius otherRadius\n" + fn).hints.length, 0);
+  assert.equal(analyze("float d = sdCircle();", undefined, "#define RADIUS_TYPE float\nfloat sdCircle(vec2 p, RADIUS_TYPE r) { return 0.0; }\n").hints.length, 0);
+  assert.equal(analyze("float d = sdCircle();", undefined, "#define float vec2\n" + fn).hints.length, 0);
+});
+
+test("commented directives are ignored and multiline macro bodies are masked", () => {
+  const prefix = "/*\n#if UNUSED\n*/\n#define UNUSED(x) \\\n  sdCircle(x, x)\n" + fn;
+  const { hints } = analyze("vec2 radius = 0.4; float d = sdCircle(vec2(0.0), radius);", undefined, prefix);
+  assert.equal(hints.length, 1);
 });
 
 test("compiler symbol restricts hints to the failing call", () => {
@@ -120,5 +157,5 @@ test("the reported example uses declaration line 84 and call line 85", () => {
   const hints = clearerErrors(source, error, "shader");
   assert.equal(hints.length, 1);
   assert.match(hints[0].suggestion, /Suggestion: line 84 > Change vec2 radius = 0.5; to float radius = 0.5;/);
-  assert.match(hints[0].message, /call on line 85/);
+  assert.doesNotMatch(hints[0].message, /call on line|function declaration/);
 });
