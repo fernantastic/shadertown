@@ -2,6 +2,12 @@
 node_modules/
 .pnpm-store/
 playwright/.auth/
+/playwright/**/*.png
+/playwright/**/*.json
+/playwright/**/*.txt
+/playwright/**/*.webm
+/playwright/**/*.mp4
+/playwright/**/*.zip
 .e2e-credentials.json
 
 # Production build outputs

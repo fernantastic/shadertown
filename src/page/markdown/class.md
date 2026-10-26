@@ -32,6 +32,10 @@
 ## Color
 - [The Book of Shaders: Color](https://thebookofshaders.com/06/), Patricio Gonzalez Vivo & Jen Lowe
 
+## 2D SDFs
+- [Signed Distance Fields: Some Simple Effects](https://shaderfun.com/2018/07/01/signed-distance-fields-part-7-some-simple-effects/), shaderfun.com, Chris Cummings
+- [Signed Distance Fields: Gradients, bevels and noise](https://shaderfun.com/2018/07/23/signed-distance-fields-part-8-gradients-bevels-and-noise/), shaderfun.com, Chris Cummings
+
 ## Clouds
 - [Real-time dreamy Cloudscapes with Volumetric Raymarching](https://blog.maximeheckel.com/posts/real-time-cloudscapes-with-volumetric-raymarching/), Maxime Heckel
 
