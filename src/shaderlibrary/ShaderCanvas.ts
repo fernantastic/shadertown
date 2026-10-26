@@ -2971,6 +2971,32 @@ void main() {
     this.onGlError?.(msg);
   }
 
+  pointPresentation(): { image: DOMRect; visible: DOMRect } {
+    const bounds = this.canvas.getBoundingClientRect();
+    let output = bounds;
+    if (getComputedStyle(this.canvas).objectFit === "contain" && this.canvas.width && this.canvas.height) {
+      const scale = Math.min(bounds.width / this.canvas.width, bounds.height / this.canvas.height);
+      const width = this.canvas.width * scale;
+      const height = this.canvas.height * scale;
+      output = new DOMRect(bounds.left + (bounds.width - width) / 2, bounds.top + (bounds.height - height) / 2, width, height);
+    }
+    const crop = this.presentRect;
+    if (!crop || !this.canvas.width || !this.canvas.height) return { image: output, visible: output };
+    const scaleX = output.width / this.canvas.width;
+    const scaleY = output.height / this.canvas.height;
+    const image = new DOMRect(
+      output.left + crop.x * scaleX,
+      output.top + (this.canvas.height - crop.y - crop.h) * scaleY,
+      crop.w * scaleX,
+      crop.h * scaleY,
+    );
+    const left = Math.max(output.left, image.left);
+    const top = Math.max(output.top, image.top);
+    const right = Math.min(output.right, image.right);
+    const bottom = Math.min(output.bottom, image.bottom);
+    return { image, visible: new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top)) };
+  }
+
   /** Resize the canvas to match its CSS display size × devicePixelRatio. */
   /**
    * Render at a fixed size instead of following the element.

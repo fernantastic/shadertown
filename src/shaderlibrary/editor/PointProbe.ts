@@ -97,6 +97,7 @@ type PointTarget = {
   ready: boolean;
   allocated: boolean;
   offset: { x: number; y: number };
+  size: { width: number; height: number };
 };
 
 export class PointSampler {
@@ -200,6 +201,10 @@ export class PointSampler {
     const result: PointSample = { labels: this.labels, error: this.error, errors: this.errors };
     if (this.error || !this.program || !this.labels.length) return result;
     let target = this.targets.get(key);
+    if (target && (target.size.width !== size.width || target.size.height !== size.height)) {
+      this.releaseSample(key);
+      target = undefined;
+    }
     if (!target) {
       if (!request) return result;
       const texture = gl.createTexture();
@@ -212,7 +217,7 @@ export class PointSampler {
         result.error = "Could not allocate the point sampler.";
         return result;
       }
-      target = { texture, framebuffer, buffer, fence: null, pixels: new Uint32Array(this.labels.length * 32), result: new Uint32Array(this.labels.length * 32), ready: false, allocated: false, offset: { x: 0, y: 0 } };
+      target = { texture, framebuffer, buffer, fence: null, pixels: new Uint32Array(this.labels.length * 32), result: new Uint32Array(this.labels.length * 32), ready: false, allocated: false, offset: { x: 0, y: 0 }, size: { ...size } };
       this.targets.set(key, target);
     }
     if (target.ready) result.pixels = target.result;
@@ -428,15 +433,6 @@ class PointOverlay {
   }
 }
 
-function pointCanvasRect(canvas: HTMLCanvasElement): DOMRect {
-  const rect = canvas.getBoundingClientRect();
-  if (getComputedStyle(canvas).objectFit !== "contain" || !canvas.width || !canvas.height) return rect;
-  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-  const width = canvas.width * scale;
-  const height = canvas.height * scale;
-  return new DOMRect(rect.left + (rect.width - width) / 2, rect.top + (rect.height - height) / 2, width, height);
-}
-
 export class PointProbe {
   readonly tests: PointTest[] = [];
   pinning: string | null = null;
@@ -451,6 +447,7 @@ export class PointProbe {
 
   constructor(
     private canvas: HTMLCanvasElement,
+    private presentation: () => { image: DOMRect; visible: DOMRect },
     private enabled: () => boolean,
     private sample: (x: number, y: number, request: boolean, key: string) => PointSample,
     private release: (key: string) => void,
@@ -474,8 +471,8 @@ export class PointProbe {
       if (!this.pinning || !this.enabled()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const rect = pointCanvasRect(canvas);
-      if (!rect.width || !rect.height || event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) return;
+      const { image: rect, visible } = this.presentation();
+      if (!rect.width || !rect.height || !visible.width || !visible.height || event.clientX < visible.left || event.clientX >= visible.right || event.clientY < visible.top || event.clientY >= visible.bottom) return;
       const key = this.pinning;
       const coordinates = canvasPointCoordinates(event.clientX, event.clientY, rect);
       const test = this.tests.find((test) => test.key === key);
@@ -553,10 +550,14 @@ export class PointProbe {
       this.cancelPinning();
       return;
     }
-    const rect = pointCanvasRect(this.canvas);
-    if (!rect.width || !rect.height) return;
+    const { image: rect, visible } = this.presentation();
+    if (!rect.width || !rect.height || !visible.width || !visible.height) {
+      this.cursor.hide();
+      for (const pin of this.pins.values()) pin.overlay.hide();
+      return;
+    }
     const pointer = this.pointer;
-    const hovered = pointer && pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom;
+    const hovered = pointer && pointer.x >= visible.left && pointer.x < visible.right && pointer.y >= visible.top && pointer.y < visible.bottom;
     const now = performance.now();
     const request = now - this.lastSample >= 1000 / 30;
     if (request) this.lastSample = now;
@@ -605,10 +606,12 @@ export class PointProbe {
       if (!pin) continue;
       const pinned = this.sample(pin.x, pin.y, request, test.key);
       test.error = pinned.errors?.[index] ?? pinned.error ?? test.error;
-      if (test.error) pin.overlay.hide();
-      else pin.overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(pinned, index) ?? "(sampling...)"}`, color: test.color, radius: pointRadius(pinned, index, rect) }], rect.left + pin.x * rect.width, rect.top + (1 - pin.y) * rect.height, rect);
+      const x = rect.left + pin.x * rect.width;
+      const y = rect.top + (1 - pin.y) * rect.height;
+      if (test.error || x < visible.left || x > visible.right || y < visible.top || y > visible.bottom) pin.overlay.hide();
+      else pin.overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(pinned, index) ?? "(sampling...)"}`, color: test.color, radius: pointRadius(pinned, index, rect) }], x, y, visible);
     }
-    if (hovered && cursorLines.length) this.cursor.show(cursorLines, pointer.x, pointer.y, rect);
+    if (hovered && cursorLines.length) this.cursor.show(cursorLines, pointer.x, pointer.y, visible);
     else this.cursor.hide();
     const panelState = JSON.stringify([this.tests.map(({ key, label, error, pinned, busy, color, reference }) => [key, label, error, pinned, busy, color, reference?.line]), this.pinning]);
     if (panelState !== this.panelState) { this.panelState = panelState; this.changed(); }

@@ -3026,6 +3026,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     const pointCanvas = document.getElementById("canvas") as HTMLCanvasElement | null;
     if (pointCanvas) pointProbe = new PointProbe(
       pointCanvas,
+      () => shaderCanvas.pointPresentation(),
       () => !!document.getElementById("code-panel")?.getClientRects().length && (!pointsOnlyOnDebugTab || (tweaks.activeTab === "Debug" && !!document.getElementById("function-graph")?.getClientRects().length)),
       (x, y, request, key) => shaderCanvas.samplePoints(x, y, request, key),
       (key) => shaderCanvas.releasePointSample(key),

@@ -89,7 +89,7 @@ export function pointComment(marker: PointMarker, coordinates: [number, number] 
   const header = /^\/\/\s*point(?:-circle)?\b/.exec(marker.text)!;
   const remainder = marker.text.slice(marker.coordinateEnd ?? header[0].length);
   const suffix = remainder && !/^[\s;]/.test(remainder) ? ` ${remainder}` : remainder;
-  const position = coordinates ? `(${coordinates.map((value) => Number(value.toFixed(2))).join(", ")})` : "";
+  const position = coordinates ? `(${coordinates.map((value) => Number(value.toFixed(6))).join(", ")})` : "";
   return header[0] + position + suffix;
 }
 
