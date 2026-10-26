@@ -1,6 +1,8 @@
 export type PointMarker = {
   label: string;
   expression: string;
+  circle?: boolean;
+  space?: string;
   start: number;
   end: number;
   line: number;
@@ -19,7 +21,7 @@ export type PointReference = PointMarker & {
 export function pointMarkers(source: string): PointMarker[] {
   const markers: PointMarker[] = [];
   for (const token of source.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g)) {
-    const header = /^\/\/\s*point\b/.exec(token[0]);
+    const header = /^\/\/\s*point(?:-circle)?\b/.exec(token[0]);
     if (!header) continue;
     const start = token.index!;
     const lineStart = source.lastIndexOf("\n", start - 1) + 1;
@@ -28,6 +30,7 @@ export function pointMarkers(source: string): PointMarker[] {
       line: source.slice(0, start).split("\n").length,
       column: start - lineStart + 1, text: token[0],
     };
+    marker.circle = header[0].endsWith("-circle");
     let rest = token[0].slice(header[0].length);
     if (rest.startsWith("(")) {
       const close = rest.indexOf(")");
@@ -48,6 +51,20 @@ export function pointMarkers(source: string): PointMarker[] {
       }
     }
     marker.expression = rest.trim().replace(/;\s*$/, "").trim();
+    if (marker.circle) {
+      let depth = 0;
+      for (let index = 0; index < marker.expression.length; index++) {
+        const character = marker.expression[index];
+        if (character === "(" || character === "[") depth++;
+        else if (character === ")" || character === "]") depth--;
+        else if (character === "," && depth === 0) {
+          marker.space = marker.expression.slice(index + 1).trim();
+          marker.expression = marker.expression.slice(0, index).trim();
+          if (!marker.space) marker.error = "Expected a vec2 coordinate expression after the comma.";
+          break;
+        }
+      }
+    }
     if (!marker.expression) {
       const declaration = /\b(?:float|int|uint|bool|[biu]?vec[234])\s+([A-Za-z_]\w*)\s*(?:=[^;]*)?;\s*$/.exec(source.slice(lineStart, start));
       if (declaration) marker.expression = declaration[1];
@@ -69,7 +86,7 @@ export function pointCoordinateSource(source: string): string {
 }
 
 export function pointComment(marker: PointMarker, coordinates: [number, number] | null): string {
-  const header = /^\/\/\s*point\b/.exec(marker.text)!;
+  const header = /^\/\/\s*point(?:-circle)?\b/.exec(marker.text)!;
   const remainder = marker.text.slice(marker.coordinateEnd ?? header[0].length);
   const suffix = remainder && !/^[\s;]/.test(remainder) ? ` ${remainder}` : remainder;
   const position = coordinates ? `(${coordinates.map((value) => Number(value.toFixed(2))).join(", ")})` : "";

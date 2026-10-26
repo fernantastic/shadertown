@@ -24,7 +24,9 @@ export function instrumentPoints(source: string, disabled = new Set<number>()): 
       let expression = marker.expression;
       if (disabled.has(index)) return "";
       expression = expression.replace(/\b(gl_FragCoord|vUV)\b/g, (name) => name === "vUV" ? "rouPointUV" : "rouPointCoord");
-      const capture = `rouPointCapture(${index}, (${expression}));`;
+      const space = (marker.space ?? "(rouPointCoord.xy - 0.5 * rouPointResolution) / min(rouPointResolution.x, rouPointResolution.y)")
+        .replace(/\b(gl_FragCoord|vUV)\b/g, (name) => name === "vUV" ? "rouPointUV" : "rouPointCoord");
+      const capture = `rouPointCapture(${index}, (${expression}));${marker.circle ? ` rouPointCircle(${index}, (${space}));` : ""}`;
       if (depth === 0) { globalCaptures.push(capture); return ""; }
       return capture;
     }
@@ -57,6 +59,13 @@ uvec4 rouPointValues[${labels.length}];
 uvec4 rouPointTypes[${labels.length}];
 layout(location = 0) out highp uvec4 rouPointOutput;
 ${overloads.join("\n")}
+void rouPointCircle(int index, vec2 coordinates) {
+  vec2 unitsPerPixel = vec2(length(dFdx(coordinates)), length(dFdy(coordinates)));
+  if (rouPointTypes[index].x == 1u && rouPointTypes[index].y != 4u) {
+    rouPointValues[index].yz = floatBitsToUint(1.0 / (unitsPerPixel * rouPointResolution));
+    rouPointTypes[index].w = 1u;
+  }
+}
 `;
   transformed = transformed.replace(/precision\s+(?:lowp|mediump|highp)\s+float\s*;/, (precision) => precision + prelude);
   return {
@@ -299,7 +308,20 @@ export type PointTest = {
 };
 
 type PointPin = { x: number; y: number; overlay: PointOverlay };
-type PointLabel = { text: string; color: string };
+type PointLabel = { text: string; color: string; radius?: [number, number] };
+
+function pointRadius(sample: PointSample, index: number, rect: DOMRect): [number, number] | undefined {
+  const pixels = sample.pixels;
+  if (!pixels) return;
+  const offset = index * 8;
+  const metadata = sample.labels.length * 16 + offset;
+  if (!pixels[metadata + 2] || !pixels[metadata + 3]) return;
+  const floats = new Float32Array(pixels.buffer, pixels.byteOffset, pixels.length);
+  const kind = pixels[metadata + 1];
+  const distance = Math.abs(kind === 1 ? floats[offset] : kind === 2 ? new Int32Array(pixels.buffer, pixels.byteOffset, pixels.length)[offset] : pixels[offset]);
+  const radius: [number, number] = [distance * floats[offset + 1] * rect.width, distance * floats[offset + 2] * rect.height];
+  if (radius.every((value) => Number.isFinite(value) && value > 0)) return radius;
+}
 const pointColors = ["point-color-3", "point-color-0", "point-color-5", "point-color-2", "point-color-4", "point-color-1"];
 
 function pointValue(sample: PointSample, index: number): string | null {
@@ -328,26 +350,49 @@ class PointOverlay {
   private dot = document.createElement("span");
   private values = document.createElement("pre");
   private dotPosition: Animation;
+  private circlesPosition: Animation;
   private valuesPosition: Animation;
   private offset: number;
   private lines: HTMLSpanElement[] = [];
   private color: string | null = null;
+  private circles = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 
   constructor(private pinned = false) {
     this.element.className = pinned ? "point-probe point-probe-pinned" : "point-probe";
     this.dot.className = "point-probe-dot";
     this.values.className = "point-probe-values";
     this.element.hidden = true;
-    this.element.append(this.dot, this.values);
+    this.circles.classList.add("point-probe-circles");
+    this.element.append(this.circles, this.dot, this.values);
     document.body.append(this.element);
     this.dotPosition = this.dot.animate([{ left: "0px", top: "0px" }], { duration: 1, fill: "both" });
     this.valuesPosition = this.values.animate([{ left: "0px", top: "0px" }], { duration: 1, fill: "both" });
+    this.circlesPosition = this.circles.animate([{ left: "0px", top: "0px" }], { duration: 1, fill: "both" });
+    this.circlesPosition.pause();
     this.dotPosition.pause();
     this.valuesPosition.pause();
     this.offset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--point-probe-offset"));
   }
 
-  show(labels: PointLabel[], x: number, y: number): void {
+  show(labels: PointLabel[], x: number, y: number, rect: DOMRect): void {
+    this.circles.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
+    this.circles.setAttribute("width", String(rect.width));
+    this.circles.setAttribute("height", String(rect.height));
+    (this.circlesPosition.effect as KeyframeEffect).setKeyframes({ left: [`${rect.left}px`, `${rect.left}px`], top: [`${rect.top}px`, `${rect.top}px`] });
+    const circles = labels.filter((label) => label.radius);
+    while (this.circles.childElementCount > circles.length) this.circles.lastElementChild!.remove();
+    circles.forEach((label, index) => {
+      let circle = this.circles.children[index];
+      if (!circle) {
+        circle = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
+        this.circles.append(circle);
+      }
+      circle.setAttribute("class", label.color);
+      circle.setAttribute("cx", String(x - rect.left));
+      circle.setAttribute("cy", String(y - rect.top));
+      circle.setAttribute("rx", String(label.radius![0]));
+      circle.setAttribute("ry", String(label.radius![1]));
+    });
     while (this.lines.length > labels.length) this.lines.pop()!.remove();
     labels.forEach((label, index) => {
       let line = this.lines[index];
@@ -376,10 +421,20 @@ class PointOverlay {
   hide(): void { this.element.hidden = true; }
 
   dispose(): void {
+    this.circlesPosition.cancel();
     this.dotPosition.cancel();
     this.valuesPosition.cancel();
     this.element.remove();
   }
+}
+
+function pointCanvasRect(canvas: HTMLCanvasElement): DOMRect {
+  const rect = canvas.getBoundingClientRect();
+  if (getComputedStyle(canvas).objectFit !== "contain" || !canvas.width || !canvas.height) return rect;
+  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+  const width = canvas.width * scale;
+  const height = canvas.height * scale;
+  return new DOMRect(rect.left + (rect.width - width) / 2, rect.top + (rect.height - height) / 2, width, height);
 }
 
 export class PointProbe {
@@ -419,8 +474,8 @@ export class PointProbe {
       if (!this.pinning || !this.enabled()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const rect = canvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      const rect = pointCanvasRect(canvas);
+      if (!rect.width || !rect.height || event.clientX < rect.left || event.clientX >= rect.right || event.clientY < rect.top || event.clientY >= rect.bottom) return;
       const key = this.pinning;
       const coordinates = canvasPointCoordinates(event.clientX, event.clientY, rect);
       const test = this.tests.find((test) => test.key === key);
@@ -498,7 +553,7 @@ export class PointProbe {
       this.cancelPinning();
       return;
     }
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = pointCanvasRect(this.canvas);
     if (!rect.width || !rect.height) return;
     const pointer = this.pointer;
     const hovered = pointer && pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom;
@@ -545,15 +600,15 @@ export class PointProbe {
     const cursorLines: PointLabel[] = [];
     for (const [index, test] of this.tests.entries()) {
       const value = pointValue(result, index);
-      if (!test.pinned && !test.error) cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color });
+      if (!test.pinned && !test.error) cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color, radius: pointRadius(result, index, rect) });
       const pin = this.pins.get(test.key);
       if (!pin) continue;
       const pinned = this.sample(pin.x, pin.y, request, test.key);
       test.error = pinned.errors?.[index] ?? pinned.error ?? test.error;
       if (test.error) pin.overlay.hide();
-      else pin.overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(pinned, index) ?? "(sampling...)"}`, color: test.color }], rect.left + pin.x * rect.width, rect.top + (1 - pin.y) * rect.height);
+      else pin.overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(pinned, index) ?? "(sampling...)"}`, color: test.color, radius: pointRadius(pinned, index, rect) }], rect.left + pin.x * rect.width, rect.top + (1 - pin.y) * rect.height, rect);
     }
-    if (hovered && cursorLines.length) this.cursor.show(cursorLines, pointer.x, pointer.y);
+    if (hovered && cursorLines.length) this.cursor.show(cursorLines, pointer.x, pointer.y, rect);
     else this.cursor.hide();
     const panelState = JSON.stringify([this.tests.map(({ key, label, error, pinned, busy, color, reference }) => [key, label, error, pinned, busy, color, reference?.line]), this.pinning]);
     if (panelState !== this.panelState) { this.panelState = panelState; this.changed(); }

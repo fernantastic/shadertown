@@ -31,61 +31,6 @@ CSS instructions
 - When a new style is unavoidable, first reuse or extend an existing class and keep the change minimal so the established visual language remains consistent.
 
 
-## Collaborative code scrubber regression test
-
-Use the two-browser Playwright test when changing collaboration, Monaco editor
-events, shader recompilation, or the code scrubber. The test opens one shared
-sketch in two independent browser contexts, opens the scrubber on the
-`0.37` number in `vec3(0.37, ...)` in browser 1, then has browser 2 append an
-invalid token. Browser 1 must show the resulting shader error while keeping
-its scrubber open. The test also fails on uncaught browser errors, including
-Monaco's recursive `deltaDecorations` error.
-
-Run this against an isolated local Pages and realtime server. Collaborative
-edits reach every connected user immediately, so do not point the test at the
-production Party Shaders room. The test attempts to remove its invalid edit
-during cleanup, but cleanup cannot be guaranteed if the process or machine is
-interrupted.
-
-From PowerShell, build the current code and start the local server in one
-terminal:
-
-```powershell
-pnpm build
-pnpm exec wrangler pages dev -c wrangler.jsonc -c realtime/wrangler.jsonc --port 8790
-```
-
-In a second terminal, create a disposable user in the local D1 database and
-run the test against that server. The E2E test uses the same login for both
-contexts unless separate `TEST_USERNAME_2` and `TEST_PASSWORD_2` values are
-provided.
-
-```powershell
-$setup = node scripts/create-test-user.mjs 2>&1
-$testUser = $setup[-1] | ConvertFrom-Json
-$env:BASE_URL = 'http://127.0.0.1:8790'
-$env:TEST_USERNAME = $testUser.username
-$env:TEST_PASSWORD = $testUser.password
-pnpm test:collaboration-scrubber
-```
-
-The command should print:
-
-```text
-collaboration scrubber remained open across a remote compile error
-```
-
-To test another sketch, set `SKETCH_ID` to its ID. The current test locates
-`vec3 col = vec3(0.37, ...)`, so the selected sketch must contain that numeric
-literal unless the test selector is updated too. `BASE_URL` may target another
-isolated test deployment with disposable data and users; review its data scope
-before running because this test edits the shared document.
-
-If a test fails, check whether the UI setup reached the editor and opened the
-scrubber before interpreting it as a product failure. Preserve the failure
-output, confirm the invalid marker was removed, and restore the local realtime
-test room to a clean state before rerunning if the failure interrupted cleanup.
-
 ## Local browser testing
 
 The authentication steps in this section apply only to the local development server backed by the local D1 database. The disposable user must be created in that same local D1 database and must not be created in, or used to authenticate against, a remote testing or production deployment. Keep Wrangler's local persistence directory consistent between database setup and the running Pages backend so they use the same local database.
@@ -207,3 +152,60 @@ authenticated. For direct Playwright navigation, use the printed local Vite
 URL and the same storage state. Never commit credentials or the ignored
 `playwright/.auth/` storage state. Do not provision a remote test user or run
 mutating browser tests unless the task explicitly calls for it.
+
+## Specialized regression: collaborative code scrubber
+
+This is separate from typical browser feature testing. Do not run it as part of
+a general request to build and test a feature in Playwright. Run it when explicitly
+requested or when the task specifically concerns collaborative editor or scrubber
+regressions. The test opens one shared
+sketch in two independent browser contexts, opens the scrubber on the
+`0.37` number in `vec3(0.37, ...)` in browser 1, then has browser 2 append an
+invalid token. Browser 1 must show the resulting shader error while keeping
+its scrubber open. The test also fails on uncaught browser errors, including
+Monaco's recursive `deltaDecorations` error.
+
+Run this against an isolated local Pages and realtime server. Collaborative
+edits reach every connected user immediately, so do not point the test at the
+production Party Shaders room. The test attempts to remove its invalid edit
+during cleanup, but cleanup cannot be guaranteed if the process or machine is
+interrupted.
+
+From PowerShell, build the current code and start the local server in one
+terminal:
+
+```powershell
+pnpm build
+pnpm exec wrangler pages dev -c wrangler.jsonc -c realtime/wrangler.jsonc --port 8790
+```
+
+In a second terminal, create a disposable user in the local D1 database and
+run the test against that server. The E2E test uses the same login for both
+contexts unless separate `TEST_USERNAME_2` and `TEST_PASSWORD_2` values are
+provided.
+
+```powershell
+$setup = node scripts/create-test-user.mjs 2>&1
+$testUser = $setup[-1] | ConvertFrom-Json
+$env:BASE_URL = 'http://127.0.0.1:8790'
+$env:TEST_USERNAME = $testUser.username
+$env:TEST_PASSWORD = $testUser.password
+pnpm test:collaboration-scrubber
+```
+
+The command should print:
+
+```text
+collaboration scrubber remained open across a remote compile error
+```
+
+To test another sketch, set `SKETCH_ID` to its ID. The current test locates
+`vec3 col = vec3(0.37, ...)`, so the selected sketch must contain that numeric
+literal unless the test selector is updated too. `BASE_URL` may target another
+isolated test deployment with disposable data and users; review its data scope
+before running because this test edits the shared document.
+
+If a test fails, check whether the UI setup reached the editor and opened the
+scrubber before interpreting it as a product failure. Preserve the failure
+output, confirm the invalid marker was removed, and restore the local realtime
+test room to a clean state before rerunning if the failure interrupted cleanup.

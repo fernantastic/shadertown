@@ -2042,3 +2042,10 @@ button.icon-card:focus-visible {
 .point-probe-pinning {
     cursor: crosshair;
 }
+
+.point-probe-circles ellipse {
+    fill: none;
+    stroke: var(--point-color);
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+}

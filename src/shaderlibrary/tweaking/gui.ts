@@ -693,7 +693,7 @@ function renderPointTests(tweaks: Tweaking): void {
   if (!probe) return;
   const escape = (value: string) => value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
   GUI.Header("Point tests");
-  GUI.Html("p.point-tests-help", "Test under the cursor with //point [expression] e.g. //point uv");
+  GUI.Html("p.point-tests-help", "Test under the cursor with //point [expression] e.g. //point uv. Draw a distance circle with //point-circle distance, coordinates (vec2).");
   for (const [index, test] of probe.tests.entries()) {
     GUI.BeginGroup(`dbg_point_${index}`, "div.col.point-test");
     GUI.BeginGroup(`dbg_point_row_${index}`, "div.row.point-test-row");
