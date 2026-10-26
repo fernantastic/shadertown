@@ -338,3 +338,59 @@ test("the reported example uses declaration line 84 and call line 85", () => {
   assert.match(hints[0].suggestion, /Suggestion: line 84 > Change vec2 radius = 0.5; to float radius = 0.5;/);
   assert.doesNotMatch(hints[0].message, /call on line|function declaration/);
 });
+
+test("assignment constructors respect the destination type", () => {
+  for (const [statement, expected, actual] of [
+    ["float radius = vec2(2.,1.);", "float", "vec2"],
+    ["vec2 p = vec3(1.,2.,3.);", "vec2", "vec3"],
+    ["vec3 color = vec2(.5);", "vec3", "vec2"],
+  ]) {
+    const { source, hints } = analyze(statement, "'=' : dimension mismatch");
+    assert.equal(hints.length, 1);
+    assert.equal(hints[0].hoverMessage, `should be ${expected}`);
+    assert.equal(source.slice(hints[0].start, hints[0].end), actual);
+    assert.match(hints[0].suggestion, /Assign .* value to/);
+  }
+});
+
+test("a scalar vector constructor gets an exact literal replacement", () => {
+  const { hints } = analyze("float radius = vec2(.4);", "'=' : cannot convert from vector to float");
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].suggestion, /Change vec2\(\.4\) to \.4$/);
+});
+
+test("later assignments and variable sources are supported", () => {
+  const source = "void main() {\n vec2 position = vec2(0.);\n float radius;\n radius = position;\n}";
+  const hints = clearerErrors(source, "ERROR: shader:4: '=' : cannot convert", "shader");
+  assert.equal(hints.length, 1);
+  assert.equal(source.slice(hints[0].start, hints[0].end), "position");
+  assert.equal(hints[0].hoverMessage, "should be float");
+  assert.match(hints[0].suggestion, /Assign a single float value to radius/);
+});
+
+test("read-only writes and ambiguous assignment expressions fall back", () => {
+  for (const statement of [
+    "float a; float b; a = b = vec2(.4);",
+    "float radius; radius += vec2(.4);",
+    "float radius = vec2(.4) + vec2(.5);",
+    "vec2 position; position.x = vec2(.4);",
+    "float values[2]; values[0] = vec2(.4);",
+    "float a = vec2(.4), b = vec2(.5);",
+  ]) {
+    assert.equal(analyze(statement, "'=' : dimension mismatch").hints.length, 0);
+  }
+  const source = "void main() {\n const float radius = .4;\n radius = vec2(.5);\n}";
+  assert.equal(clearerErrors(source, "ERROR: shader:3: '=' : cannot convert", "shader").length, 0);
+});
+
+test("const initializers can get type help but uniform initializers cannot", () => {
+  assert.equal(analyze("const float radius = vec2(.4);", "'=' : cannot convert").hints.length, 1);
+  assert.equal(analyze("", "'=' : cannot convert", "uniform float radius = vec2(.4);\n").hints.length, 0);
+});
+
+test("function argument diagnostics take priority over conflicting initializer advice", () => {
+  const source = fn + "void main() {\n vec2 radius = .4;\n float d = sdCircle(vec2(0.), radius);\n}";
+  const hints = clearerErrors(source, "ERROR: shader:3: '=' : dimension mismatch\nERROR: shader:4: 'sdCircle' : no matching overloaded function found", "shader");
+  assert.equal(hints.length, 1);
+  assert.match(hints[0].suggestion, /Change vec2 radius = .4; to float radius = .4;/);
+});

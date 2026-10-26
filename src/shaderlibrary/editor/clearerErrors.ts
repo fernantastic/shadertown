@@ -280,5 +280,73 @@ export function clearerErrors(source: string, error: string, label: string, cont
       add(component, `Line ${line(token.start)}: ${token.text} is ${declaration!.type.text} (declared on line ${line(declaration!.token.start)}), so .${component.text} is not a valid component selection.`, `Suggestion: line ${line(token.start)} > Use components from ${alphabets.map(value => value.slice(0, Number(vector[2]))).join(", ")}, keeping to one naming set.`, declaration!.type, hoverMessage);
     }
   }
+  const assignment = (index: number) => tokens[index]?.text === "="
+    && !["=", "!", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^"].includes(tokens[index - 1]?.text)
+    && tokens[index + 1]?.text !== "=";
+  const assignmentsPerLine = new Map<number, number>();
+  for (let i = 0; i < tokens.length; i++) {
+    if (assignment(i)) assignmentsPerLine.set(line(tokens[i].start), (assignmentsPerLine.get(line(tokens[i].start)) ?? 0) + 1);
+  }
+  for (let i = 1; i < tokens.length - 1; i++) {
+    if (!assignment(i)) continue;
+    const diagnostic = errors.get(line(tokens[i].start));
+    if (!diagnostic || !/['"](?:=|assign)['"]\s*:/.test(diagnostic) || !/dimension mismatch|cannot convert|type mismatch|incompatible.*type/i.test(diagnostic)) continue;
+    if (assignmentsPerLine.get(line(tokens[i].start)) !== 1) continue;
+    const target = tokens[i - 1];
+    if (!/^[A-Za-z_]\w*$/.test(target.text)) continue;
+    const destination = resolve(target.text, tokens[i]);
+    if (!destination) continue;
+    const initializing = destination.index === i - 1;
+    if (!destination.writable && initializing) {
+      let qualifier = tokens.indexOf(destination.type) - 1;
+      let constant = false;
+      let readonly = false;
+      while (qualifier >= 0 && qualifiers.has(tokens[qualifier].text)) {
+        constant ||= tokens[qualifier].text === "const";
+        readonly ||= ["uniform", "attribute", "varying", "in"].includes(tokens[qualifier].text);
+        qualifier--;
+      }
+      if (!constant || readonly) continue;
+    }
+    if (!initializing && (!destination.writable || (i > 1 && ![";", "{", "}"].includes(tokens[i - 2].text)))) continue;
+    if (result.some(hint => hint.start === destination.type.start)) continue;
+    let end = i + 1;
+    let depth = 0;
+    for (; end < tokens.length; end++) {
+      const part = tokens[end].text;
+      if (depth === 0 && [";", ",", ")", "}"].includes(part)) break;
+      if (["(", "[", "{"].includes(part)) depth++;
+      if ([")", "]", "}"].includes(part) && --depth < 0) break;
+    }
+    if (end >= tokens.length) continue;
+    const expression = tokens.slice(i + 1, end);
+    if (!expression.length || expression.some(part => part.text === "=")) continue;
+    const sourceToken = expression[0];
+    if (macros.has(sourceToken.text)) continue;
+    let actual: string | undefined;
+    const constructor = expression.length >= 3 && typePattern.test(sourceToken.text) && !macros.has(sourceToken.text)
+      && expression[1].text === "(" && tokens[close(i + 2)] === expression[expression.length - 1];
+    if (constructor) actual = sourceToken.text;
+    else if (expression.length === 1) {
+      if (/^(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?f?$/.test(sourceToken.text)) actual = "float";
+      else if (/^\d+(?:[eE][+-]?\d+)f?$/.test(sourceToken.text)) actual = "float";
+      else if (/^\d+u$/i.test(sourceToken.text)) actual = "uint";
+      else if (/^\d+$/.test(sourceToken.text)) actual = "int";
+      else if (["true", "false"].includes(sourceToken.text)) actual = "bool";
+      else actual = resolve(sourceToken.text, sourceToken)?.type.text;
+    }
+    const expected = destination.type.text;
+    if (!actual || actual === expected || (["int", "uint", "float"].includes(actual) && ["int", "uint", "float"].includes(expected))) continue;
+    const text = source.slice(sourceToken.start, expression[expression.length - 1].end);
+    const description = expected === "float" ? "a single float value" : `${/^[aeiou]/.test(expected) ? "an" : "a"} ${expected} value`;
+    let suggestion = `Suggestion: line ${line(tokens[i].start)} > Assign ${description} to ${target.text}`;
+    if (constructor && /^vec[234]$/.test(actual)) {
+      const values = split(i + 3, end - 1);
+      if (expected === "float" && values.length === 1 && values[0].length === 1 && /^(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(values[0][0].text)) {
+        suggestion = `Suggestion: line ${line(tokens[i].start)} > Change ${text} to ${values[0][0].text}`;
+      }
+    }
+    add(sourceToken, `Line ${line(tokens[i].start)}: ${target.text} is declared as ${expected}, but ${text} has type ${actual}.`, suggestion, target, `should be ${expected}`);
+  }
   return result;
 }
