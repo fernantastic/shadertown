@@ -1027,7 +1027,7 @@ export async function setupCodePanel(
     if (moreButton && moreMenu && forkMenuButton && saveAsButton && captureButton && popOutButton && revisionsButton && exportButton) {
       moreButton.hidden = publicViewer;
       if (publicViewer) moreMenu.hidden = true;
-      forkMenuButton.hidden = !host.isAdmin() || publicViewer;
+      forkMenuButton.hidden = publicViewer;
       forkMenuButton.disabled = !!currentMetadata?.transient;
       saveAsButton.disabled = !!currentMetadata?.transient;
       moreButton.onclick = (event) => {
