@@ -16,6 +16,8 @@
 import type * as Monaco from "monaco-editor";
 import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
+import { clearerErrors } from "./clearerErrors";
+import { setClearerErrors } from "../Debug";
 import { ScrubberWidget } from "./ScrubberWidget";
 import { formatFloat, uniformDeclSites } from "./scrubber";
 import { pointMarkers, pointComment, pointCoordinateSource, type PointReference } from "./PointMarkers";
@@ -480,6 +482,7 @@ async function loadMonaco(): Promise<typeof Monaco> {
       await import(
         "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js"
       );
+      await import("monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js");
       const { default: EditorWorker } = await import(
         "monaco-editor/esm/vs/editor/editor.worker.js?worker"
       );
@@ -560,6 +563,7 @@ export async function setupCodePanel(
     wordWrap: "on",
   });
   const compileErrors = editor.createDecorationsCollection();
+  const clearerHighlights = editor.createDecorationsCollection();
   const graphCompileErrors = editor.createDecorationsCollection();
   let compileErrorFrame: number | undefined;
   const applyCompileErrorLines = () => {
@@ -609,7 +613,28 @@ export async function setupCodePanel(
 
   const setCompileError = (error: string | null) => {
     pendingCompileError = error;
+    clearerHighlights.clear();
+    setClearerErrors([]);
     if (!active?.model || editor.getModel() !== active.model) return;
+    if (error && !document.body.classList.contains("clearer-errors-disabled")) {
+      const model = active.model;
+      const hints = clearerErrors(model.getValue(), error, active.label);
+      setClearerErrors(hints.map(hint => [hint.message, hint.suggestion].filter(Boolean).join("\n")));
+      clearerHighlights.set(hints.flatMap(hint => [
+        { ...hint, className: "clearer-error-token" },
+        ...(hint.related ? [{ ...hint.related, message: hint.message, suggestion: hint.suggestion, className: "clearer-error-related" }] : []),
+      ].map(mark => {
+        const start = model.getPositionAt(mark.start);
+        const end = model.getPositionAt(mark.end);
+        return {
+          range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column),
+          options: {
+            inlineClassName: mark.className,
+            hoverMessage: { value: [mark.message, mark.suggestion, error].filter(Boolean).join("\n\n").replace(/[\\`*_{}\[\]()<>#+.!|~-]/g, "\\$&") },
+          },
+        };
+      })));
+    }
     const lineCount = active.model.getLineCount();
     const lines = error ? shaderErrorLines(error, active.label) : [];
     compileErrors.set(lines.filter((line) => line > 0 && line <= lineCount).map((line) => ({
@@ -697,7 +722,11 @@ export async function setupCodePanel(
   });
   document.getElementById("code-search-close")?.addEventListener("click", closeSearch);
   editor.onDidChangeModel(() => queueMicrotask(refreshSearch));
-  editor.onDidChangeModelContent(() => queueMicrotask(refreshSearch));
+  editor.onDidChangeModelContent(() => {
+    clearerHighlights.clear();
+    setClearerErrors([]);
+    queueMicrotask(refreshSearch);
+  });
   editor.addAction({
     id: "shaderlibrary.search",
     label: "Search shader code",

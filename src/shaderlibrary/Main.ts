@@ -99,6 +99,7 @@ async function loadFeatures(): Promise<void> {
     if (!response.ok) return;
     const features = (await response.json()) as {
       autosave?: boolean;
+      enableClearerErrorsAndHighlighting?: boolean;
       timelines?: boolean;
       showDebugViewOptions?: boolean;
       pointsOnlyOnDebugTab?: boolean;
@@ -113,6 +114,7 @@ async function loadFeatures(): Promise<void> {
       codeeditor?: { showUniformValuesInCode?: boolean };
     };
     autosaveDisabled = features.autosave !== true;
+    document.body.classList.toggle("clearer-errors-disabled", features.enableClearerErrorsAndHighlighting === false);
     if (features.sketchPermissions?.defaultVisibility === "private" || features.sketchPermissions?.defaultVisibility === "class" || features.sketchPermissions?.defaultVisibility === "professor") {
       defaultSketchVisibility = features.sketchPermissions.defaultVisibility;
     }

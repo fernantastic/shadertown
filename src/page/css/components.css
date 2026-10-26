@@ -556,6 +556,20 @@
     color: var(--error-color);
 }
 
+.monaco-editor .clearer-error-token {
+    outline: var(--margin) solid var(--error-color);
+    outline-offset: calc(var(--margin) / 2);
+}
+
+.monaco-editor .clearer-error-related {
+    text-decoration: underline wavy var(--error-color);
+}
+
+#debug-error .clearer-errors {
+    white-space: pre-wrap;
+    border-bottom: 1px solid var(--error-color);
+}
+
 .monaco-editor .view-line.compile-error,
 .monaco-editor .margin-view-overlays .compile-error {
     background-color: var(--error-background);

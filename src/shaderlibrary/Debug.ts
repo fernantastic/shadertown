@@ -41,6 +41,7 @@ function ensureElement(): HTMLDivElement | null {
 export function showError(message: string): void {
   const el = ensureElement();
   if (!el) return;
+  setClearerErrors([]);
   // Format each error line: accent <strong>file:line:</strong>, remove "ERROR: ",
   // then <br/> + two-space indent before the error text.
   const formatted = message
@@ -62,10 +63,26 @@ export function showError(message: string): void {
 
 /** Hide and clear the error bar. */
 export function clear(): void {
+  setClearerErrors([]);
   const el = document.getElementById("debug-error");
   if (el) {
     el.hidden = true;
     const text = el.querySelector("p");
     if (text) text.textContent = "";
   }
+}
+
+export function setClearerErrors(messages: string[]): void {
+  const el = document.getElementById("debug-error");
+  if (!el) return;
+  el.querySelector(".clearer-errors")?.remove();
+  if (!messages.length) return;
+  const instructions = document.createElement("div");
+  instructions.className = "clearer-errors";
+  for (const message of messages) {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = message;
+    instructions.appendChild(paragraph);
+  }
+  el.prepend(instructions);
 }

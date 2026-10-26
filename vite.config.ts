@@ -70,6 +70,7 @@ export default defineConfig({
     include: [
       "monaco-editor/esm/vs/editor/editor.api.js",
       "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js",
+      "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js",
       "mediabunny",
       "gifuct-js",
       "apng-js",
