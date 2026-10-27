@@ -90,7 +90,7 @@ export interface ScrubberEnv {
 }
 
 /** Recompile debounce while scrubbing a constant (preview mode needs none). */
-const CONSTANT_DRAG_DELAY_MS = 120;
+const SCRUB_DELAY_MS = 80;
 
 type Target =
   | { kind: "scalar"; literal: NumericLiteral }
@@ -147,6 +147,18 @@ export class ScrubberWidget {
   private constantTimer: number | undefined;
   private constantDirty = false;
   private previewReady = false;
+  private previewStarted = false;
+  private previewFrame: number | null = null;
+  private previewTimer: number | undefined;
+  private settleTimer: number | undefined;
+  private settleGeneration = 0;
+  private settleDirty = false;
+  private dragging = false;
+  private releaseDrag = () => {
+    if (!this.dragging) return;
+    this.dragging = false;
+    this.scheduleSettle();
+  };
   private previewGeneration = 0;
   /**
    * Set while this widget is the one writing to the buffer, so the
@@ -174,6 +186,8 @@ export class ScrubberWidget {
   constructor(private readonly env: ScrubberEnv) {
     this.node = document.createElement("div");
     this.node.className = "code-scrubber";
+    window.addEventListener("pointerup", this.releaseDrag, true);
+    window.addEventListener("pointercancel", this.releaseDrag, true);
     // Clicks inside the popup must not bubble back into the editor, or
     // focusing the name field would re-run detection and close the popup.
     this.node.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -361,7 +375,8 @@ export class ScrubberWidget {
     // A collaborator may temporarily leave the shared shader invalid while
     // typing. Keep the popup and the last successfully compiled preview alive
     // in that case; a later remote edit will try this rebase again.
-    this.startPreview(this.env.compileSource(this.previewSource()), true);
+    if (this.previewStarted) this.startPreview(this.env.compileSource(this.previewSource()), true);
+    else this.env.recompile();
     this.render();
     this.show(span.line, span.startCol);
     return true;
@@ -463,13 +478,17 @@ export class ScrubberWidget {
       }
       // The shader takes the typed number the same way it takes a drag: the
       // stand-in is already compiled in, so this is the whole update.
-      this.env.setUniform(this.uniformName, this.values);
+      if (this.previewStarted && this.previewReady) this.env.setUniform(this.uniformName, this.values);
+      this.settleDirty = true;
+      this.scheduleSettle();
     }
     this.render();
   }
 
   /** Work out what a name is, and drive it in whichever way fits. */
   private openIdentifier(ident: Identifier): void {
+    this.cancelSettle();
+    this.settleDirty = false;
     const model = this.env.editor.getModel();
     if (!model) return;
     const source = model.getValue();
@@ -568,24 +587,41 @@ export class ScrubberWidget {
       target.via === "group" ? target.ident.name : PREVIEW_UNIFORM;
     this.previewReady = target.via === "group";
 
-    if (target.via === "declaration" && target.decl) {
-      this.startPreview(this.env.compileSource(
-        previewSourceForDeclared(source, target.decl, min, max, seed),
-      ));
-    } else if (target.via === "override") {
-      this.startPreview(this.env.compileSource(
-        previewSourceForOverride(source, target.ident.name, target.type, min, max, seed),
-      ));
-    }
-
     this.render();
     this.show(target.ident.line, target.ident.startCol);
+    if (target.via !== "group") this.schedulePreview(target, () => {
+      if (target.via === "declaration" && target.decl) {
+        this.startPreview(this.env.compileSource(
+          previewSourceForDeclared(source, target.decl, min, max, seed),
+        ));
+      } else if (target.via === "override") {
+        this.startPreview(this.env.compileSource(
+          previewSourceForOverride(source, target.ident.name, target.type, min, max, seed),
+        ));
+      }
+    });
+  }
+
+  private schedulePreview(target: Target, prepare: () => void): void {
+    if (this.previewFrame !== null) cancelAnimationFrame(this.previewFrame);
+    window.clearTimeout(this.previewTimer);
+    const generation = this.previewGeneration;
+    this.previewFrame = requestAnimationFrame(() => {
+      this.previewFrame = requestAnimationFrame(() => {
+        this.previewFrame = null;
+        this.previewTimer = window.setTimeout(() => {
+          this.previewTimer = undefined;
+          if (this.target === target && this.previewGeneration === generation) prepare();
+        }, SCRUB_DELAY_MS);
+      });
+    });
   }
 
   private startPreview(
     compilation: Promise<boolean>,
     preserveOnFailure = false,
   ): void {
+    this.previewStarted = true;
     const generation = ++this.previewGeneration;
     const wasReady = this.previewReady;
     if (!preserveOnFailure) this.previewReady = false;
@@ -603,7 +639,7 @@ export class ScrubberWidget {
         }
         this.previewReady = true;
         this.env.setUniform(this.uniformName, this.values);
-        this.render();
+        if (this.mode !== "preview" || this.target.kind === "identifier") this.render();
       },
       () => {
         if (generation !== this.previewGeneration || !this.target) return;
@@ -629,10 +665,13 @@ export class ScrubberWidget {
   }
 
   private open(target: Target): void {
+    this.cancelSettle();
+    this.settleDirty = false;
     const model = this.env.editor.getModel();
     if (!model) return;
 
     this.target = target;
+    this.previewStarted = false;
     this.baseSource = model.getValue();
     this.uniformName = PREVIEW_UNIFORM;
 
@@ -657,15 +696,7 @@ export class ScrubberWidget {
 
     if (promotable) {
       this.mode = "preview";
-      // Compile the stand-in, then push the literal's own value into it. The
-      // seeding is essential: `no-edit` keeps the uniform out of the tweak
-      // group, which is also what would have applied its annotated default, so
-      // without this it sits at GL's zero and the shader jumps to black the
-      // moment the popup opens.
-      this.startPreview(this.env.compileSource(this.previewSource()));
-      // Where the stand-in sits in the source we just compiled. Editing inside
-      // this span cannot invalidate that shader, because the span is exactly
-      // what the stand-in replaced — see previewCovers().
+      this.previewReady = false;
       const a = target.kind === "scalar" ? target.literal : target.vector;
       this.previewSpan = { line: a.line, startCol: a.startCol, endCol: a.endCol };
     } else {
@@ -680,6 +711,61 @@ export class ScrubberWidget {
       column: anchor.startCol,
     });
     this.show(anchor.line, anchor.startCol);
+    if (promotable) this.schedulePreview(target, () => this.beginLiteralPreview());
+  }
+
+  private beginLiteralPreview(): void {
+    if (this.previewStarted || !this.target || this.target.kind === "identifier") return;
+    const model = this.env.editor.getModel();
+    if (!model) return;
+    this.baseSource = model.getValue();
+    const span = this.target.kind === "scalar" ? this.target.literal : this.target.vector;
+    this.previewSpan = { line: span.line, startCol: span.startCol, endCol: span.endCol };
+    this.startPreview(this.env.compileSource(this.previewSource()));
+  }
+
+  private cancelSettle(): void {
+    window.clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
+    this.settleGeneration++;
+  }
+
+  private scheduleSettle(): void {
+    if (this.mode !== "preview" || !this.settleDirty || this.dragging) return;
+    const model = this.env.editor.getModel();
+    const target = this.target;
+    if (!model || !target || target.kind === "identifier") return;
+    this.cancelSettle();
+    const generation = this.settleGeneration;
+    const version = model.getVersionId();
+    const source = model.getValue();
+    const span = target.kind === "scalar" ? target.literal : target.vector;
+    const preview = target.kind === "scalar"
+      ? previewSourceForLiteral(source, target.literal, this.min, this.max)
+      : previewSourceForVector(source, target.vector, this.min, this.max);
+    const values = this.values.slice();
+    const uniform = this.uniformName;
+    this.settleTimer = window.setTimeout(() => {
+      this.settleTimer = undefined;
+      if (generation !== this.settleGeneration || model.isDisposed() || this.env.editor.getModel() !== model || model.getVersionId() !== version) return;
+      this.settleDirty = false;
+      void this.env.compileSource(preview).then((ready) => {
+        if (generation !== this.settleGeneration || model.isDisposed() || this.env.editor.getModel() !== model || model.getVersionId() !== version) return;
+        if (!ready) {
+          if (this.target === target) this.settleDirty = true;
+          return;
+        }
+        this.env.setUniform(uniform, values);
+        if (this.target === target && this.mode === "preview") {
+          this.previewStarted = true;
+          this.previewReady = true;
+          this.baseSource = source;
+          this.previewSpan = { line: span.line, startCol: span.startCol, endCol: span.endCol };
+        }
+      }).catch(() => {
+        if (generation === this.settleGeneration && this.target === target) this.settleDirty = true;
+      });
+    }, SCRUB_DELAY_MS);
   }
 
   private previewSource(): string {
@@ -695,6 +781,7 @@ export class ScrubberWidget {
 
   /** Apply a slider movement. */
   private onValue(index: number, v: number): void {
+    if (this.values[index] === v) return;
     this.values[index] = v;
 
     if (this.mode === "constant") return this.scrubConstant();
@@ -709,7 +796,12 @@ export class ScrubberWidget {
     // literal is rewritten as you drag. It is a quiet edit: the shader is
     // already being driven by the uniform, so recompiling here would only
     // throw away the preview and stutter the drag.
-    if (this.mode === "preview") this.writeLiteral(true);
+    if (this.mode === "preview") {
+      this.cancelSettle();
+      this.writeLiteral(true);
+      this.settleDirty = true;
+      if (!this.dragging) this.scheduleSettle();
+    }
   }
 
   /**
@@ -772,7 +864,7 @@ export class ScrubberWidget {
         this.constantDirty = false;
         this.env.recompile();
       },
-      CONSTANT_DRAG_DELAY_MS,
+      SCRUB_DELAY_MS,
     );
   }
 
@@ -795,7 +887,12 @@ export class ScrubberWidget {
       return;
     }
     if (this.mode !== "preview") return;
-    this.env.recompile();
+    const model = this.env.editor.getModel();
+    const target = this.target;
+    if (model && target && target.kind !== "identifier") {
+      const span = target.kind === "scalar" ? target.literal : target.vector;
+      if (!this.previewCovers(model.getValue(), span)) this.env.recompile();
+    }
   }
 
   private commitIdentifier(): void {
@@ -1130,7 +1227,7 @@ export class ScrubberWidget {
       slider.max = String(this.max);
       slider.step = String((this.max - this.min) / 1000 || 0.001);
       slider.value = String(v);
-      slider.disabled = !this.previewReady;
+      slider.disabled = !this.previewReady && this.mode !== "preview";
 
       // The readout is also the way in: a slider 150px wide cannot express
       // 0.0137, and the range you want is often not the range you have.
@@ -1139,9 +1236,14 @@ export class ScrubberWidget {
       field.type = "number";
       field.step = slider.step;
       field.value = formatFloat(v);
-      field.disabled = !this.previewReady;
+      field.disabled = !this.previewReady && this.mode !== "preview";
       field.title = "Type an exact value — one outside the range widens it";
 
+      slider.addEventListener("pointerdown", () => {
+        if (this.mode !== "preview") return;
+        this.cancelSettle();
+        this.dragging = true;
+      });
       slider.addEventListener("input", () => {
         const nv = parseFloat(slider.value);
         field.value = formatFloat(nv);
@@ -1149,6 +1251,7 @@ export class ScrubberWidget {
       });
       slider.addEventListener("change", () => {
         if (this.mode === "constant") this.flushConstant();
+        else if (!this.dragging) this.scheduleSettle();
       });
 
       // Live as you type, so the field drives the shader the way the slider
@@ -1226,6 +1329,11 @@ export class ScrubberWidget {
 
   /** Close, writing any scrubbed value back into the source. */
   hide(): void {
+    this.releaseDrag();
+    if (this.previewFrame !== null) cancelAnimationFrame(this.previewFrame);
+    this.previewFrame = null;
+    window.clearTimeout(this.previewTimer);
+    this.previewTimer = undefined;
     window.clearTimeout(this.constantTimer);
     this.previewGeneration++;
     // A bake already rewrote the text and recompiled; the target it describes
@@ -1241,10 +1349,14 @@ export class ScrubberWidget {
     this.pendingName = "";
     this.previewSpan = null;
     this.previewReady = false;
+    this.previewStarted = false;
     this.constantDirty = false;
   }
 
   dispose(): void {
     this.hide();
+    this.cancelSettle();
+    window.removeEventListener("pointerup", this.releaseDrag, true);
+    window.removeEventListener("pointercancel", this.releaseDrag, true);
   }
 }

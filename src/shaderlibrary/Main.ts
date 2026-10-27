@@ -2999,7 +2999,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       canvas: shaderCanvas,
       activeExperimentId: () => activeExperimentId,
     };
-    shaderCanvas.debugCheckGlError = true;
+    shaderCanvas.debugCheckGlError = new URLSearchParams(window.location.search).has("gl-debug");
     shaderCanvas.onGlError = (msg) => Debug.showError(msg);
   }
   shaderCanvas.onRecompileError = (msg) => {

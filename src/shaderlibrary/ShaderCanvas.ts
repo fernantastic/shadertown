@@ -2495,7 +2495,7 @@ void main() {
         labels, points, errors, error,
         pixels: combine(results.map((result) => result.instances ? result.instances[occurrence] : occurrence === 0 ? result : undefined)),
       })) : undefined;
-      return { labels, pixels, error, errors, points, instances, pending: results.some((result) => result.pending) };
+      return { labels, pixels, error, errors, points, instances, pending: results.some((result) => result.pending), warming: results.some((result) => result.warming) };
     } finally {
       this.program = previousProgram;
       this.shaderLineMap = lineMap;
