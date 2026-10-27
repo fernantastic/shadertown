@@ -693,7 +693,7 @@ function renderPointTests(tweaks: Tweaking): void {
   if (!probe) return;
   const escape = (value: string) => value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
   GUI.Header("Point tests");
-  GUI.Html("p.point-tests-help", "Test under the cursor with //point [expression] e.g. //point uv. Draw a distance circle with //point-circle distance, coordinates (vec2).");
+  GUI.Html("p.point-tests-help", "Test under the cursor with //point [expression] e.g. //point uv. Draw a distance circle with //point-circle distance, coordinates (vec2). Pin with (x, y) screen coordinates or a (vec2 expression). Use //line endpoint, endpoint for up to eight vec2 points, or //ray direction after a vec2 declaration; (origin) overrides the origin.");
   for (const [index, test] of probe.tests.entries()) {
     GUI.BeginGroup(`dbg_point_${index}`, "div.col.point-test");
     GUI.BeginGroup(`dbg_point_row_${index}`, "div.row.point-test-row");

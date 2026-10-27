@@ -2450,7 +2450,7 @@ void main() {
       const errors = combinePasses
         ? labels.map((_, index) => results.map((result) => result.errors?.[index]).find(Boolean))
         : results.flatMap((result) => result.labels.map((_, index) => result.errors?.[index] ?? result.error));
-      const pixels = results.some((result) => result.pixels) ? new Uint32Array(labels.length * 32) : undefined;
+      const pixels = results.some((result) => result.pixels) ? new Uint32Array(labels.length * 160) : undefined;
       if (pixels) {
         let offset = 0;
         for (const result of results) {
@@ -2461,6 +2461,8 @@ void main() {
             if (combinePasses && !data[metadata + 2] && pixels[labels.length * 16 + target + 2]) continue;
             pixels.set(data.subarray(index * 8, index * 8 + 4), target);
             pixels.set(data.subarray(metadata, metadata + 4), labels.length * 16 + target);
+            const positions = result.labels.length * 32 + index * 64;
+            pixels.set(data.subarray(positions, positions + 64), labels.length * 32 + target * 8);
           }
           offset += result.labels.length;
         }

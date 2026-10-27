@@ -20,13 +20,19 @@ export function instrumentPoints(source: string, disabled = new Set<number>()): 
       const index = labels.length;
       labels.push(marker.label);
       errors[index] = marker.error;
-      if (!marker.expression) return "";
+      if (!marker.expression || (marker.geometry && marker.error)) return "";
       let expression = marker.expression;
       if (disabled.has(index)) return "";
       expression = expression.replace(/\b(gl_FragCoord|vUV)\b/g, (name) => name === "vUV" ? "rouPointUV" : "rouPointCoord");
       const space = (marker.space ?? "(rouPointCoord.xy - 0.5 * rouPointResolution) / min(rouPointResolution.x, rouPointResolution.y)")
         .replace(/\b(gl_FragCoord|vUV)\b/g, (name) => name === "vUV" ? "rouPointUV" : "rouPointCoord");
-      const capture = `rouPointCapture(${index}, (${expression}));${marker.circle ? ` rouPointCircle(${index}, (${space}));` : ""}`;
+      const rewrite = (value: string) => value.replace(/\b(gl_FragCoord|vUV)\b/g, (name) => name === "vUV" ? "rouPointUV" : "rouPointCoord");
+      const vertices = marker.vertices ?? (marker.pinExpression ? [marker.pinExpression] : []);
+      const positions = vertices.map((value, vertex) => {
+        if (vertex === 0 && marker.coordinates) return `rouPointPosition(${index}, 0, vec2(${marker.coordinates.join(", ")}), true);`;
+        return `rouPointPosition(${index}, ${vertex}, (${rewrite(value)}), ${marker.geometry === "ray" && vertex === 1 ? "true" : "false"});`;
+      }).join(" ");
+      const capture = `rouPointCapture(${index}, (${expression}));${marker.circle ? ` rouPointCircle(${index}, (${space}));` : ""} ${positions}`;
       if (depth === 0) { globalCaptures.push(capture); return ""; }
       return capture;
     }
@@ -57,8 +63,13 @@ vec4 rouPointCoord;
 vec2 rouPointUV;
 uvec4 rouPointValues[${labels.length}];
 uvec4 rouPointTypes[${labels.length}];
+uvec4 rouPointPositions[${labels.length * 8}];
 layout(location = 0) out highp uvec4 rouPointOutput;
 ${overloads.join("\n")}
+void rouPointPosition(int index, int vertex, vec2 value, bool raw) {
+  vec2 position = raw ? value : vec2(0.5) + value * min(rouPointResolution.x, rouPointResolution.y) / rouPointResolution;
+  rouPointPositions[index * 8 + vertex] = uvec4(floatBitsToUint(position), 1u, 0u);
+}
 void rouPointCircle(int index, vec2 coordinates) {
   vec2 unitsPerPixel = vec2(length(dFdx(coordinates)), length(dFdy(coordinates)));
   if (rouPointTypes[index].x == 1u && rouPointTypes[index].y != 4u) {
@@ -77,10 +88,11 @@ void main() {
   rouPointCoord = vec4(rouPointBase + local, 0.5, 1.0);
   rouPointUV = rouPointCoord.xy / rouPointResolution;
   for (int i = 0; i < ${labels.length}; i++) { rouPointValues[i] = uvec4(0u); rouPointTypes[i] = uvec4(0u); }
+  for (int i = 0; i < ${labels.length * 8}; i++) rouPointPositions[i] = uvec4(0u);
   rouPointUserMain();
   ${globalCaptures.join("\n  ")}
   int index = int(gl_FragCoord.x) / 2;
-  rouPointOutput = gl_FragCoord.y < 2.0 ? rouPointValues[index] : rouPointTypes[index];
+  rouPointOutput = gl_FragCoord.y < 2.0 ? rouPointValues[index] : gl_FragCoord.y < 4.0 ? rouPointTypes[index] : rouPointPositions[index * 8 + (int(gl_FragCoord.y) - 4) / 2];
 }
 `,
   };
@@ -146,7 +158,7 @@ export class PointSampler {
   sample(source: string, x: number, y: number, size: { width: number; height: number }, request: boolean, key = "cursor") {
     const gl = this.gl;
     if (source !== this.rawSource) {
-      const canonical = pointCoordinateSource(source);
+      const canonical = pointCoordinateSource(source, true);
       if (canonical === this.source) {
         this.rawSource = source;
         const markers = pointMarkers(source);
@@ -217,7 +229,7 @@ export class PointSampler {
         result.error = "Could not allocate the point sampler.";
         return result;
       }
-      target = { texture, framebuffer, buffer, fence: null, pixels: new Uint32Array(this.labels.length * 32), result: new Uint32Array(this.labels.length * 32), ready: false, allocated: false, offset: { x: 0, y: 0 }, size: { ...size } };
+      target = { texture, framebuffer, buffer, fence: null, pixels: new Uint32Array(this.labels.length * 160), result: new Uint32Array(this.labels.length * 160), ready: false, allocated: false, offset: { x: 0, y: 0 }, size: { ...size } };
       this.targets.set(key, target);
     }
     if (target.ready) result.pixels = target.result;
@@ -240,6 +252,10 @@ export class PointSampler {
         const from = ((target.offset.y * width) + index * 2 + target.offset.x) * 4;
         target.result.set(target.pixels.subarray(from, from + 4), index * 8);
         target.result.set(target.pixels.subarray(from + width * 8, from + width * 8 + 4), width * 8 + index * 8);
+        for (let vertex = 0; vertex < 8; vertex++) {
+          const position = from + width * (16 + vertex * 8);
+          target.result.set(target.pixels.subarray(position, position + 4), this.labels.length * 32 + index * 64 + vertex * 8);
+        }
       }
       result.pixels = target.result;
       target.ready = true;
@@ -264,11 +280,11 @@ export class PointSampler {
       gl.bindTexture(gl.TEXTURE_2D, target.texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      if (!target.allocated) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, 4, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
+      if (!target.allocated) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, width, 20, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("Point render target is incomplete.");
-      gl.viewport(0, 0, width, 4);
+      gl.viewport(0, 0, width, 20);
       gl.clearBufferuiv(gl.COLOR, 0, new Uint32Array(4));
       const px = Math.max(0, Math.min(size.width - 1, Math.floor(x * size.width)));
       const py = Math.max(0, Math.min(size.height - 1, Math.floor(y * size.height)));
@@ -278,7 +294,7 @@ export class PointSampler {
       if (!target.allocated) gl.bufferData(gl.PIXEL_PACK_BUFFER, target.pixels.byteLength, gl.STREAM_READ);
       target.allocated = true;
       packing.forEach((name, index) => gl.pixelStorei(name, index === 0 ? 4 : 0));
-      gl.readPixels(0, 0, width, 4, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
+      gl.readPixels(0, 0, width, 20, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
       target.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       if (!target.fence) throw new Error("Could not queue the point sample.");
       gl.flush();
@@ -313,7 +329,20 @@ export type PointTest = {
 };
 
 type PointPin = { x: number; y: number; overlay: PointOverlay };
-type PointLabel = { text: string; color: string; radius?: [number, number] };
+type PointLabel = { text: string; color: string; radius?: [number, number]; path?: Array<[number, number]> };
+
+function pointPositions(sample: PointSample, index: number): Array<[number, number]> {
+  const pixels = sample.pixels;
+  if (!pixels) return [];
+  const floats = new Float32Array(pixels.buffer, pixels.byteOffset, pixels.length);
+  const positions: Array<[number, number]> = [];
+  for (let vertex = 0; vertex < 8; vertex++) {
+    const offset = sample.labels.length * 32 + index * 64 + vertex * 8;
+    if (!pixels[offset + 2] || !Number.isFinite(floats[offset]) || !Number.isFinite(floats[offset + 1])) break;
+    positions.push([floats[offset], floats[offset + 1]]);
+  }
+  return positions;
+}
 
 function pointRadius(sample: PointSample, index: number, rect: DOMRect): [number, number] | undefined {
   const pixels = sample.pixels;
@@ -384,15 +413,21 @@ class PointOverlay {
     this.circles.setAttribute("width", String(rect.width));
     this.circles.setAttribute("height", String(rect.height));
     (this.circlesPosition.effect as KeyframeEffect).setKeyframes({ left: [`${rect.left}px`, `${rect.left}px`], top: [`${rect.top}px`, `${rect.top}px`] });
-    const circles = labels.filter((label) => label.radius);
+    const circles = labels.filter((label) => label.radius || label.path);
     while (this.circles.childElementCount > circles.length) this.circles.lastElementChild!.remove();
     circles.forEach((label, index) => {
-      let circle = this.circles.children[index];
+      let circle: Element | null = this.circles.children.item(index);
+      const tag = label.path ? "polyline" : "ellipse";
+      if (circle && circle.localName !== tag) { circle.remove(); circle = null; }
       if (!circle) {
-        circle = document.createElementNS("http://www.w3.org/2000/svg", "ellipse");
-        this.circles.append(circle);
+        circle = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        this.circles.insertBefore(circle, this.circles.children[index] ?? null);
       }
       circle.setAttribute("class", label.color);
+      if (label.path) {
+        circle.setAttribute("points", label.path.map(([px, py]) => `${px - rect.left},${py - rect.top}`).join(" "));
+        return;
+      }
       circle.setAttribute("cx", String(x - rect.left));
       circle.setAttribute("cy", String(y - rect.top));
       circle.setAttribute("rx", String(label.radius![0]));
@@ -578,15 +613,16 @@ export class PointProbe {
     }
     if (this.pinning && !keys.includes(this.pinning)) this.cancelPinning();
     for (const [index, key] of keys.entries()) {
-      const coordinates = result.points?.[index]?.coordinates;
+      const reference = result.points?.[index];
       let pin = this.pins.get(key);
-      if (coordinates) {
+      const location = reference?.coordinates ?? (reference?.pinExpression || reference?.geometry ? hovered ? coordinates : [pin?.x ?? 0.5, pin?.y ?? 0.5] : undefined);
+      if (location) {
         if (!pin) {
-          pin = { x: coordinates[0], y: coordinates[1], overlay: new PointOverlay(true) };
+          pin = { x: location[0], y: location[1], overlay: new PointOverlay(true) };
           this.pins.set(key, pin);
         }
-        pin.x = coordinates[0];
-        pin.y = coordinates[1];
+        pin.x = location[0];
+        pin.y = location[1];
       } else if (pin) {
         pin.overlay.dispose();
         this.pins.delete(key);
@@ -595,21 +631,33 @@ export class PointProbe {
     }
     this.tests.splice(0, this.tests.length, ...result.labels.map((label, index) => ({
       key: keys[index], label, error: result.errors?.[index] ?? result.error ?? result.points?.[index]?.error ?? this.actionErrors.get(keys[index]),
-      pinned: this.pins.has(keys[index]), reference: result.points?.[index], busy: this.busy.has(keys[index]),
+      pinned: !!(result.points?.[index]?.coordinates || result.points?.[index]?.pinExpression), reference: result.points?.[index], busy: this.busy.has(keys[index]),
       color: pointColors[index % pointColors.length],
     })));
     const cursorLines: PointLabel[] = [];
     for (const [index, test] of this.tests.entries()) {
       const value = pointValue(result, index);
-      if (!test.pinned && !test.error) cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color, radius: pointRadius(result, index, rect) });
+      if (!test.pinned && !test.error && !test.reference?.geometry) cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color, radius: pointRadius(result, index, rect) });
       const pin = this.pins.get(test.key);
       if (!pin) continue;
       const pinned = this.sample(pin.x, pin.y, request, test.key);
       test.error = pinned.errors?.[index] ?? pinned.error ?? test.error;
-      const x = rect.left + pin.x * rect.width;
-      const y = rect.top + (1 - pin.y) * rect.height;
-      if (test.error || x < visible.left || x > visible.right || y < visible.top || y > visible.bottom) pin.overlay.hide();
-      else pin.overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(pinned, index) ?? "(sampling...)"}`, color: test.color, radius: pointRadius(pinned, index, rect) }], x, y, visible);
+      const reference = result.points?.[index];
+      const positions = pointPositions(pinned, index);
+      const origin = positions[0];
+      const x = rect.left + (origin?.[0] ?? pin.x) * rect.width;
+      const y = rect.top + (1 - (origin?.[1] ?? pin.y)) * rect.height;
+      let path = reference?.geometry ? positions.map(([px, py]): [number, number] => [rect.left + px * rect.width, rect.top + (1 - py) * rect.height]) : undefined;
+      if (reference?.geometry === "ray" && origin && positions[1]) {
+        const [dx, dy] = positions[1];
+        const length = Math.hypot(dx, dy);
+        if (length > 0) {
+          const distance = (Math.hypot(rect.width, rect.height) + Math.hypot(x - rect.left, y - rect.top)) / length;
+          path = [[x, y], [x + dx * distance, y - dy * distance]];
+        } else path = [[x, y], [x, y]];
+      }
+      if (test.error || ((reference?.pinExpression || reference?.geometry) && !origin) || (!path && (x < visible.left || x > visible.right || y < visible.top || y > visible.bottom))) pin.overlay.hide();
+      else pin.overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(pinned, index) ?? "(sampling...)"}`, color: test.color, radius: pointRadius(pinned, index, rect), path }], x, y, visible);
     }
     if (hovered && cursorLines.length) this.cursor.show(cursorLines, pointer.x, pointer.y, visible);
     else this.cursor.hide();

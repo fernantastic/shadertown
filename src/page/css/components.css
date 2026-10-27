@@ -2057,7 +2057,8 @@ button.icon-card:focus-visible {
     cursor: crosshair;
 }
 
-.point-probe-circles ellipse {
+.point-probe-circles ellipse,
+.point-probe-circles polyline {
     fill: none;
     stroke: var(--point-color);
     stroke-width: 1px;
