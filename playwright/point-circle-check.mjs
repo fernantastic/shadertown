@@ -6,9 +6,9 @@ page.on('pageerror',e=>console.log('PAGEERROR',e.message));
 const shader = `vec4 render(vec2 p) {
  p *= 1.568;
  float d1 = length(p) - 0.219;
- //point-circle d1, p
- //point-circle(0.75, 0.5) d1, p
- //point-circle 0.1
+ //circle d1, p
+ //circle(0.75, 0.5) d1, p
+ //circle 0.1
  //point p
  return vec4(vec3(d1 > 0.0 ? 0.1 : 0.9), 1.0);
 }

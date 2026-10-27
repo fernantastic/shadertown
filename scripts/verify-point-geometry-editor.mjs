@@ -15,8 +15,8 @@ const shader = `void main() {
   vec2 target = vec2(0.2, -0.1);
   vec2 direction = vec2(1., 0.);
   //point(v2)
-  vec2 start = vec2(-0.3, -0.1); //line target
-  vec2 origin = vec2(-0.1, 0.1); //ray direction
+  vec2 start = vec2(-0.3, -0.1); //line(target)
+  vec2 origin = vec2(-0.1, 0.1); //ray(direction)
   //point(uv.y, 0.1) uv
   //point(-0.1, 0.5) uv
   fragColor = vec4(uv, 0.1, 1.);
@@ -67,8 +67,8 @@ try {
     assert((await selected(index)).includes(index === 1 ? "//line(" : "//ray("));
     await rows.nth(index).getByRole("button", { name: "Unpin", exact: true }).click();
     await rows.nth(index).getByRole("button", { name: "Pin", exact: true }).waitFor();
-    assert.equal((await selected(index)).trim(), index === 1 ? "//line target" : "//ray direction");
-    assert.equal(await rows.nth(index).locator(".point-test-error").count(), 0, "Unpin restores the declaration origin");
+    assert.equal((await selected(index)).trim(), index === 1 ? "//line(target)" : "//ray(direction)");
+    assert.equal(await rows.nth(index).locator(".point-test-error").count(), 0, "Unpin restores the cursor origin");
   }
   checks.push("Line and ray implicit origins support pin and unpin with auto compile disabled");
   for (const expression of ["vec2(0.1, 0.2)", "undefinedPin", "uv.y, 0.1"]) {

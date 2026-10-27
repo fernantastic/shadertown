@@ -29,18 +29,18 @@ void main() {
   //point(vec2(0.5, 0.3)) uv
   //point(0.5, 0.3) uv
   //point(v2)
-  //point-circle(v2) distance, p
-  //point-circle(uv.y, 0.3) distance, p
-  //point-circle(0.3, n * 2.) distance, p
-  vec2 start = vec2(-0.3, -0.2); //line v2
-  //line(v2) vec2(0.2, -0.1), offsetPoint(vec2(0.2, 0.4))
-  //line(v2) vec2(-0.1), vec2(0.), vec2(0.1), vec2(0.2), vec2(0.3), vec2(0.4), vec2(0.5)
-  vec2 origin = vec2(-0.1, 0.1); //ray vec2(1., 0.)
-  //ray(v2) vec2(0., 1.)
-  //ray(v2) vec2(-1., -2.)
-  //ray(v2) vec2(0.)
-  //line(0.4, 0.2) vec2(0.2, 0.1)
-  //ray(0.4, 0.2) vec2(1., 1.)
+  //circle(v2) distance, p
+  //circle(uv.y, 0.3) distance, p
+  //circle(0.3, n * 2.) distance, p
+  //line(v2)
+  //line(v2, vec2(0.2, -0.1), offsetPoint(vec2(0.2, 0.4)))
+  //line(v2, vec2(-0.1), vec2(0.), vec2(0.1), vec2(0.2), vec2(0.3), vec2(0.4), vec2(0.5))
+  vec2 origin = vec2(-0.1, 0.1); //ray(vec2(1., 0.))
+  //ray(v2, vec2(0., 1.))
+  //ray(v2, vec2(-1., -2.))
+  //ray(v2, vec2(0.))
+  //line(vec2(0.4, 0.2), vec2(0.2, 0.1))
+  //ray(vec2(0.4, 0.2), vec2(1., 1.))
   /* //line unknown */
   fragColor = vec4(uv, 0.2, 1.);
 }`;
@@ -88,12 +88,12 @@ async function checkGeometry(page, name, x = 0.61, y = 0.37) {
   for (const point of result.points) assert(!point.error, `${name}: ${point.label}: ${point.error}`);
   const { width, height } = result.size;
   const uv = [(Math.min(width - 1, Math.floor(x * width)) + 0.5) / width, (Math.min(height - 1, Math.floor(y * height)) + 0.5) / height];
-  const position = ([px, py]) => [0.5 + px * Math.min(width, height) / width, 0.5 + py * Math.min(width, height) / height];
-  const expected = [[], [], [[-0.2, 0.1]], [[0.2, -0.4]], [[uv[0] - 0.5, uv[1] - 0.5]], [[uv[1], 0.3]], [[0.3, 0.2]], [[0.2, 0.1]], [[0.5, 0.3]], [], [[-0.2, 0.1]], [[-0.2, 0.1]], [[uv[1], 0.3]], [[0.3, 0.2]], [[-0.3, -0.2], [-0.2, 0.1]], [[-0.2, 0.1], [0.2, -0.1], [0.2, 0.1]], [[-0.2, 0.1], [-0.1, -0.1], [0, 0], [0.1, 0.1], [0.2, 0.2], [0.3, 0.3], [0.4, 0.4], [0.5, 0.5]], [[-0.1, 0.1], [1, 0]], [[-0.2, 0.1], [0, 1]], [[-0.2, 0.1], [-1, -2]], [[-0.2, 0.1], [0, 0]], [[0.4, 0.2], [0.2, 0.1]], [[0.4, 0.2], [1, 1]]];
+  const position = ([px, py]) => [px, py];
+  const expected = [[], [], [[-0.2, 0.1]], [[0.2, -0.4]], [[uv[0] - 0.5, uv[1] - 0.5]], [[uv[1], 0.3]], [[0.3, 0.2]], [[0.2, 0.1]], [[0.5, 0.3]], [], [[-0.2, 0.1]], [[-0.2, 0.1]], [[uv[1], 0.3]], [[0.3, 0.2]], [[uv[0], uv[1]], [-0.2, 0.1]], [[-0.2, 0.1], [0.2, -0.1], [0.2, 0.1]], [[-0.2, 0.1], [-0.1, -0.1], [0, 0], [0.1, 0.1], [0.2, 0.2], [0.3, 0.3], [0.4, 0.4], [0.5, 0.5]], [[uv[0], uv[1]], [1, 0]], [[-0.2, 0.1], [0, 1]], [[-0.2, 0.1], [-1, -2]], [[-0.2, 0.1], [0, 0]], [[0.4, 0.2], [0.2, 0.1]], [[0.4, 0.2], [1, 1]]];
   expected.forEach((vertices, index) => {
     assert.equal(result.points[index].positions.length, vertices.length, `${name}: position count ${index}`);
     vertices.forEach((vertex, point) => {
-      const normalized = (index >= 21 && point === 0) || (index >= 17 && index <= 20 && point === 1) || (index === 22 && point === 1) ? vertex : position(vertex);
+      const normalized = ((index === 14 || index === 17) && point === 0) || (index >= 21 && point === 0) || (index >= 17 && index <= 20 && point === 1) || (index === 22 && point === 1) ? vertex : position(vertex);
       normalized.forEach((value, axis) => near(result.points[index].positions[point][axis], value, `${name}: marker ${index}, vertex ${point}, axis ${axis}`));
     });
   });
@@ -102,7 +102,7 @@ async function checkGeometry(page, name, x = 0.61, y = 0.37) {
     assert.equal(result.points[index].circle, 1, `${name}: circle metadata`);
     near(result.points[index].value[0], 0.12, `${name}: circle distance`);
   }
-  await page.mouse.move(5, 5);
+  await page.mouse.move(result.visible.left + result.visible.width / 2, result.visible.top + result.visible.height / 2);
   await page.waitForFunction(() => document.querySelectorAll(".point-probe-pinned:not([hidden])").length >= 10);
   const overlays = await page.locator(".point-probe-pinned:not([hidden])").evaluateAll((elements) => elements.map((element) => {
     const dot = element.querySelector(".point-probe-dot").getBoundingClientRect();
@@ -125,7 +125,7 @@ async function checkGeometry(page, name, x = 0.61, y = 0.37) {
     const delta = [ray.path[1][0] - ray.path[0][0], ray.path[1][1] - ray.path[0][1]];
     assert.equal(Math.sign(delta[0]), Math.sign(dx), `${name}: forward ray x ${value}`);
     assert.equal(Math.sign(delta[1]), Math.sign(dy), `${name}: forward ray y ${value}`);
-    if (dx && dy) near(delta[1] / delta[0], dy / dx, `${name}: ray slope ${value}`);
+    if (dx && dy) near(delta[1] / delta[0], dy * image.height / (dx * image.width), `${name}: ray slope ${value}`);
   }
   for (const overlay of overlays.filter((overlay) => overlay.path)) {
     for (const key of ["left", "top", "width", "height"]) near(overlay.clip[key], result.visible[key], `${name}: geometry clip ${key}`, 0.1);
@@ -174,7 +174,7 @@ try {
       await load(page, `vec2 localPoint(vec2 p) {
         vec2 local = p * 0.5;
         //point(local) local
-        //line(local) p, vec2(0.2)
+        //line(local, p, vec2(0.2))
         return local;
       }
       void main() {
@@ -189,7 +189,7 @@ try {
       }`);
       const animated = await sample(page);
       assert(!animated.error && animated.points.every((point) => !point.error), "Function locals and loop locals compile");
-      const normalized = (value, axis) => 0.5 + value * Math.min(animated.size.width, animated.size.height) / (axis ? animated.size.height : animated.size.width);
+      const normalized = (value, axis) => value;
       [0.1, -0.2].forEach((value, axis) => near(animated.points[0].positions[0][axis], normalized(value, axis), "Function-local pin"));
       near(animated.points[2].positions[0][0], normalized(Math.sin(animated.points[2].value[0]) * 0.2, 0), "Uniform expression evaluated in the same sample", 0.0003);
       animated.points[3].positions[0].forEach((value, axis) => near(value, normalized(0.2, axis), "Loop pin retains final reached iteration"));
@@ -206,8 +206,8 @@ try {
       }
       #ifdef USE_SECOND_PASS
       void main_pass_two() {
-        //line(vec2(0.1)) vec2(0.2), vec2(0.3)
-        //ray(vec2(0.1)) vec2(-1., 2.)
+        //line(vec2(0.1), vec2(0.2), vec2(0.3))
+        //ray(vec2(0.1), vec2(-1., 2.))
         fragColor = vec4(0.2);
       }
       #endif`;
@@ -232,7 +232,7 @@ try {
       }
       await page.evaluate(() => window.__hatchi.canvas.loadShaderChain([
         { name: "buffer", source: "void main() {\n //point(vec2(-0.1)) vec2(0.2)\n fragColor = vec4(0.1);\n}" },
-        { name: "image", source: "void main() {\n //line(vec2(0.1)) vec2(0.2), vec2(0.3)\n //ray(vec2(-0.2)) vec2(1., -1.)\n fragColor = vec4(0.2);\n}" },
+        { name: "image", source: "void main() {\n //line(vec2(0.1), vec2(0.2), vec2(0.3))\n //ray(vec2(-0.2), vec2(1., -1.))\n fragColor = vec4(0.2);\n}" },
       ]));
       const chain = await sample(page);
       assert(!chain.error, chain.error);
@@ -244,9 +244,9 @@ try {
         //point(vec2(0.1)) uv
         //point(undefinedName) uv
         //point(0.3) uv
-        //line(vec2(0.)) vec2(0.1), vec2(0.2), vec2(0.3), vec2(0.4), vec2(0.5), vec2(0.6), vec2(0.7), vec2(0.8)
-        //ray(vec2(0.)) vec2(1.), vec2(2.)
-        //line(vec2(0.)) 0.3
+        //line(vec2(0.), vec2(0.1), vec2(0.2), vec2(0.3), vec2(0.4), vec2(0.5), vec2(0.6), vec2(0.7), vec2(0.8))
+        //ray(vec2(0.), vec2(1.), vec2(2.))
+        //line(vec2(0.), 0.3)
         //point(vec2(0.1) uv
         //point(-0.1, 0.5) uv
         if (uv.x < 0.) {
@@ -266,7 +266,7 @@ try {
       await checkGeometry(page, `dpr-${dpr}-error-recovery`);
       await load(page, shader.replace("//point(v2) uv", "//point(vec2(0.1, -0.2)) uv"));
       const editedPin = await sample(page);
-      const editedPosition = [0.5 + 0.1 * Math.min(editedPin.size.width, editedPin.size.height) / editedPin.size.width, 0.5 - 0.2 * Math.min(editedPin.size.width, editedPin.size.height) / editedPin.size.height];
+      const editedPosition = [0.1, -0.2];
       editedPosition.forEach((value, axis) => near(editedPin.points[2].positions[0][axis], value, "Changing only the GLSL pin recompiles the capture"));
       reports.push({ name: `dpr-${dpr}-pin-edit`, result: editedPin });
     } finally {

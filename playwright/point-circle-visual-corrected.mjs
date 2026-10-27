@@ -6,7 +6,7 @@ const page = await context.newPage();
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 await mkdir('playwright/point-circle-target/corrected',{recursive:true});
 const original = (await (await context.request.get('http://127.0.0.1:8790/api/sketches/qrjdj')).json()).sketch;
-const response = await context.request.post('http://127.0.0.1:8790/api/sketches', {data:{title:'Disposable qrjdj circle coordinate check',shader:original.shader.replace('//point-circle d','//point-circle d, p'),tweaks:original.tweaks}});
+const response = await context.request.post('http://127.0.0.1:8790/api/sketches', {data:{title:'Disposable qrjdj circle coordinate check',shader:original.shader.replace('//circle d','//circle d, p'),tweaks:original.tweaks}});
 if(!response.ok())throw Error(await response.text());
 const copy=(await response.json()).sketch;
 try {

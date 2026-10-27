@@ -11,11 +11,11 @@ await mkdir("playwright/point-circle", { recursive: true });
 const shader = `vec4 render(vec2 p) {
     p *= 1.568;
     float d1 = length(p) - 0.219;
-    //point-circle d1, p
-    //point-circle(0.75, 0.5) d1, p
-    //point-circle 0.1
+    //circle d1, p
+    //circle(0.75, 0.5) d1, p
+    //circle 0.1
     //point p
-    //point-circle vec2(0.2, 0.3), p
+    //circle vec2(0.2, 0.3), p
     return vec4(vec3(d1 > 0.0 ? 0.1 : 0.9), 1.0);
 }
 void main() {
@@ -37,7 +37,7 @@ async function verify(page, name, x) {
   await page.waitForTimeout(350);
   const rect = await geometry(page);
   await page.mouse.move(rect.left + x * rect.width, rect.top + 0.5 * rect.height);
-  await page.waitForFunction(() => document.querySelector(".point-probe:not(.point-probe-pinned):not([hidden]) svg")?.childElementCount === 2);
+  await page.waitForFunction(() => document.querySelector(".point-probe:not(.point-probe-pinned):not([hidden]) svg")?.querySelectorAll("ellipse").length === 2);
   await page.waitForTimeout(250);
   const state = await page.evaluate(() => {
     const overlays = [...document.querySelectorAll(".point-probe:not([hidden])")];
@@ -50,7 +50,7 @@ async function verify(page, name, x) {
   const expected = Math.abs(distance) / 1.568 * Math.min(rect.width, rect.height);
   for (const key of ["rx", "ry"]) {
     assert(Math.abs(cursor.circles[0][key] - expected) < 0.1, `${name}: scaled SDF ${key}`);
-    assert(Math.abs(cursor.circles[1][key] - 0.1 * Math.min(rect.width, rect.height)) < 0.1, `${name}: default units ${key}`);
+    assert(Math.abs(cursor.circles[1][key] - 0.1 * (key === "rx" ? rect.width : rect.height)) < 0.1, `${name}: default units ${key}`);
   }
   assert.equal(cursor.circles.length, 2, `${name}: vectors do not draw circles`);
   assert(Math.abs(cursor.circles[0].cx - x * rect.width) < 0.1, `${name}: center tracks cursor`);

@@ -16,6 +16,8 @@
  * Pure functions over text: no editor, no DOM. ScrubberWidget drives them.
  */
 
+import { drawingAnnotation } from "./PointMarkers";
+
 /** A numeric literal found in the source, located for editing. */
 export interface NumericLiteral {
   /** 1-based, matching Monaco's line/column convention. */
@@ -87,8 +89,9 @@ function codeEndOf(line: string): number {
 function debugExpressionStart(line: string): number | null {
   const marker = /^[\t ]*\/\/\s*graph[\t ]+/.exec(line);
   if (marker) return marker[0].length;
-  const point = /\/\/\s*point\b/.exec(line);
-  return point && point.index === line.indexOf("//") ? point.index + point[0].length : null;
+  const comment = line.indexOf("//");
+  const drawing = comment < 0 ? null : drawingAnnotation(line.slice(comment));
+  return drawing ? comment + drawing.header.length : null;
 }
 
 /**

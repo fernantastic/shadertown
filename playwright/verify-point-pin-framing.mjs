@@ -9,7 +9,7 @@ const shader=`void main() {
  vec2 p = (gl_FragCoord.xy - 0.5 * u_resolution) / min(u_resolution.x, u_resolution.y);
  float d = length(p) - 0.18;
  //point p
- //point-circle d, p
+ //circle d, p
  fragColor = vec4(mix(vec3(0.12,0.08,0.16),vec3(0.2,0.8,0.65),1.0-smoothstep(-0.002,0.002,d)),1.0);
 }`;
 async function state(page){return page.evaluate(()=>{
@@ -18,7 +18,7 @@ async function state(page){return page.evaluate(()=>{
  const c=window.__hatchi.canvas; const crop=window.testCrop;
  const image=crop?{left:out.left+crop.x*out.width/canvas.width,top:out.top+(canvas.height-crop.y-crop.h)*out.height/canvas.height,width:crop.w*out.width/canvas.width,height:crop.h*out.height/canvas.height}:out;
  const left=Math.max(out.left,image.left),top=Math.max(out.top,image.top),right=Math.min(out.left+out.width,image.left+image.width),bottom=Math.min(out.top+out.height,image.top+image.height);
- return {image,visible:{left,top,width:Math.max(0,right-left),height:Math.max(0,bottom-top)},points:c.samplePoints(.5,.5,false).points?.map(({coordinates,circle})=>({coordinates,circle})),overlays:[...document.querySelectorAll('.point-probe-pinned')].map(n=>{const dot=n.querySelector('.point-probe-dot').getBoundingClientRect();const svg=n.querySelector('svg').getBoundingClientRect();const e=n.querySelector('ellipse');return {hidden:n.hidden,text:n.textContent,x:dot.left+dot.width/2,y:dot.top+dot.height/2,clip:{left:svg.left,top:svg.top,width:svg.width,height:svg.height},radius:e?{x:Number(e.getAttribute('rx')),y:Number(e.getAttribute('ry'))}:null};})};
+ return {image,visible:{left,top,width:Math.max(0,right-left),height:Math.max(0,bottom-top)},points:c.samplePoints(.5,.5,false).points?.map(({coordinates,circle})=>({coordinates,circle})),overlays:[...document.querySelectorAll('.point-probe-pinned')].map(n=>{const dot=n.querySelector('.point-probe-dot').getBoundingClientRect();const svg=n.querySelector('svg').getBoundingClientRect();const e=n.querySelector('ellipse');return {hidden:n.hidden,labelHidden:n.querySelector(".point-probe-values").hidden,dotClipped:n.querySelector("svg").contains(n.querySelector(".point-probe-dot")),text:n.textContent,x:dot.left+dot.width/2,y:dot.top+dot.height/2,clip:{left:svg.left,top:svg.top,width:svg.width,height:svg.height},radius:e?{x:Number(e.getAttribute('rx')),y:Number(e.getAttribute('ry'))}:null};})};
 });}
 async function check(page,name){
  await page.waitForTimeout(700);
@@ -26,8 +26,7 @@ async function check(page,name){
  for(let i=0;i<2;i++){
  const [u,v]=s.points[i].coordinates;const x=s.image.left+u*s.image.width,y=s.image.top+(1-v)*s.image.height;
  const visible=x>=s.visible.left&&x<=s.visible.left+s.visible.width&&y>=s.visible.top&&y<=s.visible.top+s.visible.height;
- const o=s.overlays.find(overlay=>overlay.text.startsWith(i===0?'p ':'d '));assert.equal(!o.hidden,visible,`${name}: visibility ${i}`);
- if(!visible)continue;
+ const o=s.overlays.find(overlay=>overlay.text.startsWith(i===0?'p ':'d '));assert.equal(o.hidden,false,`${name}: geometry remains available for clipping ${i}`);assert.equal(!o.labelHidden,i===0&&visible,`${name}: label visibility ${i}`);assert(o.dotClipped,`${name}: dot shares the geometry clip ${i}`);
  assert(Math.abs(o.x-x)<0.1&&Math.abs(o.y-y)<0.1,`${name}: pin center ${i}`);
  if(i===1){const d=Number(/d \(([^)]+)\)/.exec(o.text)[1]);const r=Math.abs(d)*Math.min(s.image.width,s.image.height);assert(o.radius&&Math.abs(o.radius.x-r)<0.15&&Math.abs(o.radius.y-r)<0.15,`${name}: radius uses full image dimensions`);assert(Math.abs(o.clip.width-s.visible.width)<0.1&&Math.abs(o.clip.left-s.visible.left)<0.1,`${name}: circle clipping`);}
  }
