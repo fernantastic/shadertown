@@ -2,6 +2,7 @@ export type PointMarker = {
   label: string;
   expression: string;
   circle?: boolean;
+  showPoint?: boolean;
   geometry?: "line" | "ray";
   pinExpression?: string;
   vertices?: string[];
@@ -21,14 +22,15 @@ export type PointReference = PointMarker & {
   lines: Array<[number, string]>;
 };
 
-const drawingAnnotations: Record<string, Pick<PointMarker, "circle" | "geometry">> = {
-  point: {},
+const drawingAnnotations: Record<string, Pick<PointMarker, "circle" | "geometry" | "showPoint">> = {
+  point: { showPoint: true },
   circle: { circle: true },
+  "circle-and-point": { circle: true, showPoint: true },
   line: { geometry: "line" },
   ray: { geometry: "ray" },
 };
 
-export function drawingAnnotation(text: string): ({ header: string } & Pick<PointMarker, "circle" | "geometry">) | null {
+export function drawingAnnotation(text: string): ({ header: string } & Pick<PointMarker, "circle" | "geometry" | "showPoint">) | null {
   const match = /^\/\/\s*([a-z][\w-]*)\b/.exec(text);
   if (!match || !Object.prototype.hasOwnProperty.call(drawingAnnotations, match[1])) return null;
   return { header: match[0], ...drawingAnnotations[match[1]] };
@@ -64,6 +66,7 @@ export function pointMarkers(source: string): PointMarker[] {
       column: start - lineStart + 1, text: token[0],
     };
     marker.circle = header.circle;
+    marker.showPoint = header.showPoint;
     marker.geometry = header.geometry;
     let rest = token[0].slice(header.header.length);
     let arguments_: string[] | undefined;

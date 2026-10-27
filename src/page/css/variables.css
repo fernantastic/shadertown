@@ -58,6 +58,9 @@
     --popup-backdrop-tile-size: 38px 45px;
     --popup-layer: 2147483647;
     --point-probe-dot-size: 18px;
+    --point-probe-circle-stroke-width: 1.5px;
+    --point-probe-circle-dash-length: 6px;
+    --point-probe-circle-dash-gap: 4px;
     --point-probe-pin-size: var(--point-probe-dot-size);
     --point-probe-font-size: calc(var(--font-size-small) * 1.26);
     --point-color-0: #ff9ba9;

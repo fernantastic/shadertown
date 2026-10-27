@@ -394,7 +394,7 @@ export type PointTest = {
 };
 
 type PointPin = { x: number; y: number; overlays: PointOverlay[] };
-type PointLabel = { text: string; color: string; radius?: [number, number]; path?: Array<[number, number]>; details?: boolean };
+type PointLabel = { text: string; color: string; radius?: [number, number]; negative?: boolean; path?: Array<[number, number]>; details?: boolean };
 
 function pointPositions(sample: PointSample, index: number): Array<[number, number]> {
   const pixels = sample.pixels;
@@ -409,7 +409,7 @@ function pointPositions(sample: PointSample, index: number): Array<[number, numb
   return positions;
 }
 
-function pointRadius(sample: PointSample, index: number, rect: DOMRect): [number, number] | undefined {
+function pointRadius(sample: PointSample, index: number, rect: DOMRect): Pick<PointLabel, "radius" | "negative"> | undefined {
   const pixels = sample.pixels;
   if (!pixels) return;
   const offset = index * 8;
@@ -417,9 +417,10 @@ function pointRadius(sample: PointSample, index: number, rect: DOMRect): [number
   if (!pixels[metadata + 2] || !pixels[metadata + 3]) return;
   const floats = new Float32Array(pixels.buffer, pixels.byteOffset, pixels.length);
   const kind = pixels[metadata + 1];
-  const distance = Math.abs(kind === 1 ? floats[offset] : kind === 2 ? new Int32Array(pixels.buffer, pixels.byteOffset, pixels.length)[offset] : pixels[offset]);
+  const value = kind === 1 ? floats[offset] : kind === 2 ? new Int32Array(pixels.buffer, pixels.byteOffset, pixels.length)[offset] : pixels[offset];
+  const distance = Math.abs(value);
   const radius: [number, number] = [distance * floats[offset + 1] * rect.width, distance * floats[offset + 2] * rect.height];
-  if (radius.every((value) => Number.isFinite(value) && value > 0)) return radius;
+  if (radius.every((value) => Number.isFinite(value) && value > 0)) return { radius, negative: value < 0 };
 }
 const pointColors = ["point-color-3", "point-color-0", "point-color-5", "point-color-2", "point-color-4", "point-color-1"];
 
@@ -514,7 +515,7 @@ class PointOverlay {
         circle = document.createElementNS("http://www.w3.org/2000/svg", tag);
         this.shapes.insertBefore(circle, this.shapes.children[index] ?? null);
       }
-      this.attribute(circle, "class", label.color);
+      this.attribute(circle, "class", label.negative ? `${label.color} point-probe-negative` : label.color);
       if (label.path) {
         this.attribute(circle, "points", label.path.map(([px, py]) => `${px - rect.left},${py - rect.top}`).join(" "));
         return;
@@ -742,7 +743,7 @@ export class PointProbe {
         for (const instance of result.instances ?? [result]) {
           if (!instance.pixels?.[instance.labels.length * 16 + index * 8 + 2]) continue;
           const value = pointValue(instance, index);
-          cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color, radius: pointRadius(instance, index, rect), details: !test.reference?.circle });
+          cursorLines.push({ text: `${test.label.slice(0, 5)} ${value ?? "(sampling...)"}`, color: test.color, ...pointRadius(instance, index, rect), details: test.reference?.showPoint ?? !test.reference?.circle });
         }
       }
       const pin = this.pins.get(test.key);
@@ -777,7 +778,7 @@ export class PointProbe {
           } else path = [[x, y], [x, y]];
         }
         if ((pinned.instances && !instance.pixels?.[instance.labels.length * 16 + index * 8 + 2]) || (!test.pinned && !hovered) || test.error || ((reference?.pinExpression || reference?.geometry) && !origin)) overlay.hide();
-        else overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(instance, index) ?? "(sampling...)"}`, color: test.color, radius: pointRadius(instance, index, rect), path, details: !reference?.circle && !reference?.geometry }], x, y, visible);
+        else overlay.show([{ text: `${test.label.slice(0, 5)} ${pointValue(instance, index) ?? "(sampling...)"}`, color: test.color, ...pointRadius(instance, index, rect), path, details: reference?.showPoint ?? (!reference?.circle && !reference?.geometry) }], x, y, visible);
       }
     }
     if (hovered && cursorLines.length) this.cursor.show(cursorLines, pointer.x, pointer.y, visible);

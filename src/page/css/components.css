@@ -2064,3 +2064,12 @@ button.icon-card:focus-visible {
     stroke-width: 1px;
     vector-effect: non-scaling-stroke;
 }
+
+.point-probe-circles ellipse {
+    stroke-width: var(--point-probe-circle-stroke-width);
+}
+
+.point-probe-circles ellipse.point-probe-negative {
+    stroke-dasharray: var(--point-probe-circle-dash-length) var(--point-probe-circle-dash-gap);
+    stroke-linecap: round;
+}
