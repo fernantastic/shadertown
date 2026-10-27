@@ -1,11 +1,13 @@
 import { pointMarkers, pointCoordinateSource, canvasPointCoordinates, type PointReference } from "./PointMarkers";
 
 export type PointSource = { source: string; labels: string[]; errors: Array<string | undefined> };
+export type PointCompilation = { poll: () => WebGLProgram | null; cancel: () => void };
 type PointDraw = (program: WebGLProgram, base: [number, number], size: { width: number; height: number }) => void;
 
 export function instrumentPoints(source: string, disabled = new Set<number>()): PointSource {
   const labels: string[] = [];
   const markers = new Map(pointMarkers(source).map((marker) => [marker.start, marker]));
+  const vertexCount = Math.max(1, ...Array.from(markers.values(), (marker) => marker.vertices?.length ?? (marker.pinExpression ? 1 : 0)));
   const errors: Array<string | undefined> = [];
   const globalCaptures: string[] = [];
   let depth = 0;
@@ -68,12 +70,12 @@ uvec4 rouPointValues[${labels.length}];
 uvec4 rouPointTypes[${labels.length}];
 int rouPointCounts[${labels.length}];
 int rouPointOccurrence;
-uvec4 rouPointPositions[${labels.length * 8}];
+uvec4 rouPointPositions[${labels.length * vertexCount}];
 layout(location = 0) out highp uvec4 rouPointOutput;
 ${overloads.join("\n")}
 void rouPointPosition(int index, int vertex, vec2 value) {
   if (rouPointOccurrence != 0 && rouPointCounts[index] != rouPointOccurrence) return;
-  rouPointPositions[index * 8 + vertex] = uvec4(floatBitsToUint(value), 1u, 0u);
+  rouPointPositions[index * ${vertexCount} + vertex] = uvec4(floatBitsToUint(value), 1u, 0u);
 }
 void rouPointCircle(int index, vec2 coordinates) {
   if (rouPointOccurrence != 0 && rouPointCounts[index] != rouPointOccurrence) return;
@@ -95,18 +97,19 @@ void main() {
   rouPointCoord = vec4(rouPointBase + local, 0.5, 1.0);
   rouPointUV = rouPointCoord.xy / rouPointResolution;
   for (int i = 0; i < ${labels.length}; i++) { rouPointValues[i] = uvec4(0u); rouPointTypes[i] = uvec4(0u); rouPointCounts[i] = 0; }
-  for (int i = 0; i < ${labels.length * 8}; i++) rouPointPositions[i] = uvec4(0u);
+  for (int i = 0; i < ${labels.length * vertexCount}; i++) rouPointPositions[i] = uvec4(0u);
   rouPointUserMain();
   ${globalCaptures.join("\n  ")}
   if (rouPointOccurrence == 0) for (int i = 0; i < ${labels.length}; i++) rouPointTypes[i].z = uint(rouPointCounts[i]);
   int index = (int(gl_FragCoord.x) / 2) % ${labels.length};
-  rouPointOutput = gl_FragCoord.y < 2.0 ? rouPointValues[index] : gl_FragCoord.y < 4.0 ? rouPointTypes[index] : rouPointPositions[index * 8 + (int(gl_FragCoord.y) - 4) / 2];
+  rouPointOutput = uvec4(0u);
+  ${Array.from({ length: labels.length }, (_, index) => `if (index == ${index}) { if (gl_FragCoord.y < 2.0) rouPointOutput = rouPointValues[${index}]; else if (gl_FragCoord.y < 4.0) rouPointOutput = rouPointTypes[${index}]; ${Array.from({ length: vertexCount }, (_, vertex) => `else if (gl_FragCoord.y < ${6 + vertex * 2}.0) rouPointOutput = rouPointPositions[${index * vertexCount + vertex}];`).join(" ")} }`).join("\n  ")}
 }
 `,
   };
 }
 
-export type PointSample = { instances?: PointSample[]; points?: PointReference[]; labels: string[]; pixels?: Uint32Array; error?: string; errors?: Array<string | undefined> };
+export type PointSample = { pending?: boolean; instances?: PointSample[]; points?: PointReference[]; labels: string[]; pixels?: Uint32Array; error?: string; errors?: Array<string | undefined> };
 type PointTarget = {
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
@@ -131,10 +134,11 @@ export class PointSampler {
   private captureErrors: Array<string | undefined> = [];
   private program: WebGLProgram | null = null;
   private targets = new Map<string, PointTarget>();
+  private pending: { compilation: PointCompilation; instrumented: PointSource; disabled: Set<number> } | null = null;
 
   constructor(
     private gl: WebGL2RenderingContext,
-    private compile: (source: string) => WebGLProgram,
+    private compile: (source: string) => PointCompilation,
     private release: (program: WebGLProgram) => void,
     private draw: PointDraw,
   ) {}
@@ -142,7 +146,8 @@ export class PointSampler {
   setDraw(draw: PointDraw): void { this.draw = draw; }
 
   reset(): void {
-    const gl = this.gl;
+    this.pending?.compilation.cancel();
+    this.pending = null;
     if (this.program) this.release(this.program);
     for (const key of this.targets.keys()) this.releaseSample(key);
     this.program = null;
@@ -174,45 +179,23 @@ export class PointSampler {
         const markers = pointMarkers(source);
         this.errors = markers.map((marker, index) => marker.error ?? this.captureErrors[index]);
       } else {
-        this.reset();
+        this.pending?.compilation.cancel();
+        this.pending = null;
         this.source = canonical;
         this.rawSource = source;
+        this.error = undefined;
+        this.captureErrors = [];
         try {
-          let instrumented = instrumentPoints(source);
+          const instrumented = instrumentPoints(source);
           this.labels = instrumented.labels;
           this.errors = instrumented.errors;
           if (this.labels.length) {
             if (this.labels.length * 2 > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error("Too many point markers.");
-            const disabled = new Set<number>();
-            for (;;) {
-              try {
-                this.program = this.compile(instrumented.source);
-                break;
-              } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                const lines = instrumented.source.split("\n");
-                const failures = new Map<number, string[]>();
-                for (const diagnostic of message.split("\n")) {
-                  const line = /(?:ERROR:\s*)?0:(\d+):/.exec(diagnostic);
-                  if (!line) continue;
-                  const sourceLine = lines[Number(line[1]) - 1] ?? "";
-                  for (const capture of sourceLine.matchAll(/rouPointCapture\((\d+),/g)) {
-                    const index = Number(capture[1]);
-                    if (disabled.has(index)) continue;
-                    const messages = failures.get(index) ?? [];
-                    messages.push(diagnostic.replace(/(?:ERROR:\s*)?0:\d+:\s*/, "").trim());
-                    failures.set(index, messages);
-                  }
-                }
-                if (!failures.size) throw error;
-                for (const [index, messages] of failures) {
-                  disabled.add(index);
-                  this.errors[index] = [...new Set(messages)].join("\n");
-                  this.captureErrors[index] = this.errors[index];
-                }
-                instrumented = instrumentPoints(source, disabled);
-              }
-            }
+            this.pending = { compilation: this.compile(instrumented.source), instrumented, disabled: new Set() };
+          } else {
+            if (this.program) this.release(this.program);
+            this.program = null;
+            for (const key of this.targets.keys()) this.releaseSample(key);
           }
         } catch (error) {
           this.error = error instanceof Error ? error.message : String(error);
@@ -220,8 +203,52 @@ export class PointSampler {
         }
       }
     }
-    const result: PointSample = { labels: this.labels, error: this.error, errors: this.errors };
-    if (this.error || !this.program || !this.labels.length) return result;
+    const pending = this.pending;
+    if (pending) {
+      try {
+        const program = pending.compilation.poll();
+        if (program) {
+          if (this.program) this.release(this.program);
+          for (const key of this.targets.keys()) this.releaseSample(key);
+          this.program = program;
+          this.pending = null;
+        }
+      } catch (error) {
+        pending.compilation.cancel();
+        this.pending = null;
+        const message = error instanceof Error ? error.message : String(error);
+        const lines = pending.instrumented.source.split("\n");
+        const failures = new Map<number, string[]>();
+        for (const diagnostic of message.split("\n")) {
+          const line = /(?:ERROR:\s*)?0:(\d+):/.exec(diagnostic);
+          if (!line) continue;
+          const sourceLine = lines[Number(line[1]) - 1] ?? "";
+          for (const capture of sourceLine.matchAll(/rouPointCapture\((\d+),/g)) {
+            const index = Number(capture[1]);
+            if (pending.disabled.has(index)) continue;
+            const messages = failures.get(index) ?? [];
+            messages.push(diagnostic.replace(/(?:ERROR:\s*)?0:\d+:\s*/, "").trim());
+            failures.set(index, messages);
+          }
+        }
+        if (!failures.size) this.error = message;
+        else {
+          for (const [index, messages] of failures) {
+            pending.disabled.add(index);
+            this.errors[index] = [...new Set(messages)].join("\n");
+            this.captureErrors[index] = this.errors[index];
+          }
+          try {
+            const instrumented = instrumentPoints(source, pending.disabled);
+            this.pending = { compilation: this.compile(instrumented.source), instrumented, disabled: pending.disabled };
+          } catch (error) {
+            this.error = error instanceof Error ? error.message : String(error);
+          }
+        }
+      }
+    }
+    const result: PointSample = { labels: this.labels, error: this.error, errors: this.errors, pending: !!this.pending };
+    if (this.pending || this.error || !this.program || !this.labels.length) return result;
     let target = this.targets.get(key);
     if (target && (target.size.width !== size.width || target.size.height !== size.height)) {
       this.releaseSample(key);
@@ -636,6 +663,7 @@ export class PointProbe {
     if (request) this.lastSample = now;
     const coordinates = hovered ? canvasPointCoordinates(pointer.x, pointer.y, rect) : [0.5, 0.5];
     const result = this.sample(coordinates[0], coordinates[1], !!hovered && request, "cursor");
+    if (result.pending) return;
     const occurrences = new Map<string, number>();
     const keys = result.labels.map((label) => {
       const occurrence = occurrences.get(label) ?? 0;
@@ -689,6 +717,7 @@ export class PointProbe {
       const sampled = !test.pinned || (reference?.pinExpression && hovered) ? result : pinnedSamples.get(location) ?? this.sample(pin.x, pin.y, request, test.key);
       if (sampled !== result) pinnedSamples.set(location, sampled);
       const pinned = reference?.pinExpression && !sampled.pixels && result.pixels ? result : sampled;
+      if (pinned.pending) continue;
       test.error = pinned.errors?.[index] ?? pinned.error ?? test.error;
       const instances = pinned.instances ?? [pinned];
       while (pin.overlays.length > instances.length) pin.overlays.pop()!.dispose();

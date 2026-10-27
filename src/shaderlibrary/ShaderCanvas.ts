@@ -2407,20 +2407,38 @@ void main() {
           });
         }
       }
+      while (this._pointSamplers.length > stages.length) this._pointSamplers.pop()!.reset();
       const results = stages.map((stage, index) => {
         let sampler = this._pointSamplers[index];
         if (!sampler) {
           sampler = new PointSampler(gl,
             (source) => {
-              const previousMap = this.shaderLineMap;
-              this.shaderLineMap = [];
-              try {
-                const program = this.compileProgram(VERT_SOURCE, source);
-                this._previewPrograms.add(program);
-                return program;
-              } finally {
-                this.shaderLineMap = previousMap;
-              }
+              const pending = this.createProgramAsync(VERT_SOURCE, source);
+              let active = true;
+              const cancel = () => {
+                if (!active) return;
+                active = false;
+                gl.deleteShader(pending.vs);
+                gl.deleteShader(pending.fs);
+                gl.deleteProgram(pending.program);
+              };
+              return {
+                cancel,
+                poll: () => {
+                  if (!active) return null;
+                  if (this.extParallel && !gl.getProgramParameter(pending.program, this.extParallel.COMPLETION_STATUS_KHR)) return null;
+                  if (!gl.getProgramParameter(pending.program, gl.LINK_STATUS)) {
+                    const message = [gl.getShaderInfoLog(pending.vs), gl.getShaderInfoLog(pending.fs), gl.getProgramInfoLog(pending.program)].filter(Boolean).join("\n");
+                    cancel();
+                    throw new Error(message || "Point shader compilation failed.");
+                  }
+                  active = false;
+                  gl.deleteShader(pending.vs);
+                  gl.deleteShader(pending.fs);
+                  this._previewPrograms.add(pending.program);
+                  return pending.program;
+                },
+              };
             },
             (program) => {
               gl.deleteProgram(program);
@@ -2477,7 +2495,7 @@ void main() {
         labels, points, errors, error,
         pixels: combine(results.map((result) => result.instances ? result.instances[occurrence] : occurrence === 0 ? result : undefined)),
       })) : undefined;
-      return { labels, pixels, error, errors, points, instances };
+      return { labels, pixels, error, errors, points, instances, pending: results.some((result) => result.pending) };
     } finally {
       this.program = previousProgram;
       this.shaderLineMap = lineMap;
@@ -2487,8 +2505,6 @@ void main() {
   /** Increment when resolvedSource changes so cached programs rebuild. */
   clearDebugFunctionCache(): void {
     this._pointReferences.clear();
-    for (const sampler of this._pointSamplers) sampler.reset();
-    this._pointSamplers = [];
     for (const prog of this._debugFuncPrograms.values()) {
       this._gl.deleteProgram(prog);
       this.uniformCache.delete(prog);

@@ -53,7 +53,7 @@ async function sample(page, x = 0.61, y = 0.37, key = "geometry-check") {
     for (let attempt = 0; attempt < 120 && !result.error; attempt++) {
       if (result.pixels && canvas._pointSamplers.every((sampler) => !sampler.labels.length || sampler.error || sampler.targets.get(key)?.ready)) break;
       await new Promise(requestAnimationFrame);
-      result = canvas.samplePoints(x, y, false, key);
+      result = canvas.samplePoints(x, y, true, key);
     }
     const data = result.pixels;
     const floats = data && new Float32Array(data.buffer, data.byteOffset, data.length);
