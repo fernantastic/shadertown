@@ -228,6 +228,10 @@ export interface PromotionResult {
  * into a panel control with no extra wiring — and the annotation stays the
  * value's home if the tweaks.json is ever deleted.
  */
+function literalUniformExpression(literal: NumericLiteral, name: string): string {
+  return /[.eEfF]/.test(literal.text) ? name : `int(floor(${name} + 0.5))`;
+}
+
 export function promoteLiteral(
   source: string,
   literal: NumericLiteral,
@@ -239,7 +243,7 @@ export function promoteLiteral(
   const lineIdx = literal.line - 1;
   const line = lines[lineIdx];
   lines[lineIdx] =
-    line.slice(0, literal.startCol - 1) + name + line.slice(literal.endCol - 1);
+    line.slice(0, literal.startCol - 1) + literalUniformExpression(literal, name) + line.slice(literal.endCol - 1);
 
   const decl = `uniform float ${name}; // ${formatFloat(literal.value)} [${min}, ${max}]`;
   lines.splice(declarationLineIndex(lines), 0, decl);
@@ -440,7 +444,7 @@ export function previewSourceForLiteral(
   const line = lines[idx];
   lines[idx] =
     line.slice(0, literal.startCol - 1) +
-    PREVIEW_UNIFORM +
+    literalUniformExpression(literal, PREVIEW_UNIFORM) +
     line.slice(literal.endCol - 1);
   lines.splice(
     declarationLineIndex(lines),
