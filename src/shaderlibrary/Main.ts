@@ -44,7 +44,7 @@ import defaultTweaks from "./assets/default/tweaks.json";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import { makeZip } from "../zip";
-import { sketchExportHtml } from "../exportHtml";
+import { createSketchExporter } from "../exportHtml";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
 
@@ -1303,11 +1303,8 @@ async function exportActiveSketch(): Promise<void> {
     const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(`/${activeExperimentId}/shader.frag`));
     shader = entry ? await entry[1]() : "";
   }
-  const archive: Record<string, string | Uint8Array> = {
-    "shader.frag": shader,
-    "tweaks.json": JSON.stringify(payload, null, 2),
-    "index.html": sketchExportHtml(runtimeSketch?.title ?? activeExperimentId, shader, payload, tweaks.sketchAspect),
-  };
+  const archive: Record<string, string | Uint8Array> = {};
+  await createSketchExporter(archive, true)(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect);
   const thumbnail = await thumbnailUrlFor(activeExperimentId);
   if (thumbnail) {
     const response = await fetch(thumbnail);
@@ -3182,7 +3179,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             window.location.href = "/browse?list=my";
           },
           openRevisions: () => void showRevisions(),
-          exportSketch: () => void exportActiveSketch(),
+          exportSketch: () => void exportActiveSketch().catch(cause => window.alert(cause instanceof Error ? cause.message : String(cause))),
           forkSketch: (changes) => {
             if (anonymousPublicViewer) {
               window.location.href = `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;

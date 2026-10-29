@@ -1,19 +1,40 @@
 import * as Online from "../online";
-import { galleryExportHtml, sketchExportHtml } from "../exportHtml";
+import { galleryExportHtml, createSketchExporter } from "../exportHtml";
 import { makeZip } from "../zip";
 import { readUserSettings, writeUserSettings } from "./downsampling";
 
+let exportPromise: Promise<void> | null = null;
+
 async function exportAll(): Promise<void> {
+  if (exportPromise) return exportPromise;
+  const button = document.getElementById("user-export-all") as HTMLButtonElement;
+  const status = document.getElementById("user-status")!;
+  const label = button.innerHTML;
+  button.disabled = true;
+  button.textContent = "Preparing ZIP...";
+  status.hidden = false;
+  status.textContent = "Preparing ZIP file...";
+  exportPromise = prepareExport().then(() => { status.textContent = "ZIP file ready"; }).catch(cause => {
+    status.textContent = cause instanceof Error ? cause.message : String(cause);
+  }).finally(() => {
+    button.disabled = false;
+    button.innerHTML = label;
+    exportPromise = null;
+  });
+  return exportPromise;
+}
+
+async function prepareExport(): Promise<void> {
+  await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   const sketches = await Online.listSketches("my");
   const archive: Record<string, string | Uint8Array> = {};
+  const addSketch = createSketchExporter(archive);
   const gallery: Array<{ title: string; folder: string; thumbnail: boolean }> = [];
   for (const sketch of sketches) {
     const pack = await Online.loadSketch(sketch.id);
-    const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || sketch.id}`;
+    const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}`;
     gallery.push({ title: sketch.title, folder, thumbnail: !!sketch.thumbnailUrl });
-    archive[`${folder}/shader.frag`] = pack.shader;
-    archive[`${folder}/tweaks.json`] = JSON.stringify(pack.tweaks, null, 2);
-    archive[`${folder}/index.html`] = sketchExportHtml(sketch.title, pack.shader, pack.tweaks, null);
+    await addSketch(sketch.title, pack.shader, pack.tweaks, `${folder}/`);
     if (sketch.thumbnailUrl) {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}/thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());

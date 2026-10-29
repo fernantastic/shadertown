@@ -40,3 +40,5 @@ xcuserdata/
 # Extension build outputs
 extensions/**/target/
 extensions/**/Cargo.lock
+
+/playwright/export-regression/
