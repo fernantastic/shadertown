@@ -1292,10 +1292,6 @@ async function restoreCurrentRevision(): Promise<void> {
 async function exportActiveSketch(): Promise<void> {
   if (!activeExperimentId) return;
   const payload = tweaks.filePayload();
-  if (payload.baseline.twoPass) {
-    window.alert("Standalone export is not available for second-pass or previous-frame feedback sketches yet.");
-    return;
-  }
   const files = await codePanel?.snapshotFiles() ?? {};
   let shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
   if (!shader) {
@@ -1304,7 +1300,8 @@ async function exportActiveSketch(): Promise<void> {
     shader = entry ? await entry[1]() : "";
   }
   const archive: Record<string, string | Uint8Array> = {};
-  await createSketchExporter(archive, true)(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect);
+  const warnings: string[] = [];
+  await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect);
   const thumbnail = await thumbnailUrlFor(activeExperimentId);
   if (thumbnail) {
     const response = await fetch(thumbnail);
@@ -1316,6 +1313,7 @@ async function exportActiveSketch(): Promise<void> {
   link.download = `${(runtimeSketch?.title ?? activeExperimentId).replace(/[^a-z0-9._-]+/gi, "-")}.zip`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  if (warnings.length) document.getElementById("code-status")!.textContent = ["ZIP file ready", ...warnings].join("\n");
 }
 
 async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void> {

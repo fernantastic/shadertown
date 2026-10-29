@@ -14,7 +14,7 @@ async function exportAll(): Promise<void> {
   button.textContent = "Preparing ZIP...";
   status.hidden = false;
   status.textContent = "Preparing ZIP file...";
-  exportPromise = prepareExport().then(() => { status.textContent = "ZIP file ready"; }).catch(cause => {
+  exportPromise = prepareExport().then(warnings => { status.textContent = ["ZIP file ready", ...warnings].join("\n"); }).catch(cause => {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }).finally(() => {
     button.disabled = false;
@@ -24,11 +24,12 @@ async function exportAll(): Promise<void> {
   return exportPromise;
 }
 
-async function prepareExport(): Promise<void> {
+async function prepareExport(): Promise<string[]> {
   await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   const sketches = await Online.listSketches("my");
   const archive: Record<string, string | Uint8Array> = {};
-  const addSketch = createSketchExporter(archive);
+  const warnings: string[] = [];
+  const addSketch = createSketchExporter(archive, false, warning => warnings.push(warning));
   const gallery: Array<{ title: string; folder: string; thumbnail: boolean }> = [];
   for (const sketch of sketches) {
     const pack = await Online.loadSketch(sketch.id);
@@ -47,6 +48,7 @@ async function prepareExport(): Promise<void> {
   link.download = "my-shaders.zip";
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return warnings;
 }
 
 export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {

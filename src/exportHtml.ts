@@ -1,7 +1,6 @@
 import { createInteraction, KEY_CODES } from "./shaderlibrary/Interaction";
 import { UniformParser } from "./shaderlibrary/UniformParser";
-import { DEFAULT_TEXTURE_KEY, getAsset, loadDepotTextures, splatSpriteUrl } from "./shaderlibrary/utils/textures";
-import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { DEFAULT_TEXTURE_KEY, getAsset, loadDepotTextures, resolvePrecise } from "./shaderlibrary/utils/textures";
 import type { TweaksFile } from "./shaderlibrary/tweaking/utils";
 const includeSources = import.meta.glob("./shaderlibrary/includes/*.frag", {
   query: "?raw",
@@ -77,8 +76,26 @@ export function sketchExportRuntime(): string {
   return `window.restofusPlayer=function(config){
 const canvas=document.getElementById("canvas"),gl=canvas.getContext("webgl2");
 const interaction=(${createInteraction.toString()})(canvas,${JSON.stringify(KEY_CODES)});
-const {aspect,shader,saved,textures}=config;for(const entry of Object.values(textures)){if(/^\\d+$/.test(entry.url))entry.url=window.restofusAssets[entry.url]}
+const {aspect,shader,saved,textures}=config;
 const vertex="#version 300 es\\nin vec2 p;\\nout vec2 vUV;\\nvoid main(){vUV=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}";
+function decodeHdr(buffer){
+const bytes=new Uint8Array(buffer);let cursor=0;
+function line(){let value="";while(cursor<bytes.length){const byte=bytes[cursor++];if(byte===10)break;if(byte!==13)value+=String.fromCharCode(byte)}return value}
+if(!line().startsWith("#?"))throw new Error("Invalid HDR texture");
+let header;do{header=line()}while(header&&cursor<bytes.length);
+const size=line().match(/^([+-])Y ([0-9]+) ([+-])X ([0-9]+)$/);if(!size)throw new Error("Unsupported HDR dimensions");
+const width=Number(size[4]),height=Number(size[2]),data=new Uint16Array(width*height*4),scanline=new Uint8Array(width*4),bits=new DataView(new ArrayBuffer(4));
+function half(value){bits.setFloat32(0,value);const n=bits.getUint32(0),e=((n>>>23)&255)-112,m=n&8388607;if(e>=31)return 31744;if(e<=0)return e < -10?0:((m|8388608)>>> (14-e));return (e<<10)|(m>>>13)}
+function take(){if(cursor>=bytes.length)throw new Error("Truncated HDR texture");return bytes[cursor++]}
+for(let y=0;y<height;y++){
+if(width>=8&&width<=32767&&bytes[cursor]===2&&bytes[cursor+1]===2&&(bytes[cursor+2]&128)===0){
+take();take();if((take()<<8|take())!==width)throw new Error("Invalid HDR scanline");
+for(let channel=0;channel<4;channel++){let x=0;while(x<width){const count=take();if(!count)throw new Error("Invalid HDR run");const repeat=count>128,length=repeat?count-128:count;if(x+length>width)throw new Error("Invalid HDR run");if(repeat){const value=take();for(let i=0;i<length;i++)scanline[(x++)*4+channel]=value}else{for(let i=0;i<length;i++)scanline[(x++)*4+channel]=take()}}}
+}else{for(let i=0;i<scanline.length;i++)scanline[i]=take()}
+for(let x=0;x<width;x++){const from=x*4,to=((size[1]==="-"?height-1-y:y)*width+(size[3]==="+"?x:width-1-x))*4,scale=scanline[from+3]?Math.pow(2,scanline[from+3]-136):0;for(let c=0;c<3;c++)data[to+c]=half(scanline[from+c]*scale);data[to+3]=15360}
+}
+return {width,height,data};
+}
 function compile(type,source){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s}
 const program=gl.createProgram();gl.attachShader(program,compile(gl.VERTEX_SHADER,vertex));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,shader));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program));gl.useProgram(program);
 const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);const position=gl.getAttribLocation(program,"p");gl.enableVertexAttribArray(position);gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0);
@@ -87,12 +104,12 @@ function locate(name){if(!locations.has(name))locations.set(name,gl.getUniformLo
 function setUniform(name,value){const location=locate(name);if(!location)return;if(Array.isArray(value)){if(value.length===2)gl.uniform2fv(location,value);else if(value.length===3)gl.uniform3fv(location,value);else if(value.length===4)gl.uniform4fv(location,value);else if(value.length===1)gl.uniform1fv(location,value)}else if(typeof value==="number"||typeof value==="boolean"){if([gl.INT,gl.BOOL,gl.SAMPLER_2D,gl.SAMPLER_CUBE].includes(types.get(name)))gl.uniform1i(location,Number(value));else gl.uniform1f(location,Number(value))}}
 let start=performance.now(),mouse=[0,0],drag=[0,0],scroll=[0,0],zoomTowardsMouse=[0,0,1],down=0,last=[0,0];function scrollBy(dx,dy,x,y){const oldScale=zoomTowardsMouse[2];scroll[0]+=dx*-.0012;scroll[1]+=dy*-.0012;const newScale=Math.exp(-scroll[1]),r=canvas.getBoundingClientRect(),shortSide=Math.max(1,Math.min(r.width,r.height)),cursor=[(x-r.left-r.width*.5)/shortSide,(r.height*.5-(y-r.top))/shortSide];zoomTowardsMouse[0]+=(cursor[0]-drag[0])*(oldScale-newScale);zoomTowardsMouse[1]+=(cursor[1]-drag[1])*(oldScale-newScale);zoomTowardsMouse[2]=newScale}canvas.addEventListener("pointerdown",e=>{if(!e.isPrimary)return;down=1;last=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)});canvas.addEventListener("pointerup",()=>down=0);canvas.addEventListener("pointermove",e=>{if(!e.isPrimary)return;const r=canvas.getBoundingClientRect(),shortSide=Math.max(1,Math.min(r.width,r.height));mouse=[(e.clientX-r.left)/r.width,1-(e.clientY-r.top)/r.height];if(down){const dx=e.clientX-last[0],dy=e.clientY-last[1];drag[0]+=dx/shortSide;drag[1]-=dy/shortSide;if(e.pointerType==="touch")scrollBy(last[0]-e.clientX,last[1]-e.clientY,e.clientX,e.clientY);last=[e.clientX,e.clientY]}});canvas.addEventListener("wheel",e=>{const r=canvas.getBoundingClientRect(),lineHeight=parseFloat(getComputedStyle(canvas).lineHeight)||16,scale=e.deltaMode===1?lineHeight:e.deltaMode===2?r.height:1;scrollBy(e.deltaX*scale,e.deltaY*scale,e.clientX,e.clientY);e.preventDefault()},{passive:false});canvas.addEventListener("touchmove",e=>e.preventDefault(),{passive:false});
 function resize(){const dpr=devicePixelRatio||1;if(aspect){const height=Math.min(innerHeight,innerWidth/aspect);canvas.width=Math.max(1,Math.round(height*aspect*dpr));canvas.height=Math.max(1,Math.round(height*dpr))}else{canvas.width=Math.max(1,Math.round(innerWidth*dpr));canvas.height=Math.max(1,Math.round(innerHeight*dpr))}}addEventListener("resize",resize);resize();
-function frame(now){for(const {image,unit,texture,colorSpace} of videos){if(image.readyState>=2){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,texture);gl.texImage2D(gl.TEXTURE_2D,0,colorSpace==="srgb"?gl.SRGB8_ALPHA8:gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.generateMipmap(gl.TEXTURE_2D)}}interaction.beginFrame();mouse=interaction.position;down=interaction.mouse.some(button=>button.pressed)?1:0;for(const [name,value] of interaction.frame)setUniform(name,value);gl.viewport(0,0,canvas.width,canvas.height);const resolution=[canvas.width,canvas.height];setUniform("u_time",(now-start)/1000);setUniform("u_resolution",resolution);setUniform("u_mouse",mouse);setUniform("u_mouseButton",down);setUniform("u_drag",drag);setUniform("u_scroll",scroll);setUniform("u_zoom_towards_mouse",zoomTowardsMouse);setUniform("u_aspect",canvas.width/canvas.height);setUniform("u_pixelScale",1);for(const name in saved)setUniform(name,saved[name]);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);requestAnimationFrame(frame)}Promise.all(Object.entries(textures).map(async([name,entry],unit)=>{const source=entry.url;let image;if(typeof source==="string"){const video=/\\.(mp4|webm|ogv|mov)(?:[?#]|$)/i.test(source);image=video?document.createElement("video"):new Image();if(/^https?:/i.test(source))image.crossOrigin="anonymous";if(video){image.muted=true;image.loop=true;image.playsInline=true}await new Promise((resolve,reject)=>{if(video)image.onloadeddata=resolve;else image.onload=resolve;image.onerror=()=>reject(new Error("Unable to load texture: "+source));image.src=source});if(video)await image.play()}gl.activeTexture(gl.TEXTURE0+unit);const texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);if(image){gl.texImage2D(gl.TEXTURE_2D,0,entry.colorSpace==="srgb"?gl.SRGB8_ALPHA8:gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image)}else{const bytes=Uint8Array.from(atob(source.data),c=>c.charCodeAt(0));gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,source.width,source.height,0,gl.RGBA,gl.HALF_FLOAT,new Uint16Array(bytes.buffer));gl.getExtension("EXT_color_buffer_float")}gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);gl.generateMipmap(gl.TEXTURE_2D);if(image instanceof HTMLVideoElement)videos.push({image,unit,texture,colorSpace:entry.colorSpace});setUniform(name,unit)})).then(()=>{start=performance.now();requestAnimationFrame(frame)}).catch(error=>{document.body.textContent=error.message});
+function frame(now){for(const {image,unit,texture,colorSpace} of videos){if(image.readyState>=2){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,texture);gl.texImage2D(gl.TEXTURE_2D,0,colorSpace==="srgb"?gl.SRGB8_ALPHA8:gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);gl.generateMipmap(gl.TEXTURE_2D)}}interaction.beginFrame();mouse=interaction.position;down=interaction.mouse.some(button=>button.pressed)?1:0;for(const [name,value] of interaction.frame)setUniform(name,value);gl.viewport(0,0,canvas.width,canvas.height);const resolution=[canvas.width,canvas.height];setUniform("u_time",(now-start)/1000);setUniform("u_resolution",resolution);setUniform("u_mouse",mouse);setUniform("u_mouseButton",down);setUniform("u_drag",drag);setUniform("u_scroll",scroll);setUniform("u_zoom_towards_mouse",zoomTowardsMouse);setUniform("u_aspect",canvas.width/canvas.height);setUniform("u_pixelScale",1);for(const name in saved)setUniform(name,saved[name]);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);requestAnimationFrame(frame)}Promise.allSettled(Object.entries(textures).map(async([name,entry],unit)=>{const texture=gl.createTexture();gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,texture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([0,0,0,0]));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);setUniform(name,unit);const source=entry.url;let image,hdr;if(entry.hdr||/\\.hdr(?:[?#]|$)/i.test(source)){const response=await fetch(source);if(!response.ok)throw new Error("Unable to load texture: "+source);hdr=decodeHdr(await response.arrayBuffer())}else{const video=/\\.(mp4|webm|ogv|mov)(?:[?#]|$)/i.test(source);image=video?document.createElement("video"):new Image();if(/^https?:/i.test(source))image.crossOrigin="anonymous";if(video){image.muted=true;image.loop=true;image.playsInline=true}await new Promise((resolve,reject)=>{if(video)image.onloadeddata=resolve;else image.onload=resolve;image.onerror=()=>reject(new Error("Unable to load texture: "+source));image.src=source});if(video)await image.play()}gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);if(image){gl.texImage2D(gl.TEXTURE_2D,0,entry.colorSpace==="srgb"?gl.SRGB8_ALPHA8:gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image)}else{gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,hdr.width,hdr.height,0,gl.RGBA,gl.HALF_FLOAT,hdr.data);gl.getExtension("EXT_color_buffer_float")}gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.REPEAT);gl.generateMipmap(gl.TEXTURE_2D);if(image instanceof HTMLVideoElement)videos.push({image,unit,texture,colorSpace:entry.colorSpace});setUniform(name,unit)})).then(results=>{for(const result of results)if(result.status==="rejected")console.warn("Texture unavailable; continuing to render the sketch.",result.reason)});requestAnimationFrame(frame);
 
 };`;
 }
 
-export function sketchExportHtml(title: string, shader: string, tweaks: unknown, aspect: number | null, runtimePath = "player.js", textures: Record<string, { url: string; colorSpace?: string }> = {}): string {
+export function sketchExportHtml(title: string, shader: string, tweaks: unknown, aspect: number | null, runtimePath = "player.js", textures: Record<string, { url: string; colorSpace?: string; hdr?: boolean }> = {}): string {
   const payload = tweaks as TweaksFile;
   const config = { shader: expandIncludes(shader), saved: savedUniforms(expandIncludes(shader), payload), aspect: aspect ?? payload.baseline?.aspect ?? null, textures };
   const json = JSON.stringify(config).replace(/</g, "\\u003c");
@@ -107,15 +124,22 @@ export function sketchExportHtml(title: string, shader: string, tweaks: unknown,
 </html>`;
 }
 
-export function createSketchExporter(archive: Archive, liveValues = false) {
-  const assets = new Map<string, Promise<{ url: string; colorSpace?: string }>>();
+export function createSketchExporter(archive: Archive, liveValues = false, onWarning?: (warning: string) => void) {
+  const warnings: string[] = [];
+  const assets = new Map<string, Promise<{ url: string; colorSpace?: string; hdr?: boolean }>>();
   archive["player.js"] = sketchExportRuntime();
+  archive["README.txt"] = "Serve this folder with a local web server, for example: python -m http.server 8000\nThen open http://localhost:8000 in your browser.\nLibrary textures are stored under assets/ using their original names and folders. URL textures still require access to their original hosts.\n";
   return async (title: string, shader: string, tweaks: unknown, folder = "", aspect: number | null = null): Promise<void> => {
     await loadDepotTextures();
     const payload = liveValues ? { ...(tweaks as TweaksFile), main: "" } : tweaks as TweaksFile;
-    if (payload.baseline?.twoPass || payload.baseline?.frameFeedback) throw new Error(`${title}: standalone export does not support second-pass or previous-frame feedback yet.`);
+    if (payload.baseline?.twoPass || payload.baseline?.frameFeedback) {
+      const warning = `${title}: standalone export does not support second-pass or previous-frame feedback yet. The sketch is included, but may look different.`;
+      warnings.push(warning);
+      archive["export-warnings.txt"] = warnings.join("\n");
+      onWarning?.(warning);
+    }
     const saved = savedUniforms(expandIncludes(shader), payload);
-    const textures: Record<string, { url: string; colorSpace?: string }> = {};
+    const textures: Record<string, { url: string; colorSpace?: string; hdr?: boolean }> = {};
     for (const texture of new UniformParser(expandIncludes(shader)).textures) {
       const key = saved[texture.name] as string;
       if (/^https?:/i.test(key)) {
@@ -123,41 +147,25 @@ export function createSketchExporter(archive: Archive, liveValues = false) {
       } else {
         let asset = assets.get(key);
         if (!asset) {
-          const index = assets.size;
           asset = (async () => {
-            const url = await splatSpriteUrl(key);
+            const url = await resolvePrecise(key);
+            if (!url) throw new Error(`Unable to resolve texture ${key}`);
             const response = await fetch(url);
             if (!response.ok) throw new Error(`Unable to export texture ${key}: ${response.status}`);
-            const blob = await response.blob();
-            let data: string | { width: number; height: number; data: string };
-            if (/\.hdr(?:[?#]|$)/i.test(url)) {
-              const image = new HDRLoader().parse(await blob.arrayBuffer());
-              const flipped = new Uint16Array(image.data.length);
-              const stride = image.width * 4;
-              for (let y = 0; y < image.height; y++) flipped.set(image.data.subarray(y * stride, (y + 1) * stride), (image.height - y - 1) * stride);
-              const bytes = new Uint8Array(flipped.buffer);
-              let binary = "";
-              for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-              data = { width: image.width, height: image.height, data: btoa(binary) };
-            } else data = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = () => reject(reader.error);
-              reader.readAsDataURL(blob);
-            });
-            const path = `assets/texture-${index}.js`;
-            archive[path] = `window.restofusAssets=window.restofusAssets||{};window.restofusAssets[${index}]=${JSON.stringify(data)};`;
-            return { url: String(index), colorSpace: getAsset(key)?.colorSpace ?? "data" };
+            const parts = key.replace(/\\/g, "/").split("/");
+            if (parts.some(part => !part || part === "." || part === "..") || /^[a-z]+:/i.test(key)) throw new Error(`Invalid library texture path: ${key}`);
+            const path = `assets/${parts.join("/")}`;
+            archive[path] = new Uint8Array(await response.arrayBuffer());
+            return { url: path, colorSpace: getAsset(key)?.colorSpace ?? "data", hdr: /\.hdr(?:[?#]|$)/i.test(url) };
           })();
           assets.set(key, asset);
         }
-        textures[texture.name] = await asset;
+        const entry = await asset;
+        textures[texture.name] = { ...entry, url: `${folder ? "../" : ""}${entry.url.split("/").map(encodeURIComponent).join("/")}` };
       }
     }
     const prefix = folder ? "../" : "";
-    const scripts = [...new Set(Object.values(textures).filter(entry => /^\d+$/.test(entry.url)).map(entry => entry.url))].map(index => `<script src="${prefix}assets/texture-${index}.js"></script>`).join("\n");
-    let html = sketchExportHtml(title, shader, payload, aspect, `${prefix}player.js`, textures);
-    html = html.replace(`<script src="${prefix}player.js">`, `${scripts}\n<script src="${prefix}player.js">`);
+    const html = sketchExportHtml(title, shader, payload, aspect, `${prefix}player.js`, textures);
     archive[`${folder}shader.frag`] = shader;
     archive[`${folder}tweaks.json`] = JSON.stringify(tweaks, null, 2);
     archive[`${folder}index.html`] = html;

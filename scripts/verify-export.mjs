@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { resolve, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { deflateSync } from 'node:zlib';
@@ -26,6 +26,18 @@ const base = process.env.BASE_URL ?? `http://127.0.0.1:${server.address().port}`
 assert(['localhost', '127.0.0.1'].includes(new URL(base).hostname));
 const output = resolve('playwright/export-regression');
 await mkdir(output, { recursive: true });
+const exportedServer=createServer(async(request,response)=>{
+  try {
+    const file=resolve(output,`.${decodeURIComponent(new URL(request.url,'http://localhost').pathname)}`);
+    assert(file.startsWith(output+sep));
+    const types={js:'text/javascript',html:'text/html',png:'image/png',hdr:'application/octet-stream'};
+    response.setHeader('Content-Type',types[file.split('.').at(-1)]??'application/octet-stream');
+    response.end(await readFile(file));
+  } catch {response.statusCode=404;response.end();}
+});
+await new Promise(resolve=>exportedServer.listen(0,'127.0.0.1',resolve));
+const exportedOrigin=`http://127.0.0.1:${exportedServer.address().port}`;
+const exportedUrl=file=>`${exportedOrigin}/${relative(output,file).split(sep).map(encodeURIComponent).join('/')}`;
 function crc(bytes) { let c = 0xffffffff; for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return (c ^ 0xffffffff) >>> 0; }
 function chunk(type, bytes) { const name = Buffer.from(type), header = Buffer.alloc(4), checksum = Buffer.alloc(4); header.writeUInt32BE(bytes.length); checksum.writeUInt32BE(crc(Buffer.concat([name, bytes]))); return Buffer.concat([header, name, bytes, checksum]); }
 function png(r, g, b) { const h = Buffer.alloc(13); h.writeUInt32BE(2); h.writeUInt32BE(2, 4); h[8] = 8; h[9] = 6; return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', h), chunk('IDAT', deflateSync(Buffer.from([0,r,g,b,255,r,g,b,255,0,r,g,b,255,r,g,b,255]))), chunk('IEND', Buffer.alloc(0))]); }
@@ -40,7 +52,7 @@ const sketches = [make('export-a', 'Same title'), make('export-b', 'Same title')
 sketches[2].tweaks = structuredClone(sketches[2].tweaks);
 sketches[2].tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-url.png`;
 let failTexture = false, slow = false, libraryFetches = 0;
-const browser = await chromium.launch({ headless: true }).catch(error=>{server?.close();throw error;});
+const browser = await chromium.launch({ headless: true }).catch(error=>{server?.close();exportedServer.close();throw error;});
 const context = await browser.newContext({ viewport: { width: 640, height: 480 }, acceptDownloads: true });
 await context.route('**/*', async route => {
   const url = new URL(route.request().url());
@@ -89,23 +101,27 @@ async function bulk(buttonId, name) {
   await page.waitForFunction(id=>!document.querySelector(id).disabled,buttonId);
   return unpack(await readFile(path),name);
 }
-async function render(file, expected, offline = true) {
-  const p = await context.newPage(), failures = [], requests=[];
+async function render(file, expected, offline = true, blockedURL = false) {
+  const p = await context.newPage(), failures = [], requests=[], warnings=[];
+  p.on('console',message=>{if(message.type()==='warning')warnings.push(message.text());});
   p.on('pageerror',e=>failures.push(e.message));
   p.on('request',r=>requests.push(r.url()));
   await p.addInitScript(()=>{
     const original=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(type,options){const gl=original.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options);if(type==='webgl2')window.__exportGL=gl;return gl;};
   });
-  if(offline) await p.route(/^https?:/,route=>route.abort());
-  await p.goto(pathToFileURL(file).href);
-  await p.waitForFunction(()=>{const gl=window.__exportGL;if(!gl)return false;const pixel=new Uint8Array(4);gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return pixel[3]===255;});
+  if(blockedURL)await p.route('**/fixture-url.png',route=>route.fulfill({contentType:'image/png',body:blue}));
+  if(offline) await p.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
+  const textureWarning=blockedURL?p.waitForEvent('console',{predicate:message=>message.type()==='warning'&&message.text().includes('continuing to render')}):null;
+  await p.goto(exportedUrl(file));
+  await p.waitForFunction(expected=>{const gl=window.__exportGL;if(!gl)return false;const pixel=new Uint8Array(4);gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return expected.every((value,i)=>Math.abs(pixel[i]-value)<=2);},expected);
+  if(blockedURL){await textureWarning;assert(warnings.some(w=>w.includes('continuing to render')));assert.equal(await p.locator('canvas').count(),1);}
   const result=await p.evaluate(()=>{const gl=window.__exportGL,pixel=new Uint8Array(4);gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return {pixel:[...pixel],error:gl.getError(),width:gl.drawingBufferWidth,height:gl.drawingBufferHeight};});
   assert.deepEqual(failures,[]);
   assert.equal(result.error,0);
   expected.forEach((v,i)=>assert(Math.abs(result.pixel[i]-v)<=2,JSON.stringify(result)));
   assert.equal(result.width/result.height,2);
-  if(offline)assert.equal(requests.filter(url=>/^https?:/.test(url)).length,0);
+  if(offline)assert.equal(requests.filter(url=>/^https?:/.test(url)&&new URL(url).origin!==exportedOrigin).length,0);
   await p.screenshot({path:join(output,`${file.includes('URL')?'url':file.includes('export-b')?'shared-b':'library'}-${offline?'offline':'online'}.png`)});
   await p.close();return result;
 }
@@ -116,6 +132,8 @@ try {
   assert.equal([...archive.files.keys()].filter(f=>f==='player.js').length,1);
   assert.equal([...archive.files.keys()].filter(f=>f.startsWith('assets/')).length,1);
   assert.equal(libraryFetches,1);
+  assert.deepEqual(archive.files.get('assets/export-regression/gray.png'),gray);
+  assert.equal([...archive.files.keys()].filter(file=>file.startsWith('assets/')&&file.endsWith('.js')).length,0);
   const config=JSON.parse(archive.files.get('Same-title-export-a/index.html').toString().match(/restofusPlayer\((.*)\);<\/script>/)[1]);
   assert.deepEqual(config.saved.u_col,[64/255,128/255,1]);
   const gallery=await context.newPage();await gallery.goto(pathToFileURL(join(archive.dir,'index.html')).href);
@@ -125,7 +143,9 @@ try {
   const local=await render(join(archive.dir,'Same-title-export-a/index.html'),[28,28,191,255]);
   await render(join(archive.dir,'Same-title-export-b/index.html'),[28,28,191,255]);
   await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255],false);
-  console.log('browse ZIP, CRCs, shared assets, duplicate titles, file:// rendering, sRGB, saved float/int/vector values, aspect and URL textures passed',local);
+  await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255],false,true);
+  console.log('CORS-blocked texture keeps the exported shader rendering with a placeholder');
+  console.log('browse ZIP, CRCs, original texture paths and bytes, shared assets, duplicate titles, local rendering, sRGB, saved float/int/vector values, aspect and URL textures passed',local);
   await page.locator('#header-signin').click();
   await page.locator('#user-popup[open]').waitFor();
   const userArchive=await bulk('#user-export-all','user');
@@ -162,12 +182,13 @@ try {
   sketches.splice(0,sketches.length,make('export-hdr','HDR',shader,hdrTweaks),make('export-input','Input',inputShader,{baseline:{aspect:2}}));
   await page.goto(`${base}/browse?list=my`);
   const extra=await bulk('#library-export-all','extra');
+  assert.deepEqual(extra.files.get('assets/export-regression/red.hdr'),hdr);
   await render(join(extra.dir,'HDR-export-hdr/index.html'),[128,0,191,255]);
   console.log('HDR texture packaged and rendered offline with half float data passed');
   const inputPage=await context.newPage();const inputErrors=[];inputPage.on('pageerror',e=>inputErrors.push(e.message));
   await inputPage.addInitScript(()=>{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,options){const gl=original.call(this,type,options);if(type==='webgl2')window.__exportGL=gl;return gl;};});
-  await inputPage.route(/^https?:/,route=>route.abort());
-  await inputPage.goto(pathToFileURL(join(extra.dir,'Input-export-input/index.html')).href);
+  await inputPage.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
+  await inputPage.goto(exportedUrl(join(extra.dir,'Input-export-input/index.html')));
   await inputPage.waitForTimeout(150);
   const uniform=name=>inputPage.evaluate(name=>{const gl=window.__exportGL;return gl.getUniform(gl.getParameter(gl.CURRENT_PROGRAM),gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM),name));},name);
   assert(await uniform('u_time')>0);
@@ -182,10 +203,18 @@ try {
   assert((await uniform('u_scroll'))[1]<0);assert((await uniform('u_zoom_towards_mouse'))[2]>1);
   assert.deepEqual(inputErrors,[]);assert.equal(await inputPage.evaluate(()=>window.__exportGL.getError()),0);await inputPage.close();
   console.log('exported time, resolution, aspect, pixel scale, keyboard, mouse, drag, scroll and zoom uniforms passed');
-  sketches.splice(0,sketches.length,make('unsupported','Unsupported',shader,{baseline:{twoPass:true}}));
-  await page.goto(`${base}/browse?list=my`);await page.locator('#library-export-all').click();
-  await page.waitForFunction(()=>document.querySelector('#library-status').textContent.includes('does not support second-pass'));
-  assert.equal(await page.locator('#library-export-all').isDisabled(),false);
-  console.log('unsupported rendering mode reports an error without producing an invalid ZIP');
+  sketches.splice(0,sketches.length,make('unsupported','Unsupported',shader,{baseline:{twoPass:true,frameFeedback:true}}),make('supported','Supported',shader,tweaks));
+  await page.goto(`${base}/browse?list=my`);
+  const warned=await bulk('#library-export-all','warnings');
+  assert(warned.files.has('Unsupported-unsupported/index.html'));
+  assert(warned.files.has('Supported-supported/index.html'));
+  assert.match(warned.files.get('export-warnings.txt').toString(),/Unsupported:.*may look different/);
+  assert.match(await page.locator('#library-status').innerText(),/ZIP file ready.*Unsupported:/s);
+  await render(join(warned.dir,'Supported-supported/index.html'),[28,28,191,255]);
+  await page.locator('#header-signin').click();
+  const userWarned=await bulk('#user-export-all','user-warnings');
+  assert(userWarned.files.has('Unsupported-unsupported/index.html'));
+  assert.match(await page.locator('#user-status').innerText(),/ZIP file ready.*Unsupported:/s);
+  console.log('unsupported features report warnings while both bulk exports include every sketch');
   assert.deepEqual(errors,[]);
-} finally { await browser.close(); server?.close(); }
+} finally { await browser.close(); server?.close();exportedServer.close(); }
