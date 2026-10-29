@@ -121,6 +121,9 @@ label {
     margin-bottom: var(--control-margin);
 }
 
+body {
+    color: var(--text-color);
+}
 h1,
 h2,
 h3,
