@@ -3013,6 +3013,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   };
   resetPassSettings(shaderCanvas);
   input = new Input(canvasEl);
+  shaderCanvas.interaction = input.interaction;
   audio = new Audio();
   tweaks = new Tweaking({ bindUnloadHandler: false });
   tweaks.materialize = async () =>

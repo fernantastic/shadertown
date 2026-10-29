@@ -570,6 +570,10 @@ body.kiosk-idle #kiosk-gui {
     flex: none;
 }
 
+#dev-panel .gui_root .debug-input-content {
+    padding-inline-start: var(--gui-width-1);
+}
+
 #dev-panel .panel_content {
     flex: 1 1 auto;
     min-height: 0;

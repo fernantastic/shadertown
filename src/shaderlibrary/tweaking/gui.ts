@@ -1,3 +1,4 @@
+import { KEY_CODES, keyConstant } from "../Interaction";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import type { Target } from "../thirdparty/tweaks/tweaks/gui";
 import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
@@ -744,19 +745,74 @@ function formatBuiltin(name: string, values: readonly number[]): string {
  * shader never declares is never applied, and listing it would suggest the
  * sketch could read it when it cannot.
  */
+const builtinInputExpanded = new Map<string, boolean>();
+
 function renderBuiltinUniforms(tweaks: Tweaking): void {
   const present: Array<[string, readonly number[]]> = [];
   for (const name of BUILTIN_UNIFORMS) {
     const values = tweaks.canvas?.getUniformValue(name);
     if (values) present.push([name, values]);
   }
-  if (!present.length) return;
+  if (!present.length && !tweaks.canvas?.interaction) return;
 
   GUI.Header("Built-ins");
   for (const [name, values] of present) {
     GUI.BeginGroup("dbg_builtin_" + name, "div.row");
     GUI.Label(name);
     GUI.Label(formatBuiltin(name, values));
+    GUI.EndGroup();
+  }
+  const frame = tweaks.canvas?.interaction?.frame;
+  if (!frame) return;
+  const states = new Map(frame);
+  for (const [name, labels] of [["u_keyboard", [...KEY_CODES.map(keyConstant), "KEY_ANY"]], ["u_mouseButtons", ["MOUSE_LEFT", "MOUSE_MIDDLE", "MOUSE_RIGHT", "MOUSE_BACK", "MOUSE_FORWARD", "MOUSE_ANY"]]] as const) {
+    const entries = name === "u_keyboard" ? tweaks.canvas!.interaction!.keyboard : tweaks.canvas!.interaction!.mouse;
+    const storageKey = `debug-input-expanded:${name}`;
+    if (!builtinInputExpanded.has(name)) {
+      let saved = false;
+      try {
+        saved = localStorage.getItem(storageKey) === "true";
+      } catch {}
+      builtinInputExpanded.set(name, saved);
+    }
+    let expanded = builtinInputExpanded.get(name)!;
+    const heldCount = entries.slice(0, -1).filter(entry => entry.held).length;
+    GUI.BeginGroup("dbg_builtin_" + name, "div.row");
+    GUI.BeginGroup("dbg_builtin_name_" + name, "div.width_label");
+    const nameClicked = GUI.Label(`${expanded ? "\u25be" : "\u25b8"} ${name}`);
+    GUI.EndGroup();
+    if (GUI.Label(`(${heldCount}) Click to ${expanded ? "Collapse" : "Expand"}::[aria-expanded=${expanded}][aria-label=${expanded ? "Collapse" : "Expand"} ${name}][title=Click to ${expanded ? "Collapse" : "Expand"}]`) || nameClicked) {
+      expanded = !expanded;
+      builtinInputExpanded.set(name, expanded);
+      try {
+        localStorage.setItem(storageKey, String(expanded));
+      } catch {}
+    }
+    GUI.EndGroup();
+    if (!expanded) continue;
+    GUI.BeginGroup("dbg_builtin_contents_" + name, "div.col.debug-input-content");
+    GUI.BeginGroup("dbg_builtin_fields_" + name, "div.row.debug-input-fields");
+    GUI.Label(`(held, duration, pressedThisFrame, releasedThisFrame${name === "u_mouseButtons" ? ", cancelled" : ""})::.width_full`);
+    GUI.EndGroup();
+    let visible = false;
+    const latest = entries.reduce((best, entry, i) => entry.since > (entries[best]?.since ?? 0) ? i : best, -1);
+    labels.forEach((label, i) => {
+      const prefix = `${name}[${i}]`;
+      const held = states.get(prefix + ".held")?.[0] ?? 0;
+      const duration = states.get(prefix + ".duration")?.[0] ?? 0;
+      if (!held && (!duration || (i !== latest && i !== labels.length - 1))) return;
+      visible = true;
+      GUI.BeginGroup("dbg_" + prefix, "div.row");
+      GUI.Label(label);
+      const pressedThisFrame = states.get(prefix + ".pressedThisFrame")?.[0] ?? 0;
+      const releasedThisFrame = states.get(prefix + ".releasedThisFrame")?.[0] ?? 0;
+      const cancelled = states.get(prefix + ".cancelled")?.[0] ?? 0;
+      const values = [held, Number(duration.toFixed(3)), pressedThisFrame, releasedThisFrame];
+      if (name === "u_mouseButtons") values.push(cancelled);
+      GUI.Label(`(${values.join(",")})`);
+      GUI.EndGroup();
+    });
+    if (!visible) GUI.Label("No input yet");
     GUI.EndGroup();
   }
 }

@@ -126,6 +126,8 @@ export const BUILTIN_UNIFORMS = [
   "u_pixelScale",
   "u_mouse",
   "u_mouseButton",
+  "u_keyboard",
+  "u_mouseButtons",
   "u_drag",
   "u_scroll",
   "u_zoom_towards_mouse",

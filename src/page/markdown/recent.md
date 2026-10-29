@@ -26,6 +26,30 @@ Mouse position, normalized to 0–1
 `float u_mouseButton`
 1 while a pointer button is held, 0 when it's not
 
+`KeyboardButton u_keyboard[KEY_COUNT + 1]`
+Read keys with named constants, for example `u_keyboard[KEY_SPACE]` or `u_keyboard[KEY_A]`.
+Each entry has `held`, `duration`, `pressedThisFrame`, and `releasedThisFrame` float fields.
+`held` is 1 while down. `duration` measures real seconds and retains the completed hold until the next press.
+`pressedThisFrame` and `releasedThisFrame` pulse for one rendered frame, including quick taps between frames.
+Keyboard input remains active while typing in the editor. Key constants identify physical positions across keyboard layouts.
+
+`MouseButton u_mouseButtons[MOUSE_COUNT + 1]`
+Use `MOUSE_LEFT`, `MOUSE_MIDDLE`, `MOUSE_RIGHT`, `MOUSE_BACK`, or `MOUSE_FORWARD`.
+Each entry has the same four fields as a keyboard entry, plus `pressPosition`, `releasePosition`, and `cancelled`.
+Positions use the same coordinates as `u_mouse`. The primary touch or pen contact drives `MOUSE_LEFT`.
+Cancellation pulses for one frame and clears the held state without a release pulse. Losing focus also clears held keys without release actions.
+Interactions begin on the canvas and continue outside it. Right-clicking the canvas does not open the browser context menu. Browser shortcuts and other default button actions remain active.
+Multiple transitions between frames collapse into one pulse per field; simultaneous press and release pulses are possible.
+The Debug tab shows held inputs and the most recent completed input as `(held, duration, pressedThisFrame, releasedThisFrame)`, with a fifth cancellation value for mouse buttons.
+The keyboard and mouse sections start collapsed, show a count of held individual inputs, and remember their Expand/Collapse settings in localStorage.
+
+`KEY_ANY` and `MOUSE_ANY`
+Use `u_keyboard[KEY_ANY]` or `u_mouseButtons[MOUSE_ANY]` for aggregate input.
+`held` means at least one tracked key/button is down. `pressedThisFrame` pulses for every new key/button press, and `releasedThisFrame` for every normal release, even while others remain held.
+`duration` measures continuous time with at least one held input and retains that duration after all are up.
+Aggregate mouse positions describe the latest press and normal release. `cancelled` pulses when any held button is interrupted.
+`KEY_COUNT` and `MOUSE_COUNT` count individual inputs, excluding `ANY`. Iterate with `i < KEY_COUNT` or `i < MOUSE_COUNT`; the aggregate entries are at those counts.
+
 `vec2 u_drag`
 Cumulative mouse drag offset:
 

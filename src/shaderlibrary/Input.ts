@@ -1,3 +1,4 @@
+import { createInteraction, KEY_CODES, type Interaction } from "./Interaction";
 export type PointerPos = { x: number; y: number };
 export type DragEvent = {
   x: number;
@@ -91,7 +92,10 @@ export class Input {
     for (const p of this.pointers) p.wasDown = p.isDown;
   }
 
+  public readonly interaction: Interaction;
+
   constructor(canvas: HTMLCanvasElement) {
+    this.interaction = createInteraction(canvas, KEY_CODES);
     this.canvas = canvas;
     this.reset();
     this.bind();
@@ -115,6 +119,7 @@ export class Input {
   }
 
   reset(): void {
+    this.interaction?.reset();
     const prev = this.pointers;
     this.scrollOffset = { x: 0, y: 0 };
     this.zoomTowardsMouse = { x: 0, y: 0, z: 1 };
@@ -148,6 +153,7 @@ export class Input {
 
   /** Remove DOM listeners entirely (called on full teardown). */
   destroy(): void {
+    this.interaction.destroy();
     for (const handler of this.boundHandlers) {
       handler();
     }
@@ -231,7 +237,7 @@ export class Input {
       if (event.pointerType === "touch") {
         this.touchPositions.set(event.pointerId, { x: event.clientX, y: event.clientY });
       }
-      // this.canvas.setPointerCapture(event.pointerId);
+      this.canvas.setPointerCapture(event.pointerId);
 
       const pos = this.normalize(event.clientX, event.clientY);
       for (const handler of this.downHandlers) {
@@ -309,10 +315,28 @@ export class Input {
       }
     };
 
+    const onCancel = (event: PointerEvent) => {
+      const slot = this.pointerSlots.get(event.pointerId);
+      if (slot === undefined) return;
+      this.pointers[slot].isDown = false;
+      this.pointers[slot].suppressed = false;
+      this.pointerSlots.delete(event.pointerId);
+      this.touchPositions.delete(event.pointerId);
+    };
+    const cancelPointers = () => {
+      for (const pointer of this.pointers) pointer.isDown = false;
+      this.pointerSlots.clear();
+      this.touchPositions.clear();
+    };
+    const visibility = () => { if (document.hidden) cancelPointers(); };
+    window.addEventListener("blur", cancelPointers);
+    document.addEventListener("visibilitychange", visibility);
+    this.boundHandlers.push(() => window.removeEventListener("blur", cancelPointers), () => document.removeEventListener("visibilitychange", visibility));
     this.canvas.addEventListener("pointerdown", onDown);
     this.canvas.addEventListener("pointermove", onMove);
     this.canvas.addEventListener("pointerup", onUp);
-    this.canvas.addEventListener("pointercancel", onUp);
+    this.canvas.addEventListener("pointercancel", onCancel);
+    this.canvas.addEventListener("lostpointercapture", onCancel);
 
     const onWheel = (event: WheelEvent) => {
       const rect = this.canvas.getBoundingClientRect();
@@ -334,7 +358,8 @@ export class Input {
       () => this.canvas.removeEventListener("pointerdown", onDown),
       () => this.canvas.removeEventListener("pointermove", onMove),
       () => this.canvas.removeEventListener("pointerup", onUp),
-      () => this.canvas.removeEventListener("pointercancel", onUp),
+      () => this.canvas.removeEventListener("pointercancel", onCancel),
+      () => this.canvas.removeEventListener("lostpointercapture", onCancel),
       () => this.canvas.removeEventListener("wheel", onWheel),
       () => this.canvas.removeEventListener("touchmove", onTouchMove),
     );

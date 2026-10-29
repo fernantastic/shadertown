@@ -642,6 +642,10 @@
     margin-right: 0;
 }
 
+#dev-panel .gui_root .debug-input-fields .label {
+    white-space: normal;
+}
+
 #dev-panel.collapsed .dev-panel-dock-button {
     display: none;
 }

@@ -1,3 +1,4 @@
+import type { Interaction } from "./Interaction";
 import { RenderTexture } from "./ShaderPass";
 import { PointSampler, type PointSample } from "./editor/PointProbe";
 import { pointCoordinateSource, pointMarkers, type PointReference } from "./editor/PointMarkers";
@@ -421,6 +422,7 @@ export class ShaderCanvas {
   public mouseY = 0.5;
   /** 1 while a pointer/mouse button is held down, 0 otherwise (uniform u_mouseButton). */
   public mouseButton = 0;
+  public interaction: Interaction | null = null;
   /** Cumulative drag offset in aspect-correct sketch coordinates, fed into u_drag. */
   public dragX = 0;
   public dragY = 0;
@@ -1727,6 +1729,7 @@ export class ShaderCanvas {
     const base = this.basePixelSize();
     const passScale = base.width > 0 ? resW / base.width : 1;
 
+    this.applyInteractionUniforms();
     this.applyUniform("u_time", [this.time]);
     this.applyUniform("u_resolution", [resW, resH]);
     this.applyUniform("u_pixelScale", [passScale]);
@@ -2585,6 +2588,7 @@ void main() {
     this.bindSamplerPlaceholders(program);
     // Cache is per-program; no clear needed (the debug-func program is cached).
 
+    this.applyInteractionUniforms();
     this.applyUniform("u_time", [this.time]);
     this.applyUniform("u_resolution", [width, height]);
     this.applyUniform("u_aspect", [width / height]);
@@ -2677,7 +2681,7 @@ void main() {
     for (const name of names) {
       uniforms.push([name, this.pendingUniforms.get(name) ?? builtins[name]]);
     }
-    const state = JSON.stringify([width, height, uniforms]);
+    const state = JSON.stringify([width, height, uniforms, this.interaction?.revision]);
     const textures = [...this.additionalTextures.values(), ...this.additionalCubeTextures.values()].map(entry => entry.texture);
     const dynamicTextures = names.some(name => this._urlMedia.has(name) || this._textureSources.get(name) === WEBCAM_TEXTURE_KEY || (this.useGeoPass && (this.externalTextures.has(name) || this.externalCubeTextures.has(name))));
     if (!dynamicTextures && this._graphLastProgram === program && this._graphLastState === state && textures.length === this._graphLastTextures.length && textures.every((texture, index) => texture === this._graphLastTextures[index])) {
@@ -2712,6 +2716,7 @@ void main() {
     gl.useProgram(program);
     this.program = program;
     this.bindSamplerPlaceholders(program);
+    this.applyInteractionUniforms();
     this.applyUniform("u_time", [this.time]);
     this.applyUniform("u_resolution", [width, height]);
     this.applyUniform("u_aspect", [width / height]);
@@ -2769,6 +2774,7 @@ void main() {
       return;
     }
 
+    this.interaction?.beginFrame();
     const screenW = this.canvas.width;
     const screenH = this.canvas.height;
     // Non-null when a crop mode is framing the output. Everything up to the
@@ -3258,6 +3264,13 @@ void main() {
     const loc = this._gl.getUniformLocation(program, name);
     progCache.set(name, loc);
     return loc;
+  }
+
+  private applyInteractionUniforms(): void {
+    if (!this.interaction) return;
+    for (const [name, values] of this.interaction.frame) {
+      if (this.getUniformLocation(name)) this.applyUniform(name, values);
+    }
   }
 
   private applyUniform(name: string, values: number[]): void {
