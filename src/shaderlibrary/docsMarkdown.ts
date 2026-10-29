@@ -19,7 +19,7 @@ const renderInline = (value: string): string => {
 };
 
 const codeKeywords = new Set([...KEYWORDS, "true", "false"]);
-const codeTypes = new Set([...TYPES, "KeyboardButton", "MouseButton"]);
+const codeTypes = new Set([...TYPES, "KeyboardAction", "MouseAction"]);
 const highlightCode = (source: string): string => {
   const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|^[ \t]*#[^\n]*|\b(?:0[xX][\da-fA-F]+|\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)[uUfF]?|\.\d+(?:[eE][+-]?\d+)?[fF]?|\b[A-Za-z_]\w*\b/gm;
   let html = "";

@@ -1,23 +1,25 @@
 #version 300 es
 precision highp float;
 
-struct KeyboardButton {
-    float held;
-    float duration;
+struct KeyboardAction {
+    float pressed;
+    float timeSincePress;
+    float timeSinceRelease;
     float pressedThisFrame;
     float releasedThisFrame;
 };
-struct MouseButton {
-    float held;
-    float duration;
+struct MouseAction {
+    float pressed;
+    float timeSincePress;
+    float timeSinceRelease;
     float pressedThisFrame;
     float releasedThisFrame;
     vec2 pressPosition;
     vec2 releasePosition;
     float cancelled;
 };
-uniform KeyboardButton u_keyboard[122];
-uniform MouseButton u_mouseButtons[6];
+uniform KeyboardAction u_keyboard[122];
+uniform MouseAction u_mouseButtons[6];
 const int KEY_COUNT = 121;
 const int KEY_ANY = KEY_COUNT;
 const int MOUSE_COUNT = 5;

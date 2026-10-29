@@ -22,8 +22,8 @@ These are uniforms set by this page, not part of the GLSL specification.
 | `u_pixelScale` | `float` | Pass resolution scale; 1 is full size. |
 | `u_mouse` | `vec2` | Pointer position, 0?1 from bottom-left. |
 | `u_mouseButton` | `float` | 1 while a pointer button is held. |
-| `u_mouseButtons` | `MouseButton` | Per-button state, timing, and positions; includes `MOUSE_ANY`. |
-| `u_keyboard` | `KeyboardButton` | Per-key state and timing; includes `KEY_ANY`. |
+| `u_mouseButtons` | `MouseAction` | Per-button state, timing, and positions; includes `MOUSE_ANY`. |
+| `u_keyboard` | `KeyboardAction` | Per-key state and timing; includes `KEY_ANY`. |
 | `u_drag` | `vec2` | Cumulative pointer drag. |
 | `u_scroll` | `vec2` | Cumulative scroll. |
 | `u_zoom_towards_mouse` | `vec3` | Zoom offset in xy, sampling scale in z. |

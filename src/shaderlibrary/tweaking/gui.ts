@@ -776,7 +776,7 @@ function renderBuiltinUniforms(tweaks: Tweaking): void {
       builtinInputExpanded.set(name, saved);
     }
     let expanded = builtinInputExpanded.get(name)!;
-    const heldCount = entries.slice(0, -1).filter(entry => entry.held).length;
+    const heldCount = entries.slice(0, -1).filter(entry => entry.pressed).length;
     GUI.BeginGroup("dbg_builtin_" + name, "div.row");
     GUI.BeginGroup("dbg_builtin_name_" + name, "div.width_label");
     const nameClicked = GUI.Label(`${expanded ? "\u25be" : "\u25b8"} ${name}`);
@@ -792,22 +792,23 @@ function renderBuiltinUniforms(tweaks: Tweaking): void {
     if (!expanded) continue;
     GUI.BeginGroup("dbg_builtin_contents_" + name, "div.col.debug-input-content");
     GUI.BeginGroup("dbg_builtin_fields_" + name, "div.row.debug-input-fields");
-    GUI.Label(`(held, duration, pressedThisFrame, releasedThisFrame${name === "u_mouseButtons" ? ", cancelled" : ""})::.width_full`);
+    GUI.Label(`(pressed, timeSincePress, timeSinceRelease, pressedThisFrame, releasedThisFrame${name === "u_mouseButtons" ? ", cancelled" : ""})::.width_full`);
     GUI.EndGroup();
     let visible = false;
     const latest = entries.reduce((best, entry, i) => entry.since > (entries[best]?.since ?? 0) ? i : best, -1);
     labels.forEach((label, i) => {
       const prefix = `${name}[${i}]`;
-      const held = states.get(prefix + ".held")?.[0] ?? 0;
-      const duration = states.get(prefix + ".duration")?.[0] ?? 0;
-      if (!held && (!duration || (i !== latest && i !== labels.length - 1))) return;
+      const pressed = states.get(prefix + ".pressed")?.[0] ?? 0;
+      const timeSincePress = states.get(prefix + ".timeSincePress")?.[0] ?? -1;
+      const timeSinceRelease = states.get(prefix + ".timeSinceRelease")?.[0] ?? -1;
+      if (!pressed && (timeSincePress < 0 || (i !== latest && i !== labels.length - 1))) return;
       visible = true;
       GUI.BeginGroup("dbg_" + prefix, "div.row");
       GUI.Label(label);
       const pressedThisFrame = states.get(prefix + ".pressedThisFrame")?.[0] ?? 0;
       const releasedThisFrame = states.get(prefix + ".releasedThisFrame")?.[0] ?? 0;
       const cancelled = states.get(prefix + ".cancelled")?.[0] ?? 0;
-      const values = [held, Number(duration.toFixed(3)), pressedThisFrame, releasedThisFrame];
+      const values = [pressed, Number(timeSincePress.toFixed(3)), Number(timeSinceRelease.toFixed(3)), pressedThisFrame, releasedThisFrame];
       if (name === "u_mouseButtons") values.push(cancelled);
       GUI.Label(`(${values.join(",")})`);
       GUI.EndGroup();

@@ -18,7 +18,7 @@ export function keyConstant(code: string): string {
 }
 
 export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
-  const empty = () => ({ held: 0, duration: 0, pressedThisFrame: 0, releasedThisFrame: 0, cancelled: 0, pressPosition: [0, 0], releasePosition: [0, 0], since: 0 });
+  const empty = () => ({ pressed: 0, timeSincePress: -1, timeSinceRelease: -1, pressedThisFrame: 0, releasedThisFrame: 0, cancelled: 0, pressPosition: [0, 0], releasePosition: [0, 0], since: -1, releasedAt: -1 });
   const keyboard = [...codes.map(empty), empty()];
   const mouse = Array.from({ length: 6 }, empty);
   const indexes = new Map(codes.map((code, i) => [code, i]));
@@ -30,43 +30,48 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
   const frame: Array<[string, number[]]> = [];
   for (const [name, states] of [["u_keyboard", keyboard], ["u_mouseButtons", mouse]] as const) {
     states.forEach((_, i) => {
-      for (const field of ["held", "duration", "pressedThisFrame", "releasedThisFrame"]) frame.push([`${name}[${i}].${field}`, [0]]);
+      for (const field of ["pressed", "timeSincePress", "timeSinceRelease", "pressedThisFrame", "releasedThisFrame"]) frame.push([`${name}[${i}].${field}`, [field.startsWith("timeSince") ? -1 : 0]]);
       if (name === "u_mouseButtons") {
         frame.push([`${name}[${i}].pressPosition`, [0, 0]], [`${name}[${i}].releasePosition`, [0, 0]], [`${name}[${i}].cancelled`, [0]]);
       }
     });
   }
   let revision = 0;
-  const changeState = (state: ReturnType<typeof empty>, held: boolean, cancelled = false) => {
-    if (Boolean(state.held) === held) return;
+  const changeState = (state: ReturnType<typeof empty>, pressed: boolean, cancelled = false) => {
+    if (Boolean(state.pressed) === pressed) return;
     const now = performance.now();
-    state.held = Number(held);
-    if (held) {
+    state.pressed = Number(pressed);
+    if (pressed) {
       state.since = now;
-      state.duration = 0;
+      state.timeSincePress = 0;
       state.pressedThisFrame = 1;
       state.pressPosition = position.slice();
     } else {
-      state.duration = Math.max(0, (now - state.since) / 1000);
       if (cancelled) state.cancelled = 1;
       else {
+        state.releasedAt = now;
+        state.timeSinceRelease = 0;
         state.releasedThisFrame = 1;
         state.releasePosition = position.slice();
       }
     }
   };
-  const change = (state: ReturnType<typeof empty>, held: boolean, cancelled = false) => {
+  const change = (state: ReturnType<typeof empty>, pressed: boolean, cancelled = false) => {
     const group = keyboard.includes(state) ? keyboard : mouse;
     const any = group[group.length - 1];
-    if (state === any || Boolean(state.held) === held) return;
-    changeState(state, held, cancelled);
-    changeState(any, group.some(entry => entry !== any && Boolean(entry.held)), cancelled);
-    if (held) {
+    if (state === any || Boolean(state.pressed) === pressed) return;
+    changeState(state, pressed, cancelled);
+    changeState(any, group.some(entry => entry !== any && Boolean(entry.pressed)), cancelled);
+    if (pressed) {
+      any.since = state.since;
+      any.timeSincePress = 0;
       any.pressedThisFrame = 1;
       any.pressPosition = position.slice();
     } else if (cancelled) {
       any.cancelled = 1;
     } else {
+      any.releasedAt = state.releasedAt;
+      any.timeSinceRelease = 0;
       any.releasedThisFrame = 1;
       any.releasePosition = position.slice();
     }
@@ -79,12 +84,12 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
     }
     pointerId = null;
   };
-  const key = (event: KeyboardEvent, held: boolean) => {
+  const key = (event: KeyboardEvent, pressed: boolean) => {
     const index = indexes.get(event.code);
     if (index === undefined) return;
-    if (held && event.repeat) return;
-    change(keyboard[index], held);
-    if (!held && (event.code === "MetaLeft" || event.code === "MetaRight")) {
+    if (pressed && event.repeat) return;
+    change(keyboard[index], pressed);
+    if (!pressed && (event.code === "MetaLeft" || event.code === "MetaRight")) {
       for (const state of keyboard) change(state, false, true);
     }
   };
@@ -160,8 +165,9 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
       };
       for (const [name, states] of [["u_keyboard", keyboard], ["u_mouseButtons", mouse]] as const) {
         for (const state of states) {
-          if (state.held) state.duration = Math.max(0, (now - state.since) / 1000);
-          for (const field of ["held", "duration", "pressedThisFrame", "releasedThisFrame"] as const) write(state[field]);
+          if (state.since >= 0) state.timeSincePress = Math.max(0, (now - state.since) / 1000);
+          if (state.releasedAt >= 0) state.timeSinceRelease = Math.max(0, (now - state.releasedAt) / 1000);
+          for (const field of ["pressed", "timeSincePress", "timeSinceRelease", "pressedThisFrame", "releasedThisFrame"] as const) write(state[field]);
           if (name === "u_mouseButtons") {
             write(state.pressPosition);
             write(state.releasePosition);
@@ -175,7 +181,7 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
     reset() {
       cancel();
       for (const state of [...keyboard, ...mouse]) Object.assign(state, empty());
-      for (const [, values] of frame) values.fill(0);
+      for (const [name, values] of frame) values.fill(name.endsWith(".timeSincePress") || name.endsWith(".timeSinceRelease") ? -1 : 0);
       revision++;
     },
     destroy() { cancel(); controller.abort(); },
