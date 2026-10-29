@@ -235,11 +235,20 @@ try {
         await page.waitForFunction(() => {
           const elements = [...document.querySelectorAll(".point-probe:not([hidden])")];
           return elements.length === 3 && elements.every((element) => {
+            const shape = element.querySelector("polyline, ellipse");
+            const rect = shape?.ownerSVGElement.getBoundingClientRect();
             const dot = element.querySelector(".point-probe-dot").getBoundingClientRect();
-            return Math.abs(dot.left + dot.width / 2 - window.testDrawingPointer[0]) < 0.1 && Math.abs(dot.top + dot.height / 2 - window.testDrawingPointer[1]) < 0.1;
+            const origin = shape ? shape.localName === "polyline" ? [rect.left + shape.points.getItem(0).x, rect.top + shape.points.getItem(0).y] : [rect.left + shape.cx.baseVal.value, rect.top + shape.cy.baseVal.value] : [dot.left + dot.width / 2, dot.top + dot.height / 2];
+            return origin.every((value, axis) => Math.abs(value - window.testDrawingPointer[axis]) < 0.1);
           });
         });
-        const state = await page.locator(".point-probe:not([hidden])").evaluateAll((elements) => ({ pointer: window.testDrawingPointer, origins: elements.map((element) => { const dot = element.querySelector(".point-probe-dot").getBoundingClientRect(); return [dot.left + dot.width / 2, dot.top + dot.height / 2]; }) }));
+        const state = await page.locator(".point-probe:not([hidden])").evaluateAll((elements) => ({ pointer: window.testDrawingPointer, origins: elements.map((element) => {
+          const shape = element.querySelector("polyline, ellipse");
+          const rect = shape?.ownerSVGElement.getBoundingClientRect();
+          if (shape) return shape.localName === "polyline" ? [rect.left + shape.points.getItem(0).x, rect.top + shape.points.getItem(0).y] : [rect.left + shape.cx.baseVal.value, rect.top + shape.cy.baseVal.value];
+          const dot = element.querySelector(".point-probe-dot").getBoundingClientRect();
+          return [dot.left + dot.width / 2, dot.top + dot.height / 2];
+        }) }));
         for (const origin of state.origins) origin.forEach((value, axis) => near(value, state.pointer[axis], "Every unpinned drawing starts at the actual pointer", 0.1));
       }
       await page.mouse.move(5, 5);
