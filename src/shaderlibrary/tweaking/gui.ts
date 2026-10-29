@@ -792,23 +792,23 @@ function renderBuiltinUniforms(tweaks: Tweaking): void {
     if (!expanded) continue;
     GUI.BeginGroup("dbg_builtin_contents_" + name, "div.col.debug-input-content");
     GUI.BeginGroup("dbg_builtin_fields_" + name, "div.row.debug-input-fields");
-    GUI.Label(`(pressed, timeSincePress, timeSinceRelease, pressedThisFrame, releasedThisFrame${name === "u_mouseButtons" ? ", cancelled" : ""})::.width_full`);
+    GUI.Label(`(pressed, timeSincePressed, timeSinceReleased, pressedThisFrame, releasedThisFrame${name === "u_mouseButtons" ? ", cancelled" : ""})::.width_full`);
     GUI.EndGroup();
     let visible = false;
     const latest = entries.reduce((best, entry, i) => entry.since > (entries[best]?.since ?? 0) ? i : best, -1);
     labels.forEach((label, i) => {
       const prefix = `${name}[${i}]`;
       const pressed = states.get(prefix + ".pressed")?.[0] ?? 0;
-      const timeSincePress = states.get(prefix + ".timeSincePress")?.[0] ?? -1;
-      const timeSinceRelease = states.get(prefix + ".timeSinceRelease")?.[0] ?? -1;
-      if (!pressed && (timeSincePress < 0 || (i !== latest && i !== labels.length - 1))) return;
+      const timeSincePressed = states.get(prefix + ".timeSincePressed")?.[0] ?? -1;
+      const timeSinceReleased = states.get(prefix + ".timeSinceReleased")?.[0] ?? -1;
+      if (!pressed && (timeSincePressed < 0 || (i !== latest && i !== labels.length - 1))) return;
       visible = true;
       GUI.BeginGroup("dbg_" + prefix, "div.row");
       GUI.Label(label);
       const pressedThisFrame = states.get(prefix + ".pressedThisFrame")?.[0] ?? 0;
       const releasedThisFrame = states.get(prefix + ".releasedThisFrame")?.[0] ?? 0;
       const cancelled = states.get(prefix + ".cancelled")?.[0] ?? 0;
-      const values = [pressed, Number(timeSincePress.toFixed(3)), Number(timeSinceRelease.toFixed(3)), pressedThisFrame, releasedThisFrame];
+      const values = [pressed, Number(timeSincePressed.toFixed(3)), Number(timeSinceReleased.toFixed(3)), pressedThisFrame, releasedThisFrame];
       if (name === "u_mouseButtons") values.push(cancelled);
       GUI.Label(`(${values.join(",")})`);
       GUI.EndGroup();

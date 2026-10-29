@@ -18,7 +18,7 @@ export function keyConstant(code: string): string {
 }
 
 export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
-  const empty = () => ({ pressed: 0, timeSincePress: -1, timeSinceRelease: -1, pressedThisFrame: 0, releasedThisFrame: 0, cancelled: 0, pressPosition: [0, 0], releasePosition: [0, 0], since: -1, releasedAt: -1 });
+  const empty = () => ({ pressed: 0, timeSincePressed: -1, timeSinceReleased: -1, pressedThisFrame: 0, releasedThisFrame: 0, cancelled: 0, pressPosition: [0, 0], releasePosition: [0, 0], since: -1, releasedAt: -1 });
   const keyboard = [...codes.map(empty), empty()];
   const mouse = Array.from({ length: 6 }, empty);
   const indexes = new Map(codes.map((code, i) => [code, i]));
@@ -30,7 +30,7 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
   const frame: Array<[string, number[]]> = [];
   for (const [name, states] of [["u_keyboard", keyboard], ["u_mouseButtons", mouse]] as const) {
     states.forEach((_, i) => {
-      for (const field of ["pressed", "timeSincePress", "timeSinceRelease", "pressedThisFrame", "releasedThisFrame"]) frame.push([`${name}[${i}].${field}`, [field.startsWith("timeSince") ? -1 : 0]]);
+      for (const field of ["pressed", "timeSincePressed", "timeSinceReleased", "pressedThisFrame", "releasedThisFrame"]) frame.push([`${name}[${i}].${field}`, [field.startsWith("timeSince") ? -1 : 0]]);
       if (name === "u_mouseButtons") {
         frame.push([`${name}[${i}].pressPosition`, [0, 0]], [`${name}[${i}].releasePosition`, [0, 0]], [`${name}[${i}].cancelled`, [0]]);
       }
@@ -43,14 +43,14 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
     state.pressed = Number(pressed);
     if (pressed) {
       state.since = now;
-      state.timeSincePress = 0;
+      state.timeSincePressed = 0;
       state.pressedThisFrame = 1;
       state.pressPosition = position.slice();
     } else {
       if (cancelled) state.cancelled = 1;
       else {
         state.releasedAt = now;
-        state.timeSinceRelease = 0;
+        state.timeSinceReleased = 0;
         state.releasedThisFrame = 1;
         state.releasePosition = position.slice();
       }
@@ -64,14 +64,14 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
     changeState(any, group.some(entry => entry !== any && Boolean(entry.pressed)), cancelled);
     if (pressed) {
       any.since = state.since;
-      any.timeSincePress = 0;
+      any.timeSincePressed = 0;
       any.pressedThisFrame = 1;
       any.pressPosition = position.slice();
     } else if (cancelled) {
       any.cancelled = 1;
     } else {
       any.releasedAt = state.releasedAt;
-      any.timeSinceRelease = 0;
+      any.timeSinceReleased = 0;
       any.releasedThisFrame = 1;
       any.releasePosition = position.slice();
     }
@@ -165,9 +165,9 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
       };
       for (const [name, states] of [["u_keyboard", keyboard], ["u_mouseButtons", mouse]] as const) {
         for (const state of states) {
-          if (state.since >= 0) state.timeSincePress = Math.max(0, (now - state.since) / 1000);
-          if (state.releasedAt >= 0) state.timeSinceRelease = Math.max(0, (now - state.releasedAt) / 1000);
-          for (const field of ["pressed", "timeSincePress", "timeSinceRelease", "pressedThisFrame", "releasedThisFrame"] as const) write(state[field]);
+          if (state.since >= 0) state.timeSincePressed = Math.max(0, (now - state.since) / 1000);
+          if (state.releasedAt >= 0) state.timeSinceReleased = Math.max(0, (now - state.releasedAt) / 1000);
+          for (const field of ["pressed", "timeSincePressed", "timeSinceReleased", "pressedThisFrame", "releasedThisFrame"] as const) write(state[field]);
           if (name === "u_mouseButtons") {
             write(state.pressPosition);
             write(state.releasePosition);
@@ -181,7 +181,7 @@ export function createInteraction(canvas: HTMLCanvasElement, codes: string[]) {
     reset() {
       cancel();
       for (const state of [...keyboard, ...mouse]) Object.assign(state, empty());
-      for (const [name, values] of frame) values.fill(name.endsWith(".timeSincePress") || name.endsWith(".timeSinceRelease") ? -1 : 0);
+      for (const [name, values] of frame) values.fill(name.endsWith(".timeSincePressed") || name.endsWith(".timeSinceReleased") ? -1 : 0);
       revision++;
     },
     destroy() { cancel(); controller.abort(); },

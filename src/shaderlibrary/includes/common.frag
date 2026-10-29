@@ -3,15 +3,15 @@ precision highp float;
 
 struct KeyboardAction {
     float pressed;
-    float timeSincePress;
-    float timeSinceRelease;
+    float timeSincePressed;
+    float timeSinceReleased;
     float pressedThisFrame;
     float releasedThisFrame;
 };
 struct MouseAction {
     float pressed;
-    float timeSincePress;
-    float timeSinceRelease;
+    float timeSincePressed;
+    float timeSinceReleased;
     float pressedThisFrame;
     float releasedThisFrame;
     vec2 pressPosition;

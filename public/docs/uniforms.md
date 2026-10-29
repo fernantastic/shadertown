@@ -52,8 +52,8 @@ for (int i = 0; i < MOUSE_COUNT; i++) {
 ```glsl
 struct MouseAction {
     float pressed;
-    float timeSincePress;
-    float timeSinceRelease;
+    float timeSincePressed;
+    float timeSinceReleased;
     float pressedThisFrame;
     float releasedThisFrame;
     vec2 pressPosition;
@@ -65,8 +65,8 @@ struct MouseAction {
 | Value | Type | Meaning |
 | --- | --- | --- |
 | `pressed` | `float` | 1 if the button is held. 0 if not. |
-| `timeSincePress` | `float` | Seconds since the last press; -1 before any press. |
-| `timeSinceRelease` | `float` | Seconds since the last release; -1 before any release. |
+| `timeSincePressed` | `float` | Seconds since the last press; -1 before any press. |
+| `timeSinceReleased` | `float` | Seconds since the last release; -1 before any release. |
 | `pressedThisFrame` | `float` | 1 when pressed, for a single frame. |
 | `releasedThisFrame` | `float` | 1 when released, for a single frame. |
 | `pressPosition` | `vec2` | Position at the latest press. |
@@ -104,8 +104,8 @@ for (int i = 0; i < KEY_COUNT; i++) {
 ```glsl
 struct KeyboardAction {
     float pressed;
-    float timeSincePress;
-    float timeSinceRelease;
+    float timeSincePressed;
+    float timeSinceReleased;
     float pressedThisFrame;
     float releasedThisFrame;
 };
@@ -113,7 +113,7 @@ struct KeyboardAction {
 | Value | Type | Meaning |
 | --- | --- | --- |
 | `pressed` | `float` | 1 if key is held. 0 if not. |
-| `timeSincePress` | `float` | Seconds since the last press; -1 before any press. |
-| `timeSinceRelease` | `float` | Seconds since the last release; -1 before any release. |
+| `timeSincePressed` | `float` | Seconds since the last press; -1 before any press. |
+| `timeSinceReleased` | `float` | Seconds since the last release; -1 before any release. |
 | `pressedThisFrame` | `float` | 1 when the key was pressed, for a single frame |
 | `releasedThisFrame` | `float` | 1 when the key was released, for a single frame |

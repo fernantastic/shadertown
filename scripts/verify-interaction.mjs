@@ -20,7 +20,7 @@ page.on("dialog", dialog => dialog.accept());
 const shader = `void main() {
     KeyboardAction key = u_keyboard[KEY_A];
     MouseAction button = u_mouseButtons[MOUSE_LEFT];
-    fragColor = vec4(key.pressed, button.pressed, min(key.timeSincePress, 1.0), 1.0);
+    fragColor = vec4(key.pressed, button.pressed, min(key.timeSincePressed, 1.0), 1.0);
 }`;
 try {
   await page.goto(`${baseUrl}/login?return=%2Fbrowse`);
@@ -42,27 +42,27 @@ try {
   const read = (name = "u_keyboard[0]") => page.evaluate(name => {
     const canvas = window.__hatchi.canvas;
     const values = new Map(canvas.interaction.frame);
-    return Object.fromEntries(["pressed", "timeSincePress", "timeSinceRelease", "pressedThisFrame", "releasedThisFrame", "cancelled", "pressPosition", "releasePosition"].map(field => [field, values.get(`${name}.${field}`)]));
+    return Object.fromEntries(["pressed", "timeSincePressed", "timeSinceReleased", "pressedThisFrame", "releasedThisFrame", "cancelled", "pressPosition", "releasePosition"].map(field => [field, values.get(`${name}.${field}`)]));
   }, name);
   await page.keyboard.down("a");
   await page.waitForTimeout(150);
   let state = await read();
   assert.equal(state.pressed[0], 1);
-  assert(state.timeSincePress[0] >= 0.1);
+  assert(state.timeSincePressed[0] >= 0.1);
   assert.equal(await page.evaluate(() => { const c = window.__hatchi.canvas; return c.webglContext.getUniform(c.program, c.webglContext.getUniformLocation(c.program, "u_keyboard[0].pressed")); }), 1);
-  const timeSincePress = state.timeSincePress[0];
+  const timeSincePressed = state.timeSincePressed[0];
   await page.keyboard.down("a");
   await page.waitForTimeout(80);
-  assert((await read()).timeSincePress[0] > timeSincePress);
+  assert((await read()).timeSincePressed[0] > timeSincePressed);
   await page.keyboard.up("a");
   await page.waitForTimeout(80);
   state = await read();
   assert.equal(state.pressed[0], 0);
-  const releasedDuration = state.timeSincePress[0];
+  const releasedDuration = state.timeSincePressed[0];
   await page.waitForTimeout(80);
-  assert((await read()).timeSincePress[0] > releasedDuration);
-  assert((await read()).timeSinceRelease[0] > 0);
-  console.log("keyboard pressed, repeat, release, timeSincePress and GPU upload passed");
+  assert((await read()).timeSincePressed[0] > releasedDuration);
+  assert((await read()).timeSinceReleased[0] > 0);
+  console.log("keyboard pressed, repeat, release, timeSincePressed and GPU upload passed");
   await page.evaluate(() => {
     const c = window.__hatchi.canvas;
     const original = c.drawWithProgram.bind(c);
@@ -97,7 +97,7 @@ try {
   await page.waitForTimeout(120);
   state = await read("u_mouseButtons[0]");
   assert.equal(state.pressed[0], 1);
-  assert(state.timeSincePress[0] > 0.07);
+  assert(state.timeSincePressed[0] > 0.07);
   assert(Math.abs(state.pressPosition[0] - 0.4) < 0.02);
   await page.mouse.down({ button: "right" });
   await page.waitForTimeout(60);
@@ -108,12 +108,12 @@ try {
   assert.equal((await read("u_mouseButtons[2]")).pressed[0], 1);
   await page.mouse.up({ button: "right" });
   await page.mouse.click(point.x, point.y);
-  console.log("mouse positions, timeSincePress and chorded buttons passed");
+  console.log("mouse positions, timeSincePressed and chorded buttons passed");
   await page.touchscreen.tap(point.x, point.y);
   await page.waitForTimeout(80);
   state = await read("u_mouseButtons[0]");
   assert.equal(state.pressed[0], 0);
-  assert(state.timeSincePress[0] > 0);
+  assert(state.timeSincePressed[0] > 0);
   assert(Math.abs(state.releasePosition[0] - 0.4) < 0.02);
   console.log("touch tap maps to left mouse passed");
   await page.locator(".monaco-editor textarea").first().focus();
@@ -234,7 +234,7 @@ void main() { fragColor = inputColor(vec2(0.0)); }`;
   await exported.touchscreen.tap(200, 200);
   await exported.waitForTimeout(60);
   assert.equal(await exported.evaluate(() => interaction.mouse[0].pressed), 0);
-  assert((await exported.evaluate(() => interaction.mouse[0].timeSincePress)) > 0);
+  assert((await exported.evaluate(() => interaction.mouse[0].timeSincePressed)) > 0);
   assert.deepEqual(exportErrors, []);
   await exported.close();
   console.log("standalone HTML export keyboard and touch passed");
@@ -304,8 +304,8 @@ void main_pass_two() {
   await page.locator(".gui_root").getByText("\u25b8 u_mouseButtons", { exact: true }).click();
   await page.locator('label[aria-label="Collapse u_keyboard"]').waitFor();
   await page.locator('label[aria-label="Collapse u_mouseButtons"]').waitFor();
-  assert(await page.getByText("(pressed, timeSincePress, timeSinceRelease, pressedThisFrame, releasedThisFrame)", { exact: true }).isVisible());
-  assert(await page.getByText("(pressed, timeSincePress, timeSinceRelease, pressedThisFrame, releasedThisFrame, cancelled)", { exact: true }).isVisible());
+  assert(await page.getByText("(pressed, timeSincePressed, timeSinceReleased, pressedThisFrame, releasedThisFrame)", { exact: true }).isVisible());
+  assert(await page.getByText("(pressed, timeSincePressed, timeSinceReleased, pressedThisFrame, releasedThisFrame, cancelled)", { exact: true }).isVisible());
   await page.keyboard.down("a");
   await page.waitForTimeout(100);
   assert(await page.locator(".gui_root").getByText("\u25be u_keyboard", { exact: true }).isVisible());
