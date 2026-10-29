@@ -29,6 +29,8 @@ float wave = sin(uv.x * TAU);
 //point uv
 ```
 
+![Live point probes showing wave and UV values at the cursor.](/docs/images/debugging/point.png)
+
 ### Positions and pinning
 
 Parentheses set the position; the expression after them is the value to inspect.
@@ -59,6 +61,8 @@ float d = length(p) - 0.2;
 //circle-and-point(0.5, 0.5) d, p
 ```
 
+![Live distance probes: a solid positive circle and a dashed negative circle.](/docs/images/debugging/circle.png)
+
 Without `, p`, distances use normalized canvas coordinates. Supply the calculation's `vec2` space for aspect correction or scaling. Circles accept the same position forms as points.
 
 ## Line and ray
@@ -73,6 +77,8 @@ vec2 c = vec2(0.8, 0.2);
 //ray(a, b - a)
 ```
 
+![Live polyline and ray overlays on the shader canvas.](/docs/images/debugging/line-ray.png)
+
 Convert your coordinates to 0?1 canvas positions first. A zero ray direction has no visible length.
 
 ## Graph
@@ -86,6 +92,8 @@ void main() {
     fragColor = vec4(1.0);
 }
 ```
+
+![Live graph comparing sine and cosine.](/docs/images/debugging/graph.png)
 
 You can also plot a calculated variable:
 

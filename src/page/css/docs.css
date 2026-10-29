@@ -8,6 +8,12 @@ main.docs-page .docs-content {
     line-height: var(--docs-line-height);
 }
 
+main.docs-page .docs-content img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
 main.docs-page a {
     color: var(--accent-color);
 }
