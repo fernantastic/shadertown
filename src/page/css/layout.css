@@ -25,6 +25,101 @@ main {
     overflow: auto;
 }
 
+.docs-view shader-library {
+    display: block;
+    height: 100%;
+}
+
+.docs-view .header {
+    flex-basis: auto;
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--header-height);
+}
+
+.docs-view .header-left,
+.docs-view .header-right {
+    flex-wrap: wrap;
+}
+
+.docs-page {
+    display: grid;
+    grid-template-columns: var(--docs-navigation-width) minmax(0, 1fr) var(--docs-toc-width);
+    grid-template-areas: "topics content toc";
+    gap: var(--page-padding);
+    width: min(var(--docs-page-width), 100%);
+    margin-inline: auto;
+    padding: var(--page-padding);
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    align-items: start;
+}
+
+.docs-sidebar {
+    position: sticky;
+    top: 0;
+    display: grid;
+    gap: var(--control-margin);
+    max-height: 100%;
+    overflow: auto;
+}
+
+.docs-sidebar nav {
+    display: grid;
+    margin-block: var(--page-padding);
+}
+
+.docs-sidebar:not(.docs-toc) {
+    grid-area: topics;
+}
+
+.docs-toc {
+    grid-area: toc;
+}
+
+#docs-toc a:not([data-level="2"]) {
+    padding-inline-start: var(--page-padding);
+}
+
+.docs-content {
+    grid-area: content;
+    width: 100%;
+    max-width: var(--docs-reading-width);
+    min-width: 0;
+}
+
+.docs-table {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.docs-footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--page-padding);
+    margin-block: var(--page-padding);
+}
+
+@media (max-width: 1100px) {
+    .docs-page {
+        grid-template-columns: var(--docs-navigation-width) minmax(0, 1fr);
+        grid-template-areas: "topics toc" "topics content";
+        grid-template-rows: max-content max-content;
+    }
+    .docs-toc { position: static; max-height: none; }
+}
+
+@media (max-width: 750px) {
+    .docs-page {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "topics" "toc" "content";
+        grid-template-rows: max-content max-content max-content;
+    }
+    .docs-sidebar { position: static; max-height: none; }
+}
+
 .library-page {
     min-height: 100%;
     margin-inline: auto;

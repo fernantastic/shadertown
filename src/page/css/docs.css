@@ -1,0 +1,68 @@
+main.docs-page {
+    color-scheme: dark;
+    color: var(--text-color);
+    background: var(--page-background);
+}
+
+main.docs-page .docs-content {
+    line-height: var(--docs-line-height);
+}
+
+main.docs-page a {
+    color: var(--accent-color);
+}
+
+main.docs-page .docs-sidebar nav a {
+    color: var(--text-color);
+    text-decoration: none;
+}
+
+main.docs-page .docs-sidebar [aria-current="page"] {
+    color: var(--accent-color);
+    background: var(--panel-color);
+}
+
+main.docs-page .docs-content h1,
+main.docs-page .docs-content h2,
+main.docs-page .docs-content h3,
+main.docs-page .docs-content h4 {
+    color: var(--bright-color);
+}
+
+main.docs-page .docs-content h1 a,
+main.docs-page .docs-content h2 a,
+main.docs-page .docs-content h3 a,
+main.docs-page .docs-content h4 a {
+    color: inherit;
+}
+
+main.docs-page .docs-content li {
+    line-height: inherit;
+}
+
+main.docs-page .docs-content pre {
+    background: var(--docs-code-background);
+    border: 1px solid var(--border-color);
+}
+
+main.docs-page .docs-content pre code {
+    background: transparent;
+}
+
+main.docs-page .docs-content th,
+main.docs-page .docs-content td {
+    border-bottom: 1px solid var(--border-color);
+}
+
+main.docs-page .docs-content td code {
+    overflow-wrap: normal;
+}
+
+main.docs-page .docs-token-keyword { color: var(--docs-syntax-keyword); }
+main.docs-page .docs-token-type { color: var(--docs-syntax-type); }
+main.docs-page .docs-token-function { color: var(--docs-syntax-function); }
+main.docs-page .docs-token-number { color: var(--docs-syntax-number); }
+main.docs-page .docs-token-string { color: var(--docs-syntax-string); }
+main.docs-page .docs-token-comment { color: var(--docs-syntax-comment); }
+main.docs-page .docs-token-variable { color: var(--docs-syntax-variable); }
+main.docs-page .docs-token-constant { color: var(--docs-syntax-constant); }

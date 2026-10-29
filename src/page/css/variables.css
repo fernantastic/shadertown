@@ -30,6 +30,25 @@
     font-display: swap;
 }
 
+main.docs-page {
+    --page-background: #0d1117;
+    --panel-color: #161b22;
+    --text-color: #c9d1d9;
+    --bright-color: #f0f6fc;
+    --border-color: #30363d;
+    /*--accent-color: #58a6ff;*/
+    --docs-code-background: #1f1f1f;
+    --docs-line-height: 1.6;
+    --docs-syntax-keyword: #ff7b72;
+    --docs-syntax-type: #4ec9b0;
+    --docs-syntax-function: #dcdcaa;
+    --docs-syntax-number: #b5cea8;
+    --docs-syntax-string: #ce9178;
+    --docs-syntax-comment: #6a9955;
+    --docs-syntax-variable: #9cdcfe;
+    --docs-syntax-constant: #79c0ff;
+}
+
 :root {
     --bottom-ui-offset: 0px;
     --code-width: 460px;
@@ -55,6 +74,10 @@
     --library-card-small-height: 13rem;
     --texture-library-card-width: 12rem;
     --texture-library-page-width: 64rem;
+    --docs-page-width: 92rem;
+    --docs-navigation-width: 16rem;
+    --docs-toc-width: 14rem;
+    --docs-reading-width: 48rem;
     --popup-backdrop-tile-size: 38px 45px;
     --popup-layer: 2147483647;
     --point-probe-dot-size: 18px;

@@ -12,7 +12,7 @@ import type * as Monaco from "monaco-editor";
 
 export const GLSL_LANGUAGE_ID = "glsl";
 
-const KEYWORDS = [
+export const KEYWORDS = [
   "attribute", "const", "uniform", "varying", "buffer", "shared", "coherent",
   "volatile", "restrict", "readonly", "writeonly", "layout", "centroid", "flat",
   "smooth", "noperspective", "patch", "sample", "break", "continue", "do", "for",
@@ -21,7 +21,7 @@ const KEYWORDS = [
   "highp", "mediump", "lowp",
 ];
 
-const TYPES = [
+export const TYPES = [
   "void", "bool", "int", "uint", "float", "double",
   "vec2", "vec3", "vec4", "bvec2", "bvec3", "bvec4",
   "ivec2", "ivec3", "ivec4", "uvec2", "uvec3", "uvec4",

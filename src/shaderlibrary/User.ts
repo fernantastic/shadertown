@@ -31,7 +31,7 @@ async function exportAll(): Promise<void> {
 export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
   const user = await Online.me().catch(() => null);
   if (!user) {
-    window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+    window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search + window.location.hash)}`);
     return;
   }
   const form = document.getElementById("user-form") as HTMLFormElement;

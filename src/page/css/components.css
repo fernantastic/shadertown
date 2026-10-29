@@ -1657,6 +1657,86 @@
     overflow: auto;
 }
 
+.docs-view,
+.docs-view body {
+    touch-action: auto;
+}
+
+.docs-page {
+    -webkit-user-select: text;
+    user-select: text;
+    touch-action: auto;
+}
+
+.docs-sidebar nav a {
+    padding: var(--control-padding);
+}
+
+.docs-sidebar [aria-current="page"] {
+    color: var(--button-color);
+    background: var(--accent-color);
+}
+
+#docs-toc [aria-current="location"] {
+    color: var(--accent-color);
+    font-weight: bold;
+}
+
+.docs-content p,
+.docs-content ul,
+.docs-content ol,
+.docs-content pre {
+    margin-block: var(--page-padding);
+}
+
+.docs-content li {
+    line-height: var(--font-size-larger);
+}
+
+.docs-content table {
+    width: 100%;
+    margin-block: var(--page-padding);
+    border-collapse: collapse;
+}
+
+.docs-content th,
+.docs-content td {
+    padding: var(--control-padding);
+    text-align: left;
+    vertical-align: top;
+}
+
+.docs-content td:first-child code {
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+
+.docs-content code {
+    padding: var(--control-padding);
+    margin: 0;
+    border: 0;
+    background: var(--panel-color);
+    font-family: var(--font-monospace);
+    overflow-wrap: anywhere;
+}
+
+.docs-content pre {
+    padding: var(--page-padding);
+    overflow-x: auto;
+    background: var(--panel-color);
+}
+
+.docs-content pre code {
+    padding: 0;
+    overflow-wrap: normal;
+}
+
+.docs-content h1 a,
+.docs-content h2 a,
+.docs-content h3 a {
+    text-decoration: none;
+}
+
 .help-popup-content img {
     display: block;
     max-width: 100%;

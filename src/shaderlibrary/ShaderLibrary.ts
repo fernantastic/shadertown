@@ -8,6 +8,7 @@ import loginHtml from "../page/login.html?raw";
 import userHtml from "../page/user.html?raw";
 import headerHtml from "../page/header.html?raw";
 import helpHtml from "../page/help.html?raw";
+import docsHtml from "../page/docs.html?raw";
 import recentMarkdown from "../page/markdown/recent.md?raw";
 import docMarkdown from "../page/markdown/doc.md?raw";
 import classMarkdown from "../page/markdown/class.md?raw";
@@ -31,10 +32,12 @@ class ShaderLibrary extends HTMLElement {
     const showingIcons = window.location.pathname === "/icons";
     const showingLibrary = window.location.pathname === "/library" || window.location.pathname === "/library-2";
     const loggingIn = window.location.pathname === "/login";
+    const showingDocs = window.location.pathname === "/docs" || window.location.pathname.startsWith("/docs/");
+    document.documentElement.classList.toggle("docs-view", showingDocs);
     const kiosk = new URLSearchParams(window.location.search).has("kiosk");
-    const page = loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
+    const page = showingDocs ? docsHtml : loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
     const pageWithPopups = `${page}${helpHtml}${userHtml}`;
-    this.innerHTML = loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
+    this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     this.hidden = browsing;
     const helpSections: Record<string, string> = {
       recent: renderHelpMarkdown(recentMarkdown),
@@ -74,6 +77,11 @@ class ShaderLibrary extends HTMLElement {
   /** Wire up the library and start the app. Call once the element is in the
    *  DOM (e.g. from src/main.ts's initApp()). */
   async init(): Promise<void> {
+    if (window.location.pathname === "/docs" || window.location.pathname.startsWith("/docs/")) {
+      const { initDocs } = await import("./Docs");
+      await initDocs(this);
+      return;
+    }
     if (window.location.pathname === "/login") {
       const { initLogin } = await import("./Login");
       await initLogin();
