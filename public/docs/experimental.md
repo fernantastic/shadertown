@@ -2,7 +2,7 @@
 
 ## Two pass
 
-Enable **Second pass** in the advanced settings for shaders that define `main_pass_two()`. The first `main()` draws into an intermediate target. The second function composes the image for display, sampling `u_pass_1` as needed.
+Enable **Second pass** in the advanced section of your sketch settings. Then you can use `main_pass_two()` as a second pass. The first `main()` draws into an intermediate target. The second function composes the image for display, sampling `u_pass_1` as needed.
 
 ```glsl
 void main() {
@@ -13,15 +13,10 @@ void main() {
 void main_pass_two() {
     vec2 uv = gl_FragCoord.xy / u_resolution;
     vec3 color = texture(u_pass_1, uv).rgb;
-    fragColor = vec4(1.0 - color, 1.0);
+    fragColor = vec4(1.0 - color, 1.0); // invert the image
 }
 ```
-
-In this example the second pass inverts the first image. When second-pass rendering is active, `fragData` is an additional first-pass output exposed through `u_pass_1_data`. Use it for supporting data when your rendering setup needs it.
-
-The **Passes** tab exposes the rendering stages available in the current sketch. Options vary with the sketch's setup; adding a function alone does not enable every kind of pass.
-
-The current app configuration hides the Passes tab and detailed pass settings. The second-pass and feedback switches described here are in the editor's advanced settings.
+`fragData` is an additional first-pass output exposed through `u_pass_1_data`. Use it for passing data from `main()` to `main_pass_two()`.
 
 ## Previous-frame feedback
 
@@ -35,5 +30,3 @@ void main() {
     fragColor = vec4(max(previous * 0.97, vec3(spot)), 1.0);
 }
 ```
-
-This produces a fading trail near the pointer. Feedback is stateful: the current image depends on earlier frames, so jumping time does not necessarily recreate the result of playing through an animation.

@@ -1,17 +1,17 @@
 # Shader Constants
 
-[View common.frag](/docs#common) for the shared shader source.
+These are the constant values supplied to the shader by this tool.
 
-## Mathematical and numeric constants
+[View common.frag](/docs#common) for the shared shader source.
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
-| `PI` | `3.141592653589793` | Pi; a half turn in radians |
-| `TAU` | `6.28318530718` | Two times pi; a full turn in radians |
-| `SURF_DIST` | `0.001` | Surface-distance threshold available for raymarching and distance comparisons |
-| `EPSILON` | `0.0001` | Small tolerance available for numerical comparisons and sampling |
+| `PI` | `3.141592653589793` | A half turn in radians |
+| `TAU` | `6.28318530718` | A full turn in radians |
+| `SURF_DIST` | `0.001` | A small number, typically used as an SDF surface-distance threshold |
+| `EPSILON` | `0.0001` | A very small number, typically for comparisons |
 
-## Rendering feature defines
+## Defines
 
 | Define | Value when enabled | Availability |
 | --- | --- | --- |
