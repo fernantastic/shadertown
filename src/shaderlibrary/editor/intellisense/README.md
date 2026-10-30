@@ -2,7 +2,7 @@
 
 Enabled by default through the top-level `intellisense` setting in `public/features.json`. Set it to `false` and reload to disable it. An omitted setting defaults to `true`.
 
-The module registers Monaco completion, signature-help, and hover providers. It runs the WebGL GLSL Editor language engine in a dedicated worker. `CodePanel.ts` loads the optional Monaco contributions before GLSL registration initializes Monaco services, then supplies the editor, sketch scope, and include resolver. No application styles or settings are added.
+The module registers Monaco completion, signature-help, and hover providers. It runs the WebGL GLSL Editor language engine in a dedicated worker. `CodePanel.ts` loads the optional Monaco contributions before GLSL registration initializes Monaco services, then supplies the editor, sketch scope, and include resolver. Feature settings live in `public/features.json`; popup styles use the existing application stylesheets.
 
 `index.ts` expands includes into a temporary analysis document and maps caret offsets into it. Open sketch models take precedence over stored include text. Analysis results are discarded when the document, includes, active model, or sketch changes. Worker errors and five-second timeouts resolve pending requests without changing shader source; the next request creates a new worker. Model changes and editor disposal terminate the worker.
 
@@ -20,6 +20,6 @@ Use the local D1 setup in the repository's AGENTS.md. Save local authentication 
 - Incomplete or malformed shaders can still defeat upstream recovery. This is language assistance, not a replacement for WebGL compilation.
 - Includes are deduplicated during analysis, and only root-document caret positions are mapped. Missing includes contribute no symbols.
 - Shared project include models outside the sketch scope fall back to the host's current include text.
-- Analysis reparses the expanded document on each request. It is isolated from the UI, but large include graphs need further profiling.
-- Worker timeouts bound a request; no general result cache or incremental parser integration is implemented.
+- Analysis is reused while the expanded source is unchanged. Changes to the sketch or its includes trigger a full reparse; large include graphs need further profiling.
+- Worker timeouts bound a request; no general hover-result cache or incremental parser integration is implemented.
 - The prototype is tested as a single-editor feature. It rejects stale model results, but the specialized collaborative scrubber regression is outside this verification script.

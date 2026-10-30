@@ -273,6 +273,11 @@ main {
     z-index: 100;
 }
 
+.monaco-editor .suggest-details .header {
+    flex-basis: auto;
+    height: auto;
+}
+
 .page-shell {
     display: flex;
     flex-direction: column;

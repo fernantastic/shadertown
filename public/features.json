@@ -2,7 +2,12 @@
   "enableClearerErrorsAndHighlighting": true,
   "intellisense": true,
   "intellisenseSettings": {
-    "popupOnHover": true
+    "popupOnHover": true,
+    "showOriginOnPopup": true,
+    "trimSuggestionsExtensionMacros": true,
+    "_trimSuggestionsExtensionMacrosComment": "Hides extension macros such as GL_EXT_frag_depth, GL_ANGLE_multi_draw, and GL_OES_standard_derivatives, except when writing #extension.",
+    "trimSuggestionsBuiltinLimits": true,
+    "_trimSuggestionsBuiltinLimitsComment": "Hides gl_Max* and gl_Min* implementation limits; keeps variables such as gl_FragCoord, gl_FrontFacing, and gl_VertexID."
   },
   "autosave": false,
   "timelines": false,

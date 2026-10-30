@@ -1,6 +1,7 @@
 import type * as Monaco from 'monaco-editor';
+import { fuzzyScoreGracefulAggressive } from 'monaco-editor/esm/vs/base/common/filters.js';
 
-type Context = { popupOnHover?: boolean; scope(): string | null; resolveInclude(name: string): string | undefined };
+type Context = { popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean; scope(): string | null; resolveInclude(name: string): string | undefined };
 type Pending = { resolve(value: any): void; timer: ReturnType<typeof setTimeout> };
 
 export async function loadExperimentalIntellisense() {
@@ -24,6 +25,8 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
   control.append(input, text);
   document.getElementById('code-compile')?.after(control);
   const disposables: Monaco.IDisposable[] = [];
+  const suggestionWidget = editor.getContribution<Monaco.editor.IEditorContribution & { widget?: { value: { _setDetailsVisible(value: boolean): void } } }>('editor.contrib.suggestController')?.widget?.value;
+  suggestionWidget?._setDetailsVisible(true);
   const definitionHighlight = editor.createDecorationsCollection();
   let definition: { model: Monaco.editor.ITextModel; version: number; range: Monaco.Range; label: string; highlight: boolean } | undefined;
   let linkedPopup: HTMLElement | undefined;
@@ -115,6 +118,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       suggestOnTriggerCharacters: enabled,
       parameterHints: { enabled },
       wordBasedSuggestions: enabled ? 'currentDocument' : 'off',
+      suggestSelection: 'first',
     });
     if (!enabled) {
       stop();
@@ -182,11 +186,33 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     const version = model.getVersionId();
     const scope = context.scope();
     const input = snapshot(model);
-    const result = await request(input.source, input.offset(model.getOffsetAt(position)), kind);
+    let result = await request(input.source, input.offset(model.getOffsetAt(position)), kind);
+    if (kind === 'hover' && !result) {
+      const name = model.getWordAtPosition(position)?.word;
+      if (name) {
+        const clean = input.source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, text => text.replace(/[^\r\n]/g, ' '));
+        const directives = [...clean.matchAll(/^[\t ]*#\s*(define|undef)\s+([A-Za-z_]\w*)([^\r\n]*(?:\\\r?\n[^\r\n]*)*)/gm)];
+        const macro = directives.filter(match => match[2] === name && match.index! < input.offset(model.getOffsetAt(position))).pop();
+        if (macro?.[1] === 'define') {
+          const start = macro.index! + macro[0].indexOf(name, macro[0].indexOf('define') + 6);
+          result = { contents: { value: '```glsl\n#define ' + name + macro[3] + '\n```' }, definition: { start, end: start + name.length - 1, name }, origin: 'This file' };
+        }
+      }
+    }
     if (!enabled || token.isCancellationRequested || model.isDisposed() || model.getVersionId() !== version || editor.getModel() !== model || context.scope() !== scope || snapshot(model).source !== input.source) return null;
+    if (kind === 'completion' && result) {
+      result = result.map((item: any) => {
+        if (item.kind === 9) return item;
+        const included = item.definitionOffset !== undefined && input.original(item.definitionOffset) === undefined;
+        const origin = included && item.origin !== 'GLSL Specification' ? 'Added by this app' : item.origin;
+        const priority = origin === 'This function' ? 0 : origin === 'This file' ? 1 : origin === 'Added by this app' ? item.constant ? 3 : 2 : 4;
+        return { ...item, origin, sortText: `${priority}:${item.label}` };
+      });
+    }
     if (kind === 'hover' && result?.definition) {
       const start = input.original(result.definition.start);
       const end = input.original(result.definition.end);
+      if (start === undefined && result.origin === 'This file') result.origin = 'Added by this app';
       result.definition = start !== undefined && end !== undefined ? { start, end, name: result.definition.name } : undefined;
     }
     return result;
@@ -199,10 +225,26 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     triggerCharacters: ['.'],
     async provideCompletionItems(model, position, _context, token) {
       const items = await run(model, position, 'completion', token);
+      const extensionDirective = /^[\t ]*#\s*extension\b/.test(model.getLineContent(position.lineNumber).slice(0, position.column - 1));
+      const filtered = (items ?? []).filter((item: any) => {
+        if (context.trimSuggestionsExtensionMacros !== false && !extensionDirective && item.kind === 11 && /^GL_[A-Z0-9]+_/.test(item.label)) return false;
+        if (context.trimSuggestionsBuiltinLimits !== false && item.kind === 5 && /^gl_(?:Max|Min)[A-Z]/.test(item.label)) return false;
+        return true;
+      });
       const word = model.getWordUntilPosition(position);
       const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
       const kinds: Record<number, Monaco.languages.CompletionItemKind> = { 2: monaco.languages.CompletionItemKind.Function, 3: monaco.languages.CompletionItemKind.Constructor, 5: monaco.languages.CompletionItemKind.Variable, 6: monaco.languages.CompletionItemKind.Class, 9: monaco.languages.CompletionItemKind.Field, 13: monaco.languages.CompletionItemKind.Keyword, 21: monaco.languages.CompletionItemKind.Struct };
-      return { suggestions: (items ?? []).map((item: any) => ({ label: item.label, kind: kinds[item.kind] ?? monaco.languages.CompletionItemKind.Value, insertText: item.insertText ?? item.label, detail: item.detail, documentation: markdown(item.documentation), sortText: item.sortText, range })) };
+      const ranked = filtered.flatMap((item: any) => {
+        if (item.kind === 9) return [item];
+        const score = word.word ? fuzzyScoreGracefulAggressive(word.word, word.word.toLowerCase(), 0, item.label, item.label.toLowerCase(), 0, { firstMatchCanBeWeak: !editor.getOption(monaco.editor.EditorOption.suggest).matchOnWordStartOnly, boostFullMatch: true }) : [0];
+        if (!score) return [];
+        return [{ ...item, sortText: `${item.sortText?.slice(0, 2) ?? '4:'}${String(10000 - score[0]).padStart(5, '0')}:${item.label}`, filterText: word.word }];
+      });
+      return { incomplete: ranked.some((item: any) => item.kind !== 9), suggestions: ranked.map((item: any) => {
+        const documentation = markdown(item.documentation);
+        if (documentation && context.showOriginOnPopup !== false && item.origin) documentation.value = item.origin + '\n\n' + documentation.value;
+        return { label: item.origin ? { label: item.label, description: item.detail } : item.label, kind: kinds[item.kind] ?? monaco.languages.CompletionItemKind.Value, insertText: item.insertText ?? item.label, detail: item.origin && documentation ? undefined : item.detail, documentation, filterText: item.filterText, sortText: item.sortText, range };
+      }) };
     },
   }));
   disposables.push(monaco.languages.registerSignatureHelpProvider('glsl', {
@@ -217,6 +259,11 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
   disposables.push(monaco.languages.registerHoverProvider('glsl', {
     async provideHover(model, position, token) {
       const result = await run(model, position, 'hover', token);
+      const offset = model.getOffsetAt(position);
+      if (result?.definition && offset >= result.definition.start && offset <= result.definition.end) {
+        clearDefinition();
+        return null;
+      }
       const contents = markdown(result?.contents);
       if (contents && result.definition) {
         const start = model.getPositionAt(result.definition.start);
@@ -229,6 +276,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         definition = { model, version: model.getVersionId(), range, label, highlight: !range.containsPosition(position) };
         if (inspectionFrame === undefined) inspectionFrame = requestAnimationFrame(syncDefinition);
       } else if (editor.getModel() === model && !token.isCancellationRequested) clearDefinition();
+      if (contents && context.showOriginOnPopup !== false && result.origin) contents.value = result.origin + '\n\n' + contents.value;
       return contents ? { contents: [contents] } : null;
     },
   }));

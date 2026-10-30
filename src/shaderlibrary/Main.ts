@@ -87,7 +87,7 @@ export const SHADER_PIXEL_SCALE = 0.7;
 
 let timelinesEnabled = true;
 let intellisenseEnabled = true;
-let intellisenseSettings = { popupOnHover: false };
+let intellisenseSettings = { popupOnHover: false, showOriginOnPopup: true, trimSuggestionsExtensionMacros: true, trimSuggestionsBuiltinLimits: true };
 let pointsOnlyOnDebugTab = false;
 let autosaveDisabled = false;
 let defaultSketchVisibility: Online.SketchSummary["visibility"] = "private";
@@ -104,7 +104,7 @@ async function loadFeatures(): Promise<void> {
       enableClearerErrorsAndHighlighting?: boolean;
       timelines?: boolean;
       intellisense?: boolean;
-      intellisenseSettings?: { popupOnHover?: boolean };
+      intellisenseSettings?: { popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean };
       showDebugViewOptions?: boolean;
       pointsOnlyOnDebugTab?: boolean;
       showDetailedPassSettings?: boolean;
@@ -128,7 +128,12 @@ async function loadFeatures(): Promise<void> {
     allowUsersToSetEditableBy = features.sketchPermissions?.allowUsersToSetEditableBy === true;
     timelinesEnabled = features.timelines !== false;
     intellisenseEnabled = features.intellisense !== false;
-    intellisenseSettings = { popupOnHover: features.intellisenseSettings?.popupOnHover === true };
+    intellisenseSettings = {
+      popupOnHover: features.intellisenseSettings?.popupOnHover === true,
+      showOriginOnPopup: features.intellisenseSettings?.showOriginOnPopup !== false,
+      trimSuggestionsExtensionMacros: features.intellisenseSettings?.trimSuggestionsExtensionMacros !== false,
+      trimSuggestionsBuiltinLimits: features.intellisenseSettings?.trimSuggestionsBuiltinLimits !== false,
+    };
     pointsOnlyOnDebugTab = features.pointsOnlyOnDebugTab === true;
     document.body.classList.toggle(
       "debug-view-options-disabled",

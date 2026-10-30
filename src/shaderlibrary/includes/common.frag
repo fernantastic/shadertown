@@ -18,7 +18,9 @@ struct MouseAction {
     vec2 releasePosition;
     float cancelled;
 };
+// Per-key state and timing; index with KEY_* constants or KEY_ANY.
 uniform KeyboardAction u_keyboard[122];
+// Per-button state, timing, and positions; index with MOUSE_* constants or MOUSE_ANY.
 uniform MouseAction u_mouseButtons[6];
 const int KEY_COUNT = 121;
 const int KEY_ANY = KEY_COUNT;
@@ -151,23 +153,38 @@ const int MOUSE_RIGHT = 2;
 const int MOUSE_BACK = 3;
 const int MOUSE_FORWARD = 4;
 
+// Shader time in seconds.
 uniform float u_time;
+// Current pass width and height in pixels.
 uniform vec2 u_resolution;
+// Pointer position normalized from 0 to 1, measured from the bottom-left.
 uniform vec2 u_mouse;
-uniform float u_mouseButton; // 1.0 while a pointer button is held, else 0.0
+// 1 while a pointer button is held; otherwise 0.
+uniform float u_mouseButton;
+// Cumulative pointer drag in aspect-correct sketch coordinates.
 uniform vec2 u_drag;
+// Cumulative horizontal and vertical scroll.
 uniform vec2 u_scroll;
+// Zoom toward the pointer: offset in xy and sampling scale in z.
 uniform vec3 u_zoom_towards_mouse;
+// Current pass width divided by its height.
 uniform float u_aspect;
+// Current pass resolution scale; 1 is full size.
 uniform float u_pixelScale;
+// Built-in sky cubemap; sample with a 3D direction.
 uniform samplerCube u_sky1;
+// Reserved timeline position in seconds; not currently supplied by the app.
 uniform float u_timeline_time; // no-edit
+// Reserved timeline duration in seconds; not currently supplied by the app.
 uniform float u_timeline_duration; // no-edit
 
 in vec2 vUV;
 
+// Color texture rendered by the first pass, available in the second pass.
 uniform sampler2D u_pass_1;
+// Data texture written to fragData by the first pass, available in the second pass.
 uniform sampler2D u_pass_1_data;
+// Previous rendered frame, available when frame feedback is enabled.
 uniform sampler2D u_previous_frame;
 
 #ifdef USE_SECOND_PASS

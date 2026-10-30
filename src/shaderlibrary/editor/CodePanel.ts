@@ -48,7 +48,7 @@ import { readUserSettings } from "../downsampling";
 
 export interface CodePanelHost {
   intellisenseEnabled?: boolean;
-  intellisenseSettings?: { popupOnHover?: boolean };
+  intellisenseSettings?: { popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean };
   /** The launched experiment, or null on the loader screen. */
   activeExperimentId(): string | null;
   /** Discovered projects, used to locate a sketch's source files. */
@@ -574,6 +574,9 @@ export async function setupCodePanel(
   if (intellisense) {
     intellisense.setupExperimentalIntellisense(monaco, editor, {
       popupOnHover: host.intellisenseSettings?.popupOnHover,
+      showOriginOnPopup: host.intellisenseSettings?.showOriginOnPopup,
+      trimSuggestionsExtensionMacros: host.intellisenseSettings?.trimSuggestionsExtensionMacros,
+      trimSuggestionsBuiltinLimits: host.intellisenseSettings?.trimSuggestionsBuiltinLimits,
       scope: () => host.activeExperimentId(),
       resolveInclude: name => sketchIncludeFiles[host.activeExperimentId() ?? '']?.[name] ?? includeFiles[`./includes/${name}`],
     });

@@ -634,7 +634,7 @@ export class ScrubberWidget {
             this.render();
             return;
           }
-          this.hide();
+          if (this.mode !== "preview" || this.target.kind === "identifier") this.hide();
           return;
         }
         this.previewReady = true;
@@ -646,7 +646,7 @@ export class ScrubberWidget {
         if (preserveOnFailure) {
           this.previewReady = wasReady;
           this.render();
-        } else {
+        } else if (this.mode !== "preview" || this.target.kind === "identifier") {
           this.hide();
         }
       },

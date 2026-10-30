@@ -567,6 +567,26 @@
     cursor: pointer;
 }
 
+#code-editor-mount .suggest-widget,
+.monaco-editor .suggest-details-container .suggest-details,
+.monaco-editor .monaco-resizable-hover:not(.hidden),
+.monaco-editor .monaco-hover:not(.hidden) {
+  border-color: var(--bright-color);
+}
+
+.monaco-editor .suggest-details .docs {
+  font-family: var(--font-main);
+}
+
+.monaco-editor .suggest-details .monaco-tokenized-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.monaco-editor .suggest-details .header {
+  background: transparent;
+}
+
 .monaco-editor .clearer-error-related {
     text-decoration: underline wavy var(--error-color);
 }
