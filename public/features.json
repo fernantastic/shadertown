@@ -1,5 +1,9 @@
 {
   "enableClearerErrorsAndHighlighting": true,
+  "intellisense": true,
+  "intellisenseSettings": {
+    "popupOnHover": true
+  },
   "autosave": false,
   "timelines": false,
   "showDebugViewOptions": false,

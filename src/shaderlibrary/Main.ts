@@ -86,6 +86,8 @@ export const THUMBNAIL_ASPECT_RATIO = {
 export const SHADER_PIXEL_SCALE = 0.7;
 
 let timelinesEnabled = true;
+let intellisenseEnabled = true;
+let intellisenseSettings = { popupOnHover: false };
 let pointsOnlyOnDebugTab = false;
 let autosaveDisabled = false;
 let defaultSketchVisibility: Online.SketchSummary["visibility"] = "private";
@@ -101,6 +103,8 @@ async function loadFeatures(): Promise<void> {
       autosave?: boolean;
       enableClearerErrorsAndHighlighting?: boolean;
       timelines?: boolean;
+      intellisense?: boolean;
+      intellisenseSettings?: { popupOnHover?: boolean };
       showDebugViewOptions?: boolean;
       pointsOnlyOnDebugTab?: boolean;
       showDetailedPassSettings?: boolean;
@@ -123,6 +127,8 @@ async function loadFeatures(): Promise<void> {
     }
     allowUsersToSetEditableBy = features.sketchPermissions?.allowUsersToSetEditableBy === true;
     timelinesEnabled = features.timelines !== false;
+    intellisenseEnabled = features.intellisense !== false;
+    intellisenseSettings = { popupOnHover: features.intellisenseSettings?.popupOnHover === true };
     pointsOnlyOnDebugTab = features.pointsOnlyOnDebugTab === true;
     document.body.classList.toggle(
       "debug-view-options-disabled",
@@ -3057,6 +3063,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     // editor, because this branch is where the import lives.
     await setupCodePanel(
       {
+          intellisenseEnabled,
+          intellisenseSettings,
           activeExperimentId: () => activeExperimentId,
           projects,
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,

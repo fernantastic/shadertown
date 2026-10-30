@@ -47,6 +47,8 @@ import { createSketchMetadataSettings, sketchRenderWarnings, type SketchMetadata
 import { readUserSettings } from "../downsampling";
 
 export interface CodePanelHost {
+  intellisenseEnabled?: boolean;
+  intellisenseSettings?: { popupOnHover?: boolean };
   /** The launched experiment, or null on the loader screen. */
   activeExperimentId(): string | null;
   /** Discovered projects, used to locate a sketch's source files. */
@@ -464,7 +466,7 @@ async function readSourceFromDisk(path: string): Promise<string | null> {
 
 let monacoPromise: Promise<typeof Monaco> | null = null;
 
-async function loadMonaco(): Promise<typeof Monaco> {
+async function loadMonaco(intellisenseEnabled: boolean): Promise<typeof Monaco> {
   if (!monacoPromise) {
     monacoPromise = (async () => {
       // editor.api rather than editor.main: the full bundle pulls in every
@@ -490,6 +492,9 @@ async function loadMonaco(): Promise<typeof Monaco> {
       // Monaco refuses to start without a worker factory, even when the only
       // language in play is a Monarch grammar that needs no worker of its own.
       (self as any).MonacoEnvironment = { getWorker: () => new EditorWorker() };
+      if (intellisenseEnabled) {
+        await (await import('./intellisense')).loadExperimentalIntellisense();
+      }
       registerGlsl(monaco as unknown as typeof Monaco);
       return monaco as unknown as typeof Monaco;
     })();
@@ -541,7 +546,9 @@ export async function setupCodePanel(
   handle.classList.add("visible");
   setupResize(panel, handle);
 
-  const monaco = await loadMonaco();
+  const monaco = await loadMonaco(host.intellisenseEnabled !== false);
+  const intellisense = host.intellisenseEnabled !== false
+    ? await import('./intellisense') : null;
 
   const editor = monaco.editor.create(editorMountEl, {
     value: "",
@@ -564,6 +571,13 @@ export async function setupCodePanel(
     wordWrap: "on",
   });
   const compileErrors = editor.createDecorationsCollection();
+  if (intellisense) {
+    intellisense.setupExperimentalIntellisense(monaco, editor, {
+      popupOnHover: host.intellisenseSettings?.popupOnHover,
+      scope: () => host.activeExperimentId(),
+      resolveInclude: name => sketchIncludeFiles[host.activeExperimentId() ?? '']?.[name] ?? includeFiles[`./includes/${name}`],
+    });
+  }
   const clearerHighlights = editor.createDecorationsCollection();
   let clearerCaretHover = false;
   let clearerCaretDismissed = false;

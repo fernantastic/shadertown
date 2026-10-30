@@ -515,13 +515,15 @@ body.kiosk-idle #kiosk-gui {
     min-width: 24px;
 }
 
-#code-auto {
+#code-auto,
+#code-suggestions {
     display: flex;
     align-items: center;
     gap: 4px;
 }
 
 #code-auto input,
+#code-suggestions input,
 #code-show-others input {
     margin: 0;
 }

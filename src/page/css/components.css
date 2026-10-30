@@ -524,6 +524,7 @@
 }
 
 #code-auto,
+#code-suggestions,
 #code-show-others {
     font-family: var(--font-monospace);
     font-size: var(--font-size-medium);
@@ -534,6 +535,7 @@
 }
 
 #code-auto input,
+#code-suggestions input,
 #code-show-others input {
     accent-color: var(--muted-color);
 }
@@ -559,6 +561,10 @@
 .monaco-editor .clearer-error-token {
     outline: var(--margin) solid var(--error-color);
     outline-offset: calc(var(--margin) / 2);
+}
+
+.monaco-hover .code-definition-link {
+    cursor: pointer;
 }
 
 .monaco-editor .clearer-error-related {

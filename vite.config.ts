@@ -71,6 +71,8 @@ export default defineConfig({
       "monaco-editor/esm/vs/editor/editor.api.js",
       "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js",
       "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js",
+      "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js",
+      "monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints.js",
       "mediabunny",
       "gifuct-js",
       "apng-js",

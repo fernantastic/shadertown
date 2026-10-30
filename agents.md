@@ -8,6 +8,8 @@ never deploy, commit, or push without direct instruction
 
 don't add comments
 
+never update /docs unless explicitly asked
+
 don't build and test unless asked for
 
 always build before deploying
