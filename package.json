@@ -24,6 +24,7 @@
     "preview": "vite preview",
     "test:export": "node scripts/verify-export.mjs",
     "test:export-roundtrip": "node scripts/export-roundtrip.mjs",
+    "test:gif-timing": "node scripts/verify-gif-timing.mjs",
     "test:interaction": "node --experimental-strip-types --test scripts/interaction.test.mjs",
     "test:docs": "node scripts/verify-docs.mjs",
     "test:interaction-browser": "node scripts/verify-interaction.mjs",

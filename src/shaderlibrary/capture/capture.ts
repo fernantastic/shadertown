@@ -533,6 +533,7 @@ export async function captureToGif(
   canvas.captureFullRes = settings.fullRes;
   canvas.resetFrameFeedback();
   const gif = GIFEncoder();
+  const totalDelay = Math.round(settings.length * 100);
   const timelines = hooks.timelines().filter((tl) => tl.applied);
   const restore = timelines.map((tl) => ({ tl, t: tl.t, playing: tl.playing }));
   for (const { tl } of restore) tl.stopPlay();
@@ -548,8 +549,8 @@ export async function captureToGif(
       const pixels = canvas.readPixels();
       const palette = quantize(pixels, 256);
       const index = applyPalette(pixels, palette);
-      const delay = Math.round((frame + 1) * 100 / settings.fps)
-        - Math.round(frame * 100 / settings.fps);
+      const delay = (Math.round((frame + 1) * totalDelay / total)
+        - Math.round(frame * totalDelay / total)) * 10;
       gif.writeFrame(index, canvas.canvasEl.width, canvas.canvasEl.height, {
         palette,
         delay,
