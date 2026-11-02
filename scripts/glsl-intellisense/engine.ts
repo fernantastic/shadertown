@@ -3,6 +3,17 @@ import { GlslCompletionProvider } from 'upstream/providers/glsl-completion-provi
 import { GlslSignatureHelpProvider } from 'upstream/providers/glsl-signature-help-provider';
 import { GlslHoverProvider } from 'upstream/providers/glsl-hover-provider';
 import { Position, Uri } from './vscode';
+import { ExpressionProcessor } from 'upstream/processor/expression-processor';
+import { AntlrGlslParser, ExpressionContext } from 'upstream/_generated/AntlrGlslParser';
+
+type SignatureProcessor = { ctx: ExpressionContext; addSignatureRegion(name: string, parameters: unknown[]): void };
+const expressionProcessor = ExpressionProcessor.prototype as unknown as SignatureProcessor;
+const addSignatureRegion = expressionProcessor.addSignatureRegion;
+expressionProcessor.addSignatureRegion = function (name, parameters) {
+  const call = this.ctx.function_call();
+  if (!call.tryGetToken(AntlrGlslParser.LRB, 0) || !call.tryGetToken(AntlrGlslParser.RRB, 0)) return;
+  addSignatureRegion.call(this, name, parameters);
+};
 
 const uri = Uri.file('/prototype.frag');
 let version = 0;
