@@ -1,3 +1,4 @@
+import { verifyExportMedia } from './verify-export-media.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve, join, relative, sep } from 'node:path';
@@ -287,5 +288,6 @@ try {
   assert(userWarned.files.has('Unsupported-unsupported/index.html'));
   assert.match(await page.locator('#user-export-status').innerText(),/ZIP file ready.*Unsupported:/s);
   console.log('unsupported features report warnings while both bulk exports include every sketch');
+  await verifyExportMedia({ context, page, base, sketches, make, bulk, exportedUrl, output });
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); server?.close();exportedServer.close(); }

@@ -1,6 +1,7 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { defineConfig } from "vite";
+import { build as bundleExportRuntime } from "esbuild";
 
 // The plugin owns everything the shader library needs: discovering the
 // sketches under src/projects, the dev-server endpoints the tweaks panel
@@ -54,7 +55,22 @@ const localAliases = [
 
 export default defineConfig({
   // Texture URLs come from the repository manifests and their external R2 base URL.
-  plugins: [shaderLibrary()],
+  plugins: [shaderLibrary(), {
+    name: "standalone-gif-decoder",
+    resolveId(id) { if (id === "virtual:export-gif-decoder") return "\0virtual:export-gif-decoder"; },
+    async load(id) {
+      if (id !== "\0virtual:export-gif-decoder") return;
+      const result = await bundleExportRuntime({
+        stdin: { contents: 'export { parseGIF, decompressFrames } from "gifuct-js";', resolveDir: here },
+        bundle: true,
+        write: false,
+        format: "iife",
+        globalName: "restofusGifCodec",
+        minify: true,
+      });
+      return `export default ${JSON.stringify(result.outputFiles[0].text)};`;
+    },
+  }],
   // Merged with the plugin's own aliases rather than replacing them — it adds
   // the vendored `tweaks` specifier, which the library cannot load without.
   //
