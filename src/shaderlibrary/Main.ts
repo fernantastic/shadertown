@@ -2681,7 +2681,7 @@ let capturing = false;
  * Only the capture tab sets this, and it clears it on the way out (see
  * setPreview): everywhere else `u_time` is the ordinary elapsed-time path.
  */
-let preview: { length: number; time: number; playing: boolean } | null = null;
+let preview: { length: number; time: number; fps: number; playing: boolean } | null = null;
 /** Where the timelines were before the preview parked them, so leaving the tab
  *  puts the sketch back rather than stranding it mid-clip. */
 let previewRestore: Array<{ tl: SnapshotTimeline; t: number; playing: boolean }> = [];
@@ -2695,7 +2695,7 @@ let onPreviewTick: ((time: number, playing: boolean) => void) | null = null;
  * the position (a scrub) without restating the rest.
  */
 function setPreview(
-  next: { length?: number; time?: number; playing?: boolean } | null,
+  next: { length?: number; time?: number; fps?: number; playing?: boolean } | null,
 ): void {
   if (!next) {
     if (!preview) return;
@@ -2719,10 +2719,11 @@ function setPreview(
     );
     previewRestore = timelines.map((tl) => ({ tl, t: tl.t, playing: tl.playing }));
     for (const { tl } of previewRestore) tl.stopPlay();
-    preview = { length: 3, time: 0, playing: false };
+    preview = { length: 3, time: 0, fps: 60, playing: false };
   }
   if (next.length !== undefined) preview.length = Math.max(0.1, next.length);
   if (next.time !== undefined) preview.time = next.time;
+  if (next.fps !== undefined) preview.fps = Math.max(1, Math.round(next.fps));
   if (next.playing !== undefined) preview.playing = next.playing;
   preview.time = Math.min(Math.max(0, preview.time), preview.length);
 }
@@ -2730,18 +2731,20 @@ function setPreview(
 /** Advance and apply the preview clock; returns the time `u_time` should take. */
 function tickPreview(delta: number): number {
   const p = preview!;
+  const totalFrames = Math.max(1, Math.round(p.length * p.fps));
+  const frameDuration = totalFrames / p.fps;
   if (p.playing) {
     p.time += delta;
-    // Loop rather than stop at the end: a capture length is usually chosen so
-    // the clip loops, and watching it come round is how you check that.
-    if (p.time >= p.length) p.time -= p.length * Math.floor(p.time / p.length);
+    if (p.time >= frameDuration) p.time -= frameDuration * Math.floor(p.time / frameDuration);
   }
-  const progress = p.length > 0 ? p.time / p.length : 0;
+  const frame = Math.min(totalFrames - 1, Math.floor(p.time * p.fps));
+  const frameTime = frame / p.fps;
+  const progress = frame / totalFrames;
   for (const tl of activeExperiment?.snapshotTimelines ?? []) {
     if (tl.applied) tl.setTime(progress);
   }
-  onPreviewTick?.(p.time, p.playing);
-  return p.time;
+  onPreviewTick?.(frameTime, p.playing);
+  return frameTime;
 }
 
 function loop(): void {

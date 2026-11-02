@@ -178,7 +178,7 @@ export interface CodePanelHost {
     /** Drive u_time from the capture tab's scrub, or null to hand the clock
      *  back to the wall clock. Fields merge — a scrub passes only `time`. */
     setPreview(
-      next: { length?: number; time?: number; playing?: boolean } | null,
+      next: { length?: number; time?: number; fps?: number; playing?: boolean } | null,
     ): void;
     /** Notified each frame the preview clock is running, so the slider can
      *  follow playback. Null stops listening. */
@@ -1499,6 +1499,7 @@ export async function setupCodePanel(
     host.capture.setPreview({
       length: settings.length,
       time: previewTime,
+      fps: settings.fps,
       playing: previewPlaying,
     });
     renderCaptureView();
@@ -1711,20 +1712,45 @@ export async function setupCodePanel(
     });
     pairedRow("resolution", resolution, res);
 
-    const fps = document.createElement("select");
+    const fps = document.createElement("input");
     fps.className = "code-sketch-input";
-    for (const f of [12, 15, 24, 30, 60]) {
+    fps.type = "number";
+    fps.min = "1";
+    fps.step = "1";
+    fps.value = String(settings.fps);
+    fps.title = "Output frame rate in frames per second";
+
+    const fpsPreset = document.createElement("select");
+    fpsPreset.className = "code-sketch-input";
+    fpsPreset.title = "Choose a frame-rate preset";
+    const frameRates = [12, 15, 24, 30, 60];
+    for (const f of frameRates) {
       const o = document.createElement("option");
       o.value = String(f);
       o.textContent = `${f} fps`;
-      if (f === settings.fps) o.selected = true;
-      fps.appendChild(o);
+      fpsPreset.appendChild(o);
     }
-    fps.addEventListener("change", () => {
-      settings.fps = parseInt(fps.value, 10);
+    if (!frameRates.includes(settings.fps)) {
+      const custom = document.createElement("option");
+      custom.value = String(settings.fps);
+      custom.textContent = `${settings.fps} fps`;
+      fpsPreset.appendChild(custom);
+    }
+    fpsPreset.value = String(settings.fps);
+    const setFrameRate = (value: number) => {
+      settings.fps = Math.max(1, Math.round(value));
+      fps.value = String(settings.fps);
       apply();
+    };
+    fps.addEventListener("change", () => {
+      const value = parseInt(fps.value, 10);
+      setFrameRate(Number.isFinite(value) ? value : settings.fps);
     });
-    row("frame rate", fps);
+    fpsPreset.addEventListener("change", () => {
+      if (!fpsPreset.value) return;
+      setFrameRate(Number(fpsPreset.value));
+    });
+    pairedRow("frame rate", fps, fpsPreset);
 
     const isStill = false;
     const timelinesEnabled = !document.body.classList.contains("timelines-disabled");
@@ -1911,7 +1937,7 @@ export async function setupCodePanel(
     // The slider spans exactly the clip length and the timelines are seeked by
     // position, so this shows the frames a capture would encode — which is the
     // point of having it here rather than reusing the timeline window.
-    host.capture.setPreview({ length: settings.length });
+    host.capture.setPreview({ length: settings.length, fps: settings.fps });
 
     const previewRow = document.createElement("div");
     previewRow.className = "code-sketch-row";
