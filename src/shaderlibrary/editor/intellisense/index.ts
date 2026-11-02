@@ -113,12 +113,24 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         return;
       }
       const insertText = completion.insertText;
+      const additionalTextEdits = completion.additionalTextEdits;
       completion.insertText = insertText.replace(/\(\)$/, '');
       if (!completion.insertText.includes('(')) completion.insertText += '(';
+      const model = editor.getModel();
+      if (model && completion.insertText.endsWith('(')) {
+        const edits: Monaco.languages.TextEdit[] = [];
+        for (const selection of editor.getSelections() ?? []) {
+          const position = selection.getPosition();
+          const opening = model.getLineContent(position.lineNumber).slice(position.column - 1).match(/^[\t ]*\(/);
+          if (opening) edits.push({ range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column + opening[0].length), text: '' });
+        }
+        if (edits.length) completion.additionalTextEdits = [...additionalTextEdits ?? [], ...edits];
+      }
       try {
         editor.trigger('glsl-intellisense', 'acceptSelectedSuggestion', {});
       } finally {
         completion.insertText = insertText;
+        completion.additionalTextEdits = additionalTextEdits;
       }
       editor.trigger('glsl-intellisense', 'editor.action.triggerParameterHints', {});
     },
