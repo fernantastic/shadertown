@@ -1,3 +1,4 @@
+import { guardExportNavigation } from "./exportNavigation";
 import * as Online from "../online";
 import { galleryExportHtml, createSketchExporter } from "../exportHtml";
 import { makeZip } from "../zip";
@@ -8,15 +9,30 @@ let exportPromise: Promise<void> | null = null;
 async function exportAll(): Promise<void> {
   if (exportPromise) return exportPromise;
   const button = document.getElementById("user-export-all") as HTMLButtonElement;
-  const status = document.getElementById("user-status")!;
+  const status = document.getElementById("user-export-status")!;
+  const progress = document.getElementById("user-export-progress") as HTMLProgressElement;
   const label = button.innerHTML;
   button.disabled = true;
   button.textContent = "Preparing ZIP...";
   status.hidden = false;
-  status.textContent = "Preparing ZIP file...";
-  exportPromise = prepareExport().then(warnings => { status.textContent = ["ZIP file ready", ...warnings].join("\n"); }).catch(cause => {
+  status.textContent = "Loading shader list...";
+  progress.hidden = false;
+  progress.removeAttribute("value");
+  const releaseNavigationGuard = guardExportNavigation();
+  exportPromise = prepareExport((completed, total, creatingZip) => {
+    if (creatingZip) {
+      progress.removeAttribute("value");
+      status.textContent = `Creating ZIP file for ${total} shaders...`;
+    } else {
+      progress.max = Math.max(total, 1);
+      progress.value = completed;
+      status.textContent = `Exported ${completed} of ${total} shaders (${total ? Math.floor(completed / total * 100) : 0}%)`;
+    }
+  }).then(warnings => { status.textContent = ["ZIP file ready", ...warnings].join("\n"); }).catch(cause => {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }).finally(() => {
+    releaseNavigationGuard();
+    progress.hidden = true;
     button.disabled = false;
     button.innerHTML = label;
     exportPromise = null;
@@ -24,9 +40,11 @@ async function exportAll(): Promise<void> {
   return exportPromise;
 }
 
-async function prepareExport(): Promise<string[]> {
+async function prepareExport(onProgress: (completed: number, total: number, creatingZip?: boolean) => void): Promise<string[]> {
   await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   const sketches = await Online.listSketches("my");
+  let completed = 0;
+  onProgress(completed, sketches.length);
   const archive: Record<string, string | Uint8Array> = {};
   const warnings: string[] = [];
   const addSketch = createSketchExporter(archive, false, warning => warnings.push(warning));
@@ -40,7 +58,10 @@ async function prepareExport(): Promise<string[]> {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}/thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
     }
+    onProgress(++completed, sketches.length);
   }
+  onProgress(completed, sketches.length, true);
+  await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   archive["index.html"] = galleryExportHtml(gallery);
   const url = URL.createObjectURL(makeZip(archive));
   const link = document.createElement("a");

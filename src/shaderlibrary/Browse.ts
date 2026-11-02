@@ -1,3 +1,4 @@
+import { guardExportNavigation } from "./exportNavigation";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
@@ -104,6 +105,15 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
   const revert = document.createElement("button");
   revert.type = "button";
   revert.textContent = "REVERT SETTINGS";
+  const exportShader = document.createElement("button");
+  exportShader.type = "button";
+  const exportIcon = document.createElement("span");
+  exportIcon.className = "icon-label";
+  exportIcon.dataset.icon = "symbol download enter emergency";
+  exportShader.append(exportIcon, "EXPORT SHADER");
+  const exportStatus = document.createElement("p");
+  exportStatus.setAttribute("role", "status");
+  exportStatus.hidden = true;
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "button-accent";
@@ -116,11 +126,11 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
   close.textContent = "CLOSE";
   const headerActions = document.createElement("div");
   headerActions.className = "popup-header-actions";
-  headerActions.append(remove, close);
+  headerActions.append(exportShader, remove, close);
   const header = document.createElement("div");
   header.className = "popup-header";
   header.append(heading, headerActions);
-  dialog.append(header, form);
+  dialog.append(header, form, exportStatus);
   document.body.appendChild(dialog);
   closePopupOnBackdrop(dialog);
   const sync = () => {
@@ -175,6 +185,34 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
     Object.assign(sketch, updated);
     onSaved();
     dialog.close();
+  });
+  exportShader.addEventListener("click", async () => {
+    exportShader.disabled = true;
+    exportStatus.hidden = false;
+    exportStatus.textContent = "Preparing ZIP file...";
+    const releaseNavigationGuard = guardExportNavigation();
+    try {
+      const pack = await Online.loadSketch(sketch.id);
+      const archive: Record<string, string | Uint8Array> = {};
+      const warnings: string[] = [];
+      await createSketchExporter(archive, false, warning => warnings.push(warning))(sketch.title, pack.shader, pack.tweaks);
+      const url = URL.createObjectURL(makeZip(archive));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      window.setTimeout(() => {
+        link.remove();
+        URL.revokeObjectURL(url);
+      }, 1000);
+      exportStatus.textContent = ["ZIP file ready", ...warnings].join("\n");
+    } catch (cause) {
+      exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      releaseNavigationGuard();
+      exportShader.disabled = false;
+    }
   });
   remove.addEventListener("click", async () => {
     if (!window.confirm(`Delete “${sketch.title}”? This cannot be undone.`)) return;
@@ -371,14 +409,29 @@ async function exportAll(): Promise<void> {
   if (exportPromise) return exportPromise;
   const button = document.getElementById("library-export-all") as HTMLButtonElement;
   const status = document.getElementById("library-status")!;
+  const progress = document.getElementById("library-export-progress") as HTMLProgressElement;
   const label = button.innerHTML;
   button.disabled = true;
   button.textContent = "Preparing ZIP...";
   status.hidden = false;
-  status.textContent = "Preparing ZIP file...";
-  exportPromise = prepareExport().then(warnings => { status.textContent = ["ZIP file ready", ...warnings].join("\n"); }).catch(cause => {
+  status.textContent = "Loading shader list...";
+  progress.hidden = false;
+  progress.removeAttribute("value");
+  const releaseNavigationGuard = guardExportNavigation();
+  exportPromise = prepareExport((completed, total, creatingZip) => {
+    if (creatingZip) {
+      progress.removeAttribute("value");
+      status.textContent = `Creating ZIP file for ${total} shaders...`;
+    } else {
+      progress.max = Math.max(total, 1);
+      progress.value = completed;
+      status.textContent = `Exported ${completed} of ${total} shaders (${total ? Math.floor(completed / total * 100) : 0}%)`;
+    }
+  }).then(warnings => { status.textContent = ["ZIP file ready", ...warnings].join("\n"); }).catch(cause => {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }).finally(() => {
+    releaseNavigationGuard();
+    progress.hidden = true;
     button.disabled = false;
     button.innerHTML = label;
     exportPromise = null;
@@ -386,9 +439,11 @@ async function exportAll(): Promise<void> {
   return exportPromise;
 }
 
-async function prepareExport(): Promise<string[]> {
+async function prepareExport(onProgress: (completed: number, total: number, creatingZip?: boolean) => void): Promise<string[]> {
   await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   const sketches = await Online.listSketches("my");
+  let completed = 0;
+  onProgress(completed, sketches.length);
   const archive: Record<string, string | Uint8Array> = {};
   const warnings: string[] = [];
   const addSketch = createSketchExporter(archive, false, warning => warnings.push(warning));
@@ -402,7 +457,10 @@ async function prepareExport(): Promise<string[]> {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
     }
+    onProgress(++completed, sketches.length);
   }
+  onProgress(completed, sketches.length, true);
+  await new Promise<void>(resolve => window.setTimeout(resolve, 0));
   archive["index.html"] = galleryExportHtml(gallery);
   const url = URL.createObjectURL(makeZip(archive));
   const link = document.createElement("a");

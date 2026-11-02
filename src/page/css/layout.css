@@ -1849,6 +1849,10 @@ main {
     gap: 1rem;
 }
 
+#user-export-progress {
+    width: 100%;
+}
+
 #user-status {
     min-height: 1.2em;
 }

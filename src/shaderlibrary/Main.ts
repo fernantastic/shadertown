@@ -1,3 +1,4 @@
+import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
 import { Audio } from "./Audio";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
@@ -1316,29 +1317,34 @@ async function restoreCurrentRevision(): Promise<void> {
 
 async function exportActiveSketch(): Promise<void> {
   if (!activeExperimentId) return;
-  const payload = tweaks.filePayload();
-  const files = await codePanel?.snapshotFiles() ?? {};
-  let shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
-  if (!shader) {
-    const project = projects.find((candidate) => Object.keys(candidate.sourceLoaders).some((path) => path.endsWith(`/${activeExperimentId}/shader.frag`)));
-    const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(`/${activeExperimentId}/shader.frag`));
-    shader = entry ? await entry[1]() : "";
+  const releaseNavigationGuard = guardExportNavigation();
+  try {
+    const payload = tweaks.filePayload();
+    const files = await codePanel?.snapshotFiles() ?? {};
+    let shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
+    if (!shader) {
+      const project = projects.find((candidate) => Object.keys(candidate.sourceLoaders).some((path) => path.endsWith(`/${activeExperimentId}/shader.frag`)));
+      const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(`/${activeExperimentId}/shader.frag`));
+      shader = entry ? await entry[1]() : "";
+    }
+    const archive: Record<string, string | Uint8Array> = {};
+    const warnings: string[] = [];
+    await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect);
+    const thumbnail = await thumbnailUrlFor(activeExperimentId);
+    if (thumbnail) {
+      const response = await fetch(thumbnail);
+      if (response.ok) archive["thumbnail.jpg"] = new Uint8Array(await response.arrayBuffer());
+    }
+    const blob = makeZip(archive);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${(runtimeSketch?.title ?? activeExperimentId).replace(/[^a-z0-9._-]+/gi, "-")}.zip`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    if (warnings.length) document.getElementById("code-status")!.textContent = ["ZIP file ready", ...warnings].join("\n");
+  } finally {
+    releaseNavigationGuard();
   }
-  const archive: Record<string, string | Uint8Array> = {};
-  const warnings: string[] = [];
-  await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect);
-  const thumbnail = await thumbnailUrlFor(activeExperimentId);
-  if (thumbnail) {
-    const response = await fetch(thumbnail);
-    if (response.ok) archive["thumbnail.jpg"] = new Uint8Array(await response.arrayBuffer());
-  }
-  const blob = makeZip(archive);
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `${(runtimeSketch?.title ?? activeExperimentId).replace(/[^a-z0-9._-]+/gi, "-")}.zip`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  if (warnings.length) document.getElementById("code-status")!.textContent = ["ZIP file ready", ...warnings].join("\n");
 }
 
 async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void> {
