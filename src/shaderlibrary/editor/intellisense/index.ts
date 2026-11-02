@@ -28,7 +28,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
   const transparent = context.transparentPopup === true;
   const docked = context.dockCodePopup !== false;
   const floating = context.floatingPopup !== false;
-  let explain = localStorage.getItem('explain_code') === '1';
+  let explain = localStorage.getItem('explain_code') !== '0';
   const dock = document.createElement('div');
   dock.id = 'code-explanation';
   const resizeHandle = document.createElement('div');
@@ -91,8 +91,70 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     dock.replaceChildren();
   };
   const disposables: Monaco.IDisposable[] = [];
-  const suggestionWidget = editor.getContribution<Monaco.editor.IEditorContribution & { widget?: { value: { _setDetailsVisible(value: boolean): void } } }>('editor.contrib.suggestController')?.widget?.value;
+  const suggestionController = editor.getContribution<Monaco.editor.IEditorContribution & { cancelSuggestWidget(): void; triggerSuggest(onlyFrom?: Set<Monaco.languages.CompletionItemProvider>, auto?: boolean): void; widget?: { value: {
+    _setDetailsVisible(value: boolean): void;
+    element: { domNode: HTMLElement };
+    onDidFocus: Monaco.IEvent<unknown>;
+    getFocusedItem(): { item: { completion: Monaco.languages.CompletionItem } } | undefined;
+    _details: { placeAtAnchor(anchor: HTMLElement, preferAlignAtTop: boolean): void; getDomNode(): HTMLElement };
+  } } }>('editor.contrib.suggestController');
+  const suggestionWidget = suggestionController?.widget?.value;
   suggestionWidget?._setDetailsVisible(true);
+  disposables.push(editor.addAction({
+    id: 'glsl-intellisense.acceptSuggestionOnTab',
+    label: 'Accept GLSL suggestion on Tab',
+    keybindings: [monaco.KeyCode.Tab],
+    precondition: 'suggestWidgetVisible && suggestWidgetHasFocusedSuggestion && textInputFocus',
+    run() {
+      const completion = suggestionWidget?.getFocusedItem()?.item.completion;
+      const isFunction = completion?.kind === monaco.languages.CompletionItemKind.Function || completion?.kind === monaco.languages.CompletionItemKind.Constructor;
+      if (!completion || !isFunction) {
+        editor.trigger('glsl-intellisense', 'acceptSelectedSuggestion', {});
+        return;
+      }
+      const insertText = completion.insertText;
+      completion.insertText = insertText.replace(/\(\)$/, '');
+      if (!completion.insertText.includes('(')) completion.insertText += '(';
+      try {
+        editor.trigger('glsl-intellisense', 'acceptSelectedSuggestion', {});
+      } finally {
+        completion.insertText = insertText;
+      }
+      editor.trigger('glsl-intellisense', 'editor.action.triggerParameterHints', {});
+    },
+  }));
+  let suggestionFrame: number | undefined;
+  if (suggestionWidget) {
+    const details = suggestionWidget._details;
+    const placeAtAnchor = details.placeAtAnchor;
+    details.placeAtAnchor = function (anchor, preferAlignAtTop) {
+      const row = anchor.querySelector<HTMLElement>('.monaco-list-row.focused');
+      if (!row) return placeAtAnchor.call(this, anchor, preferAlignAtTop);
+      const bounds = anchor.getBoundingClientRect();
+      const selected = row.getBoundingClientRect();
+      const alignedAnchor = new Proxy(anchor, {
+        get(target, property) {
+          if (property === 'getBoundingClientRect') return () => new DOMRect(bounds.left, selected.top, bounds.width, selected.height);
+          return Reflect.get(target, property, target);
+        },
+      });
+      placeAtAnchor.call(this, alignedAnchor, true);
+    };
+    const alignSuggestionDetails = () => {
+      if (suggestionFrame !== undefined) return;
+      suggestionFrame = requestAnimationFrame(() => {
+        suggestionFrame = undefined;
+        if (details.getDomNode().isConnected) details.placeAtAnchor(suggestionWidget.element.domNode, true);
+      });
+    };
+    disposables.push(suggestionWidget.onDidFocus(alignSuggestionDetails));
+    suggestionWidget.element.domNode.addEventListener('scroll', alignSuggestionDetails, true);
+    disposables.push({ dispose() {
+      suggestionWidget.element.domNode.removeEventListener('scroll', alignSuggestionDetails, true);
+      details.placeAtAnchor = placeAtAnchor;
+      if (suggestionFrame !== undefined) cancelAnimationFrame(suggestionFrame);
+    } });
+  }
   type FloatingEntry = { position: Monaco.Position; model: Monaco.editor.ITextModel; version: number; node: HTMLElement; token: Monaco.CancellationTokenSource; tracking: ReturnType<typeof trackDefinition>; rendered?: ReturnType<typeof renderMarkdown>; word: Monaco.Range };
   const floatingPopups = new Map<string, FloatingEntry>();
   const hoveredSymbolHighlight = editor.createDecorationsCollection();
@@ -370,7 +432,9 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         const included = item.definitionOffset !== undefined && input.original(item.definitionOffset) === undefined;
         const origin = included && item.origin !== 'GLSL Specification' ? 'Added by this app' : item.origin;
         const priority = origin === 'This function' ? 0 : origin === 'This file' ? 1 : origin === 'Added by this app' ? item.constant ? 3 : 2 : 4;
-        return { ...item, origin, sortText: `${priority}:${item.label}` };
+        const definitionOffset = item.definitionOffset === undefined ? undefined : input.original(item.definitionOffset);
+        const source = definitionOffset === undefined ? origin : `This file (Line ${model.getPositionAt(definitionOffset).lineNumber})`;
+        return { ...item, origin, source, sortText: `${priority}:${item.label}` };
       });
     }
     if (kind === 'hover' && result?.definition) {
@@ -385,10 +449,32 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     const text = typeof value === 'string' ? value : value?.value;
     return text ? { value: text.replace(/\[Open documentation\]\(command:[^)]+\)/g, '') } : undefined;
   };
+  let completionRevision = 0;
+  let completionRetryFrame: number | undefined;
+  disposables.push(editor.onKeyDown(event => {
+    if (event.keyCode !== monaco.KeyCode.Escape) return;
+    completionRevision++;
+    suggestionController?.cancelSuggestWidget();
+    if (completionRetryFrame !== undefined) cancelAnimationFrame(completionRetryFrame);
+    completionRetryFrame = undefined;
+  }));
   disposables.push(monaco.languages.registerCompletionItemProvider('glsl', {
     triggerCharacters: ['.'],
     async provideCompletionItems(model, position, _context, token) {
+      const revision = ++completionRevision;
+      const version = model.getVersionId();
+      const initialWord = model.getWordUntilPosition(position);
       const items = await run(model, position, 'completion', token);
+      if (!items && !token.isCancellationRequested && !model.isDisposed() && model.getVersionId() !== version && editor.getModel() === model && revision === completionRevision) {
+        if (completionRetryFrame !== undefined) cancelAnimationFrame(completionRetryFrame);
+        completionRetryFrame = requestAnimationFrame(() => {
+          completionRetryFrame = undefined;
+          const cursor = editor.getPosition();
+          if (!enabled || revision !== completionRevision || model.isDisposed() || editor.getModel() !== model || !editor.hasTextFocus() || !cursor || cursor.lineNumber !== position.lineNumber) return;
+          const word = model.getWordUntilPosition(cursor);
+          if (word.word && word.startColumn === initialWord.startColumn) suggestionController?.triggerSuggest(undefined, true);
+        });
+      }
       const extensionDirective = /^[\t ]*#\s*extension\b/.test(model.getLineContent(position.lineNumber).slice(0, position.column - 1));
       const filtered = (items ?? []).filter((item: any) => {
         if (context.trimSuggestionsExtensionMacros !== false && !extensionDirective && item.kind === 11 && /^GL_[A-Z0-9]+_/.test(item.label)) return false;
@@ -406,7 +492,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       });
       return { incomplete: ranked.some((item: any) => item.kind !== 9), suggestions: ranked.map((item: any) => {
         const documentation = markdown(item.documentation);
-        if (documentation && context.showOriginOnPopup !== false && item.origin) documentation.value = item.origin + '\n\n' + documentation.value;
+        if (documentation && context.showOriginOnPopup !== false && item.source) documentation.value += '\n\nSource: ' + item.source;
         return { label: item.origin ? { label: item.label, description: item.detail } : item.label, kind: kinds[item.kind] ?? monaco.languages.CompletionItemKind.Value, insertText: item.insertText ?? item.label, detail: item.origin && documentation ? undefined : item.detail, documentation, filterText: item.filterText, sortText: item.sortText, range };
       }) };
     },
@@ -565,6 +651,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     removeFloatingPopup('hover');
   }));
   editor.onDidDispose(() => {
+    if (completionRetryFrame !== undefined) cancelAnimationFrame(completionRetryFrame);
     resizeObserver.disconnect();
     popupResizeObserver.disconnect();
     if (popupPositionFrame !== undefined) cancelAnimationFrame(popupPositionFrame);

@@ -16,7 +16,8 @@ function declarationDescription(source: string, offset?: number) {
   lines.pop();
   const comments: string[] = [];
   while (lines.length && /^\s*\/\//.test(lines[lines.length - 1])) comments.unshift(lines.pop()!.replace(/^\s*\/\/\s?/, '').trim());
-  return comments.length ? '\n\n' + comments.join(' ').replace(/[\\`*_{}\[\]()<>#+.!|~-]/g, '\\$&') : '';
+  const description = comments.filter(line => !/^[\s/=*_\-]*$/.test(line)).join(' ');
+  return description ? '\n\n' + description.replace(/[\\`*_{}\[\]()<>#+.!|~-]/g, '\\$&') : '';
 }
 export function query(source: string, offset: number, kind: string) {
   let continued = false;
@@ -84,7 +85,7 @@ export function query(source: string, offset: number, kind: string) {
       else if (type) documentation = code(type.members.length ? type.toStringDocumentation() : name);
       else if (declaration) {
         const summary = builtinFunction ? di.builtin.functionSummaries.get(name)?.summary?.value : undefined;
-        documentation = code(declaration.toStringDocumentation()) + (summary ? '\n\n' + summary : '');
+        documentation = code(declaration.toStringDocumentation()) + (builtinFunction ? summary ? '\n\n' + summary : '' : declarationDescription(source, declaration.nameInterval?.startIndex));
       } else if (documentation && /^\t/.test(documentation)) documentation = code(documentation);
       return { ...item, label: name, detail: declaration ? declaration.toString() : typeof item.label === 'string' ? undefined : item.label.description, documentation, origin, definitionOffset, constant };
     });
@@ -110,7 +111,7 @@ export function query(source: string, offset: number, kind: string) {
   const definition = target?.nameInterval ? { start: target.nameInterval.startIndex, end: target.nameInterval.stopIndex, name: target.name } : undefined;
   if (td?.members.length) return { contents: { value: '```glsl\n' + td.toStringDocumentation().replace(/^\t/gm, '') + '\n```' + declarationDescription(source, variable?.nameInterval?.startIndex) }, definition, origin };
   if (variable && !variable.builtin) return { contents: { value: '```glsl\n' + variable.toStringDocumentation().trim() + '\n```' + declarationDescription(source, variable.nameInterval?.startIndex) }, definition, origin };
-  if (fn && !fn.builtIn) return { contents: { value: '```glsl\n' + fn.toStringDocumentation().trim() + '\n```' }, definition, origin };
+  if (fn && !fn.builtIn) return { contents: { value: '```glsl\n' + fn.toStringDocumentation().trim() + '\n```' + declarationDescription(source, fn.nameInterval?.startIndex) }, definition, origin };
   const result = hover.provideHover(doc as any, pos as any, null);
   return result ? { ...result, origin } : null;
 }
