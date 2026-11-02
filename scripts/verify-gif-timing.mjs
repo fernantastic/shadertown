@@ -70,6 +70,13 @@ try {
     await seconds.fill(String(length));
     await seconds.dispatchEvent("change");
     await fps.selectOption(String(rate));
+    const estimate = page.locator("#code-capture-view .code-sketch-empty").filter({ hasText: "Estimated GIF size:" });
+    await estimate.waitFor();
+    const estimateText = await estimate.textContent();
+    const estimateValue = estimateText.match(/~([\d.]+) (B|KB|MB)/);
+    assert(estimateValue, `Missing GIF size estimate: ${estimateText}`);
+    const estimateMultiplier = estimateValue[2] === "MB" ? 1_000_000 : estimateValue[2] === "KB" ? 1_000 : 1;
+    const estimatedBytes = Number(estimateValue[1]) * estimateMultiplier;
     const downloadPromise = page.waitForEvent("download").catch(() => null);
     await page.getByRole("button", { name: "record GIF" }).last().click();
     const download = await Promise.race([downloadPromise, page.waitForTimeout(5000).then(() => null)]);
@@ -84,9 +91,41 @@ try {
     assert.equal(frames.length, expectedFrames, `${length}s at ${rate}fps frame count`);
     assert.deepEqual(delays, expectedDelays, `${length}s at ${rate}fps per-frame delays`);
     assert.equal(actualMs, totalDelay * 10, `${length}s at ${rate}fps total duration`);
-    rows.push({ length, fps: rate, frames: frames.length, delaysMs: [...new Set(delays)], totalMs: actualMs, requestedMs: length * 1000 });
+    const relativeError = (estimatedBytes - bytes.length) / bytes.length;
+    assert(Math.abs(relativeError) <= 0.3, `${length}s at ${rate}fps GIF size estimate error ${relativeError}`);
+    rows.push({ shader: "animated gradient", length, fps: rate, frames: frames.length, estimatedBytes, actualBytes: bytes.length, relativeError: Number(relativeError.toFixed(3)), delaysMs: [...new Set(delays)], totalMs: actualMs, requestedMs: length * 1000 });
     await page.waitForFunction(() => [...document.querySelectorAll("#code-capture-view button")].some((button) => button.textContent === "record GIF" && !button.disabled));
   }
+  sketch.shader = `void main() {
+  float grain = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233)) + u_time * 91.7) * 43758.5453);
+  fragColor = vec4(grain, fract(grain * 31.2), fract(grain * 7.1), 1.0);
+}`;
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => window.__hatchi?.canvas?.isShaderReady, null, { timeout: 30000 });
+  await page.locator("#code-more").click();
+  await page.locator("#code-capture").click();
+  await page.locator("#code-capture-view").waitFor({ state: "visible" });
+  await page.locator("#code-capture-view details").evaluate((element) => { element.open = true; });
+  const noisySeconds = page.locator('#code-capture-view label').filter({ hasText: /^seconds/ }).locator('input');
+  const noisyFps = page.locator('#code-capture-view label').filter({ hasText: /^frame rate/ }).locator('select');
+  await noisySeconds.fill("1");
+  await noisySeconds.dispatchEvent("change");
+  await noisyFps.selectOption("24");
+  const noisyEstimate = page.locator("#code-capture-view .code-sketch-empty").filter({ hasText: "Estimated GIF size:" });
+  await noisyEstimate.waitFor();
+  const noisyEstimateText = await noisyEstimate.textContent();
+  const noisyEstimateValue = noisyEstimateText.match(/~([\d.]+) (B|KB|MB)/);
+  assert(noisyEstimateValue, `Missing noisy shader estimate: ${noisyEstimateText}`);
+  const noisyMultiplier = noisyEstimateValue[2] === "MB" ? 1_000_000 : noisyEstimateValue[2] === "KB" ? 1_000 : 1;
+  const noisyEstimatedBytes = Number(noisyEstimateValue[1]) * noisyMultiplier;
+  const noisyDownloadPromise = page.waitForEvent("download").catch(() => null);
+  await page.getByRole("button", { name: "record GIF" }).last().click();
+  const noisyDownload = await Promise.race([noisyDownloadPromise, page.waitForTimeout(5000).then(() => null)]);
+  assert(noisyDownload, `No GIF download for noisy shader: ${await page.locator("#code-status").textContent()}`);
+  const noisyBytes = await readFile(await noisyDownload.path());
+  const noisyError = (noisyEstimatedBytes - noisyBytes.length) / noisyBytes.length;
+  assert(Math.abs(noisyError) <= 0.3, `Noisy shader GIF size estimate error ${noisyError}`);
+  rows.push({ shader: "animated grain", length: 1, fps: 24, frames: 24, estimatedBytes: noisyEstimatedBytes, actualBytes: noisyBytes.length, relativeError: Number(noisyError.toFixed(3)) });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ rows, errors }, null, 2));
 } finally {

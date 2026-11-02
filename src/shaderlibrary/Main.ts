@@ -25,6 +25,7 @@ import {
   captureStill,
   captureToGif,
   captureToMp4,
+  estimateGifFrameSize,
   effectiveSize,
   type CaptureSettings,
 } from "./capture/capture";
@@ -280,6 +281,14 @@ function makeCaptureController() {
     /** Longest duration among the timelines currently driving the sketch. */
     autoLength(): number | null {
       return autoLengthFrom(activeExperiment?.snapshotTimelines ?? []);
+    },
+
+    estimateGifFrameSize(): number | null {
+      if (!shaderCanvas?.isShaderReady) return null;
+      const width = shaderCanvas.canvasEl.width;
+      const height = shaderCanvas.canvasEl.height;
+      if (!width || !height) return null;
+      return estimateGifFrameSize(shaderCanvas.readPixels(), width, height);
     },
 
     /** Take `u_time` over with the preview clock, or hand it back with null.

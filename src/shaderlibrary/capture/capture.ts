@@ -36,7 +36,7 @@ export const ASPECT_RATIOS: Array<{ label: string; ratio: number }> = [
   { label: "4:5", ratio: 4 / 5 },
 ];
 
-export const RESOLUTION_WIDTHS = [1080, 1280, 1920, 2560, 3840];
+export const RESOLUTION_WIDTHS = [360, 400, 600, 1080, 1280, 1920, 2560, 3840];
 
 /**
  * How the shader's framing maps into a capture aspect it was not composed for.
@@ -70,10 +70,9 @@ export const CROP_MODES: Array<{ value: CropMode; label: string }> = [
 /** What a capture produces. */
 export type CaptureFormat = "mp4" | "webm" | "gif" | "png" | "jpg" | "webp";
 
-export const VIDEO_FORMATS: Array<{ value: "mp4" | "webm" | "gif"; label: string }> = [
+export const VIDEO_FORMATS: Array<{ value: "mp4" | "webm"; label: string }> = [
   { value: "mp4", label: "MP4 (H.264)" },
   { value: "webm", label: "WebM (VP9)" },
-  { value: "gif", label: "GIF" },
 ];
 
 export const STILL_FORMATS: Array<{ value: "png" | "jpg" | "webp"; label: string }> = [
@@ -331,6 +330,39 @@ export function cropViewport(
     w: Math.round(w),
     h: Math.round(h),
   };
+}
+
+export function estimateGifFrameSize(
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+): number {
+  const maxSamplePixels = 262_144;
+  const scale = Math.min(1, Math.sqrt(maxSamplePixels / (width * height)));
+  const sampleWidth = Math.max(1, Math.round(width * scale));
+  const sampleHeight = Math.max(1, Math.round(height * scale));
+  let sample = pixels;
+  if (sampleWidth !== width || sampleHeight !== height) {
+    sample = new Uint8Array(sampleWidth * sampleHeight * 4);
+    for (let y = 0; y < sampleHeight; y++) {
+      const sourceY = Math.floor(y * height / sampleHeight);
+      for (let x = 0; x < sampleWidth; x++) {
+        const source = (sourceY * width + Math.floor(x * width / sampleWidth)) * 4;
+        const target = (y * sampleWidth + x) * 4;
+        sample[target] = pixels[source];
+        sample[target + 1] = pixels[source + 1];
+        sample[target + 2] = pixels[source + 2];
+        sample[target + 3] = pixels[source + 3];
+      }
+    }
+  }
+  const palette = quantize(sample, 256);
+  const indexed = applyPalette(sample, palette);
+  const gif = GIFEncoder();
+  gif.writeFrame(indexed, sampleWidth, sampleHeight, { palette, delay: 10, repeat: 0 });
+  gif.finish();
+  const sampleSize = gif.bytes().length;
+  return Math.round(sampleSize * (width * height / (sampleWidth * sampleHeight)));
 }
 
 export interface CaptureHooks {

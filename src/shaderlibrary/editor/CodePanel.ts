@@ -174,6 +174,7 @@ export interface CodePanelHost {
     canvasWidth(): number;
     canvasAspect(): number;
     autoLength(): number | null;
+    estimateGifFrameSize(): number | null;
     /** Drive u_time from the capture tab's scrub, or null to hand the clock
      *  back to the wall clock. Fields merge — a scrub passes only `time`. */
     setPreview(
@@ -1457,6 +1458,7 @@ export async function setupCodePanel(
   });
   let autoLength = true;
   let recording: { cancelled: boolean } | null = null;
+  let gifEstimateId = 0;
   /** Preview playback state, mirrored here so a re-render restores the button
    *  and slider as they were. The clock itself lives in Main (see setPreview). */
   let previewPlaying = true;
@@ -1553,6 +1555,34 @@ export async function setupCodePanel(
       parent.appendChild(r);
       return r;
     };
+    const pairedRow = (label: string, left: HTMLElement, right: HTMLElement) => {
+      const r = document.createElement("div");
+      r.className = "code-sketch-row";
+      const l = document.createElement("span");
+      l.className = "code-sketch-label";
+      l.textContent = label;
+      left.classList.add("code-capture-paired-field");
+      right.classList.add("code-capture-paired-field");
+      r.append(l, left, right);
+      captureEl.appendChild(r);
+      return r;
+    };
+
+    const resetRow = document.createElement("div");
+    resetRow.className = "code-sketch-row";
+    const reset = document.createElement("button");
+    reset.className = "code-sketch-add";
+    reset.textContent = "reset to defaults";
+    reset.addEventListener("click", () => {
+      settings = captureDefaults();
+      autoLength = true;
+      previewPlaying = true;
+      previewTime = 0;
+      host.capture.setPreview({ time: 0, playing: true });
+      apply("");
+    });
+    resetRow.appendChild(reset);
+    captureEl.appendChild(resetRow);
 
     const allPresets = (): CapturePreset[] => [...BUILTIN_PRESETS, ...loadPresets(captureSettingsSketchId)];
     const presetSel = document.createElement("select");
@@ -1633,25 +1663,19 @@ export async function setupCodePanel(
       captureEl.appendChild(saveRow);
     }
 
-    const resetRow = document.createElement("div");
-    resetRow.className = "code-sketch-row";
-    const reset = document.createElement("button");
-    reset.className = "code-sketch-add";
-    reset.textContent = "reset to defaults";
-    reset.addEventListener("click", () => {
-      settings = captureDefaults();
-      autoLength = true;
-      previewPlaying = true;
-      previewTime = 0;
-      host.capture.setPreview({ time: 0, playing: true });
-      apply("");
-    });
-    resetRow.appendChild(reset);
-
     section("output");
+
+    const resolution = document.createElement("input");
+    resolution.className = "code-sketch-input";
+    resolution.type = "number";
+    resolution.min = "2";
+    resolution.step = "1";
+    resolution.value = String(settings.width);
+    resolution.title = "Output width in pixels";
 
     const res = document.createElement("select");
     res.className = "code-sketch-input";
+    res.title = "Choose a resolution preset";
     const canvasWidth = document.createElement("option");
     canvasWidth.value = String(captureCanvasWidth);
     canvasWidth.textContent = `canvas width (${captureCanvasWidth}px)`;
@@ -1670,14 +1694,96 @@ export async function setupCodePanel(
       res.appendChild(custom);
     }
     res.value = String(settings.width);
-    res.addEventListener("change", () => {
+    const setResolution = (width: number) => {
       const ratio = settings.overrideAspect ? settings.width / settings.height : currentPlan().size.width / currentPlan().size.height;
-      settings.width = Number(res.value);
+      settings.width = Math.max(2, Math.round(width));
       settings.height = Math.round(settings.width / ratio / 2) * 2;
+      resolution.value = String(settings.width);
       apply(null);
+    };
+    resolution.addEventListener("change", () => {
+      const width = parseInt(resolution.value, 10);
+      setResolution(Number.isFinite(width) ? width : settings.width);
     });
-      row("resolution", res);
+    res.addEventListener("change", () => {
+      if (!res.value) return;
+      setResolution(Number(res.value));
+    });
+    pairedRow("resolution", resolution, res);
 
+    const fps = document.createElement("select");
+    fps.className = "code-sketch-input";
+    for (const f of [12, 15, 24, 30, 60]) {
+      const o = document.createElement("option");
+      o.value = String(f);
+      o.textContent = `${f} fps`;
+      if (f === settings.fps) o.selected = true;
+      fps.appendChild(o);
+    }
+    fps.addEventListener("change", () => {
+      settings.fps = parseInt(fps.value, 10);
+      apply();
+    });
+    row("frame rate", fps);
+
+    const isStill = false;
+    const timelinesEnabled = !document.body.classList.contains("timelines-disabled");
+    const fromTimelines = timelinesEnabled ? host.capture.autoLength() : null;
+    if (!timelinesEnabled) autoLength = false;
+    if (autoLength && fromTimelines) settings.length = fromTimelines;
+
+    const length = document.createElement("input");
+    length.className = "code-sketch-input";
+    length.type = "number";
+    length.min = "0.1";
+    length.step = "any";
+    length.value = String(settings.length);
+    length.disabled = isStill || (autoLength && !!fromTimelines);
+    length.addEventListener("change", () => {
+      settings.length = Math.max(0.1, parseFloat(length.value) || 3);
+      length.value = String(settings.length);
+      autoLength = false;
+      apply();
+    });
+
+    const preset = document.createElement("select");
+    preset.className = "code-sketch-input";
+    const customLen = document.createElement("option");
+    customLen.value = "";
+    customLen.textContent = `${settings.length.toFixed(3)}s`;
+    preset.appendChild(customLen);
+    for (const p of LENGTH_PRESETS) {
+      const o = document.createElement("option");
+      o.value = String(p.seconds);
+      o.textContent = p.label;
+      if (Math.abs(p.seconds - settings.length) < 1e-3) o.selected = true;
+      preset.appendChild(o);
+    }
+    preset.disabled = isStill;
+    preset.title =
+      "Multiples of \u03c0 loop seamlessly for anything driven by sin/cos of u_time";
+    preset.addEventListener("change", () => {
+      if (!preset.value) return;
+      autoLength = false;
+      settings.length = parseFloat(preset.value);
+      apply();
+    });
+    pairedRow("seconds", length, preset);
+
+    if (timelinesEnabled) {
+      const auto = document.createElement("input");
+      auto.type = "checkbox";
+      auto.checked = autoLength;
+      auto.addEventListener("change", () => {
+        autoLength = auto.checked;
+        apply();
+      });
+      const autoRow = row("from timelines", auto);
+      autoRow.classList.add("code-capture-timeline-row");
+      autoRow.title = fromTimelines
+        ? `Longest active timeline: ${fromTimelines.toFixed(2)}s`
+        : "No active timeline to take a length from";
+    }
 
       const override = document.createElement("input");
       override.type = "checkbox";
@@ -1735,6 +1841,7 @@ export async function setupCodePanel(
     advanced.appendChild(advancedSummary);
     advanced.addEventListener("toggle", () => (advancedOpen = advanced.open));
 
+    if (settings.videoFormat === "gif") settings.videoFormat = "mp4";
     const videoFormat = document.createElement("select");
     videoFormat.className = "code-sketch-input";
     for (const f of VIDEO_FORMATS) {
@@ -1749,6 +1856,27 @@ export async function setupCodePanel(
       apply();
     });
     row("video format", videoFormat, advanced);
+
+    const bitrate = document.createElement("select");
+    bitrate.className = "code-sketch-input";
+    for (const [label, bps] of [
+      ["10 Mbps", 10_000_000],
+      ["25 Mbps", 25_000_000],
+      ["40 Mbps", 40_000_000],
+      ["80 Mbps", 80_000_000],
+      ["120 Mbps", 120_000_000],
+    ] as Array<[string, number]>) {
+      const o = document.createElement("option");
+      o.value = String(bps);
+      o.textContent = label;
+      if (bps === settings.bitrate) o.selected = true;
+      bitrate.appendChild(o);
+    }
+    bitrate.addEventListener("change", () => {
+      settings.bitrate = parseInt(bitrate.value, 10);
+      apply();
+    });
+    row("video bitrate", bitrate, advanced);
 
     const stillFormat = document.createElement("select");
     stillFormat.className = "code-sketch-input";
@@ -1778,65 +1906,6 @@ export async function setupCodePanel(
     });
     row("override downsample (SUPER HI RES)", fullRes, advanced);
     captureEl.appendChild(advanced);
-
-    const isStill = false;
-
-    section("length");
-
-    const preset = document.createElement("select");
-    preset.className = "code-sketch-input";
-    const customLen = document.createElement("option");
-    customLen.value = "";
-    customLen.textContent = `${settings.length.toFixed(3)}s`;
-    preset.appendChild(customLen);
-    for (const p of LENGTH_PRESETS) {
-      const o = document.createElement("option");
-      o.value = String(p.seconds);
-      o.textContent = p.label;
-      if (Math.abs(p.seconds - settings.length) < 1e-3) o.selected = true;
-      preset.appendChild(o);
-    }
-    preset.disabled = isStill;
-    preset.title =
-      "Multiples of \u03c0 loop seamlessly for anything driven by sin/cos of u_time";
-    preset.addEventListener("change", () => {
-      if (!preset.value) return;
-      autoLength = false;
-      settings.length = parseFloat(preset.value);
-      apply();
-    });
-    row("length", preset);
-
-    const timelinesEnabled = !document.body.classList.contains("timelines-disabled");
-    const fromTimelines = timelinesEnabled ? host.capture.autoLength() : null;
-    if (!timelinesEnabled) autoLength = false;
-    if (timelinesEnabled) {
-      const auto = document.createElement("input");
-      auto.type = "checkbox";
-      auto.checked = autoLength;
-      auto.addEventListener("change", () => {
-        autoLength = auto.checked;
-        apply();
-      });
-      const autoRow = row("from timelines", auto);
-      autoRow.title = fromTimelines
-        ? `Longest active timeline: ${fromTimelines.toFixed(2)}s`
-        : "No active timeline to take a length from";
-    }
-    if (autoLength && fromTimelines) settings.length = fromTimelines;
-
-    const length = document.createElement("input");
-    length.className = "code-sketch-input";
-    length.type = "number";
-    length.min = "0.1";
-    length.step = "0.1";
-    length.value = String(settings.length);
-    length.disabled = isStill || (autoLength && !!fromTimelines);
-    length.addEventListener("change", () => {
-      settings.length = Math.max(0.1, parseFloat(length.value) || 3);
-      apply();
-    });
-    row("seconds", length);
 
     // Preview: scrub u_time over the clip rather than watching the sketch run.
     // The slider spans exactly the clip length and the timelines are seeked by
@@ -1877,8 +1946,18 @@ export async function setupCodePanel(
     scrub.step = String(settings.length / 1000);
     scrub.value = String(Math.min(previewTime, settings.length));
     scrub.title = "Scrub u_time across the clip";
-    scrub.addEventListener("pointerdown", () => (scrubbing = true));
+    const pausePreviewForScrub = () => {
+      if (!previewPlaying) return;
+      previewPlaying = false;
+      host.capture.setPreview({ playing: false });
+      syncPlayBtn();
+    };
+    scrub.addEventListener("pointerdown", () => {
+      scrubbing = true;
+      pausePreviewForScrub();
+    });
     scrub.addEventListener("input", () => {
+      pausePreviewForScrub();
       previewTime = parseFloat(scrub.value);
       host.capture.setPreview({ time: previewTime });
       readout.textContent = timeLabel();
@@ -1900,51 +1979,6 @@ export async function setupCodePanel(
       }
     });
 
-    const fps = document.createElement("select");
-    fps.className = "code-sketch-input";
-    for (const f of [24, 30, 60]) {
-      const o = document.createElement("option");
-      o.value = String(f);
-      o.textContent = `${f} fps`;
-      if (f === settings.fps) o.selected = true;
-      fps.appendChild(o);
-    }
-    fps.addEventListener("change", () => {
-      settings.fps = parseInt(fps.value, 10);
-      apply();
-    });
-    row("frame rate", fps, advanced);
-
-    const bitrate = document.createElement("select");
-    bitrate.className = "code-sketch-input";
-    for (const [label, bps] of [
-      ["10 Mbps", 10_000_000],
-      ["25 Mbps", 25_000_000],
-      ["40 Mbps", 40_000_000],
-      ["80 Mbps", 80_000_000],
-      ["120 Mbps", 120_000_000],
-    ] as Array<[string, number]>) {
-      const o = document.createElement("option");
-      o.value = String(bps);
-      o.textContent = label;
-      if (bps === settings.bitrate) o.selected = true;
-      bitrate.appendChild(o);
-    }
-    bitrate.addEventListener("change", () => {
-      settings.bitrate = parseInt(bitrate.value, 10);
-      apply();
-    });
-    row("bitrate", bitrate, advanced);
-
-    const frames = Math.round(settings.length * settings.fps);
-    const summary = document.createElement("div");
-    summary.className = "code-sketch-empty";
-    summary.textContent =
-      `${frames} frames · ${out.width}×${out.height} · ` +
-      `${settings.fps}fps · ${(settings.bitrate / 1e6).toFixed(0)}Mbps` +
-      (settings.fullRes ? " · full-res passes" : "");
-    captureEl.appendChild(summary);
-
     const actions = document.createElement("div");
     actions.className = "code-sketch-row code-capture-actions";
     const go = document.createElement("button");
@@ -1962,8 +1996,45 @@ export async function setupCodePanel(
     gifBtn.disabled = !!recording;
     gifBtn.addEventListener("click", () => void record("gif"));
     actions.appendChild(gifBtn);
-      captureEl.appendChild(actions);
+    captureEl.appendChild(actions);
 
+    const gifEstimateRow = document.createElement("div");
+    gifEstimateRow.className = "code-capture-gif-estimate-row";
+    const gifEstimate = document.createElement("div");
+    gifEstimate.className = "code-sketch-empty code-capture-gif-estimate";
+    const gifEstimateValue = document.createElement("div");
+    gifEstimateValue.textContent = "Estimating GIF size…";
+    const gifEstimateWarning = document.createElement("div");
+    gifEstimateWarning.className = "code-capture-gif-warning";
+    gifEstimateWarning.textContent = "Huge file! Try a smaller resolution or duration or frame rate.";
+    gifEstimateWarning.hidden = true;
+    gifEstimate.append(gifEstimateValue, gifEstimateWarning);
+    gifEstimateRow.appendChild(gifEstimate);
+    captureEl.appendChild(gifEstimateRow);
+    const estimateId = ++gifEstimateId;
+    requestAnimationFrame(() => requestAnimationFrame(() => void (async () => {
+      const samples: number[] = [];
+      try {
+        for (let sample = 0; sample < 4; sample++) {
+          if (!captureView || recording || estimateId !== gifEstimateId) return;
+          const bytes = host.capture.estimateGifFrameSize();
+          if (bytes !== null) samples.push(bytes);
+          if (sample < 3) await new Promise((resolve) => setTimeout(resolve, 125));
+        }
+        if (!captureView || recording || estimateId !== gifEstimateId) return;
+        if (!samples.length) {
+          gifEstimateValue.textContent = "GIF size estimate unavailable";
+          return;
+        }
+        const averageFrameSize = samples.reduce((sum, bytes) => sum + bytes, 0) / samples.length;
+        const frames = Math.max(1, Math.round(settings.length * settings.fps));
+        const estimatedBytes = averageFrameSize * frames;
+        gifEstimateValue.textContent = `Estimated GIF size: ~${formatCaptureSize(estimatedBytes)}`;
+        gifEstimateWarning.hidden = estimatedBytes <= 10_000_000;
+      } catch {
+        gifEstimateValue.textContent = "GIF size estimate unavailable";
+      }
+    })()));
     const stillBtn = document.createElement("button");
     stillBtn.className = "code-sketch-add";
     stillBtn.textContent = `capture ${settings.stillFormat.toUpperCase()}`;
@@ -1982,7 +2053,6 @@ export async function setupCodePanel(
     });
     cancelRow.appendChild(cancelBtn);
     captureEl.appendChild(cancelRow);
-    captureEl.appendChild(resetRow);
   };
 
   /** Re-render and push the new framing to the canvas. */
@@ -2021,6 +2091,21 @@ export async function setupCodePanel(
     const plan = currentPlan();
     const captureSettings = { ...plan.settings, videoFormat: format };
     const out = plan.size;
+    if (format === "gif") {
+      const frameBytes = host.capture.estimateGifFrameSize();
+      if (frameBytes !== null) {
+        const frames = Math.max(1, Math.round(captureSettings.length * captureSettings.fps));
+        const estimatedBytes = frameBytes * frames;
+        if (
+          estimatedBytes > 60_000_000 &&
+          !window.confirm(
+            `This GIF is estimated at ~${formatCaptureSize(estimatedBytes)} and may be quite large. Continue exporting?`,
+          )
+        ) {
+          return;
+        }
+      }
+    }
     const support = await canEncode({ ...captureSettings, width: out.width, height: out.height });
     if (!support.ok) {
       setStatus(`cannot capture: ${support.reason}`, "error");
@@ -2930,6 +3015,12 @@ function toggleLineComment(
 }
 
 /** Drag-to-resize, mirroring the tweaks panel's handle on the other side. */
+function formatCaptureSize(bytes: number): string {
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  if (bytes >= 1_000) return `${Math.round(bytes / 1_000)} KB`;
+  return `${bytes} B`;
+}
+
 function setupResize(panel: HTMLElement, handle: HTMLElement): void {
   const MIN_WIDTH = 260;
   const clampWidth = (w: number) =>

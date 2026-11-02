@@ -1390,6 +1390,14 @@
     color: var(--border-color);
 }
 
+.code-capture-gif-estimate {
+    color: var(--accent-color);
+}
+
+.code-capture-gif-warning {
+    font-size: var(--font-size-small);
+}
+
 .code-live-value {
     color: var(--accent-color) !important;
     font-style: italic;

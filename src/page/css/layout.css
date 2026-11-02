@@ -1468,6 +1468,14 @@ body.timeline-collapsed #timeline-panel-resize-handle {
     min-width: 0;
 }
 
+.code-capture-paired-field {
+    flex: 1 1 0;
+}
+
+.code-capture-timeline-row {
+    margin-block: calc(var(--margin) * 2);
+}
+
 .code-sketch-public-link {
     display: grid;
     flex: 1 1 auto;
@@ -1513,6 +1521,20 @@ body.timeline-collapsed #timeline-panel-resize-handle {
 .code-capture-actions > button {
     flex: 1 1 7rem;
     min-width: 0;
+}
+
+.code-capture-gif-estimate-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 4px 2px 0;
+}
+
+.code-capture-gif-estimate-row > div {
+    grid-column: 2;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: left;
 }
 
 .code-capture-cancel {
