@@ -475,6 +475,27 @@ body.kiosk-idle #kiosk-gui {
     width: 100%;
 }
 
+#code-explanation {
+    padding: var(--component-padding);
+    flex: 0 0 var(--code-explanation-height);
+    min-height: 0;
+    overflow: auto;
+}
+
+#code-explanation-resize-handle {
+    position: relative;
+    flex: 0 0 var(--code-explanation-resize-height);
+}
+
+#code-explanation-resize-handle::after {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: var(--code-explanation-resize-grip-width);
+    height: var(--code-explanation-resize-grip-height);
+}
+
 #code-actions {
     flex: 0 0 auto;
     display: flex;
@@ -521,6 +542,7 @@ body.kiosk-idle #kiosk-gui {
 }
 
 #code-auto,
+#code-explain,
 #code-suggestions {
     display: flex;
     align-items: center;
@@ -528,6 +550,7 @@ body.kiosk-idle #kiosk-gui {
 }
 
 #code-auto input,
+#code-explain input,
 #code-suggestions input,
 #code-show-others input {
     margin: 0;
@@ -2201,4 +2224,33 @@ body.online-readonly #code-save-sketch {
 .point-probe-circles {
     position: absolute;
     overflow: hidden;
+}
+
+#code-panel:has(.code-popup-floating:not(.hidden)) {
+    overflow: visible;
+    z-index: var(--popup-layer);
+}
+
+.monaco-editor .monaco-resizable-hover.code-popup-floating {
+    position: fixed !important;
+    left: var(--code-popup-left) !important;
+    top: var(--code-popup-top) !important;
+    max-height: 100dvh;
+}
+
+.monaco-editor .monaco-hover.code-popup-floating {
+    max-height: 100dvh !important;
+    overflow-y: auto;
+}
+
+.monaco-editor .code-popup-instance {
+    width: max-content;
+    max-width: var(--code-width);
+}
+
+.monaco-editor .code-popup-instance .monaco-hover {
+    position: relative;
+    min-width: min(var(--code-popup-min-width), var(--code-width));
+    max-width: var(--code-width);
+    padding: var(--control-margin);
 }

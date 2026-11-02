@@ -50,8 +50,17 @@ main.docs-page {
 }
 
 :root {
+    --code-popup-opacity: 0.65;
+    --code-popup-hover-background: #333;
+    --code-popup-min-width: 18rem;
+    --code-popup-font-size: var(--font-size-main);
     --bottom-ui-offset: 0px;
     --code-width: 460px;
+    --code-explanation-height: 4lh;
+    --code-explanation-resize-height: 6px;
+    --code-explanation-resize-grip-width: 32px;
+    --code-explanation-resize-grip-height: 2px;
+    --code-explanation-line-height: 1.4;
 
     /* Fonts */
     --font-main: "Neue Haas Grotesk Display Pro", sans-serif;

@@ -48,7 +48,7 @@ import { readUserSettings } from "../downsampling";
 
 export interface CodePanelHost {
   intellisenseEnabled?: boolean;
-  intellisenseSettings?: { popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean };
+  intellisenseSettings?: { dockCodePopup?: boolean; floatingPopup?: boolean; floatingPopupUnderCaret?: boolean; floatingPopupStaysOnCaret?: boolean; transparentPopup?: boolean; popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean };
   /** The launched experiment, or null on the loader screen. */
   activeExperimentId(): string | null;
   /** Discovered projects, used to locate a sketch's source files. */
@@ -573,6 +573,11 @@ export async function setupCodePanel(
   const compileErrors = editor.createDecorationsCollection();
   if (intellisense) {
     intellisense.setupExperimentalIntellisense(monaco, editor, {
+      dockCodePopup: host.intellisenseSettings?.dockCodePopup,
+      floatingPopup: host.intellisenseSettings?.floatingPopup,
+      floatingPopupUnderCaret: host.intellisenseSettings?.floatingPopupUnderCaret,
+      floatingPopupStaysOnCaret: host.intellisenseSettings?.floatingPopupStaysOnCaret,
+      transparentPopup: host.intellisenseSettings?.transparentPopup,
       popupOnHover: host.intellisenseSettings?.popupOnHover,
       showOriginOnPopup: host.intellisenseSettings?.showOriginOnPopup,
       trimSuggestionsExtensionMacros: host.intellisenseSettings?.trimSuggestionsExtensionMacros,

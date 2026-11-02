@@ -2,6 +2,11 @@
   "enableClearerErrorsAndHighlighting": true,
   "intellisense": true,
   "intellisenseSettings": {
+    "dockCodePopup": true,
+    "floatingPopup": true,
+    "floatingPopupUnderCaret": true,
+    "floatingPopupStaysOnCaret": false,
+    "transparentPopup": false,
     "popupOnHover": true,
     "showOriginOnPopup": true,
     "trimSuggestionsExtensionMacros": true,

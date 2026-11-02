@@ -500,6 +500,28 @@
     background: var(--panel-color);
 }
 
+#code-explanation {
+    font-size: var(--font-size-main);
+    line-height: var(--code-explanation-line-height);
+    background: var(--panel-color);
+    color: var(--text-color);
+    border-top: 1px solid var(--border-color);
+}
+
+#code-explanation p,
+#code-explanation pre {
+    margin: 0;
+}
+
+#code-explanation .monaco-tokenized-source {
+    font-family: var(--font-monospace);
+    white-space: pre-wrap;
+}
+
+#code-explanation .code-definition-link {
+    cursor: pointer;
+}
+
 #code-search {
     background: var(--accent-color);
 }
@@ -524,6 +546,7 @@
 }
 
 #code-auto,
+#code-explain,
 #code-suggestions,
 #code-show-others {
     font-family: var(--font-monospace);
@@ -535,6 +558,7 @@
 }
 
 #code-auto input,
+#code-explain input,
 #code-suggestions input,
 #code-show-others input {
     accent-color: var(--muted-color);
@@ -615,18 +639,31 @@
     color: var(--accent-color);
 }
 
-#code-panel-resize-handle {
+#code-explanation-resize-handle {
+    touch-action: none;
+    user-select: none;
+}
+
+#code-panel-resize-handle,
+#code-explanation-resize-handle {
     cursor: col-resize;
     background: transparent;
     transition: background 0.15s ease;
 }
 
+#code-explanation-resize-handle {
+    cursor: row-resize;
+}
+
 #code-panel-resize-handle:hover,
-#code-panel-resize-handle.dragging {
+#code-panel-resize-handle.dragging,
+#code-explanation-resize-handle:hover,
+#code-explanation-resize-handle.dragging {
     background: var(--panel-color);
 }
 
-#code-panel-resize-handle::after {
+#code-panel-resize-handle::after,
+#code-explanation-resize-handle::after {
     content: "";
     border-radius: var(--radius);
     background: var(--panel-color);
@@ -634,7 +671,9 @@
 }
 
 #code-panel-resize-handle:hover::after,
-#code-panel-resize-handle.dragging::after {
+#code-panel-resize-handle.dragging::after,
+#code-explanation-resize-handle:hover::after,
+#code-explanation-resize-handle.dragging::after {
     background: var(--muted-color);
 }
 
@@ -2182,4 +2221,27 @@ button.icon-card:focus-visible {
 .point-probe-circles ellipse.point-probe-negative {
     stroke-dasharray: var(--point-probe-circle-dash-length) var(--point-probe-circle-dash-gap);
     stroke-linecap: round;
+}
+
+.monaco-editor .monaco-hover.code-popup-transparent {
+    opacity: var(--code-popup-opacity);
+}
+
+.monaco-editor .code-popup-floating,
+.monaco-editor .code-popup-floating * {
+    pointer-events: none;
+}
+
+.monaco-editor .code-popup-instance .monaco-hover {
+    font-size: var(--code-popup-font-size);
+    font-family: var(--font-main);
+}
+
+.monaco-editor .code-popup-instance .monaco-tokenized-source {
+    font-family: var(--font-monospace);
+    white-space: pre-wrap;
+}
+
+.monaco-editor .code-popup-hovered-symbol {
+    background-color: var(--code-popup-hover-background);
 }
