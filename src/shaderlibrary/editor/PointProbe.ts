@@ -35,9 +35,9 @@ export function instrumentPoints(source: string, disabled = new Set<number>()): 
           const origin = marker.coordinates ? `vec2(${marker.coordinates.join(", ")})` : "rouPointUV";
           return `rouPointPosition(${index}, 0, ${origin});`;
         }
-        return `rouPointPosition(${index}, ${vertex}, (${rewrite(value)}));`;
+        return `rouPointPosition(${index}, ${vertex}, vec2((${rewrite(value)})));`;
       }).join(" ");
-      const capture = `rouPointCapture(${index}, (${expression}));${marker.circle ? ` rouPointCircle(${index}, (${space}));` : ""} ${positions}`;
+      const capture = `rouPointCapture(${index}, (${expression}));${marker.circle ? ` rouPointCircle(${index}, vec2((${space})));` : ""} ${positions}`;
       if (depth === 0) { globalCaptures.push(capture); return ""; }
       return capture;
     }
@@ -68,6 +68,7 @@ vec4 rouPointCoord;
 vec2 rouPointUV;
 uvec4 rouPointValues[${labels.length}];
 uvec4 rouPointTypes[${labels.length}];
+vec2 rouPointSpaces[${labels.length}];
 int rouPointCounts[${labels.length}];
 int rouPointOccurrence;
 uvec4 rouPointPositions[${labels.length * vertexCount}];
@@ -79,9 +80,8 @@ void rouPointPosition(int index, int vertex, vec2 value) {
 }
 void rouPointCircle(int index, vec2 coordinates) {
   if (rouPointOccurrence != 0 && rouPointCounts[index] != rouPointOccurrence) return;
-  vec2 unitsPerPixel = vec2(length(dFdx(coordinates)), length(dFdy(coordinates)));
   if (rouPointTypes[index].x == 1u && rouPointTypes[index].y != 4u) {
-    rouPointValues[index].yz = floatBitsToUint(1.0 / (unitsPerPixel * rouPointResolution));
+    rouPointSpaces[index] = coordinates;
     rouPointTypes[index].w = 1u;
   }
 }
@@ -96,10 +96,14 @@ void main() {
   vec2 local = mod(gl_FragCoord.xy, 2.0);
   rouPointCoord = vec4(rouPointBase + local, 0.5, 1.0);
   rouPointUV = rouPointCoord.xy / rouPointResolution;
-  for (int i = 0; i < ${labels.length}; i++) { rouPointValues[i] = uvec4(0u); rouPointTypes[i] = uvec4(0u); rouPointCounts[i] = 0; }
+  for (int i = 0; i < ${labels.length}; i++) { rouPointValues[i] = uvec4(0u); rouPointTypes[i] = uvec4(0u); rouPointSpaces[i] = rouPointUV; rouPointCounts[i] = 0; }
   for (int i = 0; i < ${labels.length * vertexCount}; i++) rouPointPositions[i] = uvec4(0u);
   rouPointUserMain();
   ${globalCaptures.join("\n  ")}
+  for (int i = 0; i < ${labels.length}; i++) {
+    vec2 unitsPerPixel = vec2(length(dFdx(rouPointSpaces[i])), length(dFdy(rouPointSpaces[i])));
+    if (rouPointTypes[i].w == 1u) rouPointValues[i].yz = floatBitsToUint(1.0 / (unitsPerPixel * rouPointResolution));
+  }
   if (rouPointOccurrence == 0) for (int i = 0; i < ${labels.length}; i++) rouPointTypes[i].z = uint(rouPointCounts[i]);
   int index = (int(gl_FragCoord.x) / 2) % ${labels.length};
   rouPointOutput = uvec4(0u);

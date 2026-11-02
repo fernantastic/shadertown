@@ -96,7 +96,7 @@ export function pointMarkers(source: string): PointMarker[] {
           } else marker.coordinates = [values[0], values[1]];
         } else if (coordinates.length <= 2 && coordinates.every(Boolean)) {
           marker.pinExpression = coordinates.length === 2 ? `vec2(${coordinates.join(", ")})` : coordinates[0];
-        } else marker.error = "Expected a vec2 expression or two scalar expressions for the pin.";
+        } else marker.error = "Expected a vec2, vec3, or vec4 expression or two scalar expressions for the pin.";
         rest = rest.slice(close + 1);
       }
     }
@@ -105,7 +105,7 @@ export function pointMarkers(source: string): PointMarker[] {
       marker.vertices = values.length === 1 ? ["", values[0]] : values;
       marker.expression = marker.vertices[1] ?? "";
       if (!arguments_ || rest.trim().replace(/;\s*$/, "").trim()) marker.error ??= `Use //${marker.geometry}(origin, ${marker.geometry === "ray" ? "direction" : "point, ..."}) with arguments inside the parentheses.`;
-      if (!marker.expression || marker.vertices.slice(1).some((value) => !value)) marker.error ??= "Expected a vec2 endpoint or direction.";
+      if (!marker.expression || marker.vertices.slice(1).some((value) => !value)) marker.error ??= "Expected a vec2, vec3, or vec4 endpoint or direction.";
       if (marker.vertices.length > (marker.geometry === "ray" ? 2 : 8)) marker.error = marker.geometry === "ray" ? "A ray takes an origin and one direction." : "A line supports at most eight points.";
       marker.vertices = marker.vertices.slice(0, 8);
       marker.label = marker.expression || `(empty ${marker.geometry})`;
@@ -122,7 +122,7 @@ export function pointMarkers(source: string): PointMarker[] {
         else if (character === "," && depth === 0) {
           marker.space = marker.expression.slice(index + 1).trim();
           marker.expression = marker.expression.slice(0, index).trim();
-          if (!marker.space) marker.error = "Expected a vec2 coordinate expression after the comma.";
+          if (!marker.space) marker.error = "Expected a vec2, vec3, or vec4 coordinate expression after the comma.";
           break;
         }
       }
