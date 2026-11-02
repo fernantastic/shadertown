@@ -30,7 +30,7 @@ const exportedServer=createServer(async(request,response)=>{
   try {
     const file=resolve(output,`.${decodeURIComponent(new URL(request.url,'http://localhost').pathname)}`);
     assert(file.startsWith(output+sep));
-    const types={js:'text/javascript',html:'text/html',png:'image/png',hdr:'application/octet-stream'};
+    const types={js:'text/javascript',css:'text/css',html:'text/html',png:'image/png',hdr:'application/octet-stream'};
     response.setHeader('Content-Type',types[file.split('.').at(-1)]??'application/octet-stream');
     response.end(await readFile(file));
   } catch {response.statusCode=404;response.end();}
@@ -44,7 +44,7 @@ function png(r, g, b) { const h = Buffer.alloc(13); h.writeUInt32BE(2); h.writeU
 const gray = png(128, 128, 128), blue = png(0, 0, 255);
 const hdr = Buffer.concat([Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n'), Buffer.from(Array(4).fill([128,0,0,129]).flat())]);
 const textureKey = 'export-regression/gray.png';
-const shader = `uniform sampler2D u_tex;\nuniform float u_gain; // 0.9\nuniform int u_mode; // 1\nuniform vec2 u_offset; // (0.1, 0.2)\nuniform vec3 u_col; // (1.0, 1.0, 1.0)\nvoid main(){vec3 c=texture(u_tex,vUV).rgb;fragColor=vec4(c.r*u_gain,c.g*u_offset.y,float(u_mode)/4.0,1.0);}`;
+const shader = `uniform sampler2D u_tex;\nuniform float u_gain; // 0.9\nuniform int u_mode; // 1 [0, 4]\nuniform vec2 u_offset; // (0.1, 0.2)\nuniform vec3 u_col; // (1.0, 1.0, 1.0)\nvoid main(){vec3 c=texture(u_tex,vUV).rgb;fragColor=vec4(c.r*u_gain,c.g*u_offset.y,float(u_mode)/4.0,1.0);}`;
 const tweaks = { main: 'chosen', baseline: { aspect: 2, sketch: { Uniforms: { u_tex: textureKey, u_gain: 0.2, u_mode: 1, 'u_offset.x': 0.1, 'u_offset.y': 0.5, u_col: '#4080ff' } } }, variations: { chosen: { sketch: { Uniforms: { u_gain: 0.5, u_mode: 3 } } } } };
 tweaks.variations.chosen.sketch.Uniforms = { ...tweaks.baseline.sketch.Uniforms, ...tweaks.variations.chosen.sketch.Uniforms };
 const make = (id, title, source = shader, settings = tweaks) => ({ id, title, shader: source, tweaks: settings, owned: true, editable: true, manageable: true, ownerName: 'Export Test', category: '', visibility: 'private', editableBy: 'only_me', purpose: null, room: null, isDraft: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), savedAt: new Date().toISOString(), thumbnailUrl: '', provenance: [] });
@@ -110,7 +110,7 @@ async function render(file, expected, offline = true, blockedURL = false) {
     const original=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(type,options){const gl=original.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options);if(type==='webgl2')window.__exportGL=gl;return gl;};
   });
-  if(blockedURL)await p.route('**/fixture-url.png',route=>route.fulfill({contentType:'image/png',body:blue}));
+  if(blockedURL)await p.route('**/fixture-url.png',route=>route.abort('blockedbyclient'));
   if(offline) await p.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
   const textureWarning=blockedURL?p.waitForEvent('console',{predicate:message=>message.type()==='warning'&&message.text().includes('continuing to render')}):null;
   await p.goto(exportedUrl(file));
@@ -141,6 +141,77 @@ try {
   await gallery.screenshot({path:join(output,'gallery.png')});await gallery.close();
   assert.equal([...archive.files.keys()].filter(f=>f.endsWith('/index.html')).length,3);
   const local=await render(join(archive.dir,'Same-title-export-a/index.html'),[28,28,191,255]);
+  const panelPage = await context.newPage();
+  const panelErrors = [];
+  panelPage.on('pageerror', error => panelErrors.push(error.message));
+  await panelPage.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, options) {
+      const gl = original.call(this, type, type === 'webgl2' ? { ...options, preserveDrawingBuffer: true } : options);
+      if (type === 'webgl2') window.__exportGL = gl;
+      return gl;
+    };
+    Math.random = () => 0.75;
+  });
+  await panelPage.goto(exportedUrl(join(archive.dir, 'Same-title-export-a/index.html')));
+  await panelPage.locator('#viewer-panel').waitFor();
+  assert.equal(await panelPage.getByRole('slider').count(), 7);
+  assert.equal(await panelPage.getByRole('slider', {name:'u_tex', exact:true}).count(), 0);
+  const readUniform = name => panelPage.evaluate(name => {
+    const gl = window.__exportGL, program = gl.getParameter(gl.CURRENT_PROGRAM);
+    const value = gl.getUniform(program, gl.getUniformLocation(program, name));
+    return ArrayBuffer.isView(value) ? [...value] : value;
+  }, name);
+  const changeSlider = async (name, value) => {
+    await panelPage.getByRole('slider', {name, exact:true}).evaluate((input, value) => {
+      input.value = String(value);
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+    }, value);
+    await panelPage.waitForTimeout(60);
+  };
+  await changeSlider('u_gain', 1);
+  await changeSlider('u_offset.y', 0.25);
+  await changeSlider('u_mode', 2);
+  assert.equal(await readUniform('u_gain'), 1);
+  assert.equal(await readUniform('u_mode'), 2);
+  assert.deepEqual(await readUniform('u_offset'), [Math.fround(0.1), 0.25]);
+  const changedPixel = await panelPage.evaluate(() => {
+    const gl = window.__exportGL, pixel = new Uint8Array(4);
+    gl.readPixels(gl.drawingBufferWidth / 2, gl.drawingBufferHeight / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return [...pixel];
+  });
+  [55,14,128,255].forEach((value, index) => assert(Math.abs(changedPixel[index] - value) <= 2, JSON.stringify(changedPixel)));
+  await panelPage.getByRole('button', {name:'Randomize'}).click();
+  await panelPage.waitForTimeout(60);
+  assert.equal(await readUniform('u_gain'), 0.75);
+  assert.equal(await readUniform('u_mode'), 3);
+  await panelPage.getByRole('button', {name:'Mutate'}).click();
+  await panelPage.waitForTimeout(60);
+  assert(Math.abs(await readUniform('u_gain') - 0.81) < 0.00001);
+  assert.equal(await readUniform('u_mode'), 4);
+  const stageWidth = () => panelPage.locator('#viewer-stage').evaluate(element => element.clientWidth);
+  const dockedWidth = await stageWidth();
+  await panelPage.getByRole('button', {name:'Float tweaks', exact:true}).click();
+  assert(await stageWidth() > dockedWidth);
+  await panelPage.getByRole('button', {name:'Minimize tweaks', exact:true}).click();
+  assert.equal(await panelPage.getByRole('slider').first().isVisible(), false);
+  await panelPage.getByRole('button', {name:'Restore tweaks', exact:true}).click();
+  await panelPage.getByRole('button', {name:'Dock tweaks', exact:true}).click();
+  assert.equal(await stageWidth(), dockedWidth);
+  await panelPage.getByRole('button', {name:'Minimize tweaks', exact:true}).click();
+  assert(await stageWidth() > dockedWidth);
+  await panelPage.getByRole('button', {name:'Restore tweaks', exact:true}).click();
+  assert.equal(await stageWidth(), dockedWidth);
+  await panelPage.setViewportSize({width:390,height:720});
+  await panelPage.waitForTimeout(60);
+  assert.equal(await panelPage.evaluate(() => window.__exportGL.drawingBufferWidth / window.__exportGL.drawingBufferHeight), 2);
+  await panelPage.screenshot({path:join(output, 'viewer-panel-mobile.png')});
+  await panelPage.setViewportSize({width:1100,height:720});
+  await panelPage.screenshot({path:join(output, 'viewer-panel.png')});
+  assert.deepEqual(panelErrors, []);
+  await panelPage.close();
+  console.log('standalone sliders update GPU float/int/vector uniforms and pixels; randomize, mutate, dock, float, minimize and responsive aspect passed');
+
   await render(join(archive.dir,'Same-title-export-b/index.html'),[28,28,191,255]);
   await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255],false);
   await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255],false,true);
@@ -151,7 +222,7 @@ try {
   const userArchive=await bulk('#user-export-all','user');
   assert.equal([...userArchive.files.keys()].filter(f=>f.startsWith('assets/')).length,1);
   await render(join(userArchive.dir,'Same-title-export-a/index.html'),[28,28,191,255]);
-  assert.equal(await page.locator('#user-status').isVisible(), true);
+  assert.equal(await page.locator('#user-export-status').isVisible(), true);
   assert.equal(await page.locator('#user-export-all .icon-label').count(), 1);
   console.log('user popup export passed');
   await page.locator('#user-close').click();
@@ -214,7 +285,7 @@ try {
   await page.locator('#header-signin').click();
   const userWarned=await bulk('#user-export-all','user-warnings');
   assert(userWarned.files.has('Unsupported-unsupported/index.html'));
-  assert.match(await page.locator('#user-status').innerText(),/ZIP file ready.*Unsupported:/s);
+  assert.match(await page.locator('#user-export-status').innerText(),/ZIP file ready.*Unsupported:/s);
   console.log('unsupported features report warnings while both bulk exports include every sketch');
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); server?.close();exportedServer.close(); }

@@ -566,6 +566,7 @@ let codePanel: CodePanelHandle | null = null;
 let graphPanel: GraphPanel | null = null;
 let pointProbe: PointProbe | null = null;
 interface RuntimeSketch {
+  ownerName: string;
   id: string;
   project: (typeof projects)[number];
   shaderPath: string;
@@ -741,6 +742,7 @@ function onlineDefinition(
       setRuntimeTweaksFile(sketch.id, sketch.tweaks as TweaksFile);
       cachedThumbnailUrls.set(sketch.id, sketch.thumbnailUrl);
       runtimeSketch = {
+        ownerName: sketch.ownerName,
         id: sketch.id,
         project,
         shaderPath: path,
@@ -1329,7 +1331,7 @@ async function exportActiveSketch(): Promise<void> {
     }
     const archive: Record<string, string | Uint8Array> = {};
     const warnings: string[] = [];
-    await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect);
+    await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect, runtimeSketch?.ownerName ?? "Unknown");
     const thumbnail = await thumbnailUrlFor(activeExperimentId);
     if (thumbnail) {
       const response = await fetch(thumbnail);

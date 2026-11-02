@@ -2253,3 +2253,19 @@ button.icon-card:focus-visible {
 .monaco-editor .code-popup-hovered-symbol {
     background-color: var(--code-popup-hover-background);
 }
+
+@layer export-viewer {
+  #viewer-panel { background:var(--viewer-panel); color:var(--viewer-text); font:var(--viewer-size) var(--viewer-font); }
+  #viewer-panel button, #viewer-panel summary { border:0; border-radius:var(--viewer-radius); background:var(--viewer-dark); color:var(--viewer-bright); padding:var(--viewer-padding); cursor:pointer; font:inherit; }
+  #viewer-panel button { font-family:var(--viewer-mono); }
+  #viewer-panel button:focus-visible, #viewer-panel input:focus-visible { outline:2px solid var(--viewer-bright); }
+  #viewer-panel h2 { font:700 var(--viewer-size) var(--viewer-font); opacity:.5; overflow-wrap:anywhere; }
+  #viewer-panel summary { font-weight:bold; }
+  #viewer-panel .viewer-uniform span { overflow-wrap:anywhere; padding:var(--viewer-gap); }
+  #viewer-panel input { background:var(--viewer-control); color:var(--viewer-text); border:0; border-radius:var(--viewer-radius); height:var(--viewer-row); padding:var(--viewer-padding); font:inherit; }
+  #viewer-panel input[type=number] { font-family:var(--viewer-mono); appearance:textfield; }
+  #viewer-panel input::-webkit-inner-spin-button { appearance:none; }
+  #viewer-panel input[type=range] { appearance:none; margin:0; cursor:ew-resize; }
+  #viewer-panel input[type=range]::-webkit-slider-thumb { appearance:none; width:2px; height:19px; border-radius:var(--viewer-radius); background:var(--viewer-text); }
+  #viewer-panel input[type=range]::-moz-range-thumb { width:2px; height:19px; border:0; background:var(--viewer-text); }
+}

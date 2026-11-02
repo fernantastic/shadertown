@@ -198,7 +198,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
       const pack = await Online.loadSketch(sketch.id);
       const archive: Record<string, string | Uint8Array> = {};
       const warnings: string[] = [];
-      await createSketchExporter(archive, false, warning => warnings.push(warning))(sketch.title, pack.shader, pack.tweaks);
+      await createSketchExporter(archive, false, warning => warnings.push(warning))(sketch.title, pack.shader, pack.tweaks, "", null, pack.ownerName);
       const url = URL.createObjectURL(makeZip(archive));
       const link = document.createElement("a");
       link.href = url;
@@ -455,7 +455,7 @@ async function prepareExport(onProgress: (completed: number, total: number, crea
     const pack = await Online.loadSketch(sketch.id);
     const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}/`;
     gallery.push({ title: sketch.title, folder: folder.slice(0, -1), thumbnail: !!sketch.thumbnailUrl });
-    await addSketch(sketch.title, pack.shader, pack.tweaks, folder);
+    await addSketch(sketch.title, pack.shader, pack.tweaks, folder, null, pack.ownerName);
     if (sketch.thumbnailUrl) {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());

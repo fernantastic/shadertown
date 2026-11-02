@@ -54,7 +54,7 @@ async function prepareExport(onProgress: (completed: number, total: number, crea
     const pack = await Online.loadSketch(sketch.id);
     const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}`;
     gallery.push({ title: sketch.title, folder, thumbnail: !!sketch.thumbnailUrl });
-    await addSketch(sketch.title, pack.shader, pack.tweaks, `${folder}/`);
+    await addSketch(sketch.title, pack.shader, pack.tweaks, `${folder}/`, null, pack.ownerName);
     if (sketch.thumbnailUrl) {
       const response = await fetch(sketch.thumbnailUrl);
       if (response.ok) archive[`${folder}/thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());

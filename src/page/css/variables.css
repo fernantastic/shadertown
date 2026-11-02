@@ -158,3 +158,21 @@ main.docs-page {
         --sidebar-width: 240px;
     }
 }
+
+@layer export-viewer {
+  .export-viewer {
+    --viewer-panel: #242321;
+    --viewer-control: #2e2d2b;
+    --viewer-dark: #181818;
+    --viewer-text: #c8beb3;
+    --viewer-bright: #f7f7f2;
+    --viewer-width: 340px;
+    --viewer-gap: 2px;
+    --viewer-radius: 3px;
+    --viewer-padding: 6px;
+    --viewer-font: system-ui, sans-serif;
+    --viewer-mono: monospace;
+    --viewer-size: 12px;
+    --viewer-row: 25px;
+  }
+}
