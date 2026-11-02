@@ -1316,7 +1316,7 @@ async function restoreCurrentRevision(): Promise<void> {
 }
 
 async function exportActiveSketch(): Promise<void> {
-  if (!activeExperimentId) return;
+  if (!activeExperimentId || (!runtimeSketch?.owned && onlineUser.role !== "admin")) return;
   const releaseNavigationGuard = guardExportNavigation();
   try {
     const payload = tweaks.filePayload();
@@ -2745,7 +2745,7 @@ function tickPreview(delta: number): number {
   }
   const frame = Math.min(totalFrames - 1, Math.floor(p.time * p.fps));
   const frameTime = frame / p.fps;
-  const progress = frame / totalFrames;
+  const progress = totalFrames > 1 ? frame / (totalFrames - 1) : 0;
   for (const tl of activeExperiment?.snapshotTimelines ?? []) {
     if (tl.applied) tl.setTime(progress);
   }
@@ -3118,6 +3118,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             userSectionId: onlineUser.sectionId,
             editable: runtimeSketch.editable,
             manageable: runtimeSketch.manageable,
+            owned: runtimeSketch.owned,
             publicLink: runtimeSketch.publicLink,
             collaborative: !!runtimeSketch.room,
             historical: runtimeSketch.historical,
@@ -3143,6 +3144,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               userSectionId: onlineUser.sectionId,
               editable: false,
               manageable: false,
+              owned: false,
               publicLink: null,
               collaborative: false,
               historical: false,

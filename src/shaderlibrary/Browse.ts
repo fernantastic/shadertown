@@ -1,4 +1,5 @@
 import { guardExportNavigation } from "./exportNavigation";
+import { showExportResult } from "./exportStatus";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
@@ -107,6 +108,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
   revert.textContent = "REVERT SETTINGS";
   const exportShader = document.createElement("button");
   exportShader.type = "button";
+  exportShader.hidden = !sketch.owned && user?.role !== "admin";
   const exportIcon = document.createElement("span");
   exportIcon.className = "icon-label";
   exportIcon.dataset.icon = "symbol download enter emergency";
@@ -187,6 +189,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
     dialog.close();
   });
   exportShader.addEventListener("click", async () => {
+    if (!sketch.owned && user?.role !== "admin") return;
     exportShader.disabled = true;
     exportStatus.hidden = false;
     exportStatus.textContent = "Preparing ZIP file...";
@@ -206,7 +209,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
         link.remove();
         URL.revokeObjectURL(url);
       }, 1000);
-      exportStatus.textContent = ["ZIP file ready", ...warnings].join("\n");
+      showExportResult(exportStatus, warnings);
     } catch (cause) {
       exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
     } finally {
@@ -427,7 +430,7 @@ async function exportAll(): Promise<void> {
       progress.value = completed;
       status.textContent = `Exported ${completed} of ${total} shaders (${total ? Math.floor(completed / total * 100) : 0}%)`;
     }
-  }).then(warnings => { status.textContent = ["ZIP file ready", ...warnings].join("\n"); }).catch(cause => {
+  }).then(warnings => { showExportResult(status, warnings); }).catch(cause => {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }).finally(() => {
     releaseNavigationGuard();

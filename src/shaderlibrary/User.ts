@@ -1,4 +1,5 @@
 import { guardExportNavigation } from "./exportNavigation";
+import { showExportResult } from "./exportStatus";
 import * as Online from "../online";
 import { galleryExportHtml, createSketchExporter } from "../exportHtml";
 import { makeZip } from "../zip";
@@ -28,7 +29,7 @@ async function exportAll(): Promise<void> {
       progress.value = completed;
       status.textContent = `Exported ${completed} of ${total} shaders (${total ? Math.floor(completed / total * 100) : 0}%)`;
     }
-  }).then(warnings => { status.textContent = ["ZIP file ready", ...warnings].join("\n"); }).catch(cause => {
+  }).then(warnings => { showExportResult(status, warnings); }).catch(cause => {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }).finally(() => {
     releaseNavigationGuard();

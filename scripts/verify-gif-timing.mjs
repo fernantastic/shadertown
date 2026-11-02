@@ -63,13 +63,14 @@ try {
   await page.locator("#code-capture").click();
   await page.locator("#code-capture-view").waitFor({ state: "visible" });
   await page.locator("#code-capture-view details").evaluate((element) => { element.open = true; });
-  const seconds = page.locator('#code-capture-view label').filter({ hasText: /^seconds/ }).locator('input');
-  const fps = page.locator('#code-capture-view label').filter({ hasText: /^frame rate/ }).locator('select');
+  const seconds = page.locator('#code-capture-view .code-sketch-row').filter({ has: page.locator('.code-sketch-label', { hasText: /^seconds$/ }) }).locator('input');
+  const fps = page.locator('#code-capture-view .code-sketch-row').filter({ has: page.locator('.code-sketch-label', { hasText: /^frame rate$/ }) }).locator('input');
   const rows = [];
-  for (const [length, rate] of [[1, 24], [1.37, 24], [3.142, 24], [5.2, 24], [1.37, 30], [3.142, 30], [5.2, 30], [1.37, 60], [3.142, 60], [5.2, 60]]) {
+  for (const [length, rate] of [[1, 24], [1.37, 24], [3.142, 24], [5.2, 24], [1.37, 30], [3.142, 30], [5.2, 30], [1.37, 60], [3.142, 60], [5.2, 60], [0.1, 1], [1.37, 100], [1.37, 120], [0.1, 240]]) {
     await seconds.fill(String(length));
     await seconds.dispatchEvent("change");
-    await fps.selectOption(String(rate));
+    await fps.fill(String(rate));
+    await fps.dispatchEvent("change");
     const estimate = page.locator("#code-capture-view .code-sketch-empty").filter({ hasText: "Estimated GIF size:" });
     await estimate.waitFor();
     const estimateText = await estimate.textContent();
@@ -82,13 +83,17 @@ try {
     const download = await Promise.race([downloadPromise, page.waitForTimeout(5000).then(() => null)]);
     if (!download) throw new Error(`No GIF download for ${length}s at ${rate}fps: ${await page.locator("#code-status").textContent()}`);
     const bytes = await readFile(await download.path());
-    const frames = decompressFrames(parseGIF(bytes), true);
+    const parsed = parseGIF(bytes);
+    const frames = decompressFrames(parsed, true);
+    const rawDelays = parsed.frames.filter((frame) => frame.image).map((frame) => frame.gce.delay * 10);
     const delays = frames.map((frame) => frame.delay);
     const actualMs = delays.reduce((sum, delay) => sum + delay, 0);
-    const expectedFrames = Math.max(1, Math.round(length * rate));
+    const expectedFrames = Math.max(1, Math.round(length * Math.min(rate, 100)));
     const totalDelay = Math.round(length * 100);
     const expectedDelays = Array.from({ length: expectedFrames }, (_, i) => (Math.round((i + 1) * totalDelay / expectedFrames) - Math.round(i * totalDelay / expectedFrames)) * 10);
     assert.equal(frames.length, expectedFrames, `${length}s at ${rate}fps frame count`);
+    assert(rawDelays.every((delay) => delay >= 10), `${length}s at ${rate}fps positive encoded delays`);
+    assert.deepEqual(rawDelays, expectedDelays, `${length}s at ${rate}fps encoded delays`);
     assert.deepEqual(delays, expectedDelays, `${length}s at ${rate}fps per-frame delays`);
     assert.equal(actualMs, totalDelay * 10, `${length}s at ${rate}fps total duration`);
     const relativeError = (estimatedBytes - bytes.length) / bytes.length;
@@ -106,11 +111,12 @@ try {
   await page.locator("#code-capture").click();
   await page.locator("#code-capture-view").waitFor({ state: "visible" });
   await page.locator("#code-capture-view details").evaluate((element) => { element.open = true; });
-  const noisySeconds = page.locator('#code-capture-view label').filter({ hasText: /^seconds/ }).locator('input');
-  const noisyFps = page.locator('#code-capture-view label').filter({ hasText: /^frame rate/ }).locator('select');
+  const noisySeconds = page.locator('#code-capture-view .code-sketch-row').filter({ has: page.locator('.code-sketch-label', { hasText: /^seconds$/ }) }).locator('input');
+  const noisyFps = page.locator('#code-capture-view .code-sketch-row').filter({ has: page.locator('.code-sketch-label', { hasText: /^frame rate$/ }) }).locator('input');
   await noisySeconds.fill("1");
   await noisySeconds.dispatchEvent("change");
-  await noisyFps.selectOption("24");
+  await noisyFps.fill("24");
+  await noisyFps.dispatchEvent("change");
   const noisyEstimate = page.locator("#code-capture-view .code-sketch-empty").filter({ hasText: "Estimated GIF size:" });
   await noisyEstimate.waitFor();
   const noisyEstimateText = await noisyEstimate.textContent();

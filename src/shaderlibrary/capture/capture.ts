@@ -558,7 +558,8 @@ export async function captureToGif(
   signal?: { cancelled: boolean },
 ): Promise<Blob> {
   const { canvas } = hooks;
-  const total = Math.max(1, Math.round(settings.length * settings.fps));
+  const fps = Math.min(settings.fps, 100);
+  const total = Math.max(1, Math.round(settings.length * fps));
   const size = hooks.effectiveSize?.() ?? { width: settings.width, height: settings.height };
   canvas.setCaptureSize(size);
   canvas.setCaptureViewport(cropViewport(settings, size));
@@ -573,7 +574,7 @@ export async function captureToGif(
   try {
     for (let frame = 0; frame < total; frame++) {
       if (signal?.cancelled) break;
-      const seconds = frame / settings.fps;
+      const seconds = frame / fps;
       canvas.time = seconds;
       const progress = total > 1 ? frame / (total - 1) : 0;
       for (const tl of timelines) tl.setTime(progress);

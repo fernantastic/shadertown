@@ -129,6 +129,7 @@ export interface CodePanelHost {
     userSectionId: string | null;
     editable: boolean;
     manageable: boolean;
+    owned: boolean;
     publicLink: string | null;
     collaborative: boolean;
     historical: boolean;
@@ -1136,6 +1137,7 @@ export async function setupCodePanel(
     }
     syncSketchActions();
     if (moreButton && moreMenu && forkMenuButton && saveAsButton && captureButton && popOutButton && revisionsButton && exportButton) {
+      exportButton.hidden = !currentMetadata?.owned && !host.isAdmin();
       moreButton.hidden = publicViewer;
       if (publicViewer) moreMenu.hidden = true;
       forkMenuButton.hidden = publicViewer;
@@ -2020,47 +2022,50 @@ export async function setupCodePanel(
     gifBtn.className = "code-sketch-add";
     gifBtn.textContent = "record GIF";
     gifBtn.disabled = !!recording;
+    gifBtn.title = "GIF exports use a maximum of 100 fps";
     gifBtn.addEventListener("click", () => void record("gif"));
     actions.appendChild(gifBtn);
     captureEl.appendChild(actions);
 
-    const gifEstimateRow = document.createElement("div");
-    gifEstimateRow.className = "code-capture-gif-estimate-row";
-    const gifEstimate = document.createElement("div");
-    gifEstimate.className = "code-sketch-empty code-capture-gif-estimate";
-    const gifEstimateValue = document.createElement("div");
-    gifEstimateValue.textContent = "Estimating GIF size…";
-    const gifEstimateWarning = document.createElement("div");
-    gifEstimateWarning.className = "code-capture-gif-warning";
-    gifEstimateWarning.textContent = "Huge file! Try a smaller resolution or duration or frame rate.";
-    gifEstimateWarning.hidden = true;
-    gifEstimate.append(gifEstimateValue, gifEstimateWarning);
-    gifEstimateRow.appendChild(gifEstimate);
-    captureEl.appendChild(gifEstimateRow);
     const estimateId = ++gifEstimateId;
-    requestAnimationFrame(() => requestAnimationFrame(() => void (async () => {
-      const samples: number[] = [];
-      try {
-        for (let sample = 0; sample < 4; sample++) {
+    if (!recording) {
+      const gifEstimateRow = document.createElement("div");
+      gifEstimateRow.className = "code-capture-gif-estimate-row";
+      const gifEstimate = document.createElement("div");
+      gifEstimate.className = "code-sketch-empty code-capture-gif-estimate";
+      const gifEstimateValue = document.createElement("div");
+      gifEstimateValue.textContent = "Estimating GIF size…";
+      const gifEstimateWarning = document.createElement("div");
+      gifEstimateWarning.className = "code-capture-gif-warning";
+      gifEstimateWarning.textContent = "Huge file! Try a smaller resolution or duration or frame rate.";
+      gifEstimateWarning.hidden = true;
+      gifEstimate.append(gifEstimateValue, gifEstimateWarning);
+      gifEstimateRow.appendChild(gifEstimate);
+      captureEl.appendChild(gifEstimateRow);
+      requestAnimationFrame(() => requestAnimationFrame(() => void (async () => {
+        const samples: number[] = [];
+        try {
+          for (let sample = 0; sample < 4; sample++) {
+            if (!captureView || recording || estimateId !== gifEstimateId) return;
+            const bytes = host.capture.estimateGifFrameSize();
+            if (bytes !== null) samples.push(bytes);
+            if (sample < 3) await new Promise((resolve) => setTimeout(resolve, 125));
+          }
           if (!captureView || recording || estimateId !== gifEstimateId) return;
-          const bytes = host.capture.estimateGifFrameSize();
-          if (bytes !== null) samples.push(bytes);
-          if (sample < 3) await new Promise((resolve) => setTimeout(resolve, 125));
-        }
-        if (!captureView || recording || estimateId !== gifEstimateId) return;
-        if (!samples.length) {
+          if (!samples.length) {
+            gifEstimateValue.textContent = "GIF size estimate unavailable";
+            return;
+          }
+          const averageFrameSize = samples.reduce((sum, bytes) => sum + bytes, 0) / samples.length;
+          const frames = Math.max(1, Math.round(settings.length * Math.min(settings.fps, 100)));
+          const estimatedBytes = averageFrameSize * frames;
+          gifEstimateValue.textContent = `Estimated GIF size: ~${formatCaptureSize(estimatedBytes)}`;
+          gifEstimateWarning.hidden = estimatedBytes <= 10_000_000;
+        } catch {
           gifEstimateValue.textContent = "GIF size estimate unavailable";
-          return;
         }
-        const averageFrameSize = samples.reduce((sum, bytes) => sum + bytes, 0) / samples.length;
-        const frames = Math.max(1, Math.round(settings.length * settings.fps));
-        const estimatedBytes = averageFrameSize * frames;
-        gifEstimateValue.textContent = `Estimated GIF size: ~${formatCaptureSize(estimatedBytes)}`;
-        gifEstimateWarning.hidden = estimatedBytes <= 10_000_000;
-      } catch {
-        gifEstimateValue.textContent = "GIF size estimate unavailable";
-      }
-    })()));
+      })()));
+    }
     const stillBtn = document.createElement("button");
     stillBtn.className = "code-sketch-add";
     stillBtn.textContent = `capture ${settings.stillFormat.toUpperCase()}`;
@@ -2120,7 +2125,7 @@ export async function setupCodePanel(
     if (format === "gif") {
       const frameBytes = host.capture.estimateGifFrameSize();
       if (frameBytes !== null) {
-        const frames = Math.max(1, Math.round(captureSettings.length * captureSettings.fps));
+        const frames = Math.max(1, Math.round(captureSettings.length * Math.min(captureSettings.fps, 100)));
         const estimatedBytes = frameBytes * frames;
         if (
           estimatedBytes > 60_000_000 &&
