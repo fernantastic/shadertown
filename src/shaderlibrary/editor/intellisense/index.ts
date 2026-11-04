@@ -1,14 +1,16 @@
 import { renderMarkdown } from 'monaco-editor/esm/vs/base/browser/markdownRenderer.js';
 import type * as Monaco from 'monaco-editor';
 import { fuzzyScoreGracefulAggressive } from 'monaco-editor/esm/vs/base/common/filters.js';
+import { maskNonCode } from './lexical';
 
 type Context = { dockCodePopup?: boolean; floatingPopup?: boolean; floatingPopupUnderCaret?: boolean; floatingPopupStaysOnCaret?: boolean; transparentPopup?: boolean; popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean; scope(): string | null; resolveInclude(name: string): string | undefined };
-type Pending = { resolve(value: any): void; timer: ReturnType<typeof setTimeout> };
+type Pending = { resolve(value: any): void; timer: ReturnType<typeof setTimeout>; cancellation?: Monaco.IDisposable };
 
 export async function loadExperimentalIntellisense() {
   await Promise.all([
     import('monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js'),
     import('monaco-editor/esm/vs/editor/contrib/parameterHints/browser/parameterHints.js'),
+    import('monaco-editor/esm/vs/editor/contrib/gotoSymbol/browser/link/goToDefinitionAtPosition.js'),
   ]);
 }
 
@@ -91,6 +93,33 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     dock.replaceChildren();
   };
   const disposables: Monaco.IDisposable[] = [];
+  type NavigationPoint = { selection: Monaco.Selection; view: Monaco.editor.ICodeEditorViewState | null };
+  const navigationHistory = new Map<Monaco.editor.ITextModel, NavigationPoint[]>();
+  let navigating = false;
+  const captureNavigationPoint = (): NavigationPoint | undefined => {
+    const selection = editor.getSelection();
+    return selection ? { selection, view: editor.saveViewState() } : undefined;
+  };
+  const rememberNavigationPoint = (model: Monaco.editor.ITextModel, point: NavigationPoint) => {
+    const history = navigationHistory.get(model) ?? [];
+    if (!history.at(-1)?.selection.equalsSelection(point.selection)) history.push(point);
+    if (history.length > 100) history.shift();
+    navigationHistory.set(model, history);
+  };
+  const navigateToDefinition = (position: Monaco.Position) => {
+    const model = editor.getModel();
+    const point = captureNavigationPoint();
+    if (model && point) rememberNavigationPoint(model, point);
+    navigating = true;
+    try {
+      editor.setPosition(position);
+    } finally {
+      navigating = false;
+    }
+    editor.revealPositionInCenterIfOutsideViewport(position, monaco.editor.ScrollType.Immediate);
+    editor.focus();
+    editor.getContribution<Monaco.editor.IEditorContribution & { hideContentHover(): void }>('editor.contrib.contentHover')?.hideContentHover();
+  };
   const suggestionController = editor.getContribution<Monaco.editor.IEditorContribution & { cancelSuggestWidget(): void; triggerSuggest(onlyFrom?: Set<Monaco.languages.CompletionItemProvider>, auto?: boolean): void; widget?: { value: {
     _setDetailsVisible(value: boolean): void;
     element: { domNode: HTMLElement };
@@ -240,10 +269,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       event.preventDefault();
       event.stopPropagation();
       const position = definition.range.getEndPosition();
-      editor.setPosition(position);
-      editor.revealPositionInCenterIfOutsideViewport(position);
-      editor.focus();
-      editor.getContribution<Monaco.editor.IEditorContribution & { hideContentHover(): void }>('editor.contrib.contentHover')?.hideContentHover();
+      navigateToDefinition(position);
     };
     const unlinkPopup = () => {
       if (!linkedPopup) return;
@@ -342,7 +368,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     clearDock();
     worker?.terminate();
     worker = undefined;
-    for (const request of pending.values()) { clearTimeout(request.timer); request.resolve(null); }
+    for (const request of pending.values()) { clearTimeout(request.timer); request.cancellation?.dispose(); request.resolve(undefined); }
     pending.clear();
   };
   const syncEnabled = () => {
@@ -370,7 +396,8 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     syncEnabled();
   });
   syncEnabled();
-  const request = (source: string, offset: number, kind: string) => new Promise<any>(resolve => {
+  const request = (source: string, offset: number | number[], kind: string, token?: Monaco.CancellationToken) => new Promise<any>(resolve => {
+    if (token?.isCancellationRequested) { resolve(undefined); return; }
     if (!worker) {
       worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       worker.onmessage = ({ data }) => {
@@ -378,14 +405,27 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         const entry = pending.get(data.id);
         if (!entry) return;
         clearTimeout(entry.timer);
+        entry.cancellation?.dispose();
         pending.delete(data.id);
-        entry.resolve(data.result ?? null);
+        entry.resolve(data.error ? undefined : data.result ?? null);
       };
       worker.onerror = event => { console.warn('Experimental GLSL IntelliSense worker:', event.message); stop(); };
     }
     const id = ++sequence;
-    pending.set(id, { resolve, timer: setTimeout(stop, 5000) });
-    worker.postMessage({ id, source, offset, kind });
+    const entry: Pending = { resolve, timer: setTimeout(stop, 5000) };
+    pending.set(id, entry);
+    entry.cancellation = token?.onCancellationRequested(() => {
+      clearTimeout(entry.timer);
+      pending.delete(id);
+      worker?.postMessage({ id, kind: 'cancel' });
+      entry.cancellation?.dispose();
+      resolve(undefined);
+    });
+    try {
+      worker.postMessage({ id, source, offset: Array.isArray(offset) ? undefined : offset, offsets: Array.isArray(offset) ? offset : undefined, kind });
+    } catch {
+      stop();
+    }
   });
   const snapshot = (model: Monaco.editor.ITextModel) => {
     const root = model.getValue();
@@ -419,13 +459,16 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     };
   };
   const run = async (model: Monaco.editor.ITextModel, position: Monaco.Position, kind: string, token: Monaco.CancellationToken) => {
-    const active = () => kind === 'hover' ? explain : enabled;
+    const active = () => kind === 'definition' || (kind === 'hover' ? explain : enabled);
     if (!active() || editor.getModel() !== model || token.isCancellationRequested) return null;
     const version = model.getVersionId();
     const scope = context.scope();
     const input = snapshot(model);
-    let result = await request(input.source, input.offset(model.getOffsetAt(position)), kind);
-    if (kind === 'hover' && !result) {
+    const word = kind === 'definition' ? model.getWordAtPosition(position) : null;
+    const lookupPosition = word ? new monaco.Position(position.lineNumber, word.startColumn) : position;
+    let result = await request(input.source, input.offset(model.getOffsetAt(lookupPosition)), kind, token);
+    if (!active() || token.isCancellationRequested || model.isDisposed() || model.getVersionId() !== version || editor.getModel() !== model || context.scope() !== scope || snapshot(model).source !== input.source) return null;
+    if (kind === 'hover' && result === null) {
       const name = model.getWordAtPosition(position)?.word;
       if (name) {
         const clean = input.source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, text => text.replace(/[^\r\n]/g, ' '));
@@ -437,7 +480,6 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         }
       }
     }
-    if (!active() || token.isCancellationRequested || model.isDisposed() || model.getVersionId() !== version || editor.getModel() !== model || context.scope() !== scope || snapshot(model).source !== input.source) return null;
     if (kind === 'completion' && result) {
       result = result.map((item: any) => {
         if (item.kind === 9) return item;
@@ -449,14 +491,181 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         return { ...item, origin, source, sortText: `${priority}:${item.label}` };
       });
     }
-    if (kind === 'hover' && result?.definition) {
+    if ((kind === 'hover' || kind === 'definition') && result?.definition) {
       const start = input.original(result.definition.start);
       const end = input.original(result.definition.end);
       if (start === undefined && result.origin === 'This file') result.origin = 'Added by this app';
       result.definition = start !== undefined && end !== undefined ? { start, end, name: result.definition.name } : undefined;
+      if (kind === 'definition' && result.definition) {
+        const word = model.getWordAtPosition(position);
+        const offset = model.getOffsetAt(word ? new monaco.Position(position.lineNumber, word.startColumn) : position);
+        if (offset >= result.definition.start && offset <= result.definition.end) return null;
+      }
     }
     return result;
   };
+  let pendingNavigation: { model: Monaco.editor.ITextModel; point: NavigationPoint; target: Monaco.Range } | undefined;
+  disposables.push(editor.onDidChangeCursorSelection(event => {
+    const pending = pendingNavigation;
+    pendingNavigation = undefined;
+    if (navigating) return;
+    if (pending && editor.getModel() === pending.model && pending.target.containsPosition(event.selection.getPosition())) rememberNavigationPoint(pending.model, pending.point);
+  }));
+  disposables.push(editor.onDidChangeModel(() => {
+    pendingNavigation = undefined;
+    navigationHistory.clear();
+  }));
+  disposables.push(editor.onDidChangeModelContent(() => { pendingNavigation = undefined; navigationHistory.clear(); }));
+  disposables.push(monaco.languages.registerDefinitionProvider('glsl', {
+    async provideDefinition(model, position, token) {
+      const point = editor.getPosition()?.equals(position) ? captureNavigationPoint() : undefined;
+      const result = await run(model, position, 'definition', token);
+      if (!result?.definition) return null;
+      const start = model.getPositionAt(result.definition.start);
+      const end = model.getPositionAt(result.definition.end + 1);
+      const range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
+      if (point && editor.getSelection()?.equalsSelection(point.selection)) pendingNavigation = { model, point, target: range };
+      return { uri: model.uri, range };
+    },
+  }));
+  let keyboardNavigationToken: Monaco.CancellationTokenSource | undefined;
+  disposables.push(editor.addAction({
+    id: 'glsl-intellisense.jumpToDefinition',
+    label: 'Jump to definition in this file',
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.DownArrow],
+    precondition: 'editorTextFocus',
+    async run() {
+      const model = editor.getModel();
+      const point = captureNavigationPoint();
+      if (!model || !point) return;
+      keyboardNavigationToken?.dispose(true);
+      const token = new monaco.CancellationTokenSource();
+      keyboardNavigationToken = token;
+      try {
+        const result = await run(model, point.selection.getPosition(), 'definition', token.token);
+        if (result?.definition && editor.getSelection()?.equalsSelection(point.selection)) navigateToDefinition(model.getPositionAt(result.definition.start));
+      } finally {
+        if (keyboardNavigationToken === token) keyboardNavigationToken = undefined;
+        token.dispose();
+      }
+    },
+  }));
+  disposables.push(editor.addAction({
+    id: 'glsl-intellisense.previousDefinitionLocation',
+    label: 'Return to previous caret location',
+    keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.UpArrow, ...(/Macintosh|Mac OS X/.test(navigator.userAgent) ? [monaco.KeyMod.WinCtrl | monaco.KeyCode.UpArrow] : [])],
+    precondition: 'editorTextFocus',
+    run() {
+      keyboardNavigationToken?.dispose(true);
+      pendingNavigation = undefined;
+      const model = editor.getModel();
+      const history = model && navigationHistory.get(model);
+      const point = history?.pop();
+      if (!model || !point) return;
+      navigating = true;
+      try {
+        if (point.view) editor.restoreViewState(point.view);
+        const anchor = model.validatePosition(point.selection.getSelectionStart());
+        const position = model.validatePosition(point.selection.getPosition());
+        editor.setSelection(new monaco.Selection(anchor.lineNumber, anchor.column, position.lineNumber, position.column));
+      } finally {
+        navigating = false;
+      }
+      editor.revealPositionInCenterIfOutsideViewport(editor.getPosition()!, monaco.editor.ScrollType.Immediate);
+      editor.focus();
+    },
+  }));
+  disposables.push({ dispose() { keyboardNavigationToken?.dispose(true); } });
+  const definitionLinks = editor.createDecorationsCollection();
+  let definitionLinksToken: Monaco.CancellationTokenSource | undefined;
+  let definitionLinksFrame: number | undefined;
+  let definitionModifierHeld = false;
+  let definitionCache: { model: Monaco.editor.ITextModel; source: string; clean: string; links: Map<number, boolean> } | undefined;
+  const clearDefinitionLinks = () => {
+    definitionLinksToken?.dispose(true);
+    definitionLinksToken = undefined;
+    if (definitionLinksFrame !== undefined) cancelAnimationFrame(definitionLinksFrame);
+    definitionLinksFrame = undefined;
+    definitionLinks.clear();
+  };
+  const updateDefinitionLinks = () => {
+    clearDefinitionLinks();
+    if (!definitionModifierHeld || !editor.getDomNode()?.checkVisibility() || (!editor.hasWidgetFocus() && !editor.getDomNode()?.matches(':hover'))) return;
+    definitionLinksFrame = requestAnimationFrame(async () => {
+      definitionLinksFrame = undefined;
+      const model = editor.getModel();
+      if (!model) return;
+      const input = snapshot(model);
+      if (definitionCache?.model !== model || definitionCache.source !== input.source) definitionCache = { model, source: input.source, clean: maskNonCode(model.getValue()), links: new Map() };
+      const cache = definitionCache;
+      const version = model.getVersionId();
+      const token = new monaco.CancellationTokenSource();
+      definitionLinksToken = token;
+      const source = cache.clean;
+      const words = new Map<number, Monaco.Range>();
+      for (const visible of editor.getVisibleRanges()) {
+        const start = model.getOffsetAt(visible.getStartPosition());
+        const end = model.getOffsetAt(visible.getEndPosition());
+        for (const match of source.slice(start, end).matchAll(/\b[A-Za-z_]\w*\b/g)) {
+          const offset = start + match.index;
+          const position = model.getPositionAt(offset);
+          words.set(offset, new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column + match[0].length));
+        }
+      }
+      const links: Monaco.editor.IModelDeltaDecoration[] = [];
+      const missing: [number, Monaco.Range][] = [];
+      for (const [offset, range] of words) {
+        if (!cache.links.has(offset)) missing.push([offset, range]);
+        else if (cache.links.get(offset)) links.push({ range, options: { inlineClassName: 'code-definition-symbol-link' } });
+      }
+      definitionLinks.set(links);
+      if (missing.length) {
+        const results = await request(input.source, missing.map(([offset]) => input.offset(offset)), 'definitions', token.token);
+        if (token.token.isCancellationRequested || model.isDisposed() || model.getVersionId() !== version || editor.getModel() !== model || snapshot(model).source !== input.source) return;
+        if (!Array.isArray(results) || results.length !== missing.length) return;
+        for (let i = 0; i < missing.length; i++) {
+          const [offset, range] = missing[i];
+          const definition = results[i]?.definition;
+          const start = definition && input.original(definition.start);
+          const end = definition && input.original(definition.end);
+          const linked = start !== undefined && end !== undefined && !(offset >= start && offset <= end);
+          cache.links.set(offset, linked);
+          if (linked) links.push({ range, options: { inlineClassName: 'code-definition-symbol-link' } });
+        }
+      }
+      if (!token.token.isCancellationRequested && definitionModifierHeld && definitionLinksToken === token && snapshot(model).source === input.source) {
+        definitionLinks.set(links);
+      }
+    });
+  };
+  const syncDefinitionModifier = (event: KeyboardEvent | MouseEvent) => {
+    const held = /Macintosh|Mac OS X/.test(navigator.userAgent) ? event.metaKey : event.ctrlKey;
+    if (held === definitionModifierHeld) {
+      if (held && !definitionLinksToken && definitionLinksFrame === undefined) updateDefinitionLinks();
+      return;
+    }
+    definitionModifierHeld = held;
+    updateDefinitionLinks();
+  };
+  const releaseDefinitionModifier = () => {
+    definitionModifierHeld = false;
+    clearDefinitionLinks();
+  };
+  window.addEventListener('keydown', syncDefinitionModifier);
+  window.addEventListener('keyup', syncDefinitionModifier);
+  window.addEventListener('blur', releaseDefinitionModifier);
+  disposables.push(editor.onMouseMove(event => syncDefinitionModifier(event.event.browserEvent)));
+  disposables.push(editor.onDidScrollChange(updateDefinitionLinks));
+  disposables.push(editor.onDidLayoutChange(updateDefinitionLinks));
+  disposables.push(editor.onDidFocusEditorText(updateDefinitionLinks));
+  disposables.push(editor.onDidChangeModelContent(updateDefinitionLinks));
+  disposables.push(editor.onDidChangeModel(updateDefinitionLinks));
+  disposables.push({ dispose() {
+    window.removeEventListener('keydown', syncDefinitionModifier);
+    window.removeEventListener('keyup', syncDefinitionModifier);
+    window.removeEventListener('blur', releaseDefinitionModifier);
+    releaseDefinitionModifier();
+  } });
   const markdown = (value: any) => {
     const text = typeof value === 'string' ? value : value?.value;
     return text ? { value: text.replace(/\[Open documentation\]\(command:[^)]+\)/g, '') } : undefined;
@@ -657,6 +866,59 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     }
     updateCaretPopups();
   }
+  let pointer: MouseEventInit | undefined;
+  let pointerRefreshFrame: number | undefined;
+  let interactingWithHover = false;
+  const rememberPointer = (event: MouseEvent) => {
+    if (!event.isTrusted) return;
+    pointer = { clientX: event.clientX, clientY: event.clientY, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey, buttons: event.buttons };
+    if (event.type === 'pointerdown') interactingWithHover = event.target instanceof Node && !!floatingPopups.get('hover')?.node.contains(event.target);
+    if (event.type === 'pointerup') {
+      if (!interactingWithHover) refreshPointer();
+      interactingWithHover = false;
+    }
+  };
+  const rememberPointerModifiers = (event: KeyboardEvent) => {
+    if (pointer) Object.assign(pointer, { ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey });
+  };
+  const refreshPointer = () => {
+    if (!pointer || pointer.buttons || interactingWithHover || pointerRefreshFrame !== undefined) return;
+    const target = document.elementFromPoint(pointer.clientX!, pointer.clientY!);
+    if (target && floatingPopups.get('hover')?.node.contains(target)) return;
+    removeFloatingPopup('hover');
+    pointerRefreshFrame = requestAnimationFrame(() => {
+      pointerRefreshFrame = undefined;
+      if (!pointer || pointer.buttons || interactingWithHover) return;
+      const target = document.elementFromPoint(pointer.clientX!, pointer.clientY!);
+      if (target && floatingPopups.get('hover')?.node.contains(target)) return;
+      if (target && editor.getDomNode()?.contains(target)) {
+        target.dispatchEvent(new PointerEvent('pointermove', { ...pointer, bubbles: true, view: window, pointerType: 'mouse' }));
+        target.dispatchEvent(new MouseEvent('mousemove', { ...pointer, bubbles: true, view: window }));
+      }
+    });
+  };
+  window.addEventListener('mousemove', rememberPointer, true);
+  window.addEventListener('pointermove', rememberPointer, true);
+  window.addEventListener('pointerdown', rememberPointer, true);
+  window.addEventListener('pointerup', rememberPointer, true);
+  window.addEventListener('mousedown', rememberPointer, true);
+  window.addEventListener('mouseup', rememberPointer, true);
+  window.addEventListener('keydown', rememberPointerModifiers);
+  window.addEventListener('keyup', rememberPointerModifiers);
+  disposables.push(editor.onDidChangeCursorPosition(refreshPointer));
+  disposables.push(editor.onDidScrollChange(refreshPointer));
+  disposables.push(editor.onDidLayoutChange(refreshPointer));
+  disposables.push({ dispose() {
+    if (pointerRefreshFrame !== undefined) cancelAnimationFrame(pointerRefreshFrame);
+    window.removeEventListener('mousemove', rememberPointer, true);
+    window.removeEventListener('pointermove', rememberPointer, true);
+    window.removeEventListener('pointerdown', rememberPointer, true);
+    window.removeEventListener('pointerup', rememberPointer, true);
+    window.removeEventListener('mousedown', rememberPointer, true);
+    window.removeEventListener('mouseup', rememberPointer, true);
+    window.removeEventListener('keydown', rememberPointerModifiers);
+    window.removeEventListener('keyup', rememberPointerModifiers);
+  } });
   disposables.push(editor.onDidChangeModel(stop));
   disposables.push(editor.onDidChangeModelContent(() => {
     dockDefinition.clear();

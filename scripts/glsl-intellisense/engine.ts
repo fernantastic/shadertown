@@ -21,6 +21,28 @@ let previousSource: string | undefined;
 const completion = new GlslCompletionProvider();
 const signature = new GlslSignatureHelpProvider();
 const hover = new GlslHoverProvider();
+let rawSource: string | undefined;
+let normalizedSource = '';
+let cachedDocument: ReturnType<typeof createDocument> | undefined;
+function createDocument(source: string) {
+  const lines = source.split('\n');
+  const starts = [0];
+  for (let i = 0; i < source.length; i++) if (source[i] === '\n') starts.push(i + 1);
+  const positionAt = (n: number) => {
+    n = Math.max(0, Math.min(n, source.length));
+    let low = 0;
+    let high = starts.length;
+    while (low + 1 < high) {
+      const middle = (low + high) >>> 1;
+      if (starts[middle] <= n) low = middle;
+      else high = middle;
+    }
+    return new Position(low, n - starts[low]);
+  };
+  const offsetAt = (p: Position) => (starts[p.line] ?? source.length) + p.character;
+  const doc = { uri, version: ++version, lineCount: lines.length, isClosed: false, positionAt, offsetAt, getText: (range?: any) => range ? source.slice(offsetAt(range.start), offsetAt(range.end)) : source };
+  return { lines, doc };
+}
 function declarationDescription(source: string, offset?: number) {
   if (offset === undefined || offset < 0) return '';
   const lines = source.slice(0, source.lastIndexOf('\n', offset) + 1).split('\n');
@@ -31,12 +53,16 @@ function declarationDescription(source: string, offset?: number) {
   return description ? '\n\n' + description.replace(/[\\`*_{}\[\]()<>#+.!|~-]/g, '\\$&') : '';
 }
 export function query(source: string, offset: number, kind: string) {
-  let continued = false;
-  source = source.split('\n').map(line => {
-    const masked = continued;
-    continued = (continued || /^[\t ]*#/.test(line)) && /\\\r?$/.test(line);
-    return masked ? line.replace(/[^\r]/g, ' ') : line;
-  }).join('\n');
+  if (source !== rawSource) {
+    rawSource = source;
+    let continued = false;
+    normalizedSource = source.split('\n').map(line => {
+      const masked = continued;
+      continued = (continued || /^[\t ]*#/.test(line)) && /\\\r?$/.test(line);
+      return masked ? line.replace(/[^\r]/g, ' ') : line;
+    }).join('\n');
+  }
+  source = normalizedSource;
   if (kind === 'signature') {
     const clean = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|^[\t ]*#[^\r\n]*/gm, ' ');
     let depth = 0;
@@ -46,17 +72,12 @@ export function query(source: string, offset: number, kind: string) {
     }
     if (depth) source = source.slice(0, offset) + ')'.repeat(Math.min(depth, 16)) + source.slice(offset);
   }
-  const lines = source.split('\n');
-  const starts = [0];
-  for (let i = 0; i < source.length; i++) if (source[i] === '\n') starts.push(i + 1);
-  const positionAt = (n: number) => { n = Math.max(0, Math.min(n, source.length)); let line = 0; while (line + 1 < starts.length && starts[line + 1] <= n) line++; return new Position(line, n - starts[line]); };
-  const offsetAt = (p: Position) => (starts[p.line] ?? source.length) + p.character;
-  if (source !== previousSource) {
+  if (!cachedDocument || source !== previousSource) {
     previousSource = source;
-    version++;
+    cachedDocument = createDocument(source);
   }
-  const doc = { uri, version, lineCount: lines.length, isClosed: false, positionAt, offsetAt, getText: (range?: any) => range ? source.slice(offsetAt(range.start), offsetAt(range.end)) : source };
-  const pos = positionAt(offset);
+  const { lines, doc } = cachedDocument;
+  const pos = doc.positionAt(offset);
   if (kind === 'completion') {
     const items = completion.provideCompletionItems(doc as any, pos as any, null, { triggerKind: 0 } as any) as any[];
     const di = GlslEditor.getDocumentInfo(uri as any);
@@ -120,6 +141,7 @@ export function query(source: string, offset: number, kind: string) {
   const enclosing = owner(target?.scope);
   const origin = target?.builtin || target?.builtIn ? 'GLSL Specification' : enclosing && enclosing === owner(di.getScopeAt(pos as any)) ? 'This function' : 'This file';
   const definition = target?.nameInterval ? { start: target.nameInterval.startIndex, end: target.nameInterval.stopIndex, name: target.name } : undefined;
+  if (kind === 'definition') return definition && !target?.builtin && !target?.builtIn ? { definition } : null;
   if (td?.members.length) return { contents: { value: '```glsl\n' + td.toStringDocumentation().replace(/^\t/gm, '') + '\n```' + declarationDescription(source, variable?.nameInterval?.startIndex) }, definition, origin };
   if (variable && !variable.builtin) return { contents: { value: '```glsl\n' + variable.toStringDocumentation().trim() + '\n```' + declarationDescription(source, variable.nameInterval?.startIndex) }, definition, origin };
   if (fn && !fn.builtIn) return { contents: { value: '```glsl\n' + fn.toStringDocumentation().trim() + '\n```' + declarationDescription(source, fn.nameInterval?.startIndex) }, definition, origin };

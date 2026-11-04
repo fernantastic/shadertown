@@ -2250,6 +2250,11 @@ button.icon-card:focus-visible {
     white-space: pre-wrap;
 }
 
+.monaco-editor .code-definition-symbol-link {
+    text-decoration: underline;
+    cursor: pointer;
+}
+
 .monaco-editor .code-popup-hovered-symbol {
     background-color: var(--code-popup-hover-background);
 }

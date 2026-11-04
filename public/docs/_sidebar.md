@@ -4,5 +4,6 @@
 - [Uniforms and Keyboard/Mouse](uniforms)
 - [Shader Constants](constants)
 - [Visualizing and Debugging](debugging)
+- [Keyboard Shortcuts](keyboardshortcuts)
 - [Experimental Features](experimental)
 - [About](about)
