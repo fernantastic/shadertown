@@ -459,7 +459,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     };
   };
   const run = async (model: Monaco.editor.ITextModel, position: Monaco.Position, kind: string, token: Monaco.CancellationToken) => {
-    const active = () => kind === 'definition' || (kind === 'hover' ? explain : enabled);
+    const active = () => kind === 'definition' || kind === 'completion' || (kind === 'hover' ? explain : enabled);
     if (!active() || editor.getModel() !== model || token.isCancellationRequested) return null;
     const version = model.getVersionId();
     const scope = context.scope();
@@ -691,7 +691,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         completionRetryFrame = requestAnimationFrame(() => {
           completionRetryFrame = undefined;
           const cursor = editor.getPosition();
-          if (!enabled || revision !== completionRevision || model.isDisposed() || editor.getModel() !== model || !editor.hasTextFocus() || !cursor || cursor.lineNumber !== position.lineNumber) return;
+          if (revision !== completionRevision || model.isDisposed() || editor.getModel() !== model || !editor.hasTextFocus() || !cursor || cursor.lineNumber !== position.lineNumber) return;
           const word = model.getWordUntilPosition(cursor);
           if (word.word && word.startColumn === initialWord.startColumn) suggestionController?.triggerSuggest(undefined, true);
         });
