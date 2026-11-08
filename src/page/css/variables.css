@@ -176,3 +176,8 @@ main.docs-page {
     --viewer-row: 25px;
   }
 }
+
+:root {
+    --code-folding-font-size: 75%;
+    --code-folding-arrow-scale: 0.5;
+}

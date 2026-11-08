@@ -1995,3 +1995,7 @@ span[data-icon="transport vespa"] {
     mask: url("/icons/public-domain-icons/dist/transport%20vespa.svg") center / contain no-repeat;
     -webkit-mask: url("/icons/public-domain-icons/dist/transport%20vespa.svg") center / contain no-repeat;
 }
+
+.monaco-editor .margin-view-overlays :is(.codicon-folding-expanded, .codicon-folding-collapsed, .codicon-folding-manual-expanded, .codicon-folding-manual-collapsed) {
+    transform: scale(var(--code-folding-arrow-scale));
+}

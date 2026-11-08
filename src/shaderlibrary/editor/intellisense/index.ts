@@ -1,3 +1,4 @@
+import { foldedHoverPosition } from "../foldingBlocks";
 import { renderMarkdown } from 'monaco-editor/esm/vs/base/browser/markdownRenderer.js';
 import type * as Monaco from 'monaco-editor';
 import { fuzzyScoreGracefulAggressive } from 'monaco-editor/esm/vs/base/common/filters.js';
@@ -93,12 +94,12 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     dock.replaceChildren();
   };
   const disposables: Monaco.IDisposable[] = [];
-  type NavigationPoint = { selection: Monaco.Selection; view: Monaco.editor.ICodeEditorViewState | null };
+  type NavigationPoint = { selection: Monaco.Selection; scrollTop: number; scrollLeft: number };
   const navigationHistory = new Map<Monaco.editor.ITextModel, NavigationPoint[]>();
   let navigating = false;
   const captureNavigationPoint = (): NavigationPoint | undefined => {
     const selection = editor.getSelection();
-    return selection ? { selection, view: editor.saveViewState() } : undefined;
+    return selection ? { selection, scrollTop: editor.getScrollTop(), scrollLeft: editor.getScrollLeft() } : undefined;
   };
   const rememberNavigationPoint = (model: Monaco.editor.ITextModel, point: NavigationPoint) => {
     const history = navigationHistory.get(model) ?? [];
@@ -515,7 +516,16 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     pendingNavigation = undefined;
     navigationHistory.clear();
   }));
-  disposables.push(editor.onDidChangeModelContent(() => { pendingNavigation = undefined; navigationHistory.clear(); }));
+  let navigationSource = editor.getModel()?.getValue() ?? '';
+  disposables.push(editor.onDidChangeModel(() => { navigationSource = editor.getModel()?.getValue() ?? ''; }));
+  disposables.push(editor.onDidChangeModelContent(event => {
+    const markersOnly = event.changes.every(change => {
+      const removed = navigationSource.slice(change.rangeOffset, change.rangeOffset + change.rangeLength);
+      return /^(?:[ \t]|\/\*[+-]\*\/)*$/.test(removed) && /^(?:[ \t]|\/\*[+-]\*\/)*$/.test(change.text);
+    });
+    navigationSource = editor.getModel()?.getValue() ?? '';
+    if (!markersOnly) { pendingNavigation = undefined; navigationHistory.clear(); }
+  }));
   disposables.push(monaco.languages.registerDefinitionProvider('glsl', {
     async provideDefinition(model, position, token) {
       const point = editor.getPosition()?.equals(position) ? captureNavigationPoint() : undefined;
@@ -564,7 +574,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       if (!model || !point) return;
       navigating = true;
       try {
-        if (point.view) editor.restoreViewState(point.view);
+        editor.setScrollPosition({ scrollTop: point.scrollTop, scrollLeft: point.scrollLeft });
         const anchor = model.validatePosition(point.selection.getSelectionStart());
         const position = model.validatePosition(point.selection.getPosition());
         editor.setSelection(new monaco.Selection(anchor.lineNumber, anchor.column, position.lineNumber, position.column));
@@ -730,7 +740,8 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
   const provideExplanation = async (model: Monaco.editor.ITextModel, position: Monaco.Position, token: Monaco.CancellationToken, floatingPopup = false, tracking = dockDefinition, highlightDefinition = false) => {
       const result = await run(model, position, 'hover', token);
       const offset = model.getOffsetAt(position);
-      if (floatingPopup && result?.definition && offset >= result.definition.start && offset <= result.definition.end) {
+      const folded = model.getLineDecorations(position.lineNumber)?.some(decoration => decoration.options.inlineClassName === 'code-folding-declaration');
+      if (floatingPopup && !folded && result?.definition && offset >= result.definition.start && offset <= result.definition.end) {
         tracking.clear();
         return null;
       }
@@ -854,7 +865,9 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         const entry = floatingPopups.get('hover');
         const target = event.event.browserEvent.target;
         if (target instanceof Node && entry?.node.contains(target)) return;
-        const position = event.target.type === monaco.editor.MouseTargetType.CONTENT_TEXT ? event.target.position : null;
+        const pointerPosition = event.target.type === monaco.editor.MouseTargetType.CONTENT_TEXT ? event.target.position : null;
+        const model = editor.getModel();
+        const position = model ? foldedHoverPosition(model, target, pointerPosition) : pointerPosition;
         if (position && entry?.word.containsPosition(position)) return;
         void showFloatingPopup('hover', position);
       }));

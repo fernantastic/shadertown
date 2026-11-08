@@ -16,6 +16,7 @@
 import type * as Monaco from "monaco-editor";
 import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
+import { setupFolding } from "./folding";
 import { clearerErrors } from "./clearerErrors";
 import { includeFiles, sketchIncludeFiles } from "../ShaderCanvas";
 import { setClearerErrors } from "../Debug";
@@ -488,6 +489,8 @@ async function loadMonaco(intellisenseEnabled: boolean): Promise<typeof Monaco> 
         "monaco-editor/esm/vs/editor/contrib/wordOperations/browser/wordOperations.js"
       );
       await import("monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js");
+      await import("monaco-editor/esm/vs/editor/contrib/folding/browser/folding.js");
+      await import("monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js");
       const { default: EditorWorker } = await import(
         "monaco-editor/esm/vs/editor/editor.worker.js?worker"
       );
@@ -564,6 +567,11 @@ export async function setupCodePanel(
     // width it gets on a desktop, and 12px there wraps almost every line.
     fontSize: initialFontSize(),
     lineNumbers: "on",
+    matchBrackets: "always",
+    folding: true,
+    foldingStrategy: "auto",
+    foldingHighlight: false,
+    showFoldingControls: "always",
     scrollBeyondLastLine: false,
     renderWhitespace: "none",
     copyWithSyntaxHighlighting: false,
@@ -572,6 +580,7 @@ export async function setupCodePanel(
     // line is worse than wrapping it.
     wordWrap: "on",
   });
+  setupFolding(monaco, editor);
   const compileErrors = editor.createDecorationsCollection();
   if (intellisense) {
     intellisense.setupExperimentalIntellisense(monaco, editor, {
@@ -668,6 +677,7 @@ export async function setupCodePanel(
   /** The subset shown as tabs: what the sketch actually compiles. */
   let files: OpenFile[] = [];
   let active: OpenFile | null = null;
+  let openRequest = 0;
   let recompileTimer: number | undefined;
   let compileQueue: Promise<void> = Promise.resolve();
   let pendingCompileError: string | null = null;
@@ -1187,8 +1197,11 @@ export async function setupCodePanel(
   };
 
   const openFile = async (file: OpenFile) => {
+    const request = ++openRequest;
+    const current = () => request === openRequest && allFiles.includes(file);
     if (!file.model) {
       const onDisk = await readSource(file.path, loaderFor(file.path));
+      if (!current()) return;
       // A draft from before a reload wins over the file, so a refresh never
       // silently throws away what you were writing.
       const metadata = host.onlineMetadata();
@@ -1233,11 +1246,12 @@ export async function setupCodePanel(
       if (host.collaborative() && file.kind === "sketch") {
         if (file.model.isDisposed()) return;
         await host.bindCollaborativeModel(file.model, editor);
-        if (file.model.isDisposed()) return;
+        if (!current() || file.model.isDisposed()) return;
       }
       // A restored draft hasn't been compiled into the running shader yet.
       if (file.dirty) scheduleRecompile(file);
     }
+    if (!current()) return;
     scrubber.hide();
     if (captureView) {
       host.capture.setSketchAspect(host.sketchAspect());
@@ -1249,6 +1263,8 @@ export async function setupCodePanel(
     captureEl.hidden = true;
     editorParentEl.hidden = false;
     active = file;
+    const permissions = host.onlineMetadata();
+    editor.updateOptions({ readOnly: host.publicViewer() || !!permissions && (!permissions.editable || permissions.historical) });
     editor.setModel(file.model);
     renderTabs();
     const metadata = host.onlineMetadata();
@@ -1375,9 +1391,9 @@ export async function setupCodePanel(
       localStorage.removeItem(`restofus_draft_${id}`);
       localStorage.removeItem(`restofus_emergency_${id}`);
     }
-    await host.restoreSavedSketch();
     quietEdit = true;
     try {
+      await host.restoreSavedSketch();
       for (const file of allFiles) {
         const text = await readSource(file.path, loaderFor(file.path));
         file.diskText = text;
@@ -2875,6 +2891,7 @@ export async function setupCodePanel(
   };
 
   const refresh = async () => {
+    openRequest++;
     scrubber.hide();
     // A launched sketch takes its saved framing straight away — the aspect is
     // part of how the sketch looks, not something you re-apply each time.

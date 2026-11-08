@@ -2274,3 +2274,26 @@ button.icon-card:focus-visible {
   #viewer-panel input[type=range]::-webkit-slider-thumb { appearance:none; width:2px; height:19px; border-radius:var(--viewer-radius); background:var(--viewer-text); }
   #viewer-panel input[type=range]::-moz-range-thumb { width:2px; height:19px; border:0; background:var(--viewer-text); }
 }
+
+.monaco-editor .code-folding-hidden {
+    display: none;
+}
+
+.monaco-editor .code-folding-declaration,
+.monaco-editor .code-folding-preview {
+    font-size: var(--code-folding-font-size);
+}
+
+.monaco-editor .code-folding-preview {
+    cursor: pointer;
+    color: var(--text-color);
+}
+
+.monaco-editor .code-folding-preview:hover {
+    text-decoration: underline;
+    background-color: var(--code-popup-hover-background);
+}
+
+.monaco-editor .view-line:has(.code-folding-preview) .inline-folded {
+    display: none;
+}
