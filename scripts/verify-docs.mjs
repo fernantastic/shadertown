@@ -69,8 +69,10 @@ try {
   await topic("constants");
   assert((await page.locator("#docs-article table").count()) >= 6);
   const tocLinks = await page.locator("#docs-toc a").count();
-  assert(tocLinks > 5);
-  const target = page.locator("#docs-toc a").nth(3);
+  const constantsSource = await readFile("public/docs/constants.md", "utf8");
+  assert.equal(tocLinks, [...constantsSource.matchAll(/^#{2,6} /gm)].length);
+  assert(tocLinks > 3);
+  const target = page.locator("#docs-toc a").nth(1);
   const sectionHref = await target.getAttribute("href");
   await target.click();
   await page.waitForURL(`${baseUrl}${sectionHref}`);
@@ -92,7 +94,7 @@ try {
   await page.goForward();
   await ready();
   assert.equal(new URL(page.url()).hash, "#uniforms");
-  await page.locator('#docs-article a[href="/docs#constants"]').click();
+  await page.locator('#docs-article a[href="/docs#constants"]').first().click();
   await ready();
   assert.equal(new URL(page.url()).hash, "#constants");
   await page.locator("#docs-previous").click();
@@ -145,9 +147,13 @@ try {
   assert(await page.locator("#help-popup").isVisible());
   await page.locator("#help-close").click();
   await topic("howto");
+  const docsTabPromise = context.waitForEvent("page");
   await page.locator('.header a[href="/docs"]').click();
-  await ready();
-  assert.equal(await page.locator("#docs-article h1").innerText(), "Quick Help");
+  const docsTab = await docsTabPromise;
+  await docsTab.waitForFunction(() => document.querySelector("#docs-article")?.getAttribute("aria-busy") === "false");
+  assert.equal(await docsTab.locator("#docs-article h1").innerText(), "Quick Help");
+  await docsTab.close();
+  assert.equal(await page.locator("#docs-article h1").innerText(), "How To");
   await topic("howto");
   await page.locator("#header-signin").click();
   await page.waitForURL("**/login?return=**");
@@ -186,7 +192,7 @@ try {
   assert.equal(await page.locator("#header-new").getAttribute("href"), "/browse?new=1");
   const newResponse = await page.request.get(`${baseUrl}/browse?new=1`);
   assert(newResponse.ok());
-  await page.getByRole("link", { name: "Back to shaders", exact: true }).click();
+  await page.locator("#header-browse").click();
   await page.waitForURL("**/browse");
   console.log("authenticated header, account popup, admin, textures, browse and new-shader destination passed");
   await page.goto(`${baseUrl}/docs#constants`);

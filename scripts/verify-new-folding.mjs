@@ -116,6 +116,21 @@ try {
   await page.keyboard.press('Meta+ArrowLeft');
   await page.waitForFunction(() => document.querySelector('.code-folding-preview'));
   await page.screenshot({ path: 'playwright/folding/new-preview.png' });
+  const indentedHeader = '  vec3 indented(   \n    vec3 p,\n    float angle\n  )   \n  {\n    return p;\n  }';
+  for (const position of [{ lineNumber: 1, column: 1 }, { lineNumber: 1, column: 20 }, { lineNumber: 2, column: 1 }, { lineNumber: 4, column: 6 }, { lineNumber: 5, column: 1 }, { lineNumber: 7, column: 3 }]) {
+    await page.evaluate(source => window.setSource(source), indentedHeader);
+    await page.waitForFunction(async () => (await window.regions()).length === 1);
+    await page.evaluate(position => { window.editor.setPosition(position); window.editor.focus(); }, position);
+    await page.keyboard.press('Control+ArrowLeft');
+    await page.waitForFunction(() => window.editor.getValue().includes('/*-*/'));
+    await page.evaluate(() => { window.editor.setPosition({ lineNumber: 1, column: 1 }); window.editor.focus(); });
+    await page.keyboard.press('Control+ArrowRight');
+    await page.waitForFunction(() => !window.editor.getValue().includes('/*-*/'));
+  }
+  await page.evaluate(() => { window.editor.setPosition({ lineNumber: 6, column: 8 }); window.editor.focus(); });
+  await page.keyboard.press('Control+ArrowLeft');
+  assert(!await page.evaluate(() => window.editor.getValue().includes('/*-*/')));
+  console.log('whole header lines, indentation, signature whitespace, braces and ordinary body navigation passed');
   assert.deepEqual(errors, []);
   console.log('folding: shortcuts, selection, markers, reload, nested blocks, comments, invalid GLSL, edits, long previews, narrow viewport, undo/redo and read-only passed');
 } finally {

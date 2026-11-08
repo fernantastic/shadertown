@@ -195,8 +195,10 @@ export function setupFolding(monaco: typeof Monaco, editor: Monaco.editor.IStand
     if (!text || !selections?.length) return;
     const selected = scan().filter(block => selections.some(selection => {
       if (!selection.isEmpty()) return block.startLine >= selection.startLineNumber && block.startLine <= selection.endLineNumber - (selection.endColumn === 1 ? 1 : 0);
-      const offset = text.getOffsetAt(selection.getPosition());
-      return offset >= block.start && offset <= block.open + 1 || offset >= block.close && offset <= block.end;
+      const position = selection.getPosition();
+      const offset = text.getOffsetAt(position);
+      const headerLine = position.lineNumber >= block.startLine && position.lineNumber <= text.getPositionAt(block.open).lineNumber;
+      return headerLine || offset >= block.close && offset <= block.end;
     }));
     if (!selected.length) return;
     event.preventDefault();

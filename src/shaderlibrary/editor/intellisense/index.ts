@@ -53,7 +53,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
   const container = dock.parentElement;
   let dockHeight = Number.parseFloat(localStorage.getItem('code_explanation_height') ?? '');
   const applyDockHeight = (height: number) => {
-    const lineHeight = Number.parseFloat(getComputedStyle(dock).lineHeight);
+    const lineHeight = Number.parseFloat(getComputedStyle(dock).lineHeight) || editor.getOption(monaco.editor.EditorOption.lineHeight);
     const available = dock.clientHeight + (editorMount?.clientHeight ?? 0);
     dockHeight = Math.max(lineHeight, Math.min(height, Math.max(lineHeight, available - lineHeight * 4)));
     dock.style.setProperty('--code-explanation-height', `${dockHeight}px`);

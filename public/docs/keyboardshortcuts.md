@@ -19,6 +19,9 @@ With the cursor in the Code Editor, these are keyboard shortcuts:
 | `Ctrl + Click` | `Cmd + Click` | Jump to the source of the code |
 | `Ctrl + Down / F12` | `Cmd + Down / F12` | Jump to the source of the code under the keyboard cursor |
 | `Ctrl + Up` | `Cmd + Up` | Go back where we jumped from |
+|  |  | **Code folding** |
+| `Ctrl + Left` | `Cmd + Left` | Collapse a function or code block |
+| `Ctrl + Right` | `Cmd + Right` | Expand a function or code block |
 |  |  | **Code Suggestions** |
 | `Ctrl + Space` | `Cmd + Space` | Open code suggestions |
 | `Tab / Enter` | `Tab / Enter` | Accept suggestion |
