@@ -3427,11 +3427,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           },
           saveSketchSettings: () => tweaks.commitTweaks(),
           hasUnsavedTweaks: () => runtimeSketch
-            ? runtimeSketch.transient !== undefined ||
+            ? runtimeSketch.editable && !runtimeSketch.historical && (runtimeSketch.transient !== undefined ||
               !tweaks.launching &&
                 !!tweaks.valuesGroup &&
                 !!tweaks.passesGroup &&
-                JSON.stringify(tweaks.filePayload()) !== runtimeSketch.savedTweaksSignature
+                JSON.stringify(tweaks.filePayload()) !== runtimeSketch.savedTweaksSignature)
             : tweaks.hasUnsaved(),
           revertUnsavedTweaks: () => tweaks.revertUnsaved(),
           restoreSavedSketch: async () => {
