@@ -4,6 +4,7 @@ export interface SketchRenderSettingsState {
 }
 
 export interface SketchMetadata {
+  kind?: "sketch" | "demo";
   id: string | null;
   shortId?: string;
   title: string;
@@ -88,7 +89,7 @@ export function createSketchMetadataSettings(
   if (!editable) {
     const notice = document.createElement("div");
     notice.className = "code-sketch-readonly-notice";
-    notice.append("This shader is read only, fork it to make your own copy. ");
+    notice.append(metadata.kind === "demo" ? "This demo is read only." : "This shader is read only, fork it to make your own copy. ");
     if (onFork) {
       const fork = document.createElement("a");
       fork.href = "#fork";
@@ -113,11 +114,13 @@ export function createSketchMetadataSettings(
     row("editable by", editableBy);
   } else {
   const visibilityValue = String(changes.visibility ?? metadata.visibility);
-  const visibilityOptions: Array<[string, string]> = [["private", "Only in 'My Shaders'"], ["class", "Class Showcase"]];
-  if (metadata.isAdmin) visibilityOptions.push(["professor", "Teacher's Shaders"]);
+  const myList = metadata.kind === "demo" ? "My Demos" : "My Shaders";
+  const visibilityOptions: Array<[string, string]> = [["private", `Only in '${myList}'`], ["class", "Class Showcase"]];
+  const teacherList = metadata.kind === "demo" ? "Teacher's Demos" : "Teacher's Shaders";
+  if (metadata.isAdmin) visibilityOptions.push(["professor", teacherList]);
   const visibilityNote = document.createElement("small");
   const syncVisibilityNote = (value: string) => {
-    visibilityNote.textContent = value === "private" ? "Shown only in My Shaders. Logged-in users with the link can view it." : value === "class" ? "Shown in Class Showcase." : "Shown in Teacher's Shaders.";
+    visibilityNote.textContent = value === "private" ? `Shown only in ${myList}. Logged-in users with the link can view it.` : value === "class" ? "Shown in Class Showcase." : `Shown in ${teacherList}.`;
   };
   const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
     changes.visibility = value as SketchMetadata["visibility"];
@@ -132,7 +135,7 @@ export function createSketchMetadataSettings(
       changes.editableBy = value as SketchMetadata["editableBy"];
       editableByWarning.hidden = value !== "everyone";
     });
-    editableByWarning.textContent = "Anyone who can open this shader can edit it.";
+    editableByWarning.textContent = `Anyone who can open this ${metadata.kind === "demo" ? "demo" : "shader"} can edit it.`;
     editableByWarning.hidden = editableBy.value !== "everyone";
     row("", editableByWarning);
   }

@@ -1,13 +1,14 @@
+import { handleDemos } from "../../server/demos";
 import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
 import { inferTextureChannel, inferTextureItemId } from "../../src/shaderlibrary/utils/textureMetadata";
 
-interface Env {
+export interface Env {
   DB: D1Database;
   ROOMS: DurableObjectNamespace;
   TEXTURES: R2Bucket;
 }
 
-interface AppUser {
+export interface AppUser {
   id: string;
   username: string;
   displayName: string;
@@ -913,6 +914,9 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   } else if (list === "professor") {
     where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
     args = [];
+  } else if (list === "available") {
+    where = "1 = 1";
+    args = [];
   } else if (list === "all") {
     if (user.role !== "admin") return error("Forbidden", 403);
     where = "1 = 1";
@@ -1498,8 +1502,12 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
   }
   await env.DB.prepare("UPDATE users SET class = ? WHERE id = ?").bind(className, id).run();
   if (existing.role === "student" && (role !== existing.role || sectionId !== existing.section_id)) {
-    await env.DB.prepare("UPDATE sketches SET section_id = ?, updated_at = ? WHERE owner_id = ?")
-      .bind(role === "student" ? sectionId : null, new Date().toISOString(), id).run();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE sketches SET section_id = ?, updated_at = ? WHERE owner_id = ?")
+        .bind(role === "student" ? sectionId : null, new Date().toISOString(), id),
+      env.DB.prepare("UPDATE demos SET section_id = ?, updated_at = ? WHERE owner_id = ?")
+        .bind(role === "student" ? sectionId : null, new Date().toISOString(), id),
+    ]);
   }
   return json({ ok: true });
 }
@@ -1510,6 +1518,8 @@ async function deleteStudent(env: Env, user: AppUser, id: string): Promise<Respo
   if (!existing) return error("User not found", 404);
   const sketches = await env.DB.prepare("SELECT id FROM sketches WHERE owner_id = ? AND purpose IS NULL LIMIT 1").bind(id).first();
   if (sketches) return error("This user owns sketches; delete or transfer them first", 409);
+  const demos = await env.DB.prepare("SELECT id FROM demos WHERE owner_id = ? LIMIT 1").bind(id).first();
+  if (demos) return error("This user owns demos; delete or transfer them first", 409);
   const party = await env.DB.prepare(
     `SELECT r.id FROM multiuser_rooms r
      JOIN sketches k ON k.id = r.sketch_id
@@ -1595,6 +1605,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (parts[0] === "rooms" && parts.length === 1 && request.method === "GET") return listRooms(env, user);
     if (parts[0] === "rooms" && parts[1] === "live" && parts[2] && request.method === "GET") return openRoomSocket(request, env, user, parts[2]);
     if (parts[0] === "rooms" && parts[1] && parts.length === 2 && request.method === "DELETE") return deleteRoom(env, user, parts[1]);
+    if (parts[0] === "demos") return await handleDemos(request, env, user, parts.slice(1));
     if (parts[0] !== "sketches") return error("Not found", 404);
     if (parts.length === 1 && request.method === "GET") return listSketches(request, env, user);
     if (parts.length === 1 && request.method === "POST") return createSketch(request, env, user);

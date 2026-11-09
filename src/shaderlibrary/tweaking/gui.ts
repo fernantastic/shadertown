@@ -1,3 +1,4 @@
+import { debugToolsEnabled } from "../Debug";
 import { KEY_CODES, keyConstant } from "../Interaction";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import type { Target } from "../thirdparty/tweaks/tweaks/gui";
@@ -229,10 +230,11 @@ export function renderPanel(tweaks: Tweaking): void {
   GUI.EndGroup("dev_panel_dock");
 
   renderPresetsGroup(tweaks);
-  GUI.BeginTabs("settings_tabs");
+  const debugTools = debugToolsEnabled();
+  GUI.BeginTabs(debugTools ? "settings_tabs" : "demo_settings_tabs");
   const showValues = GUI.Tab("Values");
   const showPasses = !document.body.classList.contains("hide-passes") && GUI.Tab("Passes");
-  const showDebug = GUI.Tab("Debug");
+  const showDebug = debugTools && GUI.Tab("Debug");
   const showHelp = false;//GUI.Tab("Help");
   GUI.EndTabs();
 
@@ -248,8 +250,8 @@ export function renderPanel(tweaks: Tweaking): void {
     const uniformNamespace = (tweaks.valuesGroup?.nameSpace ?? {}) as Record<string, any>;
     const hasUniforms = Object.values(uniformNamespace).some((prop) => prop?.used !== false);
     if (!hasUniforms) {
-      GUI.Label("No uniforms in this shader. Add a uniform in the code.");
-      if (GUI.ButtonInput("Add a uniform in the code::width_3")) {
+      GUI.Label(debugTools ? "No uniforms in this shader. Add a uniform in the code." : "No uniforms in this shader.");
+      if (debugTools && GUI.ButtonInput("Add a uniform in the code::width_3")) {
         document.getElementById("code-editor-button")?.click();
       }
     } else {
@@ -271,9 +273,9 @@ export function renderPanel(tweaks: Tweaking): void {
   if (showValues) renderTimelineRowExtras(tweaks);
   if (showPasses) decoratePassResolutions(tweaks);
 
-  renderWatched(tweaks);
+  if (debugTools) renderWatched(tweaks);
   restoreTabScroll(tweaks, tabName);
-  reconcileWatchToggles(tweaks);
+  if (debugTools) reconcileWatchToggles(tweaks);
   syncAutoRuntimeUniforms(tweaks);
 }
 

@@ -394,3 +394,62 @@ export function emergencyDraftKey(id: string): string {
 export function legacyEmergencyDraftKey(id: string): string {
   return `restofus_emergency_${id}`;
 }
+export interface DemoItem {
+  id: string;
+  sketchId: string | null;
+  duration: number | null;
+}
+
+export interface DemoRecord {
+  id: string;
+  title: string;
+  note: string;
+  category: string;
+  visibility: SketchSummary["visibility"];
+  editableBy: SketchSummary["editableBy"];
+  className: string;
+  sectionId: string | null;
+  sectionName: string | null;
+  ownerName: string;
+  owned: boolean;
+  editable: boolean;
+  manageable: boolean;
+  defaultDuration: number;
+  items: DemoItem[];
+  createdAt: string;
+  updatedAt: string;
+  savedAt: string;
+  thumbnailUrl: string;
+}
+
+export async function listDemos(): Promise<DemoRecord[]> {
+  return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos"))).demos;
+}
+
+export async function loadDemo(id: string): Promise<DemoRecord> {
+  return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}`))).demo;
+}
+
+export async function createDemo(): Promise<DemoRecord> {
+  return (await responseJson<{ demo: DemoRecord }>(await fetch("/api/demos", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Untitled Demo" }),
+  }))).demo;
+}
+
+export async function updateDemo(id: string, input: Partial<Pick<DemoRecord, "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "items">>): Promise<DemoRecord> {
+  return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}`, {
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  }))).demo;
+}
+
+export async function deleteDemo(id: string): Promise<void> {
+  await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}`, { method: "DELETE" }));
+}
+
+export async function uploadDemoThumbnail(id: string, blob: Blob): Promise<void> {
+  await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}/thumbnail`, { method: "PUT", headers: { "Content-Type": blob.type }, body: blob }));
+}
+
+export async function listSelectableSketches(): Promise<SketchSummary[]> {
+  return (await responseJson<{ sketches: SketchSummary[] }>(await fetch("/api/sketches?list=available"))).sketches;
+}

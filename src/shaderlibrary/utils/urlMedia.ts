@@ -5,6 +5,7 @@ export interface UrlMedia {
   update(time: number): boolean;
   seek?(time: number): Promise<void>;
   resume?(): void;
+  pause?(): void;
   dispose(): void;
 }
 
@@ -172,6 +173,7 @@ function video(url: string, objectUrl?: string, signal?: AbortSignal): Promise<U
           lastTime = -1;
         },
         resume: () => { void element.play().catch(() => undefined); },
+        pause: () => element.pause(),
         dispose: () => {
           element.pause();
           element.removeAttribute("src");

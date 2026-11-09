@@ -848,7 +848,7 @@ export class ShaderCanvas {
 
   constructor(
     private canvas: HTMLCanvasElement,
-    options: { preserveDrawingBuffer?: boolean } = {},
+    options: { preserveDrawingBuffer?: boolean; observeResize?: boolean } = {},
   ) {
     // `preserveDrawingBuffer` keeps the rendered image readable by toDataURL()
     // after the draw call (used for offline thumbnail capture). It carries a
@@ -868,8 +868,10 @@ export class ShaderCanvas {
       } | null) ?? null;
     this.setupQuad();
     this.resize();
-    this._resizeObserver = new ResizeObserver(() => this.resize());
-    this._resizeObserver.observe(canvas);
+    if (options.observeResize !== false) {
+      this._resizeObserver = new ResizeObserver(() => this.resize());
+      this._resizeObserver.observe(canvas);
+    }
   }
 
   /**
@@ -932,6 +934,49 @@ export class ShaderCanvas {
     })();
 
     await this.cubeTexturePromise;
+  }
+
+  async prepareResources(signal?: AbortSignal): Promise<void> {
+    const started = performance.now();
+    for (;;) {
+      signal?.throwIfAborted();
+      this.finalizePendingRecompile();
+      this.webcam.update();
+      if (!this.pendingRecompile && !this.isShaderReady) throw new Error("Shader compilation failed");
+      if (this.isShaderReady && !this.pendingRecompile && this._pendingTextureLoads.size === 0 && this._urlMediaLoads.size === 0 && this.webcam.ready) break;
+      if (performance.now() - started > 60000) throw new Error("Timed out loading shader assets");
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    }
+    await this.cubeTexturePromise;
+    await this.prepareUrlMedia(0);
+    signal?.throwIfAborted();
+    const missing = this.getUnloadedRequestedTextures().filter(name => this._textureSources.get(name) !== WEBCAM_TEXTURE_KEY);
+    if (missing.length) throw new Error(`Could not load textures: ${missing.join(", ")}`);
+    this.render();
+    this._gl.finish();
+  }
+
+  dispose(): void {
+    this._resizeObserver?.disconnect();
+    this._resizeObserver = null;
+    this.resetForLoad("");
+    this.webcam.dispose();
+    this.clearPass();
+    this._singlePassColor?.dispose();
+    this._singlePassColor = undefined;
+    for (const program of [this._debugProgram, this._debugCubeProgram, this._cropBlitProgram, ...this._debugFuncPrograms.values(), ...this._graphPrograms.values(), ...this._previewPrograms]) {
+      if (program) this._gl.deleteProgram(program);
+    }
+    if (this._graphTarget) {
+      this._gl.deleteTexture(this._graphTarget.texture);
+      this._gl.deleteFramebuffer(this._graphTarget.framebuffer);
+    }
+    for (const texture of [this._dummyTexture, this._dummyCubeTexture]) if (texture) this._gl.deleteTexture(texture);
+    if (this.vao) this._gl.deleteVertexArray(this.vao);
+    this.vao = null;
+    this._debugFuncPrograms.clear();
+    this._graphPrograms.clear();
+    this._previewPrograms.clear();
   }
 
   getCubeTexturesPromise(): Promise<void> {
@@ -1110,6 +1155,10 @@ export class ShaderCanvas {
   async prepareUrlMedia(time: number): Promise<void> {
     await Promise.all(this._urlMediaLoads.values());
     await Promise.all([...this._urlMedia.values()].map((media) => media.seek?.(time)));
+  }
+
+  pauseUrlMedia(): void {
+    for (const media of this._urlMedia.values()) media.pause?.();
   }
 
   resumeUrlMedia(): void {

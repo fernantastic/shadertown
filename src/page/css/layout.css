@@ -2296,3 +2296,105 @@ body.online-readonly #code-save-sketch {
   #viewer-panel .viewer-uniform { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, .95fr); gap:var(--viewer-gap); align-items:center; margin:var(--viewer-gap) 0; }
   #viewer-panel input { min-width:0; width:100%; box-sizing:border-box; }
 }
+
+#demo-panel {
+    --tl-label-w: var(--demo-track-label-width);
+    box-sizing: border-box;
+    flex: none;
+    height: var(--demo-height);
+    min-height: 120px;
+    max-height: 60vh;
+    overflow: hidden;
+}
+
+#demo-panel .demo-content {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+#demo-panel .code-header-row {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+}
+
+#demo-panel .demo-track-row {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+}
+
+#demo-panel .tl-track-label {
+    align-items: center;
+    justify-content: center;
+}
+
+.demo-timeline-scroll {
+    overflow: auto;
+    touch-action: none;
+    user-select: none;
+}
+
+.demo-timeline {
+    display: block;
+    overflow: hidden;
+}
+
+.demo-slots,
+.demo-slot {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--control-margin);
+}
+
+.demo-slots {
+    overflow-x: auto;
+}
+
+.demo-slot input {
+    width: var(--demo-duration-width);
+    flex: none;
+}
+
+#demo-panel-resize-handle {
+    position: relative;
+    flex: 0 0 var(--code-explanation-resize-height);
+    width: 100%;
+    z-index: 15;
+    touch-action: none;
+}
+
+#demo-panel-resize-handle::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: var(--code-explanation-resize-grip-width);
+    height: var(--code-explanation-resize-grip-height);
+}
+
+.demo-picker {
+    width: 90vw;
+    max-width: 90vw;
+    height: 90vh;
+}
+
+.demo-picker iframe {
+    display: block;
+    width: 100%;
+    height: calc(100% - var(--font-size-larger) * 2);
+    border: 0;
+}
+
+body.demo-editor #timeline-panel,
+body.demo-editor #timeline-panel-resize-handle {
+    display: none;
+}
+
+body.demo-editor #code-panel-resize-handle {
+    position: absolute;
+}

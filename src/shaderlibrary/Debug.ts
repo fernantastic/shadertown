@@ -24,6 +24,10 @@ export function isEditing(): boolean {
   return !isKiosk();
 }
 
+export function debugToolsEnabled(): boolean {
+  return isEditing() && !/^\/demo\/[^/]+\/?$/.test(window.location.pathname);
+}
+
 function ensureElement(): HTMLDivElement | null {
   if (!isEditing()) return null;
   let el = document.getElementById("debug-error") as HTMLDivElement | null;

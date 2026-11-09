@@ -482,7 +482,7 @@ let browseRequest = 0;
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
 type BrowseFilter = "all" | "group" | "assignments";
-type BrowseList = Online.SketchList | "recent";
+type BrowseList = Online.SketchList | "recent" | "demos";
 
 function assignmentNumber(value: string): number | null {
   const match = value.match(/(?:^|[^a-z0-9])(?:assignment|week|wk|w|hw)[\s_:#-]*0*(\d{1,2})(?!\d)/i);
@@ -514,8 +514,12 @@ async function render(list: BrowseList, push = true): Promise<void> {
     professor: "Teacher Shaders",
     rooms: "Party Shaders",
   };
-  const browseLabels = { ...labels, recent: "Recent" };
-  if (push) history.pushState({}, "", `/browse?list=${encodeURIComponent(list)}`);
+  const browseLabels = { ...labels, recent: "Recent", demos: "Demos" };
+  if (push) {
+    const params = new URLSearchParams(window.location.search);
+    params.set("list", list);
+    history.pushState({}, "", `/browse?${params}`);
+  }
   localStorage.setItem(browseListStorageKey, list);
   title.textContent = browseLabels[list];
   const exportAllButton = document.getElementById("library-export-all");
@@ -525,7 +529,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
   if (libraryFilter) libraryFilter.hidden = list !== "my" && list !== "class";
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = list === "class";
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = list !== "class";
-  if (exportAllButton) exportAllButton.hidden = list !== "my";
+  if (exportAllButton) exportAllButton.hidden = list !== "my" || new URLSearchParams(location.search).has("picker");
   status.textContent = "Loading…";
   container.replaceChildren();
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
@@ -538,7 +542,29 @@ async function render(list: BrowseList, push = true): Promise<void> {
     description.hidden = description.dataset.listDescription !== list;
   });
   try {
-    const sketches = await Online.listSketches(list === "recent" ? "my" : list);
+    if (list === "demos") {
+      const demos = await Online.listDemos();
+      if (requestId !== browseRequest) return;
+      const groups = new Map<string, Online.DemoRecord[]>();
+      for (const demo of demos) {
+        const name = demo.owned ? "My Demos" : demo.sectionName || "No section";
+        const items = groups.get(name) ?? [];
+        items.push(demo);
+        groups.set(name, items);
+      }
+      for (const [name, items] of [...groups].sort(([a], [b]) => a === "My Demos" ? -1 : b === "My Demos" ? 1 : a.localeCompare(b))) {
+        const heading = document.createElement("h3");
+        heading.className = "library-category-heading";
+        heading.textContent = name;
+        container.append(heading);
+        for (const demo of items) container.append(card(demo.title, [demo.ownerName, demo.sectionName].filter(Boolean).join(" ? "), demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.id)}`, "", undefined, undefined, demo.owned, false, false, false, demo.note, demo.owned));
+      }
+      status.textContent = demos.length ? "" : "No demos yet.";
+      return;
+    }
+    const sketches = new URLSearchParams(location.search).has("picker") && list === "class"
+      ? await Online.listSelectableSketches()
+      : await Online.listSketches(list === "recent" ? "my" : list);
     const categories = list === "rooms" ? [] : await Online.categories();
     const categoryOrder = categories.map((category) => category.id);
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
@@ -568,7 +594,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       `/sketch/${encodeURIComponent(sketch.shortId ?? sketch.id)}`,
       new Date(sketch.savedAt).toLocaleString(),
       smaller ? undefined : sketch,
-      !smaller && list === "my" && sketch.manageable ? () => void openSketchSettings(sketch, () => void render("my")) : undefined,
+      !smaller && list === "my" && sketch.manageable && !new URLSearchParams(location.search).has("picker") ? () => void openSketchSettings(sketch, () => void render("my")) : undefined,
       list !== "my" && sketch.owned,
       list === "my" && sketch.owned && sketch.hasPublicLink,
       list === "my" && sketch.owned && sketch.visibility === "class",
@@ -688,9 +714,9 @@ async function render(list: BrowseList, push = true): Promise<void> {
 
 function selectedList(): BrowseList {
   const value = new URLSearchParams(window.location.search).get("list");
-  if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms") return value;
+  if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms" || value === "demos") return value;
   const stored = localStorage.getItem(browseListStorageKey);
-  return stored === "recent" || stored === "my" || stored === "class" || stored === "professor" || stored === "rooms" ? stored : "my";
+  return stored === "recent" || stored === "my" || stored === "class" || stored === "professor" || stored === "rooms" || stored === "demos" ? stored : "my";
 }
 
 function filterStorageKey(list: BrowseList): string {
@@ -714,6 +740,30 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
   document.getElementById("header-library")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
+  const picker = new URLSearchParams(window.location.search).get("picker");
+  if (picker && window.parent !== window) {
+    document.getElementById("browse-create-actions")!.hidden = true;
+    for (const id of ["header-new", "header-admin", "header-library"]) document.getElementById(id)!.hidden = true;
+    document.querySelector<HTMLButtonElement>('#library-tabs [data-list="class"]')!.textContent = "All sketches";
+    document.querySelector<HTMLButtonElement>('[data-list="demos"]')!.hidden = true;
+    document.addEventListener("click", event => {
+      const link = (event.target as Element).closest<HTMLAnchorElement>("#library-sketches a");
+      const match = link && new URL(link.href).pathname.match(/^\/sketch\/([^/]+)$/);
+      if (!match) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      window.parent.postMessage({ type: "demo-sketch-selection", picker, sketchId: decodeURIComponent(match[1]) }, window.location.origin);
+    }, true);
+  }
+  document.getElementById("browse-new-demo")!.hidden = user.role !== "admin" || !!picker;
+  document.getElementById("browse-new-demo")!.addEventListener("click", async () => {
+    try {
+      const demo = await Online.createDemo();
+      window.location.href = `/demo/${encodeURIComponent(demo.id)}`;
+    } catch (cause) {
+      window.alert(cause instanceof Error ? cause.message : String(cause));
+    }
+  });
   initBrowseSides();
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-browse")!.addEventListener("click", (event) => {

@@ -26,6 +26,18 @@ export class Webcam {
     activeWebcam = this;
   }
 
+  get ready(): boolean {
+    return this.uniforms.size === 0 || this.unavailable || this.frameReady;
+  }
+
+  dispose(): void {
+    this.uniforms.clear();
+    this.release(true);
+    if (this.texture) this.gl.deleteTexture(this.texture);
+    this.texture = null;
+    if (activeWebcam === this) activeWebcam = null;
+  }
+
   async ask(): Promise<void> {
     if (this.request) return;
     let nextDeviceId: string | undefined;
@@ -54,6 +66,7 @@ export class Webcam {
   }
 
   activate(uniformName: string): void {
+    activeWebcam = this;
     this.uniforms.add(uniformName);
     this.start();
   }

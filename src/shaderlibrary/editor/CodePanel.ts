@@ -549,7 +549,7 @@ export async function setupCodePanel(
 
   panel.classList.add("visible");
   handle.classList.add("visible");
-  setupResize(panel, handle);
+  setupCodePanelResize(panel, handle);
 
   const monaco = await loadMonaco(host.intellisenseEnabled !== false);
   const intellisense = host.intellisenseEnabled !== false
@@ -3069,7 +3069,7 @@ function formatCaptureSize(bytes: number): string {
   return `${bytes} B`;
 }
 
-function setupResize(panel: HTMLElement, handle: HTMLElement): void {
+export function setupCodePanelResize(panel: HTMLElement, handle: HTMLElement): void {
   const MIN_WIDTH = 260;
   const clampWidth = (w: number) =>
     Math.max(MIN_WIDTH, Math.min(w, window.innerWidth - 200));

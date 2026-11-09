@@ -663,7 +663,8 @@
 }
 
 #code-panel-resize-handle::after,
-#code-explanation-resize-handle::after {
+#code-explanation-resize-handle::after,
+#demo-panel-resize-handle::after {
     content: "";
     border-radius: var(--radius);
     background: var(--panel-color);
@@ -673,7 +674,9 @@
 #code-panel-resize-handle:hover::after,
 #code-panel-resize-handle.dragging::after,
 #code-explanation-resize-handle:hover::after,
-#code-explanation-resize-handle.dragging::after {
+#code-explanation-resize-handle.dragging::after,
+#demo-panel-resize-handle:hover::after,
+#demo-panel-resize-handle.dragging::after {
     background: var(--muted-color);
 }
 
@@ -1038,14 +1041,17 @@
     pointer-events: none;
 }
 
-#timeline-panel-resize-handle {
+#timeline-panel-resize-handle,
+#demo-panel-resize-handle {
     cursor: row-resize;
     background: transparent;
     transition: background 0.15s ease;
 }
 
 #timeline-panel-resize-handle:hover,
-#timeline-panel-resize-handle.dragging {
+#timeline-panel-resize-handle.dragging,
+#demo-panel-resize-handle:hover,
+#demo-panel-resize-handle.dragging {
     background: var(--panel-color);
 }
 
@@ -2296,4 +2302,26 @@ button.icon-card:focus-visible {
 
 .monaco-editor .view-line:has(.code-folding-preview) .inline-folded {
     display: none;
+}
+
+.demo-clip {
+    cursor: pointer;
+}
+
+.demo-clip-box {
+    fill: var(--panel-color);
+    stroke: var(--border-color);
+}
+
+.demo-clip.active .demo-clip-box,
+.demo-clip:hover .demo-clip-box {
+    stroke: var(--accent-color);
+}
+
+.demo-playhead,
+.demo-playhead-tip {
+    pointer-events: none;
+    stroke: var(--accent-color);
+    fill: var(--accent-color);
+    stroke-width: 2;
 }

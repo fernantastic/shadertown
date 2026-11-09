@@ -181,3 +181,9 @@ main.docs-page {
     --code-folding-font-size: 75%;
     --code-folding-arrow-scale: 0.5;
 }
+
+:root {
+    --demo-height: 240px;
+    --demo-track-label-width: 80px;
+    --demo-duration-width: 6rem;
+}

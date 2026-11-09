@@ -461,7 +461,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
   };
   const run = async (model: Monaco.editor.ITextModel, position: Monaco.Position, kind: string, token: Monaco.CancellationToken) => {
     const active = () => kind === 'definition' || kind === 'completion' || (kind === 'hover' ? explain : enabled);
-    if (!active() || editor.getModel() !== model || token.isCancellationRequested) return null;
+    if (!active() || model.isDisposed() || editor.getModel() !== model || token.isCancellationRequested) return null;
     const version = model.getVersionId();
     const scope = context.scope();
     const input = snapshot(model);
@@ -739,6 +739,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
   }));
   const provideExplanation = async (model: Monaco.editor.ITextModel, position: Monaco.Position, token: Monaco.CancellationToken, floatingPopup = false, tracking = dockDefinition, highlightDefinition = false) => {
       const result = await run(model, position, 'hover', token);
+      if (model.isDisposed() || token.isCancellationRequested || editor.getModel() !== model) return null;
       const offset = model.getOffsetAt(position);
       const folded = model.getLineDecorations(position.lineNumber)?.some(decoration => decoration.options.inlineClassName === 'code-folding-declaration');
       if (floatingPopup && !folded && result?.definition && offset >= result.definition.start && offset <= result.definition.end) {
