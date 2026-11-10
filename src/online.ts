@@ -402,6 +402,7 @@ export interface DemoItem {
 
 export interface DemoRecord {
   id: string;
+  shortId?: string;
   title: string;
   note: string;
   category: string;

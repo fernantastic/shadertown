@@ -1,4 +1,5 @@
 {
+  "showDemoFeature": false,
   "enableClearerErrorsAndHighlighting": true,
   "intellisense": true,
   "intellisenseSettings": {

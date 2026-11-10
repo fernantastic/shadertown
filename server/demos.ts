@@ -2,6 +2,7 @@ import type { AppUser, Env } from "../functions/api/[[path]]";
 
 interface DemoRow {
   id: string;
+  short_id: string;
   owner_id: string;
   section_id: string | null;
   section_name: string | null;
@@ -20,7 +21,7 @@ interface DemoRow {
 
 function summary(row: DemoRow, user: AppUser) {
   return {
-    id: row.id, title: row.title, note: row.note, category: row.category,
+    id: row.id, shortId: row.short_id, title: row.title, note: row.note, category: row.category,
     visibility: row.visibility, editableBy: row.editable_by, className: row.class,
     sectionId: row.section_id, sectionName: row.section_name, ownerName: row.owner_name,
     owned: row.owner_id === user.id,
@@ -28,7 +29,7 @@ function summary(row: DemoRow, user: AppUser) {
     manageable: row.owner_id === user.id || user.role === "admin",
     defaultDuration: row.default_duration, items: JSON.parse(row.items_json),
     createdAt: row.created_at, updatedAt: row.updated_at, savedAt: row.updated_at,
-    thumbnailUrl: `/api/demos/${row.id}/thumbnail?v=${encodeURIComponent(row.updated_at)}`,
+    thumbnailUrl: `/api/demos/${row.short_id}/thumbnail?v=${encodeURIComponent(row.updated_at)}`,
   };
 }
 
@@ -48,7 +49,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     const row = await env.DB.prepare(`${query} WHERE d.id = ?`).bind(id).first<DemoRow>();
     return Response.json({ demo: summary(row!, user) }, { status: 201 });
   }
-  const row = await env.DB.prepare(`${query} WHERE d.id = ?`).bind(parts[0]).first<DemoRow>();
+  const row = await env.DB.prepare(`${query} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
   if (!row) return fail("Demo not found", 404);
   if (parts.length === 2 && parts[1] === "thumbnail") {
     if (request.method === "GET") {

@@ -479,6 +479,7 @@ async function prepareExport(onProgress: (completed: number, total: number, crea
 }
 
 let browseRequest = 0;
+let showDemoFeature = false;
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
 type BrowseFilter = "all" | "group" | "assignments";
@@ -503,6 +504,7 @@ function isInClassSketch(sketch: Online.SketchSummary): boolean {
 }
 
 async function render(list: BrowseList, push = true): Promise<void> {
+  if (list === "demos" && !showDemoFeature) list = "my";
   const requestId = ++browseRequest;
   const title = document.getElementById("library-title")!;
   const status = document.getElementById("library-status")!;
@@ -557,7 +559,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         heading.className = "library-category-heading";
         heading.textContent = name;
         container.append(heading);
-        for (const demo of items) container.append(card(demo.title, [demo.ownerName, demo.sectionName].filter(Boolean).join(" ? "), demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.id)}`, "", undefined, undefined, demo.owned, false, false, false, demo.note, demo.owned));
+        for (const demo of items) container.append(card(demo.title, [demo.ownerName, demo.sectionName].filter(Boolean).join(" ? "), demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, "", undefined, undefined, demo.owned, false, false, false, demo.note, demo.owned));
       }
       status.textContent = demos.length ? "" : "No demos yet.";
       return;
@@ -714,8 +716,10 @@ async function render(list: BrowseList, push = true): Promise<void> {
 
 function selectedList(): BrowseList {
   const value = new URLSearchParams(window.location.search).get("list");
+  if (value === "demos" && !showDemoFeature) return "my";
   if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms" || value === "demos") return value;
   const stored = localStorage.getItem(browseListStorageKey);
+  if (stored === "demos" && !showDemoFeature) return "my";
   return stored === "recent" || stored === "my" || stored === "class" || stored === "professor" || stored === "rooms" || stored === "demos" ? stored : "my";
 }
 
@@ -733,6 +737,12 @@ function selectedFilter(list: BrowseList): BrowseFilter {
 
 export async function initBrowse(): Promise<void> {
   const user = await requireUser();
+  try {
+    const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
+    showDemoFeature = response.ok && (await response.json()).showDemoFeature === true;
+  } catch {
+    showDemoFeature = false;
+  }
   document.querySelector("shader-library")?.removeAttribute("hidden");
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("browse-user-name")!.textContent = user.displayName;
@@ -741,6 +751,7 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-library")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
   const picker = new URLSearchParams(window.location.search).get("picker");
+  document.querySelector<HTMLButtonElement>('#library-tabs [data-list="demos"]')!.hidden = !showDemoFeature || !!picker;
   if (picker && window.parent !== window) {
     document.getElementById("browse-create-actions")!.hidden = true;
     for (const id of ["header-new", "header-admin", "header-library"]) document.getElementById(id)!.hidden = true;
@@ -755,11 +766,12 @@ export async function initBrowse(): Promise<void> {
       window.parent.postMessage({ type: "demo-sketch-selection", picker, sketchId: decodeURIComponent(match[1]) }, window.location.origin);
     }, true);
   }
-  document.getElementById("browse-new-demo")!.hidden = user.role !== "admin" || !!picker;
+  document.getElementById("browse-new-demo")!.hidden = !showDemoFeature || user.role !== "admin" || !!picker;
   document.getElementById("browse-new-demo")!.addEventListener("click", async () => {
+    if (!showDemoFeature) return;
     try {
       const demo = await Online.createDemo();
-      window.location.href = `/demo/${encodeURIComponent(demo.id)}`;
+      window.location.href = `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`;
     } catch (cause) {
       window.alert(cause instanceof Error ? cause.message : String(cause));
     }

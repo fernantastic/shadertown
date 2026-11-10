@@ -21,6 +21,11 @@ interface DemoHost {
 
 export async function initDemo(id: string, host: DemoHost): Promise<void> {
   let demo = await Online.loadDemo(id);
+  if (demo.shortId) {
+    const url = new URL(window.location.href);
+    url.pathname = `/demo/${encodeURIComponent(demo.shortId)}`;
+    history.replaceState(history.state, "", url);
+  }
   const [user, sections, categories, classes] = await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
   const summaries = await Online.listSelectableSketches();
   const names = new Map(summaries.map(sketch => [sketch.id, sketch.title]));
