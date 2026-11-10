@@ -60,7 +60,23 @@ const textureLibrarySelectionRequests = new Map<string, string>();
 const textureBrowserClosers = new Map<string, () => void>();
 const libraryScrollInitialized = new Set<string>();
 const libraryScrollRequests = new Set<string>();
-const categoryOptions = () => Object.fromEntries(["all", "default", ...Object.keys(categories)].map((name) => [name, name]));
+const textureOptionLists = new Map<string, { keys: string[]; options: Record<string, string> }>();
+
+function textureOptions(id: string, keys: readonly string[], label: (key: string) => string): Record<string, string> {
+  let cached = textureOptionLists.get(id);
+  if (!cached) {
+    cached = { keys: [], options: {} };
+    textureOptionLists.set(id, cached);
+  }
+  if (cached.keys.length !== keys.length || cached.keys.some((key, index) => key !== keys[index])) {
+    for (const key of cached.keys) delete cached.options[key];
+    for (const key of keys) cached.options[key] = label(key);
+    cached.keys = [...keys];
+  }
+  return cached.options;
+}
+
+const categoryOptions = () => textureOptions("categories", ["all", "default", ...Object.keys(categories)], name => name);
 const mousePreviewStorageKey = "restofus:texture-mouse-preview";
 let mousePreviewEnabled = localStorage.getItem(mousePreviewStorageKey) !== "false";
 let texturePointerX = 0;
@@ -262,7 +278,7 @@ registerTypeGUI("Texture", (prop, labelKey) => {
     }
   }
   const fileKeys = categoryTarget.category === "all" ? allKeys : categoryTarget.category === "default" ? [allKeys[0]] : categories[categoryTarget.category] ?? [];
-  const fileChanged = GUI.SelectInput(libraryTexture, labelKey, Object.fromEntries(fileKeys.map((key) => [key, textureFilename(key)])));
+  const fileChanged = GUI.SelectInput(libraryTexture, labelKey, textureOptions(`files:${categoryTarget.category}`, fileKeys, textureFilename));
   if (fileChanged || changed) {
     textureSource("library");
     prop.value = libraryTexture();

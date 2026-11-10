@@ -9,7 +9,7 @@
  */
 
 import type * as Monaco from "monaco-editor";
-import { foldingBlocks } from "./foldingBlocks";
+import { modelFoldingBlocks } from "./foldingBlocks";
 
 export const GLSL_LANGUAGE_ID = "glsl";
 
@@ -63,7 +63,7 @@ export function registerGlsl(monaco: typeof Monaco): void {
   });
 
   monaco.languages.registerFoldingRangeProvider(GLSL_LANGUAGE_ID, {
-    provideFoldingRanges: model => foldingBlocks(model.getValue()).filter(block => block.startLine < block.endLine).map(block => ({ start: block.startLine, end: block.endLine })),
+    provideFoldingRanges: model => modelFoldingBlocks(model).filter(block => block.startLine < block.endLine).map(block => ({ start: block.startLine, end: block.endLine })),
   });
 
   monaco.languages.setLanguageConfiguration(GLSL_LANGUAGE_ID, {

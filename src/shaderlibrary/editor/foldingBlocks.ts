@@ -33,14 +33,20 @@ export function foldingBlocks(source: string): FoldingBlock[] {
     result.push({ start, open, close, end, previewStart, parameters, startLine: lineAt(start), endLine: lineAt(end - 1),
       closed: marker.trimEnd().endsWith("/*-*/"), markerStart: end, markerEnd: end + marker.trimEnd().length });
   };
-  const stack: number[] = [];
+  const stack: { open: number; headerStart: number }[] = [];
+  let headerStart = 0;
   for (let i = 0; i < code.length; i++) {
-    if (code[i] === "{") stack.push(i);
-    if (code[i] !== "}" || !stack.length) continue;
-    const open = stack.pop()!;
-    const before = code.slice(0, open);
+    if (code[i] === "{") {
+      stack.push({ open: i, headerStart });
+      headerStart = i + 1;
+    }
+    if (code[i] !== "}") continue;
+    headerStart = i + 1;
+    if (!stack.length) continue;
+    const { open, headerStart: startOffset } = stack.pop()!;
+    const before = code.slice(startOffset, open);
     const declaration = /(?:\b(?:[A-Za-z_]\w*[ \t\r\n]+)+[A-Za-z_]\w*\s*\([^{};]*\)|\bstruct\s+[A-Za-z_]\w*|\b(?:if|for|while|switch)\s*\([^{}]*\)|\belse(?:\s+if\s*\([^{}]*\))?|\bdo)\s*$/.exec(before);
-    const start = declaration?.index ?? open;
+    const start = declaration ? startOffset + declaration.index : open;
     const signature = code.slice(start, open).trimEnd();
     const parenthesis = signature.indexOf("(");
     const previewStart = parenthesis < 0 ? start + signature.length : start + parenthesis;
@@ -57,18 +63,23 @@ export function foldingBlocks(source: string): FoldingBlock[] {
     !i || block.startLine !== all[i - 1].startLine);
 }
 
-const hoverBlocks = new WeakMap<Monaco.editor.ITextModel, { version: number; blocks: FoldingBlock[] }>();
+const modelBlocks = new WeakMap<Monaco.editor.ITextModel, { version: number; blocks: FoldingBlock[] }>();
+
+export function modelFoldingBlocks(model: Monaco.editor.ITextModel): FoldingBlock[] {
+  const version = model.getVersionId();
+  let cached = modelBlocks.get(model);
+  if (cached?.version !== version) {
+    cached = { version, blocks: foldingBlocks(model.getValue()) };
+    modelBlocks.set(model, cached);
+  }
+  return cached.blocks;
+}
 
 export function foldedHoverPosition(model: Monaco.editor.ITextModel, target: EventTarget | null, position: Monaco.Position | null): Monaco.Position | null {
   const preview = target instanceof Element ? target.closest(".code-folding-preview") : null;
   const line = /code-folding-block-(\d+)/.exec(preview?.getAttribute("class") ?? "");
   if (!line) return position;
-  let cached = hoverBlocks.get(model);
-  if (cached?.version !== model.getVersionId()) {
-    cached = { version: model.getVersionId(), blocks: foldingBlocks(model.getValue()) };
-    hoverBlocks.set(model, cached);
-  }
-  const block = cached.blocks.find(block => block.startLine === Number(line[1]));
+  const block = modelFoldingBlocks(model).find(block => block.startLine === Number(line[1]));
   if (!block) return position;
   const prefix = model.getValue().slice(block.start, block.previewStart);
   const name = /[A-Za-z_]\w*\s*$/.exec(prefix);

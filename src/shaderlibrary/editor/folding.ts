@@ -1,5 +1,5 @@
 ﻿import type * as Monaco from "monaco-editor";
-import { foldingBlocks, type FoldingBlock } from "./foldingBlocks";
+import { modelFoldingBlocks, type FoldingBlock } from "./foldingBlocks";
 
 type Region = { startLineNumber: number; endLineNumber: number; isCollapsed: boolean };
 type FoldModel = {
@@ -17,8 +17,6 @@ export function setupFolding(monaco: typeof Monaco, editor: Monaco.editor.IStand
   const decorations = editor.createDecorationsCollection();
   const disposables: Monaco.IDisposable[] = [];
   let model: Monaco.editor.ITextModel | null = null;
-  let version = -1;
-  let blocks: FoldingBlock[] = [];
   let folding: FoldModel | null = null;
   let subscription: Monaco.IDisposable | undefined;
   let generation = 0;
@@ -38,13 +36,8 @@ export function setupFolding(monaco: typeof Monaco, editor: Monaco.editor.IStand
   };
   let restoreWrapping: (() => void) | undefined;
   const scan = () => {
-    const next = editor.getModel();
-    if (next !== model || next?.getVersionId() !== version) {
-      model = next;
-      version = next?.getVersionId() ?? -1;
-      blocks = next ? foldingBlocks(next.getValue()) : [];
-    }
-    return blocks;
+    model = editor.getModel();
+    return model ? modelFoldingBlocks(model) : [];
   };
   const wrapping = () => {
     restoreWrapping?.();
