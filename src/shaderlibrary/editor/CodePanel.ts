@@ -903,13 +903,14 @@ export async function setupCodePanel(
     canvasUniform: host.canvasUniform,
     // Compiles a source the buffer never sees — how the scrubber's temporary
     // uniform drives the shader without dirtying your file.
-    compileSource: (source) => {
+    compileSource: (source, signal) => {
       const file = active;
-      if (!file) return Promise.resolve(false);
+      if (!file || signal.aborted) return Promise.resolve(false);
       let ready = false;
       compileQueue = compileQueue
         .catch(() => {})
         .then(async () => {
+          if (signal.aborted || active !== file || file.model?.isDisposed()) return;
           ready = await host.applyEdit(file.path, source) === null;
         });
       return compileQueue.then(() => ready);
@@ -1275,6 +1276,7 @@ export async function setupCodePanel(
   };
 
   const compileNow = (file: OpenFile): Promise<void> => {
+    scrubber.cancelPendingPreview();
     window.clearTimeout(recompileTimer);
     const content = file.model?.getValue() ?? "";
     compileQueue = compileQueue

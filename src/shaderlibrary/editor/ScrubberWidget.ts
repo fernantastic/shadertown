@@ -78,7 +78,7 @@ export interface ScrubberEnv {
   /** What a uniform was last set to on the canvas, built-ins included. */
   canvasUniform(name: string): readonly number[] | undefined;
   /** Compile this exact source without touching the editor buffer. */
-  compileSource(source: string): Promise<boolean>;
+  compileSource(source: string, signal: AbortSignal): Promise<boolean>;
   /** While true, buffer edits still mark the file dirty but do not recompile —
    *  the scrubber is only keeping the visible text in step with a uniform that
    *  is already driving the shader. */
@@ -148,6 +148,7 @@ export class ScrubberWidget {
   private constantDirty = false;
   private previewReady = false;
   private previewStarted = false;
+  private previewRequest = new AbortController();
   private previewFrame: number | null = null;
   private previewTimer: number | undefined;
   private settleTimer: number | undefined;
@@ -375,7 +376,7 @@ export class ScrubberWidget {
     // A collaborator may temporarily leave the shared shader invalid while
     // typing. Keep the popup and the last successfully compiled preview alive
     // in that case; a later remote edit will try this rebase again.
-    if (this.previewStarted) this.startPreview(this.env.compileSource(this.previewSource()), true);
+    if (this.previewStarted) this.startPreview(this.compilePreview(this.previewSource()), true);
     else this.env.recompile();
     this.render();
     this.show(span.line, span.startCol);
@@ -591,11 +592,11 @@ export class ScrubberWidget {
     this.show(target.ident.line, target.ident.startCol);
     if (target.via !== "group") this.schedulePreview(target, () => {
       if (target.via === "declaration" && target.decl) {
-        this.startPreview(this.env.compileSource(
+        this.startPreview(this.compilePreview(
           previewSourceForDeclared(source, target.decl, min, max, seed),
         ));
       } else if (target.via === "override") {
-        this.startPreview(this.env.compileSource(
+        this.startPreview(this.compilePreview(
           previewSourceForOverride(source, target.ident.name, target.type, min, max, seed),
         ));
       }
@@ -615,6 +616,16 @@ export class ScrubberWidget {
         }, SCRUB_DELAY_MS);
       });
     });
+  }
+
+  cancelPendingPreview(): void {
+    this.previewRequest.abort();
+  }
+
+  private compilePreview(source: string): Promise<boolean> {
+    this.cancelPendingPreview();
+    this.previewRequest = new AbortController();
+    return this.env.compileSource(source, this.previewRequest.signal);
   }
 
   private startPreview(
@@ -721,7 +732,7 @@ export class ScrubberWidget {
     this.baseSource = model.getValue();
     const span = this.target.kind === "scalar" ? this.target.literal : this.target.vector;
     this.previewSpan = { line: span.line, startCol: span.startCol, endCol: span.endCol };
-    this.startPreview(this.env.compileSource(this.previewSource()));
+    this.startPreview(this.compilePreview(this.previewSource()));
   }
 
   private cancelSettle(): void {
@@ -749,7 +760,7 @@ export class ScrubberWidget {
       this.settleTimer = undefined;
       if (generation !== this.settleGeneration || model.isDisposed() || this.env.editor.getModel() !== model || model.getVersionId() !== version) return;
       this.settleDirty = false;
-      void this.env.compileSource(preview).then((ready) => {
+      void this.compilePreview(preview).then((ready) => {
         if (generation !== this.settleGeneration || model.isDisposed() || this.env.editor.getModel() !== model || model.getVersionId() !== version) return;
         if (!ready) {
           if (this.target === target) this.settleDirty = true;
@@ -891,7 +902,8 @@ export class ScrubberWidget {
     const target = this.target;
     if (model && target && target.kind !== "identifier") {
       const span = target.kind === "scalar" ? target.literal : target.vector;
-      if (!this.previewCovers(model.getValue(), span)) this.env.recompile();
+      if (!this.previewCovers(model.getValue(), span) ||
+          !this.previewReady && this.values.some((value, index) => value !== this.original[index])) this.env.recompile();
     }
   }
 
@@ -1330,6 +1342,8 @@ export class ScrubberWidget {
   /** Close, writing any scrubbed value back into the source. */
   hide(): void {
     this.releaseDrag();
+    this.cancelSettle();
+    this.cancelPendingPreview();
     if (this.previewFrame !== null) cancelAnimationFrame(this.previewFrame);
     this.previewFrame = null;
     window.clearTimeout(this.previewTimer);
