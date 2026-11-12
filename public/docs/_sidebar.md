@@ -3,6 +3,7 @@
 - [Links and Articles](links)
 - [Uniforms and Keyboard/Mouse](uniforms)
 - [Shader Constants](constants)
+- [Includes](includes)
 - [Visualizing and Debugging](debugging)
 - [Keyboard Shortcuts](keyboardshortcuts)
 - [Experimental Features](experimental)

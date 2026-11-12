@@ -1,3 +1,4 @@
+import { includeFiles } from "./shaderlibrary/ShaderCanvas";
 import gifDecoderSource from "virtual:export-gif-decoder";
 import { createExportGif } from "./exportGif";
 import viewerVariables from "./page/css/variables.css?raw";
@@ -43,7 +44,7 @@ function expandIncludes(source: string, depth = 0): string {
     .map((line) => {
       const match = line.match(/^\s*#include\s+["<]([^">]+)[">]/);
       if (!match) return line;
-      const included = includes[match[1]];
+      const included = includeFiles[`./includes/${match[1]}`] ?? includes[match[1]];
       if (included === undefined) return `// #include "${match[1]}" NOT FOUND`;
       if (depth >= 16) return `// #include "${match[1]}" TOO DEEP`;
       return expandIncludes(included, depth + 1);
@@ -79,10 +80,18 @@ function savedUniforms(shader: string, tweaks: TweaksFile): Record<string, unkno
 }
 
 export function sketchExportRuntime(): string {
-  return `${gifDecoderSource}\nwindow.restofusPlayer=function(config){
+  return `${gifDecoderSource}\nwindow.restofusPlayer=async function(config){
 const canvas=document.getElementById("canvas"),gl=canvas.getContext("webgl2");
 const interaction=(${createInteraction.toString()})(canvas,${JSON.stringify(KEY_CODES)});
-const {aspect,shader,saved,textures}=config;
+const {aspect,saved,textures}=config;
+let shader=config.shader;
+if(config.shaderPath){
+const loaded=new Map();
+async function read(path){if(!loaded.has(path))loaded.set(path,fetch(path).then(response=>{if(!response.ok)throw new Error("Unable to load shader: "+path);return response.text()}));return loaded.get(path)}
+async function expand(source,depth=0){if(depth>16)throw new Error("Shader includes exceed maximum depth");let result=[];for(const line of source.split("\\n")){const match=line.match(/^[\\t ]*#\\s*include\\s+["<]([^">]+)[">]/);if(!match){result.push(line);continue}const name=match[1];result.push(await expand(await read(config.includesPath+name.split("/").map(encodeURIComponent).join("/")),depth+1))}return result.join("\\n")}
+const root=await read(config.shaderPath);
+shader=await expand(/^[\\t ]*#\\s*include\\s+["<]common\\.frag[">]/m.test(root)?root:'#include "common.frag"\\n'+root);
+}
 const stage=document.getElementById("viewer-stage");
 (${createExportPanel.toString()})(config,()=>resize());
 const vertex="#version 300 es\\nin vec2 p;\\nout vec2 vUV;\\nvoid main(){vUV=p*0.5+0.5;gl_Position=vec4(p,0.,1.);}";
@@ -117,10 +126,10 @@ function frame(now){for(const {animation,unit,texture,colorSpace} of gifs){if(an
 };`;
 }
 
-export function sketchExportHtml(title: string, shader: string, tweaks: unknown, aspect: number | null, runtimePath = "player.js", textures: Record<string, { url: string; colorSpace?: string; hdr?: boolean }> = {}): string {
+export function sketchExportHtml(title: string, shader: string, tweaks: unknown, aspect: number | null, runtimePath = "player.js", textures: Record<string, { url: string; colorSpace?: string; hdr?: boolean }> = {}, externalIncludes = false): string {
   const payload = tweaks as TweaksFile;
   const controls = new UniformParser(expandIncludes(shader)).metas.filter(meta => !meta.runtime);
-  const config = { controls, title, shader: expandIncludes(shader), saved: savedUniforms(expandIncludes(shader), payload), aspect: aspect ?? payload.baseline?.aspect ?? null, textures };
+  const config = { controls, title, ...(externalIncludes ? { shaderPath: "shader.frag", includesPath: "includes/" } : { shader: expandIncludes(shader) }), saved: savedUniforms(expandIncludes(shader), payload), aspect: aspect ?? payload.baseline?.aspect ?? null, textures };
   const json = JSON.stringify(config).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en">
@@ -176,8 +185,23 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
         textures[texture.name] = { ...entry, url: `${folder ? "../" : ""}${entry.url.split("/").map(encodeURIComponent).join("/")}` };
       }
     }
+    const copied = new Set<string>();
+    const copyIncludes = (source: string, depth = 0) => {
+      for (const match of source.matchAll(/^[\t ]*#\s*include\s+["<]([^">]+)[">]/gm)) {
+        const name = match[1];
+        if (copied.has(name)) continue;
+        if (depth > 16) throw new Error("Shader includes exceed maximum depth");
+        if (name.split(/[\\/]/).some(part => !part || part === "." || part === "..") || name.includes(":")) throw new Error(`Invalid shader include path: ${name}`);
+        const content = includeFiles[`./includes/${name}`] ?? includes[name];
+        if (content === undefined) throw new Error(`Unable to export shader include: ${name}`);
+        copied.add(name);
+        archive[`${folder}includes/${name}`] = content;
+        copyIncludes(content, depth + 1);
+      }
+    };
+    copyIncludes(`#include "common.frag"\n${shader}`);
     const prefix = folder ? "../" : "";
-    const html = sketchExportHtml(title, shader, payload, aspect, `${prefix}player.js`, textures);
+    const html = sketchExportHtml(title, shader, payload, aspect, `${prefix}player.js`, textures, true);
     archive[`${folder}shader.frag`] = shader;
     archive[`${folder}tweaks.json`] = JSON.stringify(tweaks, null, 2);
     archive[`${folder}index.html`] = html;
