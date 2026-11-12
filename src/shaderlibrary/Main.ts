@@ -2772,12 +2772,14 @@ function loop(): void {
   const delta = now - lastTime;
   lastTime = now;
   // The capture tab's scrub stands in for elapsed time while it is open.
+  if (isPaused && !preview && !runtimeSketch?.room) startTime += delta;
   const time = preview
     ? tickPreview(delta)
     : runtimeSketch?.room
       ? (Date.now() / 1000) % 4096
       : now - startTime;
 
+  shaderCanvas.audioPlaying = !isPaused && (!preview || preview.playing);
   shaderCanvas.time = time;
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;

@@ -6,5 +6,6 @@
 - [Includes](includes)
 - [Visualizing and Debugging](debugging)
 - [Keyboard Shortcuts](keyboardshortcuts)
+- [Audio and BPM](audio)
 - [Experimental Features](experimental)
 - [About](about)

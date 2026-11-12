@@ -2000,11 +2000,19 @@ span[data-icon="transport vespa"] {
     transform: scale(var(--code-folding-arrow-scale));
 }
 
-span[data-icon="audio waveform"] {
+#dev-panel .gui_root span[data-icon="audio waveform"] {
     display: block;
     width: 100%;
     height: 100%;
     background-color: currentColor;
     mask: url("/icons/audio-waveform.svg") center / contain no-repeat;
     -webkit-mask: url("/icons/audio-waveform.svg") center / contain no-repeat;
+}
+
+#dev-panel .gui_root .audio_picker span[data-icon="symbol gear settings preferences"] {
+    width: 0.85em;
+    height: 0.85em;
+    background-color: currentColor;
+    mask: url("/icons/public-domain-icons/dist/symbol%20gear%20settings%20preferences.svg") center / contain no-repeat;
+    -webkit-mask: url("/icons/public-domain-icons/dist/symbol%20gear%20settings%20preferences.svg") center / contain no-repeat;
 }

@@ -324,3 +324,43 @@ void mix_passes(vec3 col_1, float depth_1, vec4 col_2, float depth_2, out vec3 c
 #ifndef iSampleRate
 #define iSampleRate 44100.0
 #endif
+
+struct AudioHelper {
+    float volume;
+    float volumeSmooth;
+    float peak;
+    float bass;
+    float mids;
+    float treble;
+    float brightness;
+    float isActive;
+    float bpm;
+    float beat;
+    float beatPhase;
+    float beatPulse;
+};
+
+AudioHelper read_audio_data(sampler2D audio_sampler) {
+    vec3 levels = texelFetch(audio_sampler, ivec2(0, 0), 0).gba;
+    vec3 bands = texelFetch(audio_sampler, ivec2(1, 0), 0).gba;
+    vec3 state = texelFetch(audio_sampler, ivec2(2, 0), 0).gba;
+    vec3 timing = texelFetch(audio_sampler, ivec2(3, 0), 0).gba;
+    return AudioHelper(levels.x, levels.y, levels.z, bands.x, bands.y, bands.z,
+        state.x, state.y, state.z, timing.x, timing.y, timing.z);
+}
+
+float audio_spectrum(sampler2D audio_sampler, float position) {
+    float index = clamp(position, 0.0, 1.0) * 511.0;
+    int left = int(floor(index));
+    float a = texelFetch(audio_sampler, ivec2(left, 0), 0).r;
+    float b = texelFetch(audio_sampler, ivec2(min(left + 1, 511), 0), 0).r;
+    return mix(a, b, fract(index));
+}
+
+float audio_waveform(sampler2D audio_sampler, float position) {
+    float index = clamp(position, 0.0, 1.0) * 511.0;
+    int left = int(floor(index));
+    float a = texelFetch(audio_sampler, ivec2(left, 1), 0).r;
+    float b = texelFetch(audio_sampler, ivec2(min(left + 1, 511), 1), 0).r;
+    return mix(a, b, fract(index)) * 2.0 - 1.0;
+}

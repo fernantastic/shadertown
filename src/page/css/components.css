@@ -2329,3 +2329,8 @@ button.icon-card:focus-visible {
     fill: var(--accent-color);
     stroke-width: 2;
 }
+
+#dev-panel .gui_root .audio_picker .texture_actions > .ui_button {
+    flex: 0 0 2lh;
+    aspect-ratio: 1;
+}

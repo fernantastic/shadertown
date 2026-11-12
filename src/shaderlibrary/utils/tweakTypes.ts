@@ -17,7 +17,8 @@ import {
   WEBCAM_TEXTURE_KEY,
 } from "./textures";
 import { registerColorPicker } from "./colorPicker";
-import { activateAudioSource } from "./audioTextures";
+import { activateAudioSource, audioSourceStatus, audioSettings } from "./audioTextures";
+import { openAudioSettingsPopup } from "./audioSettingsPopup";
 import { askForWebcam } from "../Webcam";
 
 export { Color } from "./colorPicker";
@@ -216,8 +217,14 @@ const audioSelector: MediaSelector = {
   activate: activateAudioSource,
 };
 
+const audioSettingsChanges = new WeakSet<object>();
+
 function registerMediaSelector(type: string, selector: MediaSelector): void {
-  registerTypeGUI(type, (prop, labelKey) => {
+  registerTypeGUI(type, (originalProp, labelKey) => {
+    const prop = selector.audio ? {
+      get value(): string { return audioSettings(originalProp.value).source; },
+      set value(source: string) { originalProp.value = { ...audioSettings(originalProp.value), source }; },
+    } : originalProp;
     const uniformName = textureUniformName(labelKey);
     const sourceForValue = () =>
       prop.value === selector.liveSource
@@ -304,7 +311,7 @@ function registerMediaSelector(type: string, selector: MediaSelector): void {
         textureSource("webcam");
       } else setLibraryTexture(key);
     };
-    let changed = false;
+    let changed = audioSettingsChanges.delete(originalProp);
     if (!selector.audio) {
       GUI.BeginGroup("category_file_row", "div.row.category_file_row");
       changed = GUI.SelectInput(categoryTarget, "category", categoryOptions());
@@ -335,6 +342,14 @@ function registerMediaSelector(type: string, selector: MediaSelector): void {
     }
     GUI.BeginGroup("texture_actions", "div.row.texture_actions");
     if (GUI.ToggleButtonInput("<{menu}>", browserOpen)) setBrowserOpen(browserOpen());
+    if (selector.audio && GUI.ButtonInput('<span class="icon-label" data-icon="symbol gear settings preferences"></span>::[title=Audio settings][aria-label=Audio settings]')) {
+      setBrowserOpen(false);
+      openAudioSettingsPopup(uniformName, () => audioSettings(originalProp.value), settings => {
+        originalProp.value = settings;
+        audioSettingsChanges.add(originalProp);
+        GUI.requestRender();
+      });
+    }
     if (!selector.audio) {
       const actionSource = textureSource();
       const recentUrls = getRecentTextureUrls();
@@ -447,7 +462,7 @@ function registerMediaSelector(type: string, selector: MediaSelector): void {
           }
         }
         GUI.EndGroup();
-        if (selector.audio && GUI.ButtonInput("Enable audio")) selector.activate(uniformName);
+        if (selector.audio && audioSourceStatus(uniformName)) GUI.Html("div.texture_source_prompt", audioSourceStatus(uniformName));
         if (getTextureUrlFailure(uniformName) === urlTarget.url.trim()) {
           GUI.Html("div.texture_url_error", "The URL could not be loaded.");
         }
