@@ -6,6 +6,7 @@ import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
 import {
   ShaderCanvas,
+  CORE_INCLUDE_PREFIX,
   PassMode,
   includeFiles,
   sketchIncludeFiles,
@@ -2339,6 +2340,7 @@ export function applyShaderEdit(
     const isIncludeFile =
       isActiveExperimentFrag ||
       path.startsWith("src/includes/") ||
+      path.startsWith(CORE_INCLUDE_PREFIX) ||
       projects.some((project) => path.startsWith(`${project.includesRootPath}/`));
     if (!isActiveExperimentShader && !isIncludeFile) return resolve(null);
 

@@ -463,6 +463,10 @@
     touch-action: pan-x;
 }
 
+#code-tabs .code-tab.read-only {
+    border-style: dashed;
+}
+
 .code-tab:hover {
     color: var(--muted-color);
 }

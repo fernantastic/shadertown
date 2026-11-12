@@ -4,7 +4,7 @@ import type * as Monaco from 'monaco-editor';
 import { fuzzyScoreGracefulAggressive } from 'monaco-editor/esm/vs/base/common/filters.js';
 import { maskNonCode } from './lexical';
 
-type Context = { dockCodePopup?: boolean; floatingPopup?: boolean; floatingPopupUnderCaret?: boolean; floatingPopupStaysOnCaret?: boolean; transparentPopup?: boolean; popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean; scope(): string | null; resolveInclude(name: string): string | undefined };
+type Context = { openInclude?(name: string, line: number, column: number): Promise<void>; dockCodePopup?: boolean; floatingPopup?: boolean; floatingPopupUnderCaret?: boolean; floatingPopupStaysOnCaret?: boolean; transparentPopup?: boolean; popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean; scope(): string | null; resolveInclude(name: string): string | undefined };
 type Pending = { resolve(value: any): void; timer: ReturnType<typeof setTimeout>; cancellation?: Monaco.IDisposable };
 
 export async function loadExperimentalIntellisense() {
@@ -436,19 +436,19 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       return live?.getValue() ?? context.resolveInclude(name);
     };
     const expanded = new Set<string>(['common.frag']);
-    const includes: { start: number; end: number; name: string; line?: number }[] = [];
+    const includes: { start: number; end: number; name: string; line?: number; original: number }[] = [];
     const segments: { start: number; end: number; original: number }[] = [];
     let source = '';
     const expand = (content: string, name: string, line?: number, depth = 0) => {
       const pattern = /^[\t ]*#\s*include\s+["<]([^">]+)[">].*$/gm;
       let offset = 0;
-      const append = (text: string) => {
+      const append = (text: string, original: number) => {
         const start = source.length;
         source += text;
-        if (text.length) includes.push({ start, end: source.length, name, line });
+        if (text.length) includes.push({ start, end: source.length, name, line, original });
       };
       for (const match of content.matchAll(pattern)) {
-        append(content.slice(offset, match.index));
+        append(content.slice(offset, match.index), offset);
         const child = match[1];
         if (depth < 16 && !expanded.has(child)) {
           expanded.add(child);
@@ -456,7 +456,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         }
         offset = match.index! + match[0].length;
       }
-      append(content.slice(offset));
+      append(content.slice(offset), offset);
     };
     expand(read('common.frag') ?? '#version 300 es', 'common.frag');
     source += '\n';
@@ -475,6 +475,14 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     }
     return {
       source,
+      includeTarget: (n: number) => {
+        const include = includes.find(s => n >= s.start && n < s.end);
+        if (!include?.line || include.name === 'common.frag') return undefined;
+        const content = read(include.name) ?? '';
+        const before = content.slice(0, include.original + n - include.start);
+        const lines = before.split('\n');
+        return { name: include.name, line: lines.length, column: lines[lines.length - 1].length + 1 };
+      },
       includeDefinition: (n: number) => {
         const include = includes.find(s => n >= s.start && n < s.end);
         if (!include?.line || include.name === 'common.frag') return undefined;
@@ -527,6 +535,7 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       });
     }
     if ((kind === 'hover' || kind === 'definition') && result?.definition) {
+      if (kind === 'definition') result.includeTarget = input.includeTarget(result.definition.start);
       const include = kind === 'definition' ? input.includeDefinition(result.definition.start) : undefined;
       const start = input.original(result.definition.start) ?? include?.start;
       const end = input.original(result.definition.end) ?? include?.end;
@@ -561,10 +570,23 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
     navigationSource = editor.getModel()?.getValue() ?? '';
     if (!markersOnly) { pendingNavigation = undefined; navigationHistory.clear(); }
   }));
+  disposables.push(monaco.editor.registerEditorOpener({
+    async openCodeEditor(_source, resource, selection) {
+      if (resource.scheme !== 'shaderlibrary-include' || !context.openInclude) return false;
+      const line = selection && ('startLineNumber' in selection ? selection.startLineNumber : selection.lineNumber) || 1;
+      const column = selection && ('startColumn' in selection ? selection.startColumn : selection.column) || 1;
+      await context.openInclude(decodeURIComponent(resource.path.slice(1)), line, column);
+      return true;
+    },
+  }));
   disposables.push(monaco.languages.registerDefinitionProvider('glsl', {
     async provideDefinition(model, position, token) {
       const point = editor.getPosition()?.equals(position) ? captureNavigationPoint() : undefined;
       const result = await run(model, position, 'definition', token);
+      if (result?.includeTarget && context.openInclude) {
+        const target = result.includeTarget;
+        return { uri: monaco.Uri.parse(`shaderlibrary-include:///${encodeURIComponent(target.name)}`), range: new monaco.Range(target.line, target.column, target.line, target.column) };
+      }
       if (!result?.definition) return null;
       const start = model.getPositionAt(result.definition.start);
       const end = model.getPositionAt(result.definition.end + 1);
@@ -588,7 +610,10 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       keyboardNavigationToken = token;
       try {
         const result = await run(model, point.selection.getPosition(), 'definition', token.token);
-        if (result?.definition && editor.getSelection()?.equalsSelection(point.selection)) navigateToDefinition(model.getPositionAt(result.definition.start));
+        if (editor.getSelection()?.equalsSelection(point.selection)) {
+          if (result?.includeTarget && context.openInclude) await context.openInclude(result.includeTarget.name, result.includeTarget.line, result.includeTarget.column);
+          else if (result?.definition) navigateToDefinition(model.getPositionAt(result.definition.start));
+        }
       } finally {
         if (keyboardNavigationToken === token) keyboardNavigationToken = undefined;
         token.dispose();

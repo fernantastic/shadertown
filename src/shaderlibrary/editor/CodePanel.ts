@@ -18,7 +18,7 @@ import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
 import { setupFolding } from "./folding";
 import { clearerErrors } from "./clearerErrors";
-import { includeFiles, sketchIncludeFiles } from "../ShaderCanvas";
+import { coreIncludeSources, includeFiles, sketchIncludeFiles } from "../ShaderCanvas";
 import { setClearerErrors } from "../Debug";
 import { ScrubberWidget } from "./ScrubberWidget";
 import { formatFloat, uniformDeclSites } from "./scrubber";
@@ -329,6 +329,10 @@ function filesForExperiment(
     }
   }
 
+  for (const path of Object.keys(coreIncludeSources)) {
+    out.push({ path, label: path.split("/").pop() ?? path, kind: "include" });
+  }
+
   return out.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "sketch" ? -1 : 1;
     // The main shader is what you almost always want first.
@@ -418,8 +422,6 @@ async function reachableFiles(
   for (let i = 0; i < queue.length; i++) {
     const text = await readText(queue[i].path);
     for (const name of includedNames(text)) {
-      // A name with no candidate is a built-in (src/includes/common.frag and
-      // friends), which the panel does not offer for editing anyway.
       const target = byName.get(name);
       if (!target || reached.has(target.path)) continue;
       reached.add(target.path);
@@ -594,6 +596,16 @@ export async function setupCodePanel(
       trimSuggestionsExtensionMacros: host.intellisenseSettings?.trimSuggestionsExtensionMacros,
       trimSuggestionsBuiltinLimits: host.intellisenseSettings?.trimSuggestionsBuiltinLimits,
       scope: () => host.activeExperimentId(),
+      openInclude: async (name, line, column) => {
+        const file = allFiles.find(f => f.label === name && f.kind === "sketch") ?? allFiles.find(f => f.label === name);
+        if (!file) return;
+        await openFile(file);
+        if (editor.getModel() !== file.model) return;
+        const position = new monaco.Position(line, column);
+        editor.setPosition(position);
+        editor.revealPositionInCenter(position);
+        editor.focus();
+      },
       resolveInclude: name => sketchIncludeFiles[host.activeExperimentId() ?? '']?.[name] ?? includeFiles[`./includes/${name}`],
     });
   }
@@ -932,6 +944,7 @@ export async function setupCodePanel(
     ignoreTypingQuiet = false,
     position?: Monaco.Position,
   ) => {
+    if (active?.kind === "include") return scrubber.hide();
     // y-monaco restores this user's selection after a remote transaction.
     // That restoration is not a local navigation intent and must not dismiss
     // an interaction anchored to source that still exists.
@@ -996,6 +1009,7 @@ export async function setupCodePanel(
   };
 
   const loaderFor = (path: string) => {
+    if (Object.hasOwn(coreIncludeSources, path)) return async () => coreIncludeSources[path];
     for (const project of host.projects) {
       const loader = project.sourceLoaders[path];
       if (loader) return loader;
@@ -1018,15 +1032,9 @@ export async function setupCodePanel(
     return text;
   };
 
-  /** Re-derive the visible tabs from what the sketch reaches. An include the
-   *  sketch no longer uses keeps its tab while it is open or unsaved: dropping
-   *  the file someone is editing out from under them would be worse than one
-   *  stale tab. */
   const syncVisibleFiles = async () => {
     const reached = await reachableFiles(allFiles, scanText);
-    files = allFiles.filter(
-      (f) => reached.has(f.path) || f === active || f.dirty,
-    );
+    files = allFiles.filter((f) => reached.has(f.path));
   };
 
   /** Save and reset only mean something when the buffer differs from disk. */
@@ -1189,6 +1197,8 @@ export async function setupCodePanel(
       btn.className = "code-tab";
       btn.textContent = file.label;
       btn.title = file.path;
+      const permissions = host.onlineMetadata();
+      if (file.kind === "include" || host.publicViewer() || permissions && (!permissions.editable || permissions.historical)) btn.classList.add("read-only");
       if (file === active && !sketchView) btn.classList.add("active");
       if (file.dirty) btn.classList.add("dirty");
       btn.addEventListener("click", () => void openFile(file));
@@ -1265,7 +1275,7 @@ export async function setupCodePanel(
     editorParentEl.hidden = false;
     active = file;
     const permissions = host.onlineMetadata();
-    editor.updateOptions({ readOnly: host.publicViewer() || !!permissions && (!permissions.editable || permissions.historical) });
+    editor.updateOptions({ readOnly: file.kind === "include" || host.publicViewer() || !!permissions && (!permissions.editable || permissions.historical) });
     editor.setModel(file.model);
     renderTabs();
     const metadata = host.onlineMetadata();
@@ -2944,8 +2954,6 @@ export async function setupCodePanel(
       pending: false,
       diskText: "",
     }));
-    // Show the sketch's own files immediately; the includes it reaches need
-    // their sources read before we know which they are.
     files = allFiles.filter((f) => f.kind === "sketch");
     renderTabs();
     if (files.length) void openFile(files[0]);
