@@ -16,7 +16,7 @@
     "_trimSuggestionsBuiltinLimitsComment": "Hides gl_Max* and gl_Min* implementation limits; keeps variables such as gl_FragCoord, gl_FrontFacing, and gl_VertexID."
   },
   "autosave": false,
-  "timelines": false,
+  "timelines": true,
   "showDebugViewOptions": false,
   "pointsOnlyOnDebugTab": false,
   "showDetailedPassSettings": false,

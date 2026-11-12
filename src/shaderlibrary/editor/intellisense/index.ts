@@ -435,26 +435,60 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       const live = monaco.editor.getModels().find(candidate => candidate.uri.scheme === 'shaderlibrary' && candidate.uri.path.split('/').pop() === name && (!scope || candidate.uri.path.includes(`/${scope}/`)));
       return live?.getValue() ?? context.resolveInclude(name);
     };
-    const expanded = new Set<string>();
-    const expand = (source: string, depth = 0): string => source.replace(/^[\t ]*#\s*include\s+["<]([^">]+)[">].*$/gm, (_, name) => {
-      if (depth >= 16 || expanded.has(name)) return '';
-      expanded.add(name);
-      const content = read(name);
-      return content === undefined ? '' : expand(content, depth + 1);
-    });
-    const prefix = expand(read('common.frag') ?? '#version 300 es');
-    expanded.add('common.frag');
+    const expanded = new Set<string>(['common.frag']);
+    const includes: { start: number; end: number; name: string; line?: number }[] = [];
     const segments: { start: number; end: number; original: number }[] = [];
-    let source = prefix + '\n';
+    let source = '';
+    const expand = (content: string, name: string, line?: number, depth = 0) => {
+      const pattern = /^[\t ]*#\s*include\s+["<]([^">]+)[">].*$/gm;
+      let offset = 0;
+      const append = (text: string) => {
+        const start = source.length;
+        source += text;
+        if (text.length) includes.push({ start, end: source.length, name, line });
+      };
+      for (const match of content.matchAll(pattern)) {
+        append(content.slice(offset, match.index));
+        const child = match[1];
+        if (depth < 16 && !expanded.has(child)) {
+          expanded.add(child);
+          expand(read(child) ?? '', child, line, depth + 1);
+        }
+        offset = match.index! + match[0].length;
+      }
+      append(content.slice(offset));
+    };
+    expand(read('common.frag') ?? '#version 300 es', 'common.frag');
+    source += '\n';
     let original = 0;
     for (const line of root.split(/(?<=\n)/)) {
       const match = line.match(/^[\t ]*#\s*include\s+["<]([^">]+)[">]/);
-      if (match) source += expand(`#include "${match[1]}"`) + '\n';
-      else { segments.push({ start: source.length, end: source.length + line.length, original }); source += line; }
+      if (match) {
+        const name = match[1];
+        if (!expanded.has(name)) {
+          expanded.add(name);
+          expand(read(name) ?? '', name, model.getPositionAt(original).lineNumber);
+        }
+        source += '\n';
+      } else { segments.push({ start: source.length, end: source.length + line.length, original }); source += line; }
       original += line.length;
     }
     return {
       source,
+      includeDefinition: (n: number) => {
+        const include = includes.find(s => n >= s.start && n < s.end);
+        if (!include?.line || include.name === 'common.frag') return undefined;
+        const text = model.getLineContent(include.line);
+        const start = model.getOffsetAt(new monaco.Position(include.line, text.search(/\S/) + 1));
+        return { start, end: start + text.trimStart().length - 1 };
+      },
+      includedSource: (n: number) => {
+        const include = includes.find(s => n >= s.start && n < s.end);
+        if (!include) return undefined;
+        return include.line === undefined || include.name === 'common.frag'
+          ? 'Included by this app (common.frag)'
+          : `Another file (${include.name}, included in Line ${include.line})`;
+      },
       offset: (n: number) => { const segment = segments.find(s => n >= s.original && n <= s.original + s.end - s.start); return segment ? segment.start + n - segment.original : source.length; },
       original: (n: number) => { const segment = segments.find(s => n >= s.start && n <= s.end); return segment ? segment.original + n - segment.start : undefined; },
     };
@@ -485,17 +519,18 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
       result = result.map((item: any) => {
         if (item.kind === 9) return item;
         const included = item.definitionOffset !== undefined && input.original(item.definitionOffset) === undefined;
-        const origin = included && item.origin !== 'GLSL Specification' ? 'Added by this app' : item.origin;
-        const priority = origin === 'This function' ? 0 : origin === 'This file' ? 1 : origin === 'Added by this app' ? item.constant ? 3 : 2 : 4;
+        const origin = included && item.origin !== 'GLSL Specification' ? input.includedSource(item.definitionOffset) ?? item.origin : item.origin;
+        const priority = origin === 'This function' ? 0 : origin === 'This file' ? 1 : included ? item.constant ? 3 : 2 : 4;
         const definitionOffset = item.definitionOffset === undefined ? undefined : input.original(item.definitionOffset);
         const source = definitionOffset === undefined ? origin : `This file (Line ${model.getPositionAt(definitionOffset).lineNumber})`;
         return { ...item, origin, source, sortText: `${priority}:${item.label}` };
       });
     }
     if ((kind === 'hover' || kind === 'definition') && result?.definition) {
-      const start = input.original(result.definition.start);
-      const end = input.original(result.definition.end);
-      if (start === undefined && result.origin === 'This file') result.origin = 'Added by this app';
+      const include = kind === 'definition' ? input.includeDefinition(result.definition.start) : undefined;
+      const start = input.original(result.definition.start) ?? include?.start;
+      const end = input.original(result.definition.end) ?? include?.end;
+      if (start === undefined && result.origin === 'This file') result.origin = input.includedSource(result.definition.start) ?? result.origin;
       result.definition = start !== undefined && end !== undefined ? { start, end, name: result.definition.name } : undefined;
       if (kind === 'definition' && result.definition) {
         const word = model.getWordAtPosition(position);
@@ -636,8 +671,9 @@ export function setupExperimentalIntellisense(monaco: typeof Monaco, editor: Mon
         for (let i = 0; i < missing.length; i++) {
           const [offset, range] = missing[i];
           const definition = results[i]?.definition;
-          const start = definition && input.original(definition.start);
-          const end = definition && input.original(definition.end);
+          const include = definition && input.includeDefinition(definition.start);
+          const start = definition && (input.original(definition.start) ?? include?.start);
+          const end = definition && (input.original(definition.end) ?? include?.end);
           const linked = start !== undefined && end !== undefined && !(offset >= start && offset <= end);
           cache.links.set(offset, linked);
           if (linked) links.push({ range, options: { inlineClassName: 'code-definition-symbol-link' } });
