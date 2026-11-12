@@ -1,0 +1,117 @@
+﻿import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const baseUrl = process.env.BASE_URL ?? 'http://127.0.0.1:3002';
+assert(['127.0.0.1', 'localhost'].includes(new URL(baseUrl).hostname), 'Use an isolated local database');
+const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+const context = await browser.newContext({ storageState: process.env.STORAGE_STATE ?? 'playwright/.auth/audio-local-state.json', viewport: { width: 1440, height: 1000 }, permissions: ['microphone'] });
+const page = await context.newPage();
+page.setDefaultTimeout(15000);
+const errors = [];
+page.on('pageerror', error => errors.push(error.message));
+const shader = `uniform sampler2D u_audio_music;
+uniform sampler2D u_audio_voice;
+uniform sampler2D u_texture;
+void main() {
+ vec2 uv = gl_FragCoord.xy / u_resolution;
+ fragColor = vec4(texture(u_texture, uv).rgb * 0.3 + vec3(texture(u_audio_music, vec2(uv.x, 0.25)).r, texture(u_audio_voice, vec2(uv.x, 0.75)).r, 0.0), 1.0);
+}`;
+let id;
+const picker = name => page.locator('.texture_picker').filter({ has: page.locator(`[data-texture-selector-uniform="${name}"]`) });
+const source = async (row, name) => {
+ if (!await row.locator('.texture_browser').isVisible()) await row.locator('.texture_actions .ui_button').first().click();
+ await row.getByRole('button', { name, exact: true }).click();
+};
+try {
+ await page.goto(`${baseUrl}/browse`, { waitUntil: 'networkidle' });
+ id = await page.evaluate(async shader => {
+  const response = await fetch('/api/sketches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Disposable audio selector regression', shader, tweaks: { main: '', baseline: {}, variations: {} }, isDraft: false }) });
+  if (!response.ok) throw new Error(await response.text());
+  return (await response.json()).sketch.id;
+ }, shader);
+ await page.goto(`${baseUrl}/sketch/${id}?gl-debug`, { waitUntil: 'networkidle' });
+ await picker('u_audio_music').waitFor();
+ const music = picker('u_audio_music');
+ const voice = picker('u_audio_voice');
+ const texture = picker('u_texture');
+ assert.equal(await music.locator('.texture_actions .ui_button').count(), 1);
+ assert.equal(await texture.locator('.texture_actions .ui_button').count(), 4);
+ assert.equal(await music.locator('[data-icon="audio waveform"]').count(), 1);
+ assert.equal(await music.locator('.category_file_row').count(), 0);
+ await music.locator('.texture_actions .ui_button').click();
+ assert.deepEqual(await music.locator('.texture_source_header button').allTextContents(), ['Library', 'Microphone', 'URL']);
+ await music.getByText('No audio files in the library yet.', { exact: true }).waitFor();
+ await page.screenshot({ path: 'playwright/audio-selector-library.png' });
+ await source(voice, 'Microphone');
+ await voice.getByRole('button', { name: 'Ask for microphone', exact: true }).click();
+ await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_voice')?.stream?.active);
+ console.log('Audio selectors: prefix routing, menu, thumbnail, independent microphone source passed');
+ await source(voice, 'Library');
+ await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_voice')?.key === '' && !window.__hatchi.canvas.audioTextures.get('u_audio_voice')?.stream);
+ const rate = 8000;
+ const wav = Buffer.alloc(44 + rate * 2);
+ wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(rate * 2, 40);
+ for (let i = 0; i < rate; i++) wav.writeInt16LE(Math.round(16000 * Math.sin(i * 2 * Math.PI * 440 / rate)), 44 + i * 2);
+ const audioUrl = `${baseUrl}/audio-selector-test.wav`;
+ await page.route('**/audio-selector-test.wav', route => route.fulfill({ contentType: 'audio/wav', body: wav }));
+ await source(music, 'URL');
+ await music.locator('.texture_url_controls input').fill(audioUrl);
+ await music.locator('.texture_url_controls input').press('Enter');
+ await page.waitForFunction(url => window.__hatchi.canvas.audioTextures.get('u_audio_music')?.key === url, audioUrl);
+ await music.getByRole('button', { name: 'Enable audio', exact: true }).click();
+ await page.waitForFunction(() => {
+  const source = window.__hatchi.canvas.audioTextures.get('u_audio_music');
+  return source?.media && !source.media.paused && source.update().slice(0, 512).some(value => value > 0);
+ });
+ console.log('Audio URL: playback and frequency data passed; Library releases microphone');
+ const original = await texture.locator('.texture_preview img').getAttribute('alt');
+ await texture.locator('.texture_actions .ui_button').nth(2).click();
+ await page.waitForFunction(original => document.querySelector('[data-texture-selector-uniform="u_texture"]').getAttribute('alt') !== original, original);
+ await texture.locator('.texture_actions .ui_button').nth(1).click();
+ await page.waitForFunction(original => document.querySelector('[data-texture-selector-uniform="u_texture"]').getAttribute('alt') === original, original);
+ await texture.locator('.texture_actions .ui_button').nth(3).click();
+ await source(texture, 'Library');
+ const chosen = await texture.locator('.texture_library img').nth(2).getAttribute('data-texture-key');
+ await texture.locator('.texture_library img').nth(2).click();
+ await page.waitForFunction(key => document.querySelector('[data-texture-selector-uniform="u_texture"]').getAttribute('alt') === key, chosen);
+ await source(texture, 'URL');
+ await texture.locator('.texture_url_controls input').fill('invalid-url');
+ await texture.locator('.texture_url_controls input').press('Enter');
+ await texture.getByText('The URL could not be loaded.', { exact: true }).waitFor();
+ await source(texture, 'Webcam');
+ await texture.locator('video[data-webcam-preview]').waitFor();
+ await source(texture, 'Library');
+ await texture.locator('.texture_library img').nth(2).click();
+ assert.equal(await texture.locator('.texture_preview img').getAttribute('alt'), chosen);
+ console.log('Texture regression: next, previous, random, library, URL validation, Webcam and Library restoration passed');
+ assert.equal(await music.locator('.texture_name').textContent(), 'audio-selector-test');
+ await page.screenshot({ path: 'playwright/audio-selector-url.png' });
+ assert.deepEqual(errors, []);
+ const error = await page.locator('#debug-error').textContent();
+ assert(!await page.locator('#debug-error').isVisible(), error);
+ console.log('No uncaught browser errors or shader/GL error overlay');
+ await source(music, 'URL');
+ await page.locator('#code-save-sketch').click();
+ await page.waitForFunction(() => document.querySelector('#code-save-sketch').disabled);
+ await page.reload({ waitUntil: 'networkidle' });
+ await picker('u_audio_music').waitFor();
+ await page.waitForFunction(url => window.__hatchi.canvas.audioTextures.get('u_audio_music')?.key === url, audioUrl);
+ assert.equal(await texture.locator('.texture_preview img').getAttribute('alt'), chosen);
+ await source(music, 'URL');
+ await music.getByRole('button', { name: 'Enable audio', exact: true }).click();
+ await page.waitForFunction(() => !window.__hatchi.canvas.audioTextures.get('u_audio_music')?.media?.paused);
+ await page.evaluate(source => new Promise((resolve, reject) => {
+  window.__hatchi.canvas.startShaderRecompile(source.replace('0.3', '0.4'), resolve, reject);
+ }), shader);
+ await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_music')?.context?.state === 'running');
+ assert.equal(await texture.locator('.texture_preview img').getAttribute('alt'), chosen);
+ assert.deepEqual(errors, []);
+ console.log('Saved audio URL and texture survive reload; compile preserves active audio');
+} catch (error) {
+ console.log(await page.evaluate(() => ({ audio: [...window.__hatchi.canvas.audioTextures].map(([name, source]) => ({ name, key: source.key, context: source.context?.state, media: source.media && { paused: source.media.paused, error: source.media.error?.message, time: source.media.currentTime }, level: Math.max(...source.update().slice(0, 512)) })), error: document.querySelector('#debug-error')?.textContent })));
+ await page.screenshot({ path: 'playwright/audio-selector-failure.png' });
+ throw error;
+} finally {
+ if (id) await page.evaluate(async id => { const response = await fetch(`/api/sketches/${id}`, { method: 'DELETE' }); if (!response.ok) throw new Error('Fixture cleanup failed'); }, id);
+ await browser.close();
+}

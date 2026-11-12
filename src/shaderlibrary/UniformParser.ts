@@ -1,6 +1,6 @@
 import { Float, Int, TweakRegister } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { TweakSchema } from "./tweaking/Tweaking";
-import { Color, Texture } from "./utils/tweakTypes";
+import { AudioTexture, Color, Texture } from "./utils/tweakTypes";
 import { DEFAULT_TEXTURE_KEY, WEBCAM_TEXTURE_KEY } from "./utils/textures";
 
 /** Numeric uniform types the parser turns into tweak controls. */
@@ -249,7 +249,9 @@ export class UniformParser {
     }
 
     for (const t of this.textures) {
-      folderOf(t.folder)[t.name] = Texture(t.defaultKey ?? DEFAULT_TEXTURE_KEY);
+      folderOf(t.folder)[t.name] = t.name.startsWith("u_audio_")
+        ? AudioTexture(t.defaultKey ?? "")
+        : Texture(t.defaultKey ?? DEFAULT_TEXTURE_KEY);
     }
     return out;
   }

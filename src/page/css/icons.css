@@ -1999,3 +1999,12 @@ span[data-icon="transport vespa"] {
 .monaco-editor .margin-view-overlays :is(.codicon-folding-expanded, .codicon-folding-collapsed, .codicon-folding-manual-expanded, .codicon-folding-manual-collapsed) {
     transform: scale(var(--code-folding-arrow-scale));
 }
+
+span[data-icon="audio waveform"] {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background-color: currentColor;
+    mask: url("/icons/audio-waveform.svg") center / contain no-repeat;
+    -webkit-mask: url("/icons/audio-waveform.svg") center / contain no-repeat;
+}
