@@ -2016,3 +2016,11 @@ span[data-icon="transport vespa"] {
     mask: url("/icons/public-domain-icons/dist/symbol%20gear%20settings%20preferences.svg") center / contain no-repeat;
     -webkit-mask: url("/icons/public-domain-icons/dist/symbol%20gear%20settings%20preferences.svg") center / contain no-repeat;
 }
+
+.timecontrols-restart-icon {
+    display: inline-block;
+    width: .85em;
+    height: .85em;
+    background-color: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 2h4v20H3zM21 2v20L8 12z'/%3E%3C/svg%3E") center / contain no-repeat;
+}

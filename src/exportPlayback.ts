@@ -1,0 +1,86 @@
+export function createExportPlayback(config: any, dependencies: any, gl: WebGL2RenderingContext, uniform: (name: string, value: any) => void) {
+  const { audioRuntime, setupTimeControls, normalizeSketchPlayback, sketchPlaybackFade } = dependencies;
+  const settings = normalizeSketchPlayback(config.playback ?? { duration: config.duration });
+  let time = 0;
+  let playing = !config.audioCount;
+  let start = performance.now();
+  const audio = new Map<string, any>();
+  let sync = () => {};
+  const fullscreen = () => !!document.fullscreenElement;
+  const seek = (value: number) => {
+    time = Math.max(0, Math.min(settings.duration, value));
+    start = performance.now() - time * 1000;
+    for (const entry of audio.values()) entry.source.update(time, playing);
+    sync();
+  };
+  const addAudio = (name: string, entry: any, unit: number) => {
+    const texture = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const value = audioRuntime.audioSettings(entry.audio);
+    const source = new audioRuntime.AudioTextureSource(name, value.source, 0, value);
+    source.setPlaybackGain(sketchPlaybackFade(time, settings));
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 512, 2, 0, gl.RGBA, gl.FLOAT, source.update(time, playing));
+    const item = { name, texture, unit, source, settings: value };
+    audio.set(name, item);
+    uniform(name, unit);
+    if (value.source && value.source !== "microphone") void source.start();
+    return item;
+  };
+  sync = setupTimeControls({
+    icons: false,
+    audioKey: () => config.audioCount ? "audio" : null,
+    time: () => time,
+    duration: () => settings.duration,
+    playing: () => playing,
+    seek,
+    togglePlaying: () => {
+      playing = !playing;
+      start = performance.now() - time * 1000;
+      for (const item of audio.values()) {
+        item.source.update(time, playing);
+        if (playing && item.settings.source === "microphone") void item.source.start();
+      }
+      sync();
+    },
+    fullscreen,
+    toggleFullscreen: () => {
+      const result = fullscreen() ? document.exitFullscreen() : document.getElementById("canvas")!.requestFullscreen();
+      void result.catch(() => {});
+    },
+    canFullscreen: () => typeof document.getElementById("canvas")!.requestFullscreen === "function",
+    muted: audioRuntime.audioMuted,
+    toggleMuted: () => { audioRuntime.setAudioMuted(!audioRuntime.audioMuted()); sync(); },
+  });
+  sync();
+  window.addEventListener("pagehide", () => { for (const item of audio.values()) item.source.dispose(); }, { once: true });
+  return {
+    audio,
+    settings,
+    addAudio(name: string, entry: any, unit: number) { addAudio(name, entry, unit); },
+    tick(now: number) {
+      if (playing) {
+        time = (now - start) / 1000;
+        if (time >= settings.duration) { time %= settings.duration; start = now - time * 1000; }
+      }
+      for (const item of audio.values()) {
+        item.source.setPlaybackGain(sketchPlaybackFade(time, settings));
+        gl.activeTexture(gl.TEXTURE0 + item.unit);
+        gl.bindTexture(gl.TEXTURE_2D, item.texture);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 2, gl.RGBA, gl.FLOAT, item.source.update(time, playing));
+        uniform(item.name, item.unit);
+      }
+      sync();
+      return time;
+    },
+    fade: () => sketchPlaybackFade(time, settings),
+    get time() { return time; },
+    get playing() { return playing; },
+  };
+}

@@ -207,6 +207,7 @@ main {
 }
 
 #canvas-parent {
+    position: relative;
     display: block;
     width: 100%;
     height: 100%;
@@ -2284,7 +2285,7 @@ body.online-readonly #code-save-sketch {
 @layer export-viewer {
   html:has(.export-viewer), .export-viewer { width:100%; height:100%; margin:0; overflow:hidden; background:#000; }
   .export-viewer { display:flex; }
-  #viewer-stage { display:flex; flex:1; min-width:0; align-items:center; justify-content:center; height:100%; }
+  #viewer-stage { container-type:size; position:relative; display:flex; flex:1; min-width:0; min-height:0; align-items:center; justify-content:center; height:100%; }
   #viewer-stage canvas { display:block; width:100%; height:100%; min-width:0; object-fit:contain; touch-action:none; }
   #viewer-panel { box-sizing:border-box; flex:0 0 min(var(--viewer-width), 75vw); width:min(var(--viewer-width), 75vw); height:100%; padding:var(--viewer-padding); overflow:auto; }
   #viewer-panel header { display:flex; justify-content:space-between; }
@@ -2397,4 +2398,45 @@ body.demo-editor #timeline-panel-resize-handle {
 
 body.demo-editor #code-panel-resize-handle {
     position: absolute;
+}
+
+#timecontrols-panel {
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: calc(var(--margin, var(--viewer-gap)) * 3);
+    padding: var(--control-padding, var(--viewer-padding));
+}
+
+#timecontrols-panel > button {
+    flex: 0 0 auto;
+    width: var(--header-height, var(--viewer-row));
+    height: var(--header-height, var(--viewer-row));
+    padding: 0;
+    margin: 0;
+}
+
+#timecontrols-seek {
+    flex: 1 1 0;
+    min-width: 0;
+}
+
+.playback-start {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 1;
+    width: auto;
+    height: 50%;
+    aspect-ratio: 1;
+    padding: 0;
+    margin: 0;
+}
+
+#canvas:fullscreen {
+    width: 100vw;
+    height: 100vh;
+    object-fit: contain;
 }

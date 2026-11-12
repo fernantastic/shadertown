@@ -1,3 +1,4 @@
+import { normalizeSketchPlayback, sketchPlaybackFade } from "./sketchSettings";
 import type { Interaction } from "./Interaction";
 import { RenderTexture } from "./ShaderPass";
 import { PointSampler, type PointSample } from "./editor/PointProbe";
@@ -423,6 +424,12 @@ export class ShaderCanvas {
   private _resizeObserver: ResizeObserver | null = null;
 
   public time = 0;
+  playbackSettings = normalizeSketchPlayback();
+
+  get playbackFade(): number {
+    return sketchPlaybackFade(this.time, this.playbackSettings);
+  }
+
   public mouseX = 0.5;
   public mouseY = 0.5;
   /** 1 while a pointer/mouse button is held down, 0 otherwise (uniform u_mouseButton). */
@@ -966,6 +973,8 @@ export class ShaderCanvas {
     this._resizeObserver = null;
     this.resetForLoad("");
     this.webcam.dispose();
+    if (this._presentProgram) this._gl.deleteProgram(this._presentProgram);
+    this._presentProgram = null;
     this.clearPass();
     this._singlePassColor?.dispose();
     this._singlePassColor = undefined;
@@ -1194,7 +1203,7 @@ export class ShaderCanvas {
     this.audioPlaying = false;
     await Promise.all(this._urlMediaLoads.values());
     await Promise.all([...this._urlMedia.values()].map((media) => media.seek?.(time)));
-    for (const source of this.audioTextures.values()) source.update(time, false);
+    await Promise.all([...this.audioTextures.values()].map(source => source.preparePaused(time)));
   }
 
   pauseUrlMedia(): void {
@@ -1826,6 +1835,7 @@ export class ShaderCanvas {
 
     this.applyInteractionUniforms();
     this.applyUniform("u_time", [this.time]);
+    this.applyUniform("u_duration", [this.playbackSettings.duration]);
     this.applyUniform("u_resolution", [resW, resH]);
     this.applyUniform("u_pixelScale", [passScale]);
     this.applyUniform("u_mouse", [this.mouseX, this.mouseY]);
@@ -2312,22 +2322,38 @@ void main() {
     gl.bindVertexArray(null);
   }
 
+  private _presentProgram: WebGLProgram | null = null;
+
+  private _ensurePresentProgram(): WebGLProgram | null {
+    if (this._presentProgram) return this._presentProgram;
+    this._presentProgram = this.compileProgram(VERT_SOURCE, `#version 300 es
+precision highp float;
+in vec2 vUV;
+uniform sampler2D u_srcTex;
+uniform float u_presentFade;
+out vec4 fragColor;
+void main() {
+    fragColor = vec4(texture(u_srcTex, vUV).rgb * u_presentFade, 1.0);
+}`);
+    return this._presentProgram;
+  }
+
   /** Draw a 2D texture across the whole current framebuffer (linear upscale).
    *  Used to present the downsampled second-pass output without blitFramebuffer,
    *  which can't target a multisampled default framebuffer. */
   private _blitTextureToScreen(tex: WebGLTexture | null): void {
     if (!tex) return;
     const gl = this._gl;
-    const prog = this._ensureDebugProgram();
+    const prog = this._ensurePresentProgram();
     if (!prog) return;
 
     gl.useProgram(prog);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    const locTex = gl.getUniformLocation(prog, "u_debugTex");
+    const locTex = gl.getUniformLocation(prog, "u_srcTex");
     if (locTex) gl.uniform1i(locTex, 0);
-    const locMode = gl.getUniformLocation(prog, "u_debugMode");
-    if (locMode) gl.uniform1i(locMode, 0); // 0 → straight rgb copy
+    const locFade = gl.getUniformLocation(prog, "u_presentFade");
+    if (locFade) gl.uniform1f(locFade, this.playbackFade);
 
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2344,6 +2370,7 @@ void main() {
 precision highp float;
 in vec2 vUV;
 uniform sampler2D u_srcTex;
+uniform float u_presentFade;
 // Maps a point in the destination buffer (0..1) onto the source texture.
 uniform vec2 u_cropScale;
 uniform vec2 u_cropOffset;
@@ -2357,7 +2384,7 @@ void main() {
     fragColor = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
-  fragColor = vec4(texture(u_srcTex, uv).rgb, 1.0);
+  fragColor = vec4(texture(u_srcTex, uv).rgb * u_presentFade, 1.0);
 }`;
 
     this._cropBlitProgram = this.compileProgram(VERT_SOURCE, fragSrc);
@@ -2405,6 +2432,8 @@ void main() {
     gl.bindTexture(gl.TEXTURE_2D, tex);
     const locTex = gl.getUniformLocation(prog, "u_srcTex");
     if (locTex) gl.uniform1i(locTex, 0);
+    const locFade = gl.getUniformLocation(prog, "u_presentFade");
+    if (locFade) gl.uniform1f(locFade, this.playbackFade);
     const locScale = gl.getUniformLocation(prog, "u_cropScale");
     if (locScale) gl.uniform2f(locScale, W / w, H / h);
     const locOffset = gl.getUniformLocation(prog, "u_cropOffset");
@@ -2700,6 +2729,7 @@ void main() {
 
     this.applyInteractionUniforms();
     this.applyUniform("u_time", [this.time]);
+    this.applyUniform("u_duration", [this.playbackSettings.duration]);
     this.applyUniform("u_resolution", [width, height]);
     this.applyUniform("u_aspect", [width / height]);
     this.applyUniform("u_pixelScale", [1]);
@@ -2775,7 +2805,7 @@ void main() {
     }
     if (!program) return { pixels: null, error: "Could not compile the graph shader" };
     const builtins: Record<string, number[]> = {
-      u_time: [this.time], u_resolution: [width, height], u_aspect: [width / height], u_pixelScale: [1],
+      u_time: [this.time], u_duration: [this.playbackSettings.duration], u_resolution: [width, height], u_aspect: [width / height], u_pixelScale: [1],
       u_mouse: [this.mouseX, this.mouseY], u_mouseButton: [this.mouseButton], u_drag: [this.dragX, this.dragY],
       u_scroll: [this.scrollX, this.scrollY], u_zoom_towards_mouse: [this.zoomTowardsMouseX, this.zoomTowardsMouseY, this.zoomTowardsMouseScale],
       graphPanelLimits: [limits.minX, limits.minY, limits.maxX, limits.maxY], graphPanelResolution: [width, height], graphPanelGridSpacing: spacing,
@@ -2828,6 +2858,7 @@ void main() {
     this.bindSamplerPlaceholders(program);
     this.applyInteractionUniforms();
     this.applyUniform("u_time", [this.time]);
+    this.applyUniform("u_duration", [this.playbackSettings.duration]);
     this.applyUniform("u_resolution", [width, height]);
     this.applyUniform("u_aspect", [width / height]);
     this.applyUniform("u_pixelScale", [1]);
@@ -2880,6 +2911,7 @@ void main() {
     for (const [name, source] of this.audioTextures) {
       const entry = this.additionalTextures.get(name);
       if (!entry) continue;
+      source.setPlaybackGain(this.playbackFade);
       this._gl.bindTexture(this._gl.TEXTURE_2D, entry.texture);
       this._gl.texSubImage2D(this._gl.TEXTURE_2D, 0, 0, 0, 512, 2, this._gl.RGBA, this._gl.FLOAT, source.update(this.time, this.audioPlaying));
     }
@@ -2970,7 +3002,7 @@ void main() {
         // reference aspect (screenSize already has it, being derived from the
         // crop rectangle) before anything is scaled into the output frame.
         const useScreenFbo =
-          this.frameFeedback || crop !== null || screenSize.width < screenW || screenSize.height < screenH;
+          this.playbackSettings.fadeInOut || this.frameFeedback || crop !== null || screenSize.width < screenW || screenSize.height < screenH;
 
         // The render target, viewport, and u_resolution must all be the SAME
         // size. When downsampling we render into the screen RenderTexture at

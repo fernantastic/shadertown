@@ -66,6 +66,11 @@
             </div>
         </div>
         <div id="code-sketch-view" hidden>
+          <h3>Playback</h3>
+          <label class="code-sketch-row"><span class="code-sketch-label">Duration</span><input class="code-sketch-input" id="code-sketch-duration" type="number" min="0.01" step="0.1" value="120" title="Sketch duration in seconds"></label>
+          <label class="code-sketch-row"><span class="code-sketch-label">Fade in and out?</span><input id="code-sketch-fade-enabled" type="checkbox"></label>
+          <label class="code-sketch-row" id="code-sketch-fade-in-row" hidden><span class="code-sketch-label">Fade In duration</span><input class="code-sketch-input" id="code-sketch-fade-in" type="number" min="0" step="0.1" value="3" title="Fade-in duration in seconds"></label>
+          <label class="code-sketch-row" id="code-sketch-fade-out-row" hidden><span class="code-sketch-label">Fade Out duration</span><input class="code-sketch-input" id="code-sketch-fade-out" type="number" min="0" step="0.1" value="5" title="Fade-out duration in seconds"></label>
           <h3>Visuals</h3>
             <label class="code-sketch-row"><span class="code-sketch-label">Aspect Ratio</span><select class="code-sketch-input" id="code-sketch-aspect" title="How this sketch is framed outside the capture tab."><option value="">none (canvas)</option><option value="2.3333333333333335">21:9</option><option value="1.7777777777777777">16:9</option><option value="1.5">3:2</option><option value="1.3333333333333333">4:3</option><option value="1">1:1</option><option value="0.8">4:5</option><option value="0.5625">9:16</option></select></label>
             <h3>Quality</h3>
@@ -104,6 +109,14 @@
         <div id="debug-error" hidden><p>Error</p></div>
       </div>
   <div id="code-panel-resize-handle"></div>
+  </div>
+  <div id="timecontrols-panel" role="group" aria-label="Playback controls">
+    <button id="timecontrols-restart" type="button" title="Restart playback" aria-label="Restart playback"><span class="timecontrols-restart-icon" aria-hidden="true"></span></button>
+    <button id="timecontrols-play" type="button" title="Pause playback" aria-label="Pause playback"><span class="icon" aria-hidden="true">&#10074;&#10074;</span></button>
+    <input id="timecontrols-seek" type="range" min="0" max="120" step="0.01" value="0" aria-label="Seek playback">
+    <small><output id="timecontrols-time">0:00 / 2:00</output></small>
+    <button id="timecontrols-mute" type="button" title="Mute audio" aria-label="Mute audio" aria-pressed="false"><span class="icon" data-icon="symbol audio sound volume music" aria-hidden="true"></span></button>
+    <button id="timecontrols-fullscreen" type="button" title="Fullscreen" aria-label="Fullscreen"><span class="icon" data-icon="symbol resize dimension adjust size" aria-hidden="true"></span></button>
   </div>
   <div id="timeline-panel-resize-handle"></div>
   <div id="timeline-panel"></div>

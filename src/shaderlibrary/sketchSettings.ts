@@ -1,3 +1,27 @@
+export interface SketchPlaybackSettings {
+  duration: number;
+  fadeInOut: boolean;
+  fadeInDuration: number;
+  fadeOutDuration: number;
+}
+
+export function normalizeSketchPlayback(value: Partial<SketchPlaybackSettings> = {}): SketchPlaybackSettings {
+  const number = (value: number | undefined, fallback: number, min: number) => typeof value === "number" && Number.isFinite(value) ? Math.max(min, value) : fallback;
+  return {
+    duration: number(value.duration, 120, 0.01),
+    fadeInOut: value.fadeInOut === true,
+    fadeInDuration: number(value.fadeInDuration, 3, 0),
+    fadeOutDuration: number(value.fadeOutDuration, 5, 0),
+  };
+}
+
+export function sketchPlaybackFade(time: number, settings: SketchPlaybackSettings): number {
+  if (!settings.fadeInOut) return 1;
+  const fadeIn = settings.fadeInDuration > 0 ? time / settings.fadeInDuration : 1;
+  const fadeOut = settings.fadeOutDuration > 0 ? (settings.duration - time) / settings.fadeOutDuration : 1;
+  return Math.max(0, Math.min(1, fadeIn, fadeOut));
+}
+
 export interface SketchRenderSettingsState {
   mainDownsample: number;
   fixedResolution: number | null;

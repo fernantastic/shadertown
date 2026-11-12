@@ -46,6 +46,7 @@ try {
  assert.deepEqual(await music.locator('.texture_source_header button').allTextContents(), ['Library', 'Microphone', 'URL']);
  await music.getByText('No audio files in the library yet.', { exact: true }).waitFor();
  await page.screenshot({ path: 'playwright/audio-selector-library.png' });
+ await page.getByRole('button', {name:'Start playback',exact:true}).click();
  await source(voice, 'Microphone');
  await voice.getByRole('button', { name: 'Ask for microphone', exact: true }).click();
  await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_voice')?.stream?.active);
@@ -197,6 +198,7 @@ try {
  await page.keyboard.press('Escape');
  await audioDialog.waitFor({ state: 'hidden' });
  await source(music, 'URL');
+ await page.getByRole('button', {name:'Start playback',exact:true}).click();
  await page.waitForFunction(() => !window.__hatchi.canvas.audioTextures.get('u_audio_music')?.media?.paused);
  await page.evaluate(source => new Promise((resolve, reject) => {
   window.__hatchi.canvas.startShaderRecompile(source.replace('0.3', '0.4'), resolve, reject);

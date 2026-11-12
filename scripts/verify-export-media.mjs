@@ -37,7 +37,8 @@ export async function verifyExportMedia({ context, page, base, sketches, make, b
   await context.route('**/export-media-fixture.*', route => {
     const video = new URL(route.request().url()).pathname.endsWith('.webm');
     mediaRequests.push(route.request().url());
-    return route.fulfill({ contentType: video ? 'video/webm' : 'image/gif', body: video ? videoBytes : gifBytes, headers: { 'access-control-allow-origin': '*' } });
+    const bytes=video?videoBytes:gifBytes,range=route.request().headers().range?.match(/bytes=(\d+)-(\d*)/),start=range?Number(range[1]):0,end=range?.[2]?Math.min(Number(range[2]),bytes.length-1):bytes.length-1;
+    return route.fulfill({ status:range?206:200,contentType: video ? 'video/webm' : 'image/gif', body:bytes.subarray(start,end+1), headers: { 'access-control-allow-origin': '*','accept-ranges':'bytes',...(range?{'content-range':`bytes ${start}-${end}/${bytes.length}`}:{}) } });
   });
   const shader = `uniform sampler2D u_gif;\nuniform sampler2D u_video;\nvoid main(){fragColor=vUV.x<0.5?texture(u_gif,vec2(vUV.x*2.0,vUV.y)):texture(u_video,vec2((vUV.x-0.5)*2.0,vUV.y));}`;
   sketches.splice(0, sketches.length, make('export-media', 'Animated URL sources', shader, { main: '', baseline: { aspect: 2, sketch: { Uniforms: { u_gif: `${base}/export-media-fixture.gif`, u_video: `${base}/export-media-fixture.webm` } } } }));
@@ -48,6 +49,7 @@ export async function verifyExportMedia({ context, page, base, sketches, make, b
   mediaPage.on('pageerror', error => errors.push(error.message));
   mediaPage.on('console', message => { if (message.type() === 'warning') warnings.push(message.text()); });
   await mediaPage.addInitScript(() => {
+    const create=document.createElement.bind(document);document.createElement=(tag,...args)=>{const element=create(tag,...args);if(tag==="video")window.testVideo=element;return element;};
     const original = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function(type, options) {
       const gl = original.call(this, type, type === 'webgl2' ? { ...options, preserveDrawingBuffer: true } : options);
@@ -81,6 +83,15 @@ export async function verifyExportMedia({ context, page, base, sketches, make, b
     }
     results[name] = { transitions, passed: transitions.length >= 5 && transitions.some(entry => entry.color === 'red') && transitions.some(entry => entry.color === 'blue') };
   }
+  for(const [time,expected] of [[0.15,'red'],[0.45,'blue']]) {
+    await mediaPage.locator('#timecontrols-seek').evaluate((input,time)=>{input.value=String(time);input.dispatchEvent(new Event('input',{bubbles:true}));},time);
+    await mediaPage.waitForTimeout(250);
+    const pixels=await mediaPage.evaluate(()=>[0.25,0.75].map(x=>{const gl=window.__mediaGL,pixel=new Uint8Array(4);gl.readPixels(Math.floor(gl.drawingBufferWidth*x),Math.floor(gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return [...pixel]}));
+    assert(pixels.every(pixel=>color(pixel)===expected),`Paused GIF/video seek at ${time}: ${JSON.stringify(pixels)} ${JSON.stringify(await mediaPage.evaluate(()=>{const v=window.testVideo;return {time:v.currentTime,duration:v.duration,seeking:v.seeking,ready:v.readyState,seekable:Array.from({length:v.seekable.length},(_,i)=>[v.seekable.start(i),v.seekable.end(i)])}}))}`);
+    await mediaPage.waitForTimeout(180);
+    assert.equal(Number(await mediaPage.locator('#timecontrols-seek').inputValue()),time);
+  }
+  console.log('exported GIF/video textures follow paused master-clock seeks');
   await mediaPage.screenshot({ path: join(output, 'animated-url-player.png') });
   const report = { results, errors, warnings, mediaRequests, samples };
   await writeFile(join(output, 'animated-url-results.json'), JSON.stringify(report, null, 2));

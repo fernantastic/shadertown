@@ -187,3 +187,10 @@ main.docs-page {
     --demo-track-label-width: 80px;
     --demo-duration-width: 6rem;
 }
+
+:root {
+    --slider-padding: .125rem;
+    --slider-thumb-width: 2px;
+    --slider-thumb-height: 19px;
+    --slider-marker-width: 1px;
+}

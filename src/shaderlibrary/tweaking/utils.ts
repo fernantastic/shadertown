@@ -42,6 +42,10 @@ export type VariationSnapshot = {
 /** The sketch-scoped baseline: values that apply once, for the whole sketch,
  *  regardless of which variation is selected. */
 export type SketchBaseline = {
+  duration?: number;
+  fadeInOut?: boolean;
+  fadeInDuration?: number;
+  fadeOutDuration?: number;
   downsample?: number;
   twoPass?: boolean;
   frameFeedback?: boolean;

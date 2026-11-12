@@ -1,3 +1,4 @@
+import { normalizeSketchPlayback } from "../sketchSettings";
 import { syncTweaks } from "../thirdparty/tweaks/tweaks/tweaks";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import * as Debug from "../Debug";
@@ -58,6 +59,7 @@ export class Tweaking {
   dataTimelines: TimelineDef[] = [];
   /** The sketch's own framing aspect; null follows the canvas. */
   sketchAspect: number | null = null;
+  playbackSettings = normalizeSketchPlayback();
   sketchDownsample: number | null = null;
   sketchTwoPass = false;
   sketchFrameFeedback = false;

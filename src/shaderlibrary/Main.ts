@@ -1,7 +1,10 @@
+import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
 import { sketchFrameSize } from "./utils/sketchFraming";
 import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
 import { Audio } from "./Audio";
+import { setupTimeControls } from "./timeControls";
+import { audioMuted, setAudioMuted } from "./utils/audioTextures";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
@@ -1948,6 +1951,9 @@ function setActiveSortOption(value: string): void {
 
 let sortOptions: NodeListOf<HTMLButtonElement> = document.querySelectorAll(".sort-option");
 let isPaused = false;
+let pausedClockTime = 0;
+let roomClockOffset = 0;
+let syncTimeControls = () => {};
 
 function teardownActiveExperiment(): void {
   const previousId = activeExperimentId;
@@ -2200,6 +2206,9 @@ async function performLaunch(
   activeExperiment = new ExperimentCtor();
   startTime = performance.now() / 1000;
   lastTime = startTime;
+  pausedClockTime = 0;
+  roomClockOffset = 0;
+  shaderCanvas.playbackSettings = normalizeSketchPlayback();
   input.reset();
 
   // Reset pass settings to defaults so the new sketch doesn't inherit the
@@ -2432,11 +2441,7 @@ function updateLaunchUI(exp: Experiment): void {
     pauseBtn.classList.remove("hidden");
     pauseBtn.textContent = "â¸";
     isPaused = false;
-    pauseBtn.onclick = () => {
-      isPaused = !isPaused;
-      pauseBtn.textContent = isPaused ? "â–¶" : "â¸";
-      exp._onPauseChange(isPaused);
-    };
+    pauseBtn.onclick = () => setPlaybackPlaying(isPaused);
   } else {
     pauseBtn.classList.add("hidden");
     pauseBtn.onclick = null;
@@ -2540,7 +2545,7 @@ type WebkitFullscreenDocument = Document & {
  * iPad and every desktop browser do support this.
  */
 function canGoNativeFullscreen(): boolean {
-  const el = document.documentElement as WebkitFullscreenElement;
+  const el = canvasEl as WebkitFullscreenElement;
   return (
     typeof el.requestFullscreen === "function" ||
     typeof el.webkitRequestFullscreen === "function"
@@ -2554,7 +2559,7 @@ function isFullscreen(): boolean {
 
 /** Hand the browser's own chrome back to the page, where that is possible. */
 async function toggleFullscreen(): Promise<void> {
-  const el = document.documentElement as WebkitFullscreenElement;
+  const el = canvasEl as WebkitFullscreenElement;
   const doc = document as WebkitFullscreenDocument;
   try {
     if (isFullscreen()) {
@@ -2717,6 +2722,8 @@ function setPreview(
     // the real elapsed time would jump the sketch by however long the tab was
     // open, which reads as a glitch rather than as handing the clock back.
     startTime = performance.now() / 1000 - preview.time;
+    pausedClockTime = preview.time;
+    roomClockOffset = preview.time - (Date.now() / 1000) % 4096;
     preview = null;
     for (const { tl, t, playing } of previewRestore) {
       tl.setTime(t);
@@ -2761,6 +2768,47 @@ function tickPreview(delta: number): number {
   return frameTime;
 }
 
+function playbackPlaying(): boolean {
+  return preview ? preview.playing : !isPaused;
+}
+
+function seekPlayback(time: number): void {
+  const duration = preview?.length ?? shaderCanvas.playbackSettings.duration;
+  const target = Math.max(0, Math.min(duration, Number.isFinite(time) ? time : 0));
+  if (preview) {
+    setPreview({ time: target });
+  } else {
+    startTime = performance.now() / 1000 - target;
+    roomClockOffset = target - (Date.now() / 1000) % 4096;
+    pausedClockTime = target;
+    for (const timeline of activeExperiment?.snapshotTimelines ?? []) {
+      if (timeline.applied && timeline.duration > 0) timeline.setTime((target % timeline.duration) / timeline.duration);
+    }
+  }
+  shaderCanvas.time = target;
+  shaderCanvas.resetFrameFeedback();
+  if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
+  else shaderCanvas.pauseUrlMedia();
+  syncTimeControls();
+}
+
+function setPlaybackPlaying(playing: boolean): void {
+  if (preview) {
+    setPreview({ playing });
+  } else {
+    const time = shaderCanvas.time;
+    pausedClockTime = time;
+    startTime = performance.now() / 1000 - time;
+    roomClockOffset = time - (Date.now() / 1000) % 4096;
+    isPaused = !playing;
+    pauseBtn.textContent = playing ? "\u23f8" : "\u25b6";
+    activeExperiment?._onPauseChange(!playing);
+  }
+  if (playing) shaderCanvas.resumeUrlMedia();
+  else shaderCanvas.pauseUrlMedia();
+  syncTimeControls();
+}
+
 function loop(): void {
   rafId = requestAnimationFrame(loop);
   // A capture sets the time, seeks the timelines and renders each frame
@@ -2772,15 +2820,21 @@ function loop(): void {
   const delta = now - lastTime;
   lastTime = now;
   // The capture tab's scrub stands in for elapsed time while it is open.
-  if (isPaused && !preview && !runtimeSketch?.room) startTime += delta;
-  const time = preview
+  let time = preview
     ? tickPreview(delta)
-    : runtimeSketch?.room
-      ? (Date.now() / 1000) % 4096
-      : now - startTime;
+    : isPaused
+      ? pausedClockTime
+      : runtimeSketch?.room
+        ? (Date.now() / 1000) % 4096 + roomClockOffset
+        : now - startTime;
+  if (!preview && !isPaused && time >= shaderCanvas.playbackSettings.duration) {
+    time %= shaderCanvas.playbackSettings.duration;
+    seekPlayback(time);
+  }
 
-  shaderCanvas.audioPlaying = !isPaused && (!preview || preview.playing);
+  shaderCanvas.audioPlaying = playbackPlaying();
   shaderCanvas.time = time;
+  if (audio.ready) audio.setVolume((audioMuted() ? 0 : 1) * shaderCanvas.playbackFade);
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;
   shaderCanvas.mouseButton = input.pointer(0).isDown ? 1 : 0;
@@ -2797,12 +2851,14 @@ function loop(): void {
     shaderCanvas.fps += (1 / delta - shaderCanvas.fps) * 0.05;
   }
 
-  activeExperiment?.update(time, delta);
+  const playbackDelta = playbackPlaying() ? delta : 0;
+  activeExperiment?.update(time, playbackDelta);
   // Push the tweak group (uniforms + passes + plugged-in sources) to the shader
   // every frame. Centralised here so sketches don't each wire it.
-  activeExperiment?.applyTweaks(delta);
+  activeExperiment?.applyTweaks(playbackDelta);
   applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
   shaderCanvas.render();
+  syncTimeControls();
   graphPanel?.update();
   pointProbe?.update();
   shaderCanvas.pollGlError(); // dev-only: report GL errors loudly (no-op in prod)
@@ -3060,6 +3116,24 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   input = new Input(canvasEl);
   shaderCanvas.interaction = input.interaction;
   audio = new Audio();
+  syncTimeControls = setupTimeControls({
+    time: () => shaderCanvas.time,
+    duration: () => preview?.length ?? shaderCanvas.playbackSettings.duration,
+    playing: playbackPlaying,
+    seek: seekPlayback,
+    togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
+    fullscreen: isFullscreen,
+    toggleFullscreen: () => { void toggleFullscreen(); },
+    muted: audioMuted,
+    toggleMuted: () => {
+      const muted = !audioMuted();
+      setAudioMuted(muted);
+      audio.setVolume((muted ? 0 : 1) * shaderCanvas.playbackFade);
+      syncTimeControls();
+    },
+    canFullscreen: canGoNativeFullscreen,
+  });
+  syncTimeControls();
   tweaks = new Tweaking({ bindUnloadHandler: false });
   tweaks.materialize = async () =>
     saveRuntimeSketch((await codePanel?.snapshotFiles()) ?? {});
@@ -3330,6 +3404,13 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           setSketchAspect: (ratio) => {
             tweaks.sketchAspect = ratio;
           },
+          playbackSettings: () => tweaks.playbackSettings,
+          setPlaybackSettings: (settings) => {
+            tweaks.playbackSettings = normalizeSketchPlayback({ ...tweaks.playbackSettings, ...settings });
+            shaderCanvas.playbackSettings = tweaks.playbackSettings;
+            if (!preview && shaderCanvas.time > tweaks.playbackSettings.duration) seekPlayback(tweaks.playbackSettings.duration);
+            syncTimeControls();
+          },
           renderSettings: () => ({
             mainDownsample: tweaks?.sketchDownsample ?? readUserSettings().downsampleOverride ?? (window.matchMedia("(max-width: 700px)").matches ? 0.5 : SHADER_PIXEL_SCALE),
             downsampleOverridden: tweaks?.sketchDownsample != null,
@@ -3380,6 +3461,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           sketchSnapshot: () =>
             JSON.stringify({
               aspect: tweaks.sketchAspect,
+              playback: tweaks.playbackSettings,
               timelines: tweaks.dataTimelines,
               render: {
                 mainDownsample: tweaks.sketchDownsample,
@@ -3391,6 +3473,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           savedSketchSnapshot: () => runtimeSketch
             ? JSON.stringify({
                 aspect: runtimeSketch.loadedTweaks.baseline.aspect ?? null,
+                playback: normalizeSketchPlayback(runtimeSketch.loadedTweaks.baseline),
                 timelines: runtimeSketch.loadedTweaks.baseline.timelines ?? [],
                 render: {
                   mainDownsample: runtimeSketch.loadedTweaks.baseline.downsample ?? null,
@@ -3403,10 +3486,14 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           restoreSketchSnapshot: (json) => {
             const snap = JSON.parse(json) as {
               aspect: number | null;
+              playback?: SketchPlaybackSettings;
               timelines: typeof tweaks.dataTimelines;
               render?: { mainDownsample?: number; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean };
             };
             tweaks.sketchAspect = snap.aspect;
+            tweaks.playbackSettings = normalizeSketchPlayback(snap.playback);
+            shaderCanvas.playbackSettings = tweaks.playbackSettings;
+            syncTimeControls();
             tweaks.sketchDownsample = snap.render?.mainDownsample ?? null;
             tweaks.sketchTwoPass = snap.render?.twoPass ?? false;
             tweaks.sketchFrameFeedback = snap.render?.frameFeedback ?? false;

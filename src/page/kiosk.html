@@ -14,6 +14,14 @@
           <div id="debug-error" hidden><p>Error</p></div>
         </div>
       </div>
+  <div id="timecontrols-panel" role="group" aria-label="Playback controls">
+    <button id="timecontrols-restart" type="button" title="Restart playback" aria-label="Restart playback"><span class="timecontrols-restart-icon" aria-hidden="true"></span></button>
+    <button id="timecontrols-play" type="button" title="Pause playback" aria-label="Pause playback"><span class="icon" aria-hidden="true">&#10074;&#10074;</span></button>
+    <input id="timecontrols-seek" type="range" min="0" max="120" step="0.01" value="0" aria-label="Seek playback">
+    <small><output id="timecontrols-time">0:00 / 2:00</output></small>
+    <button id="timecontrols-mute" type="button" title="Mute audio" aria-label="Mute audio" aria-pressed="false"><span class="icon" data-icon="symbol audio sound volume music" aria-hidden="true"></span></button>
+    <button id="timecontrols-fullscreen" type="button" title="Fullscreen" aria-label="Fullscreen"><span class="icon" data-icon="symbol resize dimension adjust size" aria-hidden="true"></span></button>
+  </div>
       <div id="timeline-panel-resize-handle"></div>
       <div id="timeline-panel"></div>
     </div>

@@ -1,13 +1,12 @@
 import type { UniformMeta } from "./shaderlibrary/UniformParser";
 
 export function createExportPanel(config: { controls: UniformMeta[]; saved: Record<string, unknown>; title: string }, resize: () => void): void {
-  const { controls, saved, title } = config;
+  const { controls, saved } = config;
   if (!controls.length) return;
   const panel = document.createElement("aside");
   panel.id = "viewer-panel";
   panel.setAttribute("aria-label", "Shader tweaks");
-  panel.innerHTML = `<header><button type="button" aria-label="Minimize tweaks" aria-expanded="true">&#9652;</button><button type="button" aria-label="Float tweaks" aria-pressed="false">&#10697;</button></header><section><div class="viewer-actions"><button type="button">&#10227; Randomize</button><button type="button">&#9776; Mutate</button></div><h2></h2><div class="viewer-folders"></div></section>`;
-  panel.querySelector("h2")!.textContent = title;
+  panel.innerHTML = `<header><button type="button" aria-label="Minimize tweaks" aria-expanded="true">&#9652;</button><button type="button" aria-label="Float tweaks" aria-pressed="false">&#10697;</button></header><section><div class="viewer-actions"><button type="button">&#10227; Randomize</button><button type="button">&#9776; Mutate</button></div><div class="viewer-folders"></div></section>`;
   document.body.append(panel);
   const buttons = panel.querySelectorAll("button");
   buttons[0].onclick = () => {

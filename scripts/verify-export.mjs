@@ -163,7 +163,9 @@ try {
   });
   await panelPage.goto(exportedUrl(join(archive.dir, 'Same-title-export-a/index.html')));
   await panelPage.locator('#viewer-panel').waitFor();
-  assert.equal(await panelPage.getByRole('slider').count(), 7);
+  assert.equal(await panelPage.locator('#viewer-panel h2').count(),0);
+  assert.equal(await panelPage.getByRole('button',{name:'Start playback',exact:true}).isVisible(),false);
+  assert.equal(await panelPage.locator('#viewer-panel').getByRole('slider').count(), 7);
   assert.equal(await panelPage.getByRole('slider', {name:'u_tex', exact:true}).count(), 0);
   const readUniform = name => panelPage.evaluate(name => {
     const gl = window.__exportGL, program = gl.getParameter(gl.CURRENT_PROGRAM);
@@ -202,7 +204,7 @@ try {
   await panelPage.getByRole('button', {name:'Float tweaks', exact:true}).click();
   assert(await stageWidth() > dockedWidth);
   await panelPage.getByRole('button', {name:'Minimize tweaks', exact:true}).click();
-  assert.equal(await panelPage.getByRole('slider').first().isVisible(), false);
+  assert.equal(await panelPage.locator('#viewer-panel').getByRole('slider').first().isVisible(), false);
   await panelPage.getByRole('button', {name:'Restore tweaks', exact:true}).click();
   await panelPage.getByRole('button', {name:'Dock tweaks', exact:true}).click();
   assert.equal(await stageWidth(), dockedWidth);
@@ -296,5 +298,25 @@ try {
   assert.match(await page.locator('#user-export-status').innerText(),/ZIP file ready.*Unsupported:/s);
   console.log('unsupported features report warnings while both bulk exports include every sketch');
   await verifyExportMedia({ context, page, base, sketches, make, bulk, exportedUrl, output });
+  const audioBytes = amplitude => {
+    const rate=8000,bytes=Buffer.alloc(44+rate*2);
+    bytes.write('RIFF');bytes.writeUInt32LE(bytes.length-8,4);bytes.write('WAVEfmt ',8);bytes.writeUInt32LE(16,16);bytes.writeUInt16LE(1,20);bytes.writeUInt16LE(1,22);bytes.writeUInt32LE(rate,24);bytes.writeUInt32LE(rate*2,28);bytes.writeUInt16LE(2,32);bytes.writeUInt16LE(16,34);bytes.write('data',36);bytes.writeUInt32LE(rate*2,40);
+    for(let i=0;i<rate;i++)bytes.writeInt16LE(Math.round(amplitude*Math.sin(i*2*Math.PI*440/rate)),44+i*2);
+    return bytes;
+  };
+  const audioShader='uniform sampler2D u_audio_music; uniform sampler2D u_tex; void main(){AudioHelper a=read_audio_data(u_audio_music);fragColor=vec4(a.duration,u_duration/24.0,texture(u_tex,vUV).b,1.0);}';
+  const audioSketch = (id,amplitude) => make(id,id,audioShader,{baseline:{aspect:2,duration:12,sketch:{Uniforms:{u_tex:textureKey,u_audio_music:{source:`data:audio/wav;base64,${audioBytes(amplitude).toString('base64')}`,bpm:90,bpm_samples_delay:2000,loop:false}}}},variations:{}});
+  sketches.splice(0,sketches.length,audioSketch('audio-a',4000),audioSketch('audio-b',20000));
+  await page.goto(`${base}/browse?list=my`);
+  const audioArchive=await bulk('#library-export-all','audio-gallery');
+  const audioAssets=[...audioArchive.files.keys()].filter(file=>/^assets\/audio-/.test(file));
+  assert.equal(audioAssets.length,2);
+  assert(audioAssets.some(file=>audioArchive.files.get(file).equals(audioBytes(4000))));assert(audioAssets.some(file=>audioArchive.files.get(file).equals(audioBytes(20000))));
+  for(const id of ['audio-a','audio-b']){
+    const config=JSON.parse(audioArchive.files.get(`${id}-${id}/index.html`).toString().match(/restofusPlayer\((.*)\);<\/script>/)[1]);
+    assert.equal(config.textures.u_audio_music.audio.bpm,90);assert.equal(config.textures.u_audio_music.audio.bpm_samples_delay,2000);assert.equal(config.textures.u_audio_music.audio.loop,false);
+    await render(join(audioArchive.dir,`${id}-${id}/index.html`),[255,128,55,255]);
+  }
+  console.log('gallery audio exports preserve settings, package distinct same-uniform files without collisions and render AudioHelper with textures offline');
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); server?.close();exportedServer.close(); }

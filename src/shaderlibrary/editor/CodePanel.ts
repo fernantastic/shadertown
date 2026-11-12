@@ -44,7 +44,7 @@ import {
   saveSettings,
   type CaptureSettings,
 } from "../capture/capture";
-import { createSketchMetadataSettings, sketchRenderWarnings, type SketchMetadataChanges } from "../sketchSettings";
+import { createSketchMetadataSettings, sketchRenderWarnings, type SketchMetadataChanges, type SketchPlaybackSettings } from "../sketchSettings";
 import { readUserSettings } from "../downsampling";
 
 export interface CodePanelHost {
@@ -163,6 +163,8 @@ export interface CodePanelHost {
   /** The sketch's own framing aspect (width/height), or null for the canvas. */
   sketchAspect(): number | null;
   setSketchAspect(ratio: number | null): void;
+  playbackSettings(): SketchPlaybackSettings;
+  setPlaybackSettings(settings: Partial<SketchPlaybackSettings>): void;
   renderSettings(): { mainDownsample: number; downsampleOverridden: boolean; fixedResolution: number | null; twoPass: boolean; frameFeedback: boolean };
   setRenderSettings(settings: { mainDownsample?: number | null; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean }): void;
   renderResolution(): { width: number; height: number } | null;
@@ -527,6 +529,12 @@ export async function setupCodePanel(
   const fixedResolutionRow = sketchEl?.querySelector<HTMLElement>("#code-fixed-resolution-row");
   const fixedResolution = sketchEl?.querySelector<HTMLSelectElement>("#code-fixed-resolution");
   const sketchAspect = sketchEl?.querySelector<HTMLSelectElement>("#code-sketch-aspect");
+  const durationInput = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-duration");
+  const fadeEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-fade-enabled");
+  const fadeInInput = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-fade-in");
+  const fadeOutInput = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-fade-out");
+  const fadeInRow = sketchEl?.querySelector<HTMLElement>("#code-sketch-fade-in-row");
+  const fadeOutRow = sketchEl?.querySelector<HTMLElement>("#code-sketch-fade-out-row");
   const downsampleWarning = sketchEl?.querySelector<HTMLElement>("#code-downsample-warning");
   const downsampleResolution = sketchEl?.querySelector<HTMLElement>("#code-downsample-resolution");
   const twoPassEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-two-pass-enabled");
@@ -536,7 +544,7 @@ export async function setupCodePanel(
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !downsampleWarning || !downsampleResolution || !twoPassEnabled || !frameFeedbackEnabled) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !durationInput || !fadeEnabled || !fadeInInput || !fadeOutInput || !fadeInRow || !fadeOutRow || !downsampleWarning || !downsampleResolution || !twoPassEnabled || !frameFeedbackEnabled) {
     return null;
   }
   const renderSettings = [...sketchEl.children];
@@ -2253,6 +2261,26 @@ export async function setupCodePanel(
   const renderSketchView = () => {
     const renderRoot = sketchEl;
     const state = host.renderSettings();
+    const playback = host.playbackSettings();
+    durationInput.value = String(playback.duration);
+    fadeEnabled.checked = playback.fadeInOut;
+    fadeInInput.value = String(playback.fadeInDuration);
+    fadeOutInput.value = String(playback.fadeOutDuration);
+    fadeInRow.hidden = !playback.fadeInOut;
+    fadeOutRow.hidden = !playback.fadeInOut;
+    const playbackChanged = (settings: Partial<SketchPlaybackSettings>) => {
+      host.setPlaybackSettings(settings);
+      renderSettingsDirty = true;
+      syncSketchActions();
+    };
+    durationInput.oninput = () => { if (durationInput.value !== "" && Number.isFinite(durationInput.valueAsNumber)) playbackChanged({ duration: durationInput.valueAsNumber }); };
+    fadeInInput.oninput = () => { if (fadeInInput.value !== "" && Number.isFinite(fadeInInput.valueAsNumber)) playbackChanged({ fadeInDuration: fadeInInput.valueAsNumber }); };
+    fadeOutInput.oninput = () => { if (fadeOutInput.value !== "" && Number.isFinite(fadeOutInput.valueAsNumber)) playbackChanged({ fadeOutDuration: fadeOutInput.valueAsNumber }); };
+    fadeEnabled.onchange = () => {
+      playbackChanged({ fadeInOut: fadeEnabled.checked });
+      fadeInRow.hidden = !fadeEnabled.checked;
+      fadeOutRow.hidden = !fadeEnabled.checked;
+    };
     mainDownsample.value = String(state.mainDownsample);
     downsampleEnabled.checked = state.downsampleOverridden;
     mainDownsample.disabled = !downsampleEnabled.checked;

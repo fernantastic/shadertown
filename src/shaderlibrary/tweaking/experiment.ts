@@ -1,3 +1,4 @@
+import { normalizeSketchPlayback } from "../sketchSettings";
 import { createTweaks, Float } from "../thirdparty/tweaks/tweaks/tweaks";
 import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
 import type { Experiment } from "../Experiment";
@@ -124,6 +125,8 @@ export async function configureUniformGroup(
   if (!preserveExisting) {
     tweaks.dataTimelines = (file?.baseline?.timelines ?? []).slice();
     tweaks.sketchAspect = file?.baseline?.aspect ?? null;
+    tweaks.playbackSettings = normalizeSketchPlayback(file?.baseline);
+    canvas.playbackSettings = tweaks.playbackSettings;
     tweaks.sketchDownsample = file?.baseline?.downsample ?? null;
     tweaks.sketchTwoPass = file?.baseline?.twoPass ?? false;
     tweaks.sketchFrameFeedback = file?.baseline?.frameFeedback ?? false;

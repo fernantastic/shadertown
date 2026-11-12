@@ -1,3 +1,4 @@
+import { normalizeSketchPlayback } from "../sketchSettings";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
 import type { TweakSource } from "../Experiment";
@@ -37,6 +38,8 @@ export function setVersions(
 export async function loadTweaksFile(tweaks: Tweaking, id: string): Promise<void> {
   if (!id) return;
   const data = await tweaksFileFor(id);
+  tweaks.playbackSettings = normalizeSketchPlayback(data?.baseline);
+  tweaks.canvas.playbackSettings = tweaks.playbackSettings;
 
   const applyBaseline = (group: TweakGroup, base?: Record<string, any>) => {
     if (!base) return;
@@ -153,6 +156,7 @@ export function tweaksFilePayload(
         ? tweaks.mainVariation
         : tweaks.presetVersion,
     baseline: {
+      ...tweaks.playbackSettings,
       sketch: nestFlat(dumpBaseline(tweaks.valuesGroup)),
       passes: nestFlat(dumpBaseline(tweaks.passesGroup)),
       // Which timelines exist is sketch-scoped, so it rides in the baseline

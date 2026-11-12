@@ -42,3 +42,4 @@ extensions/**/target/
 extensions/**/Cargo.lock
 
 /playwright/export-regression/
+/playwright/audio-playback/

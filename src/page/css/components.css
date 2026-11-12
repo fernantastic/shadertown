@@ -2280,9 +2280,6 @@ button.icon-card:focus-visible {
   #viewer-panel input { background:var(--viewer-control); color:var(--viewer-text); border:0; border-radius:var(--viewer-radius); height:var(--viewer-row); padding:var(--viewer-padding); font:inherit; }
   #viewer-panel input[type=number] { font-family:var(--viewer-mono); appearance:textfield; }
   #viewer-panel input::-webkit-inner-spin-button { appearance:none; }
-  #viewer-panel input[type=range] { appearance:none; margin:0; cursor:ew-resize; }
-  #viewer-panel input[type=range]::-webkit-slider-thumb { appearance:none; width:2px; height:19px; border-radius:var(--viewer-radius); background:var(--viewer-text); }
-  #viewer-panel input[type=range]::-moz-range-thumb { width:2px; height:19px; border:0; background:var(--viewer-text); }
 }
 
 .monaco-editor .code-folding-hidden {
@@ -2333,4 +2330,74 @@ button.icon-card:focus-visible {
 #dev-panel .gui_root .audio_picker .texture_actions > .ui_button {
     flex: 0 0 2lh;
     aspect-ratio: 1;
+}
+
+input[type="range"] {
+    appearance: none;
+    height: var(--header-height, var(--viewer-row));
+    padding: 0 var(--slider-padding) !important;
+    border: 0;
+    border-radius: var(--radius, var(--viewer-radius));
+    background-color: var(--viewer-control, var(--panel-color));
+    color: var(--viewer-text, var(--text-color));
+}
+
+input[type="range"]:not(:disabled):hover {
+    cursor: pointer;
+}
+
+input[type="range"]:not(:disabled):active {
+    cursor: grabbing;
+}
+
+input[type="range"]:hover,
+input[type="range"]:focus-visible {
+    --slider-marker: linear-gradient(var(--muted-color, var(--viewer-text)), var(--muted-color, var(--viewer-text)));
+    background-image: var(--slider-marker), var(--slider-marker), var(--slider-marker);
+    background-size: var(--slider-marker-width) calc(var(--slider-thumb-width) * 3);
+    background-position: 25% center, center center, 75% center;
+    background-repeat: no-repeat;
+    background-origin: content-box;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--slider-thumb-width);
+    height: var(--slider-thumb-height);
+    border: 0;
+    border-radius: var(--slider-marker-width);
+    background-color: currentColor;
+}
+
+input[type="range"]::-moz-range-thumb {
+    width: var(--slider-thumb-width);
+    height: var(--slider-thumb-height);
+    border: 0;
+    border-radius: var(--slider-marker-width);
+    background-color: currentColor;
+}
+
+input[type="range"]::-moz-range-track {
+    background: transparent;
+    border: 0;
+}
+
+.playback-start {
+    font-size: 40cqh;
+    line-height: 1;
+}
+
+#timecontrols-seek {
+    background-image: linear-gradient(currentColor, currentColor), var(--slider-marker, none), var(--slider-marker, none), var(--slider-marker, none);
+    background-size: 100% var(--slider-marker-width), var(--slider-marker-width) calc(var(--slider-thumb-width) * 3), var(--slider-marker-width) calc(var(--slider-thumb-width) * 3), var(--slider-marker-width) calc(var(--slider-thumb-width) * 3);
+    background-position: center, 25% center, center, 75% center;
+    background-repeat: no-repeat;
+    background-origin: content-box;
+}
+
+#timecontrols-panel > button {
+    border: 0;
+    background: transparent;
+    color: var(--text-color, var(--viewer-text));
+    cursor: pointer;
 }

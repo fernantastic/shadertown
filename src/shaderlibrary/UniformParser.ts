@@ -121,6 +121,7 @@ export function groupHasUniform(
  */
 export const BUILTIN_UNIFORMS = [
   "u_time",
+  "u_duration",
   "u_resolution",
   "u_aspect",
   "u_pixelScale",

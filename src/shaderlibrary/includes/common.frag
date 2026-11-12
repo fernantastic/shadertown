@@ -155,6 +155,7 @@ const int MOUSE_FORWARD = 4;
 
 // Shader time in seconds.
 uniform float u_time;
+uniform float u_duration;
 // Current pass width and height in pixels.
 uniform vec2 u_resolution;
 // Pointer position normalized from 0 to 1, measured from the bottom-left.
@@ -338,6 +339,8 @@ struct AudioHelper {
     float beat;
     float beatPhase;
     float beatPulse;
+    float duration;
+    float currentTime;
 };
 
 AudioHelper read_audio_data(sampler2D audio_sampler) {
@@ -345,8 +348,9 @@ AudioHelper read_audio_data(sampler2D audio_sampler) {
     vec3 bands = texelFetch(audio_sampler, ivec2(1, 0), 0).gba;
     vec3 state = texelFetch(audio_sampler, ivec2(2, 0), 0).gba;
     vec3 timing = texelFetch(audio_sampler, ivec2(3, 0), 0).gba;
+    vec2 playback = texelFetch(audio_sampler, ivec2(4, 0), 0).gb;
     return AudioHelper(levels.x, levels.y, levels.z, bands.x, bands.y, bands.z,
-        state.x, state.y, state.z, timing.x, timing.y, timing.z);
+        state.x, state.y, state.z, timing.x, timing.y, timing.z, playback.x, playback.y);
 }
 
 float audio_spectrum(sampler2D audio_sampler, float position) {

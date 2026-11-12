@@ -30,6 +30,8 @@ struct AudioHelper {
     float beat;
     float beatPhase;
     float beatPulse;
+    float duration;
+    float currentTime;
 };
 ```
 
@@ -47,6 +49,8 @@ struct AudioHelper {
 | `beat` | 0 and above | Continuous beat position, starting at 0. |
 | `beatPhase` | 0 up to 1 (exclusive) | Position within the current beat. |
 | `beatPulse` | 0 to 1 | 1 at each beat, followed by a short decay. |
+| `duration` | 0 and above | File duration in seconds; 0 for microphone input or while unknown. |
+| `currentTime` | 0 to `duration` | File position in seconds, following seeking and looping; 0 for microphone input or while duration is unknown. |
 
 ## Waveform
 

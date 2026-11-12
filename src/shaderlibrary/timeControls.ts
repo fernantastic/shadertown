@@ -1,0 +1,118 @@
+interface TimeControls {
+  icons?: boolean;
+  audioKey?(): string | null;
+  time(): number;
+  duration(): number;
+  playing(): boolean;
+  seek(time: number): void;
+  togglePlaying(): void;
+  fullscreen(): boolean;
+  toggleFullscreen(): void;
+  muted(): boolean;
+  toggleMuted(): void;
+  canFullscreen(): boolean;
+}
+
+export function setupTimeControls(controls: TimeControls): () => void {
+  const panel = document.getElementById("timecontrols-panel");
+  if (!panel) return () => {};
+  const button = (id: string) => panel.querySelector<HTMLButtonElement>(`#timecontrols-${id}`)!;
+  const restart = button("restart");
+  const play = button("play");
+  const fullscreen = button("fullscreen");
+  const mute = button("mute");
+  const seek = panel.querySelector<HTMLInputElement>("#timecontrols-seek")!;
+  const output = panel.querySelector<HTMLOutputElement>("#timecontrols-time")!;
+  let dragging = false;
+  let audioKey: string | null = null;
+  let waitingForStart = false;
+  const start = document.createElement("button");
+  start.type = "button";
+  start.className = "playback-start";
+  start.textContent = "\u25b6";
+  start.setAttribute("aria-label", "Start playback");
+  start.hidden = true;
+  if (controls.audioKey) document.getElementById("canvas")?.parentElement?.append(start);
+  start.addEventListener("click", () => { if (!controls.playing()) controls.togglePlaying(); });
+  restart.addEventListener("click", () => controls.seek(0));
+  play.addEventListener("click", controls.togglePlaying);
+  fullscreen.addEventListener("click", controls.toggleFullscreen);
+  mute.addEventListener("click", controls.toggleMuted);
+  const pauseForSeek = () => {
+    if (controls.playing()) controls.togglePlaying();
+  };
+  seek.addEventListener("pointerdown", () => {
+    dragging = true;
+    pauseForSeek();
+  });
+  window.addEventListener("pointerup", () => { dragging = false; });
+  window.addEventListener("pointercancel", () => { dragging = false; });
+  seek.addEventListener("input", () => {
+    const time = seek.valueAsNumber;
+    pauseForSeek();
+    controls.seek(time);
+  });
+  window.addEventListener("keydown", event => {
+    if (event.code !== "Space" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !panel.getClientRects().length) return;
+    const target = event.target;
+    if (target instanceof Element) {
+      if (target !== seek && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor")) return;
+      if (target.closest("button, a, [role=button], dialog") && !panel.contains(target)) return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) controls.togglePlaying();
+  }, { capture: true });
+  const label = (element: HTMLButtonElement, text: string) => {
+    if (element.title === text) return;
+    element.title = text;
+    element.setAttribute("aria-label", text);
+  };
+  const format = (time: number) => `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
+  return () => {
+    const nextAudioKey = controls.audioKey?.() ?? null;
+    if (nextAudioKey && nextAudioKey !== audioKey) {
+      audioKey = nextAudioKey;
+      waitingForStart = true;
+      if (controls.playing()) controls.togglePlaying();
+      controls.seek(0);
+    }
+    if (controls.playing()) waitingForStart = false;
+    start.hidden = !waitingForStart || !nextAudioKey;
+    const duration = controls.duration();
+    const time = Math.max(0, controls.time());
+    seek.max = String(duration);
+    if (!dragging) seek.value = String(Math.min(time, duration));
+    const text = `${format(time)} / ${format(duration)}`;
+    if (output.textContent !== text) output.textContent = text;
+    seek.setAttribute("aria-valuetext", text);
+    const playing = controls.playing();
+    const playLabel = playing ? "Pause playback" : "Play playback";
+    if (play.title !== playLabel) {
+      label(play, playLabel);
+      const icon = play.querySelector<HTMLElement>("span")!;
+      if (playing) {
+        delete icon.dataset.icon;
+        icon.textContent = "\u275a\u275a";
+      } else {
+        if (controls.icons === false) {
+          delete icon.dataset.icon;
+          icon.textContent = "\u25b6";
+        } else {
+          icon.dataset.icon = "symbol play";
+          icon.textContent = "";
+        }
+      }
+    }
+    label(fullscreen, controls.fullscreen() ? "Exit fullscreen" : "Fullscreen");
+    fullscreen.disabled = !controls.canFullscreen();
+    const muted = controls.muted();
+    label(mute, muted ? "Unmute audio" : "Mute audio");
+    mute.setAttribute("aria-pressed", String(muted));
+    if (controls.icons === false) {
+      const icon = mute.querySelector<HTMLElement>("span")!;
+      delete icon.dataset.icon;
+      icon.textContent = muted ? "\u00d7" : "\u266a";
+    } else mute.querySelector<HTMLElement>("span")!.dataset.icon = muted ? "symbol audio sound volume music down" : "symbol audio sound volume music";
+  };
+}
