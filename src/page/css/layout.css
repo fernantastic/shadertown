@@ -2285,7 +2285,7 @@ body.online-readonly #code-save-sketch {
   html:has(.export-viewer), .export-viewer { width:100%; height:100%; margin:0; overflow:hidden; background:#000; }
   .export-viewer { display:flex; }
   #viewer-stage { display:flex; flex:1; min-width:0; align-items:center; justify-content:center; height:100%; }
-  #viewer-stage canvas { display:block; max-width:100%; max-height:100%; object-fit:contain; touch-action:none; }
+  #viewer-stage canvas { display:block; width:100%; height:100%; min-width:0; object-fit:contain; touch-action:none; }
   #viewer-panel { box-sizing:border-box; flex:0 0 min(var(--viewer-width), 75vw); width:min(var(--viewer-width), 75vw); height:100%; padding:var(--viewer-padding); overflow:auto; }
   #viewer-panel header { display:flex; justify-content:space-between; }
   #viewer-panel.floating, #viewer-panel.collapsed { position:fixed; right:1rem; top:0; height:auto; max-height:100%; }

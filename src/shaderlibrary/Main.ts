@@ -1,3 +1,4 @@
+import { sketchFrameSize } from "./utils/sketchFraming";
 import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
 import { Audio } from "./Audio";
@@ -394,12 +395,7 @@ function applySketchAspect(ratio: number | null): void {
   }
   const box = shaderCanvas.canvasEl.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
-  const availW = Math.max(1, Math.round((box.width || 1280) * dpr));
-  const availH = Math.max(1, Math.round((box.height || 720) * dpr));
-  // Largest box of this aspect that fits the space available.
-  const width = Math.min(availW, Math.round(availH * ratio));
-  const height = Math.round(width / ratio);
-  shaderCanvas.setCaptureSize({ width, height });
+  shaderCanvas.setCaptureSize(sketchFrameSize(box.width || 1280, box.height || 720, ratio, dpr));
   shaderCanvas.setCaptureViewport(null);
   parent?.classList.add("letterboxed");
 }
