@@ -1199,6 +1199,28 @@ export class ShaderCanvas {
     }
   }
 
+  async prepareCaptureAudio(duration: number, signal?: { cancelled: boolean }) {
+    const prepared: Awaited<ReturnType<AudioTextureSource["captureAudio"]>>[] = [];
+    let failed = false;
+    let failure: unknown;
+    const preparation = { get cancelled() { return failed || !!signal?.cancelled; } };
+    const results = await Promise.allSettled([...this.audioTextures.values()].filter(source => source.key).map(async source => {
+      try {
+        prepared.push(await source.captureAudio(duration, preparation));
+      } catch (error) {
+        if (!failed) failure = error;
+        failed = true;
+        throw error;
+      }
+    }));
+    const rejected = results.find(result => result.status === "rejected");
+    if (rejected?.status === "rejected") {
+      for (const audio of prepared) audio.restore();
+      throw failure;
+    }
+    return prepared;
+  }
+
   async prepareUrlMedia(time: number): Promise<void> {
     this.audioPlaying = false;
     await Promise.all(this._urlMediaLoads.values());

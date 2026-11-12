@@ -14,6 +14,8 @@
  */
 
 import {
+  AudioBufferSource,
+  canEncodeAudio,
   BufferTarget,
   CanvasSource,
   Mp4OutputFormat,
@@ -21,6 +23,7 @@ import {
   QUALITY_HIGH,
   WebMOutputFormat,
 } from "mediabunny";
+import { sketchPlaybackFade } from "../sketchSettings";
 import { GIFEncoder, applyPalette, quantize } from "gifenc";
 import type { ShaderCanvas } from "../ShaderCanvas";
 import type { SnapshotTimeline } from "../tweaking/timeline/SnapshotTimeline";
@@ -108,6 +111,8 @@ export interface CaptureSettings {
   fps: number;
   /** Bits per second. 0 means "let the encoder choose a high quality". */
   bitrate: number;
+  audioFormat: "auto" | "aac" | "opus";
+  audioBitrate: number;
   crop: CropMode;
   cropCustomized: boolean;
   /**
@@ -139,6 +144,8 @@ export const DEFAULT_SETTINGS: CaptureSettings = {
   length: 2 * Math.PI,
   fps: 60,
   bitrate: 40_000_000,
+  audioFormat: "auto",
+  audioBitrate: 192_000,
   crop: "stretch",
   cropCustomized: false,
   referenceAspect: 16 / 9,
@@ -498,23 +505,8 @@ export async function captureToMp4(
   canvas.captureFullRes = settings.fullRes;
   canvas.resetFrameFeedback();
 
-  const webm = settings.videoFormat === "webm";
-  const output = new Output({
-    format: webm ? new WebMOutputFormat() : new Mp4OutputFormat(),
-    target: new BufferTarget(),
-  });
-
-  void size;
-  const source = new CanvasSource(canvas.canvasEl, {
-    // VP9 for WebM, H.264 for MP4 — each container's usual codec, so the file
-    // plays everywhere the container does.
-    codec: webm ? "vp9" : "avc",
-    bitrate: settings.bitrate || QUALITY_HIGH,
-    onEncodedPacket: webm ? undefined : (_, meta) => repairAvcDescription(meta),
-  });
-  output.addVideoTrack(source, { frameRate: settings.fps });
-  await output.start();
-
+  const audio: Awaited<ReturnType<ShaderCanvas["prepareCaptureAudio"]>> = [];
+  let output: Output | null = null;
   const timelines = hooks.timelines().filter((tl) => tl.applied);
   // Remember where each timeline was, so a capture does not leave the sketch
   // parked at the end of the clip.
@@ -522,6 +514,40 @@ export async function captureToMp4(
   for (const { tl } of restore) tl.stopPlay();
 
   try {
+    canvas.pauseUrlMedia();
+    hooks.onProgress?.(0, total);
+    audio.push(...await canvas.prepareCaptureAudio(total / settings.fps, signal));
+    const webm = settings.videoFormat === "webm";
+    const audioBitrate = settings.audioBitrate || 192_000;
+    let audioCodec: "aac" | "opus" | undefined;
+    if (audio.length) {
+      const codecs: Array<"aac" | "opus"> = settings.audioFormat && settings.audioFormat !== "auto" ? [settings.audioFormat] : webm ? ["opus"] : ["aac", "opus"];
+      for (const codec of codecs) {
+        if (webm && codec !== "opus") continue;
+        if (await canEncodeAudio(codec, { numberOfChannels: 2, sampleRate: 48000, bitrate: audioBitrate })) { audioCodec = codec; break; }
+      }
+      if (!audioCodec) {
+        throw new Error("This browser cannot encode the selected audio format in this video container. Try Auto audio format or another browser.");
+      }
+    }
+    output = new Output({
+      format: webm ? new WebMOutputFormat() : new Mp4OutputFormat(),
+      target: new BufferTarget(),
+    });
+
+    void size;
+    const source = new CanvasSource(canvas.canvasEl, {
+      // VP9 for WebM, H.264 for MP4 — each container's usual codec, so the file
+      // plays everywhere the container does.
+      codec: webm ? "vp9" : "avc",
+      bitrate: settings.bitrate || QUALITY_HIGH,
+      onEncodedPacket: webm ? undefined : (_, meta) => repairAvcDescription(meta),
+    });
+    output.addVideoTrack(source, { frameRate: settings.fps });
+    const soundtrack = audioCodec ? new AudioBufferSource({ codec: audioCodec, bitrate: audioBitrate }) : null;
+    if (soundtrack) output.addAudioTrack(soundtrack);
+    const channels = audio.map(source => Array.from({ length: source.buffer.numberOfChannels }, (_, channel) => source.buffer.getChannelData(channel)));
+    await output.start();
     for (let frame = 0; frame < total; frame++) {
       if (signal?.cancelled) break;
 
@@ -534,9 +560,34 @@ export async function captureToMp4(
 
       await hooks.renderFrame();
       await source.add(seconds, 1 / settings.fps);
+      if (soundtrack) {
+        const start = Math.round(frame * 48000 / settings.fps);
+        const end = Math.round((frame + 1) * 48000 / settings.fps);
+        const mixed = new AudioBuffer({ numberOfChannels: 2, sampleRate: 48000, length: end - start });
+        for (let channel = 0; channel < 2; channel++) {
+          const samples = mixed.getChannelData(channel);
+          for (let sample = 0; sample < samples.length; sample++) {
+            const time = (start + sample) / 48000;
+            let value = 0;
+            for (let track = 0; track < audio.length; track++) {
+              const { buffer, loop } = audio[track];
+              const position = time * buffer.sampleRate;
+              if (!loop && position >= buffer.length) continue;
+              const index = Math.floor(position) % buffer.length;
+              const next = loop ? (index + 1) % buffer.length : Math.min(index + 1, buffer.length - 1);
+              const data = channels[track][Math.min(channel, channels[track].length - 1)];
+              value += data[index] + (data[next] - data[index]) * (position - Math.floor(position));
+            }
+            samples[sample] = Math.max(-1, Math.min(1, value * sketchPlaybackFade(time, canvas.playbackSettings)));
+          }
+        }
+        await soundtrack.add(mixed);
+      }
       hooks.onProgress?.(frame + 1, total);
     }
 
+    soundtrack?.close();
+    source.close();
     await output.finalize();
     const buffer = (output.target as BufferTarget).buffer;
     if (!buffer) throw new Error("Encoding produced no data.");
@@ -544,6 +595,8 @@ export async function captureToMp4(
       type: webm ? "video/webm" : "video/mp4",
     });
   } finally {
+    for (const source of audio) source.restore();
+    if (output?.state === "started") await output.cancel();
     canvas.captureFullRes = false;
     for (const { tl, t, playing } of restore) {
       tl.setTime(t);

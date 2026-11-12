@@ -2353,11 +2353,6 @@ input[type="range"]:not(:disabled):active {
 input[type="range"]:hover,
 input[type="range"]:focus-visible {
     --slider-marker: linear-gradient(var(--muted-color, var(--viewer-text)), var(--muted-color, var(--viewer-text)));
-    background-image: var(--slider-marker), var(--slider-marker), var(--slider-marker);
-    background-size: var(--slider-marker-width) calc(var(--slider-thumb-width) * 3);
-    background-position: 25% center, center center, 75% center;
-    background-repeat: no-repeat;
-    background-origin: content-box;
 }
 
 input[type="range"]::-webkit-slider-thumb {
@@ -2387,7 +2382,8 @@ input[type="range"]::-moz-range-track {
     line-height: 1;
 }
 
-#timecontrols-seek {
+input[type="range"],
+.gui_root input[type="range"].range_input {
     background-image: linear-gradient(currentColor, currentColor), var(--slider-marker, none), var(--slider-marker, none), var(--slider-marker, none);
     background-size: 100% var(--slider-marker-width), var(--slider-marker-width) calc(var(--slider-thumb-width) * 3), var(--slider-marker-width) calc(var(--slider-thumb-width) * 3), var(--slider-marker-width) calc(var(--slider-thumb-width) * 3);
     background-position: center, 25% center, center, 75% center;

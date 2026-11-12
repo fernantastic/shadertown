@@ -337,7 +337,8 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
-        shaderCanvas.resumeUrlMedia();
+        if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
+        else shaderCanvas.pauseUrlMedia();
       }
     },
 
@@ -368,7 +369,8 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
-        shaderCanvas.resumeUrlMedia();
+        if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
+        else shaderCanvas.pauseUrlMedia();
       }
     },
   };

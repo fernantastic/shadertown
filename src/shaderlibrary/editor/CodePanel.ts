@@ -1823,13 +1823,17 @@ export async function setupCodePanel(
       if (Math.abs(p.seconds - settings.length) < 1e-3) o.selected = true;
       preset.appendChild(o);
     }
+    const sketchDuration = document.createElement("option");
+    sketchDuration.value = "sketch-duration";
+    sketchDuration.textContent = "Sketch Duration";
+    preset.appendChild(sketchDuration);
     preset.disabled = isStill;
     preset.title =
       "Multiples of \u03c0 loop seamlessly for anything driven by sin/cos of u_time";
     preset.addEventListener("change", () => {
       if (!preset.value) return;
       autoLength = false;
-      settings.length = parseFloat(preset.value);
+      settings.length = preset.value === "sketch-duration" ? host.playbackSettings().duration : parseFloat(preset.value);
       apply();
     });
     pairedRow("seconds", length, preset);
@@ -1917,6 +1921,7 @@ export async function setupCodePanel(
     }
     videoFormat.addEventListener("change", () => {
       settings.videoFormat = videoFormat.value as CaptureSettings["videoFormat"];
+      if (settings.videoFormat === "webm" && settings.audioFormat === "aac") settings.audioFormat = "auto";
       apply();
     });
     row("video format", videoFormat, advanced);
@@ -1941,6 +1946,31 @@ export async function setupCodePanel(
       apply();
     });
     row("video bitrate", bitrate, advanced);
+
+    const audioFormat = document.createElement("select");
+    audioFormat.className = "code-sketch-input";
+    for (const [value, label] of [["auto", "Auto (AAC / Opus)"], ["aac", "AAC"], ["opus", "Opus"]]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      option.disabled = value === "aac" && settings.videoFormat === "webm";
+      option.selected = value === settings.audioFormat;
+      audioFormat.append(option);
+    }
+    audioFormat.addEventListener("change", () => { settings.audioFormat = audioFormat.value as CaptureSettings["audioFormat"]; apply(); });
+    row("audio format", audioFormat, advanced);
+
+    const audioBitrate = document.createElement("select");
+    audioBitrate.className = "code-sketch-input";
+    for (const value of [96_000, 128_000, 192_000, 256_000, 320_000]) {
+      const option = document.createElement("option");
+      option.value = String(value);
+      option.textContent = `${value / 1000} kbps`;
+      option.selected = value === settings.audioBitrate;
+      audioBitrate.append(option);
+    }
+    audioBitrate.addEventListener("change", () => { settings.audioBitrate = Number(audioBitrate.value); apply(); });
+    row("audio bitrate", audioBitrate, advanced);
 
     const stillFormat = document.createElement("select");
     stillFormat.className = "code-sketch-input";
@@ -2202,8 +2232,8 @@ export async function setupCodePanel(
       );
     } catch (err) {
       setStatus(
-        `capture failed: ${err instanceof Error ? err.message : String(err)}`,
-        "error",
+        recording?.cancelled ? "capture cancelled" : `capture failed: ${err instanceof Error ? err.message : String(err)}`,
+        recording?.cancelled ? "ok" : "error",
       );
     } finally {
       recording = null;

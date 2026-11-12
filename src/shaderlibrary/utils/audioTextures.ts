@@ -218,6 +218,48 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       })();
     }
 
+    async captureAudio(duration: number, signal?: { cancelled: boolean }): Promise<{ buffer: AudioBuffer; loop: boolean; restore(): void }> {
+      await this.start();
+      if (signal?.cancelled) throw new DOMException("Capture cancelled", "AbortError");
+      if (this.key !== "microphone") {
+        await this.analysisLoad;
+        if (!this.decodedAudio || this.analysisError) throw new Error(`Unable to decode audio for ${this.uniformName}. Check the source URL and its CORS permissions.`);
+        return { buffer: this.decodedAudio, loop: this.settings.loop, restore() {} };
+      }
+      if (!this.stream?.active || !this.context) throw new Error(`Microphone input is unavailable for ${this.uniformName}.`);
+      const mimeType = ["audio/webm;codecs=opus", "audio/mp4"].find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(this.stream, mimeType ? { mimeType } : undefined);
+      const chunks: Blob[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let cancellation: ReturnType<typeof setInterval> | undefined;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+          recorder.onerror = () => reject(new Error(`Microphone recording failed for ${this.uniformName}.`));
+          recorder.onstop = () => resolve();
+          recorder.onstart = () => {
+            timer = setTimeout(() => { if (recorder.state !== "inactive") recorder.stop(); }, duration * 1000);
+          };
+          cancellation = setInterval(() => { if ((signal?.cancelled || this.disposed) && recorder.state !== "inactive") recorder.stop(); }, 50);
+          recorder.start();
+        });
+      } finally {
+        clearTimeout(timer);
+        clearInterval(cancellation);
+        if (recorder.state !== "inactive") recorder.stop();
+      }
+      if (signal?.cancelled || this.disposed) throw new DOMException("Capture cancelled", "AbortError");
+      const buffer = await this.context.decodeAudioData(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
+      const previous = this.audioWindow;
+      this.audioWindow = new Window(buffer);
+      this.sampledTime = null;
+      return {
+        buffer,
+        loop: false,
+        restore: () => { this.audioWindow = previous; this.sampledTime = null; },
+      };
+    }
+
     async preparePaused(time: number): Promise<void> {
       await this.analysisLoad;
       if (!this.disposed) this.update(time, false);
@@ -274,7 +316,8 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const active = this.enabled && !ended && (offline || this.context?.state === "running" && (this.key === "microphone" ? this.stream?.active : this.media && this.media.readyState >= 2));
       const position = this.position();
       if (!active) this.sampledTime = null;
-      const sampled = offline && (this.sampledTime !== position || this.sampledLoop !== this.settings.loop);
+      const loop = this.key !== "microphone" && this.settings.loop;
+      const sampled = offline && (this.sampledTime !== position || this.sampledLoop !== loop);
       let volume = active ? this.pixels[1] : 0;
       let peak = active ? this.pixels[3] : 0;
       let bass = active ? this.pixels[5] : 0;
@@ -283,9 +326,9 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       let brightness = active ? this.pixels[9] : 0;
       if (active && this.analyser && (playing || sampled)) {
         if (sampled) {
-          this.audioWindow!.sample(position, this.settings.loop, this.waveform, this.frequency, this.magnitudes, this.analyser.minDecibels, this.analyser.maxDecibels);
+          this.audioWindow!.sample(position, loop, this.waveform, this.frequency, this.magnitudes, this.analyser.minDecibels, this.analyser.maxDecibels);
           this.sampledTime = position;
-          this.sampledLoop = this.settings.loop;
+          this.sampledLoop = loop;
         } else {
           this.analyser.getByteFrequencyData(this.frequency);
           this.analyser.getFloatFrequencyData(this.magnitudes);

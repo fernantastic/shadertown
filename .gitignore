@@ -43,3 +43,5 @@ extensions/**/Cargo.lock
 
 /playwright/export-regression/
 /playwright/audio-playback/
+
+/playwright/audio-capture/
