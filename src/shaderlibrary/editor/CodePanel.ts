@@ -1045,6 +1045,11 @@ export async function setupCodePanel(
     files = allFiles.filter((f) => reached.has(f.path));
   };
 
+  const canSaveOriginal = () => {
+    const metadata = host.onlineMetadata();
+    return !host.publicViewer() && (!metadata || metadata.editable && !metadata.historical);
+  };
+
   /** Save and reset only mean something when the buffer differs from disk. */
   const syncActions = () => {
     const dirty = !!active?.dirty;
@@ -1054,9 +1059,9 @@ export async function setupCodePanel(
     compileBtn.title = compileBtn.disabled
       ? "No changes to compile"
       : "Recompile now (Cmd/Ctrl+Enter)";
-    saveBtn.disabled = !dirty;
+    saveBtn.disabled = !dirty || !canSaveOriginal();
     resetBtn.disabled = !dirty;
-    saveBtn.title = dirty ? "Save code" : "No changes to save";
+    saveBtn.title = !canSaveOriginal() ? "Fork this shader to save changes" : dirty ? "Save code" : "No changes to save";
     resetBtn.title = dirty
       ? "Discard edits and reload this file from disk"
       : "No changes to discard";
@@ -1070,8 +1075,10 @@ export async function setupCodePanel(
     saveSketchTab?.classList.toggle("dirty", dirty);
     revertSketchTab?.classList.toggle("dirty", dirty);
     if (saveSketchTab) {
-      saveSketchTab.disabled = sketchSaving || !dirty;
-      saveSketchTab.title = sketchSaving
+      saveSketchTab.disabled = sketchSaving || !dirty || !canSaveOriginal();
+      saveSketchTab.title = !canSaveOriginal()
+        ? "Fork this shader to save changes"
+        : sketchSaving
         ? "Saving shader files, variations, and sketch settings"
         : dirty
           ? "Save shader files, variations, and sketch settings"
@@ -1156,7 +1163,7 @@ export async function setupCodePanel(
     backSaved.onclick = () => void host.openSavedSketch();
 
     if (saveSketchTab) {
-      saveSketchTab.hidden = !canManageSettings;
+      saveSketchTab.hidden = !canManageSettings || !canSaveOriginal();
       saveSketchTab.onclick = () => void saveSketch();
     }
     if (revertSketchTab) {
@@ -1205,8 +1212,7 @@ export async function setupCodePanel(
       btn.className = "code-tab";
       btn.textContent = file.label;
       btn.title = file.path;
-      const permissions = host.onlineMetadata();
-      if (file.kind === "include" || host.publicViewer() || permissions && (!permissions.editable || permissions.historical)) btn.classList.add("read-only");
+      if (file.kind === "include" || host.publicViewer()) btn.classList.add("read-only");
       if (file === active && !sketchView) btn.classList.add("active");
       if (file.dirty) btn.classList.add("dirty");
       btn.addEventListener("click", () => void openFile(file));
@@ -1282,13 +1288,12 @@ export async function setupCodePanel(
     captureEl.hidden = true;
     editorParentEl.hidden = false;
     active = file;
-    const permissions = host.onlineMetadata();
-    editor.updateOptions({ readOnly: file.kind === "include" || host.publicViewer() || !!permissions && (!permissions.editable || permissions.historical) });
+    editor.updateOptions({ readOnly: file.kind === "include" || host.publicViewer() });
     editor.setModel(file.model);
     renderTabs();
     const metadata = host.onlineMetadata();
     const name = metadata?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
-    setStatus(metadata?.historical ? `viewing historical revision of ${String(name)}` : "");
+    setStatus(!canSaveOriginal() && !host.publicViewer() ? "Edits are local. Fork this shader to save them." : metadata?.historical ? `viewing historical revision of ${String(name)}` : "");
     if (pendingCompileError) setCompileError(pendingCompileError);
     setGraphCompileError(pendingGraphCompileError);
   };
@@ -1355,6 +1360,10 @@ export async function setupCodePanel(
   };
 
   const save = async (file: OpenFile): Promise<boolean> => {
+    if (!canSaveOriginal()) {
+      setStatus("Fork this shader to save changes.", "error");
+      return false;
+    }
     const content = file.model?.getValue() ?? "";
     try {
       if (host.runtimeSketchIndexSource()) {
@@ -2754,6 +2763,10 @@ export async function setupCodePanel(
   };
 
   const saveSketch = async (reloadForModeChange = true): Promise<boolean> => {
+    if (!canSaveOriginal()) {
+      setStatus("Fork this shader to save changes.", "error");
+      return false;
+    }
     if (host.runtimeSketchIndexSource()) {
       const saved = await saveSketchSettings(false, reloadForModeChange);
       if (saved) setStatus("");
@@ -2914,8 +2927,9 @@ export async function setupCodePanel(
     const discard = document.getElementById("unsaved-changes-discard") as HTMLButtonElement;
     const status = document.getElementById("unsaved-changes-status") as HTMLElement;
     const buttons = [keep, saveAndExit, discard];
-    status.hidden = true;
-    status.textContent = "";
+    saveAndExit.hidden = !canSaveOriginal();
+    status.hidden = canSaveOriginal();
+    status.textContent = canSaveOriginal() ? "" : "Fork this shader to save your edits before leaving.";
     navigationConfirmation = new Promise<boolean>((resolve) => {
       let settled = false;
       let saving = false;
@@ -3056,8 +3070,7 @@ export async function setupCodePanel(
     editor.focus();
   };
   const setPointPin = async (reference: PointReference, coordinates: [number, number] | null) => {
-    const metadata = host.onlineMetadata();
-    if (host.publicViewer() || metadata && (!metadata.editable || metadata.historical)) throw new Error("This source is read-only. Fork the sketch to change its code-defined pins.");
+    if (host.publicViewer()) throw new Error("This source is read-only.");
     if (coordinates?.some((value) => !Number.isFinite(value) || value < 0 || value > 1)) throw new Error("Point coordinates must be between 0 and 1.");
     const { model, marker } = await locatePoint(reference);
     scrubber.hide();

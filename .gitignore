@@ -45,3 +45,4 @@ extensions/**/Cargo.lock
 /playwright/audio-playback/
 
 /playwright/audio-capture/
+/playwright/fork-editing/
