@@ -44,7 +44,7 @@ export function createExportPlayback(config: any, dependencies: any, gl: WebGL2R
       start = performance.now() - time * 1000;
       for (const item of audio.values()) {
         item.source.update(time, playing);
-        if (playing && item.settings.source === "microphone") void item.source.start();
+        if (playing) void item.source.start();
       }
       sync();
     },

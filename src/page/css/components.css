@@ -2386,6 +2386,7 @@ input[type="range"]::-moz-range-track {
     border-radius: 0;
     font: inherit;
     font-size: var(--playback-start-font-size);
+    font-family: var(--font-main, var(--viewer-font));
     cursor: pointer;
 }
 

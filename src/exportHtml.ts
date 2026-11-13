@@ -145,8 +145,11 @@ function frame(now){gl.useProgram(program);const time=playback.tick(now);for(con
 
 export function sketchExportHtml(title: string, shader: string, tweaks: unknown, aspect: number | null, runtimePath = "player.js", textures: Record<string, { url: string; colorSpace?: string; hdr?: boolean; audio?: ReturnType<typeof audioSettings> }> = {}, externalIncludes = false): string {
   const payload = tweaks as TweaksFile;
-  const controls = new UniformParser(expandIncludes(shader)).metas.filter(meta => !meta.runtime);
-  const config = { controls, title, audioCount: new UniformParser(expandIncludes(shader)).textures.filter(texture => texture.name.startsWith("u_audio_")).length, playback: normalizeSketchPlayback(payload.baseline), duration: normalizeSketchPlayback(payload.baseline).duration, ...(externalIncludes ? { shaderPath: "shader.frag", includesPath: "includes/" } : { shader: expandIncludes(shader) }), saved: savedUniforms(expandIncludes(shader), payload), aspect: aspect ?? payload.baseline?.aspect ?? null, textures };
+  const parser = new UniformParser(expandIncludes(shader));
+  const controls = parser.metas.filter(meta => !meta.runtime);
+  const saved = savedUniforms(expandIncludes(shader), payload);
+  const audioCount = parser.textures.filter(texture => texture.name.startsWith("u_audio_") && audioSettings(textures[texture.name]?.audio ?? saved[texture.name]).source).length;
+  const config = { controls, title, audioCount, playback: normalizeSketchPlayback(payload.baseline), duration: normalizeSketchPlayback(payload.baseline).duration, ...(externalIncludes ? { shaderPath: "shader.frag", includesPath: "includes/" } : { shader: expandIncludes(shader) }), saved, aspect: aspect ?? payload.baseline?.aspect ?? null, textures };
   const json = JSON.stringify(config).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en">
