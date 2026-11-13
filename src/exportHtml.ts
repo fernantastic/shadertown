@@ -7,6 +7,7 @@ import { normalizeSketchPlayback, sketchPlaybackFade } from "./shaderlibrary/ske
 import { sketchFrameSize } from "./shaderlibrary/utils/sketchFraming";
 import { includeFiles } from "./shaderlibrary/ShaderCanvas";
 import gifDecoderSource from "virtual:export-gif-decoder";
+import audioReaderSource from "virtual:export-audio-reader";
 import { createExportGif } from "./exportGif";
 import viewerVariables from "./page/css/variables.css?raw";
 import viewerLayout from "./page/css/layout.css?raw";
@@ -90,11 +91,11 @@ function savedUniforms(shader: string, tweaks: TweaksFile): Record<string, unkno
 }
 
 export function sketchExportRuntime(): string {
-  return `${gifDecoderSource}\nwindow.restofusPlayer=async function(config){
+  return `${gifDecoderSource}\n${audioReaderSource}\nwindow.restofusPlayer=async function(config){
 const canvas=document.getElementById("canvas"),gl=canvas.getContext("webgl2");
 const interaction=(${createInteraction.toString()})(canvas,${JSON.stringify(KEY_CODES)});
 const {aspect,saved,textures}=config;
-const audioRuntime=(${createAudioRuntime.toString()})((${createAudioWindow.toString()})(),()=>{});
+const audioRuntime=(${createAudioRuntime.toString()})((${createAudioWindow.toString()})(),()=>{},restofusAudioReader.AudioReader);
 let shader=config.shader;
 if(config.shaderPath){
 const loaded=new Map();

@@ -110,7 +110,8 @@ try {
   await page.waitForFunction(time => Math.abs(window.__hatchi.canvas.time - time) < 0.02 && !window.__hatchi.canvas.audioPlaying, time);
   await page.waitForFunction(time => {
    const source = window.__hatchi.canvas.audioTextures.get('u_audio_music');
-   return !window.__hatchi.canvas.audioTransport.running && Math.abs(source.update()[18] - Math.min(time, source.decodedAudio.duration)) < 0.03;
+   const duration = source.reader?.duration || source.reader?.duration || Infinity;
+   return !window.__hatchi.canvas.audioTransport.running && Math.abs(source.update()[18] - Math.min(time, duration)) < 0.03 && (time >= duration && !source.settings.loop || source.windowTime === source.position());
   }, time);
  };
  await seek(0.1);
@@ -152,7 +153,7 @@ try {
  await page.waitForFunction(() => {
   const canvas = window.__hatchi.canvas;
   const source = canvas.audioTextures.get('u_audio_music');
-  return canvas.audioPlaying && canvas.audioTransport.running && source.scheduled && Math.abs(source.update()[18] - canvas.time % source.decodedAudio.duration) < 0.12;
+  return canvas.audioPlaying && canvas.audioTransport.running && source.scheduled && Math.abs(source.update()[18] - canvas.time % source.reader.duration) < 0.12;
  });
  await page.getByTitle('Pause the preview', { exact: true }).click();
  await page.waitForFunction(() => !window.__hatchi.canvas.audioTransport.running);

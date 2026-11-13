@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.BASE_URL ?? 'http://127.0.0.1:3002';
@@ -40,7 +40,9 @@ const open = async (browser, deniedPlay = false, suspended = false) => {
    createBufferSource() {
     const node = super.createBufferSource(), start = node.start.bind(node);
     node.start = (when, offset, duration) => {
-     window.audioPlayAttempts.push({ time: offset, when, master: window.__hatchi?.canvas.time });
+     const reader = window.__hatchi?.canvas.audioTextures.get("u_audio_music")?.reader;
+     const block = reader && [...reader.blocks].find(([, buffer]) => buffer === node.buffer);
+     window.audioPlayAttempts.push({ time: (block ? block[0] * reader.blockFrames / reader.nativeSampleRate : 0) + (offset ?? 0), when, master: window.__hatchi?.canvas.time });
      return start(when, offset, duration);
     };
     return node;
@@ -55,7 +57,7 @@ const open = async (browser, deniedPlay = false, suspended = false) => {
 const playing = page => page.waitForFunction(() => {
  const canvas = window.__hatchi?.canvas;
  const source = canvas?.audioTextures.get('u_audio_music');
- return source?.context?.state === 'running' && canvas.audioTransport.running && source.scheduled && source.update()[1] > 0.2 && Math.abs(source.update()[18] - canvas.time % source.decodedAudio.duration) < 0.02;
+ return source?.context?.state === 'running' && canvas.audioTransport.running && source.scheduled && source.update()[1] > 0.2 && Math.abs(source.update()[18] - canvas.time % source.reader.duration) < 0.02;
 });
 try {
  const response = await setup.request.post(`${baseUrl}/api/sketches`, { data: { title: 'Disposable audio autoload regression', shader, tweaks: { main: '', baseline: { sketch: { Uniforms: { u_audio_music: { source: audioUrl, bpm: 120, bpm_samples_delay: 0, loop: true } } } }, variations: {} }, isDraft: false } });

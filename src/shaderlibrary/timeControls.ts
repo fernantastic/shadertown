@@ -94,14 +94,20 @@ export function setupTimeControls(controls: TimeControls): () => void {
       controls.seek(0);
     }
     if (controls.playing()) waitingForStart = false;
-    start.hidden = !waitingForStart || !nextAudioKey;
+    const status = controls.status?.() ?? "";
+    const buffering = /^(Loading|Buffering)/.test(status);
+    const needsInteraction = status === "Tap to enable audio";
+    start.hidden = !nextAudioKey || !(waitingForStart || buffering || needsInteraction);
+    start.disabled = buffering && controls.playing();
+    startText.textContent = buffering || needsInteraction ? status : "Click to start sketch";
     const duration = controls.duration();
     const time = Math.max(0, controls.time());
     seek.max = String(duration);
     if (!dragging) seek.value = String(Math.min(time, duration));
     const timeText = `${format(time)} / ${format(duration)}`;
-    const text = controls.status?.() || timeText;
-    if (output.textContent !== text) output.textContent = text;
+    if (output.textContent !== timeText) output.textContent = timeText;
+    output.title = status;
+    output.setAttribute("aria-busy", String(buffering));
     seek.setAttribute("aria-valuetext", timeText);
     const playing = controls.playing();
     const playLabel = playing ? "Pause playback" : "Play playback";

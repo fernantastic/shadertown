@@ -56,17 +56,31 @@ const localAliases = [
 export default defineConfig({
   // Texture URLs come from the repository manifests and their external R2 base URL.
   plugins: [shaderLibrary(), {
-    name: "standalone-gif-decoder",
-    resolveId(id) { if (id === "virtual:export-gif-decoder") return "\0virtual:export-gif-decoder"; },
+    name: "standalone-media-decoders",
+    resolveId(id) { if (id === "virtual:export-gif-decoder" || id === "virtual:export-audio-reader" || id === "virtual:audio-decoder-worker") return `\0${id}`; },
     async load(id) {
-      if (id !== "\0virtual:export-gif-decoder") return;
+      if (id !== "\0virtual:export-gif-decoder" && id !== "\0virtual:export-audio-reader" && id !== "\0virtual:audio-decoder-worker") return;
+      const workerPath = path.join(here, "src/shaderlibrary/utils/audioDecodeWorker.ts");
+      this.addWatchFile(workerPath);
+      const worker = id === "\0virtual:export-audio-reader" || id === "\0virtual:audio-decoder-worker"
+        ? await bundleExportRuntime({ entryPoints: [workerPath], bundle: true, write: false, format: "iife", platform: "browser", minify: true }) : null;
+      if (id === "\0virtual:audio-decoder-worker") return `export default ${JSON.stringify(worker!.outputFiles[0].text)};`;
+      const audio = id === "\0virtual:export-audio-reader";
+      if (audio) {
+        this.addWatchFile(path.join(here, "src/shaderlibrary/utils/audioReader.ts"));
+        this.addWatchFile(path.join(here, "src/shaderlibrary/utils/audioDecoder.ts"));
+      }
       const result = await bundleExportRuntime({
-        stdin: { contents: 'export { parseGIF, decompressFrames } from "gifuct-js";', resolveDir: here },
+        stdin: { contents: audio ? 'export { AudioReader } from "./src/shaderlibrary/utils/audioReader.ts";' : 'export { parseGIF, decompressFrames } from "gifuct-js";', resolveDir: here },
         bundle: true,
         write: false,
         format: "iife",
-        globalName: "restofusGifCodec",
+        globalName: audio ? "restofusAudioReader" : "restofusGifCodec",
         minify: true,
+        plugins: audio ? [{ name: "audio-decoder-worker", setup(build) {
+          build.onResolve({ filter: /^virtual:audio-decoder-worker$/ }, () => ({ path: "audio-decoder-worker", namespace: "audio-decoder-worker" }));
+          build.onLoad({ filter: /.*/, namespace: "audio-decoder-worker" }, () => ({ contents: `export default ${JSON.stringify(worker!.outputFiles[0].text)};`, loader: "js" }));
+        } }] : [],
       });
       return `export default ${JSON.stringify(result.outputFiles[0].text)};`;
     },
