@@ -35,17 +35,48 @@ export function createAudioSettingsPopup(
     const name = document.createElement("strong");
     name.textContent = uniformName;
     settings.append(name);
-    const row = (caption: string, key: string, input: HTMLInputElement) => {
-      const label = document.createElement("label");
+    const row = (caption: string, key: string, input: HTMLInputElement, secondInput?: HTMLInputElement) => {
+      const label = document.createElement(secondInput ? "div" : "label");
       label.className = "code-sketch-row";
       label.dataset.audioSetting = key;
       const text = document.createElement("span");
       text.className = "code-sketch-label";
       text.textContent = caption;
       label.append(text, input);
+      if (secondInput) label.append(secondInput);
       settings.append(label);
     };
     const initial = read();
+    const volume = document.createElement("input");
+    volume.className = "code-sketch-input";
+    volume.type = "number";
+    volume.min = "0";
+    volume.max = "1";
+    volume.step = "0.01";
+    volume.value = String(initial.volume);
+    volume.setAttribute("aria-label", "Volume");
+    const volumeSlider = document.createElement("input");
+    volumeSlider.className = "code-sketch-input";
+    volumeSlider.type = "range";
+    volumeSlider.min = volume.min;
+    volumeSlider.max = volume.max;
+    volumeSlider.step = volume.step;
+    volumeSlider.value = volume.value;
+    volumeSlider.setAttribute("aria-label", "Volume");
+    row("Volume", "volume", volumeSlider, volume);
+    const commitVolume = (input: HTMLInputElement) => {
+      if (!Number.isFinite(input.valueAsNumber)) return;
+      change(audioSettings({ ...read(), volume: input.valueAsNumber }));
+      volumeSlider.value = String(read().volume);
+      if (input === volumeSlider) volume.value = volumeSlider.value;
+    };
+    for (const input of [volumeSlider, volume]) {
+      input.addEventListener("input", () => commitVolume(input));
+      input.addEventListener("change", () => {
+        commitVolume(input);
+        volume.value = String(read().volume);
+      });
+    }
     const bpm = document.createElement("input");
     bpm.className = "code-sketch-input";
     bpm.type = "number";

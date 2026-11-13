@@ -3,6 +3,7 @@ import { AudioWindow } from "./audioWindow";
 
 export interface AudioSettings {
   source: string;
+  volume: number;
   bpm: number;
   bpm_samples_delay: number;
   loop: boolean;
@@ -13,6 +14,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     const data = value && typeof value === "object" ? value as Partial<AudioSettings> : {};
     return {
       source: typeof value === "string" ? value : typeof data.source === "string" ? data.source : "",
+      volume: typeof data.volume === "number" && Number.isFinite(data.volume) ? Math.min(1, Math.max(0, data.volume)) : 1,
       bpm: typeof data.bpm === "number" && Number.isFinite(data.bpm) ? Math.min(1000, Math.max(1, data.bpm)) : 120,
       bpm_samples_delay: typeof data.bpm_samples_delay === "number" && Number.isFinite(data.bpm_samples_delay) ? Math.max(0, Math.round(data.bpm_samples_delay)) : 0,
       loop: data.loop !== false,
@@ -81,17 +83,27 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private analysisError = false;
     private sampledTime: number | null = null;
     private sampledLoop = false;
-    settings: AudioSettings;
+    private _settings: AudioSettings;
 
     constructor(private uniformName: string, readonly key: string, readonly refresh: number, settings: AudioSettings) {
-      this.settings = settings;
+      this._settings = settings;
       this.magnitudes.fill(-Infinity);
       for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
       sources.set(uniformName, this);
     }
 
+    get settings(): AudioSettings {
+      return this._settings;
+    }
+
+    set settings(value: AudioSettings) {
+      const previousVolume = this._settings.volume;
+      this._settings = value;
+      if (previousVolume !== value.volume) this.setMuted(muted);
+    }
+
     setMuted(value: boolean): void {
-      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value ? 0 : this.playbackGain, this.context.currentTime, 0.01);
+      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value ? 0 : this.playbackGain * this.settings.volume, this.context.currentTime, 0.01);
     }
 
     setPlaybackGain(value: number): void {
@@ -169,7 +181,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
             this.media.addEventListener("seeked", () => this.sync());
             this.context.createMediaElementSource(this.media).connect(this.analyser);
             this.outputGain = this.context.createGain();
-            this.outputGain.gain.value = muted ? 0 : this.playbackGain;
+            this.outputGain.gain.value = muted ? 0 : this.playbackGain * this.settings.volume;
             this.analyser.connect(this.outputGain);
             this.outputGain.connect(this.context.destination);
             this.media.src = this.key;
@@ -218,13 +230,13 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       })();
     }
 
-    async captureAudio(duration: number, signal?: { cancelled: boolean }): Promise<{ buffer: AudioBuffer; loop: boolean; restore(): void }> {
+    async captureAudio(duration: number, signal?: { cancelled: boolean }): Promise<{ buffer: AudioBuffer; loop: boolean; volume: number; restore(): void }> {
       await this.start();
       if (signal?.cancelled) throw new DOMException("Capture cancelled", "AbortError");
       if (this.key !== "microphone") {
         await this.analysisLoad;
         if (!this.decodedAudio || this.analysisError) throw new Error(`Unable to decode audio for ${this.uniformName}. Check the source URL and its CORS permissions.`);
-        return { buffer: this.decodedAudio, loop: this.settings.loop, restore() {} };
+        return { buffer: this.decodedAudio, loop: this.settings.loop, volume: this.settings.volume, restore() {} };
       }
       if (!this.stream?.active || !this.context) throw new Error(`Microphone input is unavailable for ${this.uniformName}.`);
       const mimeType = ["audio/webm;codecs=opus", "audio/mp4"].find(type => MediaRecorder.isTypeSupported(type));
@@ -256,6 +268,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       return {
         buffer,
         loop: false,
+        volume: this.settings.volume,
         restore: () => { this.audioWindow = previous; this.sampledTime = null; },
       };
     }

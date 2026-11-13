@@ -570,13 +570,13 @@ export async function captureToMp4(
             const time = (start + sample) / 48000;
             let value = 0;
             for (let track = 0; track < audio.length; track++) {
-              const { buffer, loop } = audio[track];
+              const { buffer, loop, volume } = audio[track];
               const position = time * buffer.sampleRate;
               if (!loop && position >= buffer.length) continue;
               const index = Math.floor(position) % buffer.length;
               const next = loop ? (index + 1) % buffer.length : Math.min(index + 1, buffer.length - 1);
               const data = channels[track][Math.min(channel, channels[track].length - 1)];
-              value += data[index] + (data[next] - data[index]) * (position - Math.floor(position));
+              value += (data[index] + (data[next] - data[index]) * (position - Math.floor(position))) * volume;
             }
             samples[sample] = Math.max(-1, Math.min(1, value * sketchPlaybackFade(time, canvas.playbackSettings)));
           }
