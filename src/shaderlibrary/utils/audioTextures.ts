@@ -53,20 +53,248 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     return sources.get(uniformName)?.sampleRate ?? null;
   }
 
+  class AudioTransport {
+    private context: AudioContext | null = null;
+    private tracks = new Set<AudioTextureSource>();
+    private anchorTime = 0;
+    private anchorClock = 0;
+    private duration = 120;
+    private requested = false;
+    private running = false;
+    private started = false;
+    private scheduledUntil = 0;
+    private timer: ReturnType<typeof setInterval> | null = null;
+    private buffers = new Map<string, { promise: Promise<AudioBuffer>; controller: AbortController; references: number }>();
+    private decoding: Promise<void> = Promise.resolve();
+    private visibilityChange = () => {
+      if (!this.context) return;
+      if (document.hidden) void this.context.suspend().catch(() => {});
+      else this.resume();
+    };
+
+    constructor() {
+      document.addEventListener("visibilitychange", this.visibilityChange);
+    }
+
+    get ctx(): AudioContext {
+      if (!this.context) {
+        this.context = new AudioContext();
+        this.context.onstatechange = () => {
+          if (this.context?.state === "running") this.begin();
+        };
+      }
+      return this.context;
+    }
+
+    acquire(key: string, refresh: number): { promise: Promise<AudioBuffer>; release(): void } {
+      const cacheKey = JSON.stringify([key, refresh]);
+      let entry = this.buffers.get(cacheKey);
+      if (!entry) {
+        const controller = new AbortController();
+        entry = { promise: this.load(key, controller.signal), controller, references: 0 };
+        this.buffers.set(cacheKey, entry);
+      }
+      entry.references++;
+      const current = entry;
+      let released = false;
+      return {
+        promise: current.promise,
+        release: () => {
+          if (released) return;
+          released = true;
+          if (--current.references === 0) {
+            current.controller.abort();
+            if (this.buffers.get(cacheKey) === current) this.buffers.delete(cacheKey);
+          }
+        },
+      };
+    }
+
+    private async load(key: string, signal: AbortSignal): Promise<AudioBuffer> {
+      let response: Response | undefined;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        signal.throwIfAborted();
+        try {
+          response = await fetch(key, { signal });
+          if (response.ok) break;
+          if (response.status < 500 && response.status !== 408 && response.status !== 429) {
+            throw new Error(`Audio request failed: ${response.status}`);
+          }
+          await response.body?.cancel();
+          response = undefined;
+        } catch (error) {
+          if (signal.aborted || response || attempt === 3) throw error;
+        }
+        if (attempt === 3) throw new Error("Audio request failed after retrying.");
+        await new Promise<void>((resolve, reject) => {
+          const abort = () => { clearTimeout(timer); reject(signal.reason); };
+          const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, [250, 1000, 3000][attempt]);
+          signal.addEventListener("abort", abort, { once: true });
+        });
+      }
+      if (!response) throw new Error("Unable to load audio.");
+      const bytes = await response.arrayBuffer();
+      const previous = this.decoding;
+      let release!: () => void;
+      this.decoding = new Promise<void>(resolve => { release = resolve; });
+      await previous;
+      try {
+        signal.throwIfAborted();
+        const buffer = await this.ctx.decodeAudioData(bytes);
+        signal.throwIfAborted();
+        return buffer;
+      } finally {
+        release();
+      }
+    }
+
+    dispose(): void {
+      document.removeEventListener("visibilitychange", this.visibilityChange);
+      this.pause();
+      for (const entry of this.buffers.values()) entry.controller.abort();
+      this.buffers.clear();
+      void this.context?.close();
+      this.context = null;
+    }
+
+    add(source: AudioTextureSource): void {
+      this.tracks.add(source);
+    }
+
+    remove(source: AudioTextureSource): void {
+      this.tracks.delete(source);
+      if (!this.tracks.size) {
+        this.pause();
+        this.started = false;
+        void this.context?.close();
+        this.context = null;
+      }
+    }
+
+    resume(): void {
+      if (!this.context || document.hidden) return;
+      if (this.context.state === "running") this.begin();
+      else void this.context.resume().then(() => this.begin()).catch(() => {});
+    }
+
+    private files(): AudioTextureSource[] {
+      return [...this.tracks].filter(source => source.key && source.key !== "microphone" && !source.failed);
+    }
+
+    get status(): string {
+      const pending = this.files().filter(source => !source.ready).length;
+      if (pending) return `Loading audio (${pending})...`;
+      if ([...this.tracks].some(source => source.failed)) return "Audio unavailable";
+      if (this.requested && this.context?.state !== "running") return "Tap to enable audio";
+      return "";
+    }
+
+    private position(clock = this.context?.currentTime ?? this.anchorClock): number {
+      const elapsed = this.running ? Math.max(0, clock - this.anchorClock) : 0;
+      return (this.anchorTime + elapsed) % this.duration;
+    }
+
+    tick(time: number, playing: boolean, duration: number): number | null {
+      const nextDuration = Math.max(0.1, duration);
+      if (nextDuration !== this.duration) {
+        const position = this.running ? this.position() : time;
+        this.duration = nextDuration;
+        this.seek(position);
+      }
+      if (!this.files().length) {
+        this.pause();
+        this.anchorTime = time;
+        return null;
+      }
+      if (playing !== this.requested) {
+        if (playing) {
+          this.anchorTime = Math.max(0, time);
+          this.requested = true;
+          this.begin();
+        } else this.pause();
+      }
+      if (!playing) this.anchorTime = Math.max(0, time);
+      if (this.requested && !this.running) this.begin();
+      return this.running ? this.position() : this.anchorTime;
+    }
+
+    seek(time: number): void {
+      this.stopSources();
+      this.anchorTime = Math.max(0, Number.isFinite(time) ? time : 0);
+      this.running = false;
+      this.begin();
+    }
+
+    pause(): void {
+      if (this.running) this.anchorTime = this.position();
+      this.requested = false;
+      this.running = false;
+      this.stopSources();
+    }
+
+    ready(source: AudioTextureSource): void {
+      if (this.running && source.ready) {
+        if (source.scheduled) return;
+        const when = this.ctx.currentTime + 0.05;
+        let next = when;
+        while (next < Math.max(when + 0.001, this.scheduledUntil)) {
+          const wrapped = (this.anchorTime + Math.max(0, next - this.anchorClock)) % this.duration;
+          const position = wrapped < 0.0000001 || this.duration - wrapped < 0.0000001 ? 0 : wrapped;
+          const remaining = this.duration - position;
+          source.schedule(next, position, remaining);
+          next += remaining;
+        }
+      } else this.begin();
+    }
+
+    private begin(): void {
+      if (!this.requested || this.running || document.hidden || this.context?.state !== "running") return;
+      const files = this.files();
+      if (!files.length || (!this.started && files.some(source => !source.ready))) return;
+      this.anchorClock = this.ctx.currentTime + 0.05;
+      this.anchorTime %= this.duration;
+      this.running = true;
+      this.started = true;
+      this.scheduledUntil = this.anchorClock;
+      this.schedule();
+      this.timer = setInterval(() => this.schedule(), 250);
+    }
+
+    private schedule(): void {
+      if (!this.running || !this.context || this.context.state !== "running") return;
+      const now = this.context.currentTime;
+      if (this.scheduledUntil < now) this.scheduledUntil = now + 0.05;
+      const horizon = now + 5;
+      while (this.scheduledUntil < horizon) {
+        const wrapped = (this.anchorTime + Math.max(0, this.scheduledUntil - this.anchorClock)) % this.duration;
+        const position = wrapped < 0.0000001 || this.duration - wrapped < 0.0000001 ? 0 : wrapped;
+        const remaining = this.duration - position;
+        for (const source of this.files()) {
+          if (source.ready) source.schedule(this.scheduledUntil, position, remaining);
+        }
+        this.scheduledUntil += remaining;
+      }
+    }
+
+    private stopSources(): void {
+      if (this.timer !== null) clearInterval(this.timer);
+      this.timer = null;
+      for (const source of this.tracks) source.stopPlayback();
+    }
+  }
+
   class AudioTextureSource {
     private context: AudioContext | null = null;
     private analyser: AnalyserNode | null = null;
     private outputGain: GainNode | null = null;
     private playbackGain = 1;
     private stream: MediaStream | null = null;
-    private media: HTMLAudioElement | null = null;
+    private playback = new Set<{ source: AudioBufferSourceNode; gain: GainNode; when: number; stopping: boolean }>();
+    failed = false;
     private disposed = false;
     private loading = false;
+    private loadingTask: Promise<void> | null = null;
     private enabled = false;
-    private playPending = false;
-    private autoplayBlocked = false;
-    private retryTimer: ReturnType<typeof setTimeout> | null = null;
-    private retryAttempt = 0;
     private time = 0;
     private playing = true;
     private lastTime: number | null = null;
@@ -79,13 +307,14 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private decodedAudio: AudioBuffer | null = null;
     private audioWindow: AudioWindow | null = null;
     private analysisLoad: Promise<void> | null = null;
-    private analysisAbort: AbortController | null = null;
+    private releaseAnalysis: (() => void) | null = null;
     private analysisError = false;
     private sampledTime: number | null = null;
     private sampledLoop = false;
     private _settings: AudioSettings;
 
-    constructor(private uniformName: string, readonly key: string, readonly refresh: number, settings: AudioSettings) {
+    constructor(private uniformName: string, readonly key: string, readonly refresh: number, settings: AudioSettings, private transport: AudioTransport) {
+      this.transport.add(this);
       this._settings = settings;
       this.magnitudes.fill(-Infinity);
       for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
@@ -98,8 +327,13 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
     set settings(value: AudioSettings) {
       const previousVolume = this._settings.volume;
+      const previousLoop = this._settings.loop;
       this._settings = value;
       if (previousVolume !== value.volume) this.setMuted(muted);
+      if (previousLoop !== value.loop && this.scheduled) {
+        this.stopPlayback();
+        this.transport.ready(this);
+      }
     }
 
     setMuted(value: boolean): void {
@@ -117,121 +351,179 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
 
     get status(): string {
-      if (!this.enabled || this.disposed) return "";
-      if (this.media && this.media.readyState < 2) return "Loading audio...";
-      if (!this.playing && this.analysisLoad) return "Loading audio analysis...";
-      if (!this.playing && this.analysisError) return "Paused audio data unavailable. Refresh the source to retry.";
-      if (this.context?.state === "suspended" || this.autoplayBlocked) return "Audio will start on your next interaction.";
+      if (this.disposed) return "";
+      if (this.failed) return "Audio unavailable. Refresh the source to retry.";
+      if (this.loading || this.analysisLoad) return "Loading and decoding audio...";
+      if (this.context && this.context.state !== "running") return "Audio will start on your next interaction.";
       return "";
     }
 
+    get scheduled(): boolean {
+      return [...this.playback].some(entry => !entry.stopping);
+    }
+
+    private get audible(): boolean {
+      const now = this.context?.currentTime ?? 0;
+      return [...this.playback].some(entry => !entry.stopping && entry.when <= now);
+    }
+
+    get ready(): boolean {
+      return this.enabled && !this.disposed && this.decodedAudio !== null;
+    }
+
     resumeFromInteraction(): void {
-      if (!this.enabled || this.disposed || (this.context?.state !== "suspended" && !this.autoplayBlocked)) return;
-      this.autoplayBlocked = false;
-      this.resumeContext();
-      this.sync(true);
+      if (!this.enabled || this.disposed) return;
+      this.transport.resume();
     }
 
-    private resumeContext(): void {
-      if (!this.context || this.context.state !== "suspended") return;
-      void this.context.resume().then(() => this.sync(true)).catch(() => {
-        if (!this.disposed) this.autoplayBlocked = true;
-      });
+    start(): Promise<void> {
+      if (this.loadingTask) return this.loadingTask;
+      this.loadingTask = this.initialize().finally(() => { this.loadingTask = null; });
+      return this.loadingTask;
     }
 
-    async start(): Promise<void> {
-      if (this.disposed || this.loading || !this.key) return;
+    private async initialize(): Promise<void> {
+      if (this.disposed || !this.key || this.failed) return;
+      if (this.enabled) {
+        this.transport.resume();
+        return;
+      }
       this.loading = true;
       try {
-        if (!this.context) {
-          this.context = new AudioContext();
-          this.context.onstatechange = () => {
-            if (this.context?.state === "running") this.sync(true);
-          };
-          this.analyser = this.context.createAnalyser();
-          this.analyser.fftSize = 1024;
-          if (this.key === "microphone") {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (this.disposed) {
-              stream.getTracks().forEach(track => track.stop());
-              return;
-            }
-            this.stream = stream;
-            this.context.createMediaStreamSource(stream).connect(this.analyser);
-          } else {
-            this.media = new window.Audio();
-            this.media.preload = "auto";
-            this.media.crossOrigin = "anonymous";
-            this.media.addEventListener("error", () => {
-              if (this.disposed) return;
-              if (this.media?.error?.code === 2 && this.retryAttempt < 3) {
-                const delay = [250, 1000, 3000][this.retryAttempt++];
-                if (this.retryTimer !== null) clearTimeout(this.retryTimer);
-                this.retryTimer = setTimeout(() => {
-                  this.retryTimer = null;
-                  if (!this.disposed) this.media?.load();
-                }, delay);
-              } else {
-                this.enabled = false;
-                setTextureUrlFailure(this.uniformName, this.key);
-              }
-            });
-            this.media.addEventListener("loadedmetadata", () => this.sync(true));
-            this.media.addEventListener("canplay", () => this.sync());
-            this.media.addEventListener("seeked", () => this.sync());
-            this.context.createMediaElementSource(this.media).connect(this.analyser);
-            this.outputGain = this.context.createGain();
-            this.outputGain.gain.value = muted ? 0 : this.playbackGain * this.settings.volume;
-            this.analyser.connect(this.outputGain);
-            this.outputGain.connect(this.context.destination);
-            this.media.src = this.key;
-            this.media.load();
-            this.loadAnalysis();
+        this.context = this.transport.ctx;
+        this.analyser = this.context.createAnalyser();
+        this.analyser.fftSize = 1024;
+        if (this.key === "microphone") {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (this.disposed) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
           }
+          this.stream = stream;
+          this.context.createMediaStreamSource(stream).connect(this.analyser);
+        } else {
+          this.outputGain = this.context.createGain();
+          this.outputGain.gain.value = muted ? 0 : this.playbackGain * this.settings.volume;
+          this.analyser.connect(this.outputGain);
+          this.outputGain.connect(this.context.destination);
         }
-        if (this.disposed) return;
         this.enabled = true;
-        this.autoplayBlocked = false;
         setTextureUrlFailure(this.uniformName);
-        this.resumeContext();
-        this.sync(true);
+        this.transport.resume();
+        if (this.key !== "microphone") {
+          this.loadAnalysis();
+          await this.analysisLoad;
+        }
       } catch {
         if (!this.disposed) {
+          this.failed = true;
           this.release();
           setTextureUrlFailure(this.uniformName, this.key);
         }
       } finally {
         this.loading = false;
+        this.transport.ready(this);
+      }
+    }
+
+    schedule(when: number, position: number, duration: number): void {
+      if (!this.ready || !this.context || !this.analyser || !this.decodedAudio) return;
+      const buffer = this.decodedAudio;
+      if (!this.settings.loop && position >= buffer.duration) return;
+      const offset = this.settings.loop ? position % buffer.duration : position;
+      const length = this.settings.loop ? duration : Math.min(duration, buffer.duration - offset);
+      if (length <= 0) return;
+      const source = this.context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = this.settings.loop;
+      const gain = this.context.createGain();
+      const fade = Math.min(0.005, length / 2);
+      gain.gain.setValueAtTime(0, when);
+      gain.gain.linearRampToValueAtTime(1, when + fade);
+      gain.gain.setValueAtTime(1, when + length - fade);
+      gain.gain.linearRampToValueAtTime(0, when + length);
+      source.connect(gain);
+      gain.connect(this.analyser);
+      const entry = { source, gain, when, stopping: false };
+      this.playback.add(entry);
+      source.onended = () => {
+        this.playback.delete(entry);
+        source.disconnect();
+        gain.disconnect();
+      };
+      source.start(when, offset);
+      source.stop(when + length);
+    }
+
+    stopPlayback(): void {
+      const now = this.context?.currentTime ?? 0;
+      for (const entry of this.playback) {
+        if (entry.stopping) continue;
+        entry.stopping = true;
+        if (entry.when > now || this.disposed || this.context?.state !== "running") {
+          entry.source.onended = null;
+          entry.source.stop();
+          entry.source.disconnect();
+          entry.gain.disconnect();
+          this.playback.delete(entry);
+        } else {
+          const parameter = entry.gain.gain;
+          if (typeof parameter.cancelAndHoldAtTime === "function") parameter.cancelAndHoldAtTime(now);
+          else {
+            const value = parameter.value;
+            parameter.cancelScheduledValues(now);
+            parameter.setValueAtTime(value, now);
+          }
+          entry.gain.gain.linearRampToValueAtTime(0, now + 0.005);
+          entry.source.stop(now + 0.005);
+        }
       }
     }
 
     private loadAnalysis(): void {
       if (!this.context || this.key === "microphone" || this.analysisLoad || this.decodedAudio) return;
-      const context = this.context;
-      const controller = new AbortController();
-      this.analysisAbort = controller;
+      const loaded = this.transport.acquire(this.key, this.refresh);
+      this.releaseAnalysis = loaded.release;
       this.analysisError = false;
       this.analysisLoad = (async () => {
         try {
-          const response = await fetch(this.key, { signal: controller.signal });
-          if (!response.ok) throw new Error(`Audio request failed: ${response.status}`);
-          const bytes = await response.arrayBuffer();
-          if (this.disposed || controller.signal.aborted) return;
-          const buffer = await context.decodeAudioData(bytes);
-          if (this.disposed || controller.signal.aborted) return;
+          const buffer = await loaded.promise;
+          if (this.disposed) return;
           this.decodedAudio = buffer;
           this.audioWindow = new Window(buffer);
           this.sampledTime = null;
         } catch {
-          if (!this.disposed && !controller.signal.aborted) this.analysisError = true;
+          if (!this.disposed) {
+            this.analysisError = true;
+            this.failed = true;
+            setTextureUrlFailure(this.uniformName, this.key);
+          }
         } finally {
           this.analysisLoad = null;
         }
       })();
     }
 
+    private async waitFor<T>(task: Promise<T>, signal?: { cancelled: boolean }): Promise<T> {
+      let timer: ReturnType<typeof setInterval> | undefined;
+      try {
+        return await Promise.race([
+          task,
+          new Promise<never>((_, reject) => {
+            const check = () => {
+              if (signal?.cancelled || this.disposed) reject(new DOMException("Capture cancelled", "AbortError"));
+            };
+            check();
+            timer = setInterval(check, 50);
+          }),
+        ]);
+      } finally {
+        clearInterval(timer);
+      }
+    }
+
     async captureAudio(duration: number, signal?: { cancelled: boolean }): Promise<{ buffer: AudioBuffer; loop: boolean; volume: number; restore(): void }> {
-      await this.start();
+      await this.waitFor(this.start(), signal);
       if (signal?.cancelled) throw new DOMException("Capture cancelled", "AbortError");
       if (this.key !== "microphone") {
         await this.analysisLoad;
@@ -279,41 +571,11 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
 
     private position(): number {
-      const duration = this.decodedAudio?.duration ?? this.media?.duration;
+      const duration = this.decodedAudio?.duration;
       if (this.key !== "microphone" && duration && Number.isFinite(duration)) {
         return this.settings.loop ? this.time % duration : Math.min(this.time, duration);
       }
       return this.time;
-    }
-
-    private sync(force = false): void {
-      const media = this.media;
-      if (!media || !this.enabled || this.disposed) return;
-      media.loop = this.settings.loop;
-      const duration = media.duration;
-      const ended = !this.settings.loop && Number.isFinite(duration) && this.time >= duration;
-      const target = this.position();
-      if (media.readyState >= 1 && !media.seeking && (force || Math.abs(media.currentTime - target) > (this.playing ? 0.1 : 0.01))) {
-        try {
-          media.currentTime = target;
-        } catch {
-          return;
-        }
-      }
-      if (!this.playing || ended) {
-        media.pause();
-      } else if (media.readyState >= 2 && !media.seeking && this.context?.state === "running" && !this.autoplayBlocked && media.paused && !this.playPending) {
-        this.playPending = true;
-        void media.play().catch(error => {
-          if (this.disposed || error.name === "AbortError") return;
-          if (error.name === "NotAllowedError") {
-            this.autoplayBlocked = true;
-          } else {
-            this.enabled = false;
-            setTextureUrlFailure(this.uniformName, this.key);
-          }
-        }).finally(() => { this.playPending = false; });
-      }
     }
 
     update(time = this.time, playing = this.playing): Float32Array {
@@ -322,11 +584,10 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const jumped = this.lastTime !== null && (time < this.lastTime || Math.abs(time - this.lastTime) > Math.max(0.15, delta * 2));
       this.time = Number.isFinite(time) ? Math.max(0, time) : 0;
       this.playing = playing;
-      this.sync(jumped);
-      const duration = this.decodedAudio?.duration ?? this.media?.duration;
+      const duration = this.decodedAudio?.duration;
       const ended = this.key !== "microphone" && !this.settings.loop && duration !== undefined && Number.isFinite(duration) && this.time >= duration;
-      const offline = !playing && this.audioWindow !== null;
-      const active = this.enabled && !ended && (offline || this.context?.state === "running" && (this.key === "microphone" ? this.stream?.active : this.media && this.media.readyState >= 2));
+      const offline = (!playing || !this.audible) && this.audioWindow !== null;
+      const active = this.enabled && !ended && (offline || this.context?.state === "running" && (this.key === "microphone" ? this.stream?.active : this.decodedAudio !== null));
       const position = this.position();
       if (!active) this.sampledTime = null;
       const loop = this.key !== "microphone" && this.settings.loop;
@@ -337,7 +598,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       let mids = active ? this.pixels[6] : 0;
       let treble = active ? this.pixels[7] : 0;
       let brightness = active ? this.pixels[9] : 0;
-      if (active && this.analyser && (playing || sampled)) {
+      if (active && this.analyser && ((!offline && playing) || sampled)) {
         if (sampled) {
           this.audioWindow!.sample(position, loop, this.waveform, this.frequency, this.magnitudes, this.analyser.minDecibels, this.analyser.maxDecibels);
           this.sampledTime = position;
@@ -399,21 +660,17 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
     private release(): void {
       this.enabled = false;
-      this.analysisAbort?.abort();
-      this.analysisAbort = null;
+      this.releaseAnalysis?.();
+      this.releaseAnalysis = null;
       this.decodedAudio = null;
       this.audioWindow = null;
       this.sampledTime = null;
-      if (this.retryTimer !== null) clearTimeout(this.retryTimer);
-      this.retryTimer = null;
-      this.media?.pause();
-      this.media?.removeAttribute("src");
-      this.media?.load();
-      this.media = null;
+      this.stopPlayback();
       this.stream?.getTracks().forEach(track => track.stop());
       this.stream = null;
-      void this.context?.close();
       this.context = null;
+      this.analyser?.disconnect();
+      this.outputGain?.disconnect();
       this.analyser = null;
       this.outputGain = null;
     }
@@ -422,11 +679,12 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       this.disposed = true;
       if (sources.get(this.uniformName) === this) sources.delete(this.uniformName);
       this.release();
+      this.transport.remove(this);
     }
   }
-  return { AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate };
+  return { AudioTransport, AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate };
 }
 
 const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure);
-export const { AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate } = runtime;
+export const { AudioTransport, AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate } = runtime;
 export type AudioTextureSource = InstanceType<typeof runtime.AudioTextureSource>;

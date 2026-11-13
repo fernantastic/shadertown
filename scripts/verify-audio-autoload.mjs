@@ -27,21 +27,24 @@ const open = async (browser, deniedPlay = false, suspended = false) => {
  const context = await browser.newContext({ storageState });
  contexts.push(context);
  await context.addInitScript(({ deniedPlay, suspended }) => {
-  if (suspended) {
-   let gestureSeen = false;
-   document.addEventListener('pointerdown', event => { if (event.isTrusted) gestureSeen = true; }, { capture: true });
-   const NativeAudioContext = window.AudioContext;
-   window.AudioContext = class extends NativeAudioContext {
-    constructor(...args) { super(...args); void this.suspend(); }
-    resume() { return gestureSeen ? super.resume() : new Promise(() => {}); }
-   };
-  }
+  let gestures = 0;
+  document.addEventListener('pointerdown', event => { if (event.isTrusted) gestures++; }, { capture: true });
   window.audioPlayAttempts = [];
-  const play = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function () {
-   window.audioPlayAttempts.push({ time: this.currentTime, master: window.__hatchi?.canvas.time });
-   if (deniedPlay && window.audioPlayAttempts.length === 1) return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
-   return play.call(this);
+  const NativeAudioContext = window.AudioContext;
+  window.AudioContext = class extends NativeAudioContext {
+   constructor(...args) { super(...args); if (suspended || deniedPlay) void this.suspend(); }
+   resume() {
+    if ((suspended && !gestures) || (deniedPlay && gestures < 2)) return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError'));
+    return super.resume();
+   }
+   createBufferSource() {
+    const node = super.createBufferSource(), start = node.start.bind(node);
+    node.start = (when, offset, duration) => {
+     window.audioPlayAttempts.push({ time: offset, when, master: window.__hatchi?.canvas.time });
+     return start(when, offset, duration);
+    };
+    return node;
+   }
   };
  }, { deniedPlay, suspended });
  const page = await context.newPage();
@@ -52,7 +55,7 @@ const open = async (browser, deniedPlay = false, suspended = false) => {
 const playing = page => page.waitForFunction(() => {
  const canvas = window.__hatchi?.canvas;
  const source = canvas?.audioTextures.get('u_audio_music');
- return source?.context?.state === 'running' && source.media?.readyState >= 2 && !source.media.paused && source.update()[1] > 0.2 && Math.abs(source.media.currentTime - canvas.time % source.media.duration) < 0.15;
+ return source?.context?.state === 'running' && canvas.audioTransport.running && source.scheduled && source.update()[1] > 0.2 && Math.abs(source.update()[18] - canvas.time % source.decodedAudio.duration) < 0.02;
 });
 try {
  const response = await setup.request.post(`${baseUrl}/api/sketches`, { data: { title: 'Disposable audio autoload regression', shader, tweaks: { main: '', baseline: { sketch: { Uniforms: { u_audio_music: { source: audioUrl, bpm: 120, bpm_samples_delay: 0, loop: true } } } }, variations: {} }, isDraft: false } });
@@ -72,7 +75,7 @@ try {
  assert.equal(await automatic.page.evaluate(() => window.__hatchi.canvas.time), 0);
  assert.equal(await automatic.page.evaluate(() => window.audioPlayAttempts.length), 0);
  release();
- await automatic.page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get("u_audio_music")?.media?.readyState >= 2);
+ await automatic.page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get("u_audio_music")?.ready);
  assert.equal(await automatic.page.evaluate(() => window.audioPlayAttempts.length), 0);
  await automatic.page.locator("#timecontrols-seek").evaluate(input => { input.value="1.5";input.dispatchEvent(new Event("input", { bubbles:true })); });
  await automatic.page.getByRole("button", { name: "Start playback", exact: true }).click();
@@ -88,10 +91,10 @@ try {
  const blocked = await open(allowed, false, true);
  await blocked.context.route('**/autoload-audio.wav', serve);
  await blocked.page.goto(url, { waitUntil: 'domcontentloaded' });
- await blocked.page.waitForFunction(() => window.__hatchi?.canvas.audioTextures.get('u_audio_music')?.media?.readyState >= 2);
+ await blocked.page.waitForFunction(() => window.__hatchi?.canvas.audioTextures.get('u_audio_music')?.ready);
  const blockedState = await blocked.page.evaluate(() => {
   const audio = window.__hatchi.canvas.audioTextures.get('u_audio_music');
-  return { context: audio.context.state, paused: audio.media.paused };
+  return { context: audio.context.state, paused: !window.__hatchi.canvas.audioTransport.running };
  });
  assert.equal(blockedState.context, 'suspended');
  assert(blockedState.paused);
@@ -102,10 +105,10 @@ try {
  await denied.context.route('**/autoload-audio.wav', serve);
  await denied.page.goto(url, { waitUntil: 'domcontentloaded' });
  await denied.page.getByRole('button', {name:'Start playback',exact:true}).click();
- await denied.page.waitForFunction(() => window.__hatchi?.canvas.audioTextures.get('u_audio_music')?.autoplayBlocked);
+ await denied.page.waitForFunction(() => window.__hatchi?.canvas.audioTransport.requested && window.__hatchi.canvas.audioTransport.context.state === 'suspended');
  await denied.page.mouse.click(500, 500);
  await playing(denied.page);
- console.log('Media play permission denial recovers without an Enable audio button');
+ console.log('AudioContext permission denial recovers without an Enable audio button');
  assert.deepEqual(errors, []);
 } finally {
  if (id) {

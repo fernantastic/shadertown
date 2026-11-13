@@ -337,7 +337,7 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
-        if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
+        if (playbackPlaying()) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
         else shaderCanvas.pauseUrlMedia();
       }
     },
@@ -369,7 +369,7 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
-        if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
+        if (playbackPlaying()) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
         else shaderCanvas.pauseUrlMedia();
       }
     },
@@ -2735,6 +2735,7 @@ function setPreview(
     previewRestore = [];
     return;
   }
+  const entering = !preview;
   if (!preview) {
     // Entering: park the timelines, exactly as a capture does, so their own
     // playback does not fight the per-frame seek below.
@@ -2750,6 +2751,8 @@ function setPreview(
   if (next.fps !== undefined) preview.fps = Math.max(1, Math.round(next.fps));
   if (next.playing !== undefined) preview.playing = next.playing;
   preview.time = Math.min(Math.max(0, preview.time), preview.length);
+  if (!preview.playing) shaderCanvas.pauseUrlMedia();
+  if (entering || next.time !== undefined) shaderCanvas.seekAudioPlayback(preview.time);
 }
 
 /** Advance and apply the preview clock; returns the time `u_time` should take. */
@@ -2757,7 +2760,9 @@ function tickPreview(delta: number): number {
   const p = preview!;
   const totalFrames = Math.max(1, Math.round(p.length * p.fps));
   const frameDuration = totalFrames / p.fps;
-  if (p.playing) {
+  const audioTime = shaderCanvas.audioPlaybackTime(p.time, p.playing, frameDuration);
+  if (audioTime !== null) p.time = audioTime;
+  else if (p.playing) {
     p.time += delta;
     if (p.time >= frameDuration) p.time -= frameDuration * Math.floor(p.time / frameDuration);
   }
@@ -2790,8 +2795,11 @@ function seekPlayback(time: number): void {
   }
   shaderCanvas.time = target;
   shaderCanvas.resetFrameFeedback();
-  if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
-  else shaderCanvas.pauseUrlMedia();
+  if (playbackPlaying()) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
+  else {
+    shaderCanvas.pauseUrlMedia();
+    shaderCanvas.seekAudioPlayback(target);
+  }
   syncTimeControls();
 }
 
@@ -2807,7 +2815,7 @@ function setPlaybackPlaying(playing: boolean): void {
     pauseBtn.textContent = playing ? "\u23f8" : "\u25b6";
     activeExperiment?._onPauseChange(!playing);
   }
-  if (playing) shaderCanvas.resumeUrlMedia();
+  if (playing) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
   else shaderCanvas.pauseUrlMedia();
   syncTimeControls();
 }
@@ -2832,6 +2840,15 @@ function loop(): void {
       : runtimeSketch?.room
         ? (Date.now() / 1000) % 4096 + roomClockOffset
         : now - startTime;
+  if (!preview) {
+    const audioTime = shaderCanvas.audioPlaybackTime(time, !isPaused);
+    if (audioTime !== null) {
+      time = audioTime;
+      startTime = now - time;
+      pausedClockTime = time;
+      roomClockOffset = time - (Date.now() / 1000) % 4096;
+    }
+  }
   if (!preview && !isPaused && time >= shaderCanvas.playbackSettings.duration) {
     time %= shaderCanvas.playbackSettings.duration;
     seekPlayback(time);
@@ -3133,6 +3150,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     time: () => shaderCanvas.time,
     duration: () => preview?.length ?? shaderCanvas.playbackSettings.duration,
     playing: playbackPlaying,
+    status: () => shaderCanvas.audioPlaybackStatus,
     seek: seekPlayback,
     togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
     fullscreen: isFullscreen,
@@ -3953,7 +3971,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           if (activeSlot !== index) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
           if (playing !== mediaPlaying) {
             mediaPlaying = playing;
-            if (playing) shaderCanvas.resumeUrlMedia();
+            if (playing) shaderCanvas.resumeUrlMedia(duration);
             else shaderCanvas.pauseUrlMedia();
           }
           if (!playing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));

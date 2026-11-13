@@ -4,6 +4,7 @@ interface TimeControls {
   time(): number;
   duration(): number;
   playing(): boolean;
+  status?(): string;
   seek(time: number): void;
   togglePlaying(): void;
   fullscreen(): boolean;
@@ -24,6 +25,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
   const seek = panel.querySelector<HTMLInputElement>("#timecontrols-seek")!;
   const output = panel.querySelector<HTMLOutputElement>("#timecontrols-time")!;
   let dragging = false;
+  let resumeAfterSeek = false;
   let audioKey: string | null = null;
   let waitingForStart = false;
   const start = document.createElement("button");
@@ -48,10 +50,17 @@ export function setupTimeControls(controls: TimeControls): () => void {
   };
   seek.addEventListener("pointerdown", () => {
     dragging = true;
+    resumeAfterSeek = controls.playing();
     pauseForSeek();
   });
-  window.addEventListener("pointerup", () => { dragging = false; });
-  window.addEventListener("pointercancel", () => { dragging = false; });
+  const finishSeek = () => {
+    if (!dragging) return;
+    dragging = false;
+    if (resumeAfterSeek && !controls.playing()) controls.togglePlaying();
+    resumeAfterSeek = false;
+  };
+  window.addEventListener("pointerup", finishSeek);
+  window.addEventListener("pointercancel", finishSeek);
   seek.addEventListener("input", () => {
     const time = seek.valueAsNumber;
     pauseForSeek();
@@ -90,9 +99,10 @@ export function setupTimeControls(controls: TimeControls): () => void {
     const time = Math.max(0, controls.time());
     seek.max = String(duration);
     if (!dragging) seek.value = String(Math.min(time, duration));
-    const text = `${format(time)} / ${format(duration)}`;
+    const timeText = `${format(time)} / ${format(duration)}`;
+    const text = controls.status?.() || timeText;
     if (output.textContent !== text) output.textContent = text;
-    seek.setAttribute("aria-valuetext", text);
+    seek.setAttribute("aria-valuetext", timeText);
     const playing = controls.playing();
     const playLabel = playing ? "Pause playback" : "Play playback";
     if (play.title !== playLabel) {

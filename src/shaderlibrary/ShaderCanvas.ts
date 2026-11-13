@@ -19,7 +19,7 @@ import type { TweakGroup, TweakRegister } from "./thirdparty/tweaks/tweaks/tweak
 import type { UniformParser } from "./UniformParser";
 import { groupHasUniform, uniformKeys } from "./UniformParser";
 import type { TweakSchema } from "./tweaking/Tweaking";
-import { AudioTextureSource, audioSettings, type AudioSettings } from "./utils/audioTextures";
+import { AudioTransport, AudioTextureSource, audioSettings, type AudioSettings } from "./utils/audioTextures";
 import { Webcam } from "./Webcam";
 import { loadUrlMedia, syncUrlMediaPreview, type UrlMedia } from "./utils/urlMedia";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
@@ -270,6 +270,7 @@ export class ShaderCanvas {
 
   audioPlaying = true;
 
+  private audioTransport = new AudioTransport();
   private audioTextures = new Map<string, AudioTextureSource>();
 
   private additionalTextures: Map<
@@ -972,6 +973,7 @@ export class ShaderCanvas {
     this._resizeObserver?.disconnect();
     this._resizeObserver = null;
     this.resetForLoad("");
+    this.audioTransport.dispose();
     this.webcam.dispose();
     if (this._presentProgram) this._gl.deleteProgram(this._presentProgram);
     this._presentProgram = null;
@@ -1043,7 +1045,7 @@ export class ShaderCanvas {
       return;
     }
     this.audioTextures.get(uniformName)?.dispose();
-    const source = new AudioTextureSource(uniformName, key, refresh, settings);
+    const source = new AudioTextureSource(uniformName, key, refresh, settings, this.audioTransport);
     this.audioTextures.set(uniformName, source);
     setTextureUrlFailure(uniformName);
     const gl = this._gl;
@@ -1221,8 +1223,21 @@ export class ShaderCanvas {
     return prepared;
   }
 
+  audioPlaybackTime(time: number, playing: boolean, duration = this.playbackSettings.duration): number | null {
+    return this.audioTransport.tick(time, playing, duration);
+  }
+
+  get audioPlaybackStatus(): string {
+    return this.audioTransport.status;
+  }
+
+  seekAudioPlayback(time: number): void {
+    this.audioTransport.seek(time);
+  }
+
   async prepareUrlMedia(time: number): Promise<void> {
     this.audioPlaying = false;
+    this.audioTransport.pause();
     await Promise.all(this._urlMediaLoads.values());
     await Promise.all([...this._urlMedia.values()].map((media) => media.seek?.(time)));
     await Promise.all([...this.audioTextures.values()].map(source => source.preparePaused(time)));
@@ -1230,12 +1245,15 @@ export class ShaderCanvas {
 
   pauseUrlMedia(): void {
     this.audioPlaying = false;
+    this.audioTransport.pause();
     for (const source of this.audioTextures.values()) source.update(this.time, false);
     for (const media of this._urlMedia.values()) media.pause?.();
   }
 
-  resumeUrlMedia(): void {
+  resumeUrlMedia(duration = this.playbackSettings.duration): void {
     this.audioPlaying = true;
+    this.audioTransport.seek(this.time);
+    this.audioTransport.tick(this.time, true, duration);
     for (const source of this.audioTextures.values()) {
       source.update(this.time, true);
       void source.start();
