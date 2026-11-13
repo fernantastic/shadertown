@@ -2024,3 +2024,10 @@ span[data-icon="transport vespa"] {
     background-color: currentColor;
     mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 2h4v20H3zM21 2v20L8 12z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+.playback-start-icon::before {
+    content: "";
+    width: 50%;
+    height: 50%;
+    background: currentColor;
+    clip-path: polygon(25% 0, 100% 50%, 25% 100%);
+}

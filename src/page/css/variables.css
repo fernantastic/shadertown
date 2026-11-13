@@ -194,3 +194,9 @@ main.docs-page {
     --slider-thumb-height: 19px;
     --slider-marker-width: 1px;
 }
+
+:root {
+    --playback-start-backdrop: linear-gradient(to bottom, rgb(0 0 0 / 75%), rgb(0 0 0 / 80%));
+    --playback-start-icon-size: 30cqh;
+    --playback-start-font-size: calc(var(--font-size-main, var(--viewer-size)) * 2);
+}

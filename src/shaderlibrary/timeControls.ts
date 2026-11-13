@@ -29,7 +29,12 @@ export function setupTimeControls(controls: TimeControls): () => void {
   const start = document.createElement("button");
   start.type = "button";
   start.className = "playback-start";
-  start.textContent = "\u25b6";
+  const startIcon = document.createElement("span");
+  startIcon.className = "playback-start-icon";
+  startIcon.setAttribute("aria-hidden", "true");
+  const startText = document.createElement("span");
+  startText.textContent = "Click to start sketch";
+  start.append(startIcon, startText);
   start.setAttribute("aria-label", "Start playback");
   start.hidden = true;
   if (controls.audioKey) document.getElementById("canvas")?.parentElement?.append(start);
@@ -71,8 +76,10 @@ export function setupTimeControls(controls: TimeControls): () => void {
   const format = (time: number) => `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
   return () => {
     const nextAudioKey = controls.audioKey?.() ?? null;
-    if (nextAudioKey && nextAudioKey !== audioKey) {
-      audioKey = nextAudioKey;
+    const audioChanged = nextAudioKey !== audioKey;
+    audioKey = nextAudioKey;
+    if (!nextAudioKey) waitingForStart = false;
+    if (nextAudioKey && audioChanged) {
       waitingForStart = true;
       if (controls.playing()) controls.togglePlaying();
       controls.seek(0);

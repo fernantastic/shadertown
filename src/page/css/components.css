@@ -2378,8 +2378,35 @@ input[type="range"]::-moz-range-track {
 }
 
 .playback-start {
-    font-size: 40cqh;
-    line-height: 1;
+    --button-bright-background: var(--playback-start-backdrop);
+    --button-bright-color: var(--bright-color, var(--viewer-bright));
+    background: var(--playback-start-backdrop);
+    color: var(--bright-color, var(--viewer-bright));
+    border: 0;
+    border-radius: 0;
+    font: inherit;
+    font-size: var(--playback-start-font-size);
+    cursor: pointer;
+}
+
+.playback-start:hover:not(:disabled) {
+    filter: none;
+}
+
+.playback-start:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.playback-start[hidden] {
+    display: none;
+}
+
+.playback-start-icon {
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    background-color: rgba(180,180,180, 0.85);
+    color: rgba(0,0,0,0.9);
 }
 
 input[type="range"],

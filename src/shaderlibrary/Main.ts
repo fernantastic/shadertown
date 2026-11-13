@@ -4,7 +4,7 @@ import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
 import { Audio } from "./Audio";
 import { setupTimeControls } from "./timeControls";
-import { audioMuted, setAudioMuted } from "./utils/audioTextures";
+import { audioMuted, audioSettings, setAudioMuted } from "./utils/audioTextures";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
@@ -1976,6 +1976,7 @@ function teardownActiveExperiment(): void {
     codePanel?.refresh();
   }
   if (runtimeSketch?.id === previousId) discardRuntimeSketch();
+  syncTimeControls();
 }
 
 /** What a sketch is called in a list: its category ahead of its name when it
@@ -2273,6 +2274,7 @@ async function performLaunch(
 
   // Show UI immediately while shaders compile in the background
   updateLaunchUI(activeExperiment);
+  syncTimeControls();
   // The sketch's saved framing applies wherever it runs, panel or not. Once
   // now and once after layout settles: the size is derived from the space the
   // canvas has, and at launch the panels have not finished claiming theirs, so
@@ -2299,7 +2301,7 @@ async function performLaunch(
     if (generation !== navigationGeneration || activeExperiment !== launched) return; // superseded while we waited
 
     // 3. Render the very first frame so the canvas has the new content
-    shaderCanvas.time = runtimeSketch?.room ? (Date.now() / 1000) % 4096 : 0;
+    shaderCanvas.time = playbackPlaying() && runtimeSketch?.room ? (Date.now() / 1000) % 4096 : 0;
     launched.applyTweaks();
     codePanel?.refresh();
     // This first update() also reconciles each particle system's amount against
@@ -2441,9 +2443,8 @@ function updateLaunchUI(exp: Experiment): void {
   // Pause button
   if (sketchParams.showPauseButton) {
     pauseBtn.classList.remove("hidden");
-    pauseBtn.textContent = "â¸";
-    isPaused = false;
     pauseBtn.onclick = () => setPlaybackPlaying(isPaused);
+    pauseBtn.textContent = isPaused ? "\u25b6" : "\u23f8";
   } else {
     pauseBtn.classList.add("hidden");
     pauseBtn.onclick = null;
@@ -2818,6 +2819,8 @@ function loop(): void {
   // between frames and put motion in the file that was never asked for.
   if (capturing) return;
 
+  syncTimeControls();
+
   const now = performance.now() / 1000;
   const delta = now - lastTime;
   lastTime = now;
@@ -3119,6 +3122,14 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   shaderCanvas.interaction = input.interaction;
   audio = new Audio();
   syncTimeControls = setupTimeControls({
+    audioKey: () => {
+      const group = activeExperiment?.tweakGroup;
+      if (!group) return null;
+      const assigned = activeExperiment?.uniformParser?.textures.some(texture =>
+        texture.name.startsWith("u_audio_") && audioSettings(group[`${texture.folder} / ${texture.name}`]).source,
+      );
+      return assigned ? activeExperimentId : null;
+    },
     time: () => shaderCanvas.time,
     duration: () => preview?.length ?? shaderCanvas.playbackSettings.duration,
     playing: playbackPlaying,

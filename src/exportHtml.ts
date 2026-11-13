@@ -172,8 +172,8 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
   const assets = new Map<string, Promise<{ url: string; colorSpace?: string; hdr?: boolean }>>();
   archive["player.js"] = sketchExportRuntime();
   const selectors = ["#viewport-column", "#timecontrols-panel", "#timecontrols-panel > button", "#timecontrols-seek", ".playback-start", "#canvas:fullscreen"];
-  const shared = viewerLayout.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
-  const playbackStyles = [...shared].filter(match => match[1].split(",").some(selector => selectors.includes(selector.trim()))).map(match => match[0]).join("\n");
+  const shared = `${viewerLayout}\n${viewerComponents}\n${viewerIcons}`.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
+  const playbackStyles = [...shared].filter(match => match[1].split(",").some(selector => selectors.includes(selector.trim()) || selector.trim().startsWith(".playback-start"))).map(match => match[0]).join("\n");
   archive["viewer.css"] = [...[viewerVariables, viewerLayout, viewerComponents].map(source => source.slice(source.indexOf("@layer export-viewer"))), playbackStyles, viewerIcons.match(/\.timecontrols-restart-icon\s*\{[^}]*\}/)?.[0] ?? ""].join("\n");
   archive["README.txt"] = "Serve this folder with a local web server, for example: python -m http.server 8000\nThen open http://localhost:8000 in your browser.\n";
   return async (title: string, shader: string, tweaks: unknown, folder = "", aspect: number | null = null, creator = "Unknown"): Promise<void> => {

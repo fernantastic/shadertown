@@ -1236,7 +1236,10 @@ export class ShaderCanvas {
 
   resumeUrlMedia(): void {
     this.audioPlaying = true;
-    for (const source of this.audioTextures.values()) source.update(this.time, true);
+    for (const source of this.audioTextures.values()) {
+      source.update(this.time, true);
+      void source.start();
+    }
     for (const media of this._urlMedia.values()) media.resume?.();
   }
 
