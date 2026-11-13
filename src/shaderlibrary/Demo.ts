@@ -12,7 +12,16 @@ export interface PreparedDemo {
   dispose(): void;
 }
 
+export interface DemoPlayback {
+  time(): number;
+  duration(): number;
+  playing(): boolean;
+  seek(time: number): void;
+  setPlaying(playing: boolean): void;
+}
+
 interface DemoHost {
+  playback(controls: DemoPlayback): void;
   prepare(sources: Array<Online.SketchPackage | null>, demo: Online.DemoRecord, progress: (loaded: number, total: number) => void, signal: AbortSignal, existing?: PreparedDemo | null): Promise<PreparedDemo>;
   resize(): void;
   pause(): void;
@@ -37,11 +46,34 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   toolbar.className = "code-header-row";
   const slots = document.createElement("div");
   slots.className = "demo-slots";
-  const status = document.createElement("output");
+  const status = document.createElement("div");
+  status.className = "demo-status";
   status.setAttribute("role", "status");
   const play = document.createElement("button");
-  play.className = "button-accent squarebutton";
-  play.textContent = "▶ Play demo";
+  const playIcon = document.createElement("span");
+  playIcon.className = "icon";
+  playIcon.setAttribute("aria-hidden", "true");
+  play.append(playIcon);
+  const updatePlay = (active: boolean, buffering = false) => {
+    play.title = buffering ? "Cancel buffering" : active ? "Pause demo" : "Play demo";
+    play.setAttribute("aria-label", play.title);
+    if (active || buffering) {
+      delete playIcon.dataset.icon;
+      playIcon.textContent = "\u275a\u275a";
+    } else {
+      playIcon.dataset.icon = "symbol play";
+      playIcon.textContent = "";
+    }
+  };
+  updatePlay(false);
+  const restart = document.createElement("button");
+  restart.title = "Restart demo";
+  restart.setAttribute("aria-label", restart.title);
+  const restartIcon = document.createElement("span");
+  restartIcon.className = "timecontrols-restart-icon";
+  restartIcon.setAttribute("aria-hidden", "true");
+  restart.append(restartIcon);
+  restart.onclick = () => { void seek(0); };
   const save = document.createElement("button");
   save.id = "demo-save";
   save.textContent = "Save demo";
@@ -94,11 +126,11 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   zoom.value = "48";
   zoom.setAttribute("aria-label", "Timeline zoom");
   zoom.oninput = () => timeline.zoom(zoom.valueAsNumber);
-  toolbar.append(play, timeDisplay, settings, save, fit, zoom, status);
+  toolbar.append(timeDisplay, restart, play, settings, save, fit, zoom);
   const content = document.createElement("div");
   content.className = "html demo-content";
   content.append(toolbar, slots);
-  panel.append(content);
+  panel.append(content, status);
   const resizeHandle = document.createElement("div");
   resizeHandle.id = "demo-panel-resize-handle";
   resizeHandle.setAttribute("role", "separator");
@@ -128,7 +160,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     seek: time => { if (!preparing) void seek(time); },
     assign: item => { if (demo.editable && !playing && !preparing) pick(item); },
   });
-  content.insertBefore(timeline.row, slots);
+  content.insertBefore(timeline.container, slots);
   const updateTime = (time: number) => {
     currentTime = Math.max(0, Math.min(totalDuration(), time));
     timeline.update(currentTime);
@@ -142,7 +174,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     preparing?.abort();
     cancelAnimationFrame(playbackFrame);
     host.pause();
-    play.textContent = "▶ Play demo";
+    updatePlay(false);
   };
   const duration = (item: Online.DemoItem) => item.duration ?? demo.defaultDuration;
   const ensureBuffered = async () => {
@@ -156,7 +188,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const abort = new AbortController();
     preparing = abort;
     panel.setAttribute("aria-busy", "true");
-    play.textContent = "\u25a0 Cancel buffering";
+    updatePlay(false, true);
     status.textContent = "Buffering demo...";
     settings.disabled = true;
     sidebarSettings.disabled = true;
@@ -177,7 +209,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     } finally {
       if (preparing === abort) preparing = null;
       panel.removeAttribute("aria-busy");
-      play.textContent = "\u25b6 Play demo";
+      updatePlay(false);
       settings.disabled = false;
       sidebarSettings.disabled = false;
       renderSlots();
@@ -246,6 +278,19 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     closePopupOnBackdrop(dialog);
     dialog.showModal();
   };
+  const add = document.createElement("button");
+  add.className = "demo-add";
+  add.textContent = "+ Add sketch";
+  add.onclick = () => {
+    const item = { id: randomUUID(), sketchId: null, duration: null };
+    demo.items.push(item);
+    selected = demo.items.length - 1;
+    markDirty();
+    renderSlots();
+    pick(item);
+  };
+  if (demo.editable) timeline.toolbar.append(add);
+
   function renderSlots() {
     slots.replaceChildren();
     timeline.render();
@@ -275,9 +320,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       };
       slot.append(button, seconds);
       if (demo.editable) {
-        const view = document.createElement("button");
-        view.textContent = "Preview";
-        view.onclick = () => void preview(index);
         const remove = document.createElement("button");
         remove.textContent = "Remove";
         remove.disabled = playing;
@@ -291,28 +333,14 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
           markDirty();
           renderSlots();
         };
-        slot.append(view, earlier, remove);
+        slot.append(earlier, remove);
       }
       for (const control of slot.querySelectorAll("button")) control.disabled ||= playing || !!preparing;
       slots.append(slot);
     });
-    if (demo.editable) {
-      const add = document.createElement("button");
-      add.className = "demo-add";
-      add.textContent = "+ Add sketch";
-      add.disabled = playing || !!preparing;
-      add.onclick = () => {
-        const item = { id: randomUUID(), sketchId: null, duration: null };
-        demo.items.push(item);
-        selected = demo.items.length - 1;
-        markDirty();
-        renderSlots();
-        pick(item);
-      };
-      slots.append(add);
-    }
+    add.disabled = playing || !!preparing;
   }
-  play.onclick = async () => {
+  const togglePlaying = async () => {
     if (playing || preparing) { stop(); renderSlots(); return; }
     if (loading || !demo.items.length) return;
     await seekQueue;
@@ -323,12 +351,13 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (token !== generation) return;
       buffer!.reset();
       playing = true;
-      play.textContent = "\u25a0 Stop demo";
+      updatePlay(true);
       selected = -1;
+      const resumeTime = currentTime >= totalDuration() ? 0 : currentTime;
       const start = performance.now();
       const tick = (now: number) => {
         if (token !== generation || !playing) return;
-        const time = Math.min(totalDuration(), (now - start) / 1000);
+        const time = Math.min(totalDuration(), resumeTime + (now - start) / 1000);
         let offset = 0;
         let index = demo.items.length - 1;
         for (let i = 0; i < demo.items.length; i++) {
@@ -351,6 +380,15 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       renderSlots();
     }
   };
+
+  play.onclick = () => { void togglePlaying(); };
+  host.playback({
+    time: () => currentTime,
+    duration: totalDuration,
+    playing: () => playing,
+    seek: time => { void seek(time); },
+    setPlaying: active => { if (active !== playing || preparing) void togglePlaying(); },
+  });
 
   const resizePanel = (height: number) => {
     stop();

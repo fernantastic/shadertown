@@ -1,7 +1,9 @@
 import type { DemoItem, SketchSummary } from "../online";
 
 export class DemoTimeline {
+  readonly container = document.createElement("div");
   readonly row = document.createElement("div");
+  readonly toolbar = document.createElement("div");
   readonly scroll = document.createElement("div");
   readonly svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   private playhead: SVGLineElement | null = null;
@@ -23,15 +25,20 @@ export class DemoTimeline {
     seek(time: number): void;
     assign(item: DemoItem): void;
   }) {
-    this.row.className = "demo-track-row tl-track";
+    this.container.className = "demo-timeline-body";
+    this.row.className = "demo-track-row";
+    this.toolbar.className = "demo-track-toolbar";
+    this.toolbar.setAttribute("role", "toolbar");
+    this.toolbar.setAttribute("aria-label", "Track 1 actions");
     const label = document.createElement("div");
     label.className = "tl-track-label";
     label.textContent = "Track 1";
-    this.scroll.className = "demo-timeline-scroll tl-lane";
+    this.scroll.className = "demo-timeline-scroll";
     this.svg.classList.add("demo-timeline");
     this.svg.setAttribute("aria-label", "Demo timeline");
     this.scroll.append(this.svg);
-    this.row.append(label, this.scroll);
+    this.row.append(label);
+    this.container.append(this.row, this.scroll, this.toolbar);
     let pointer: { id: number; x: number; scroll: number; scrub: boolean } | null = null;
     this.scroll.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
@@ -62,7 +69,7 @@ export class DemoTimeline {
     this.options.seek((x - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
   }
 
-  fit(): void { this.fitting = true; this.render(); }
+  fit(): void { this.fitting = true; this.scroll.scrollLeft = 0; this.render(); }
   zoom(scale: number): void { this.fitting = false; this.pixelsPerSecond = scale; this.render(); }
   destroy(): void { this.observer.disconnect(); }
 
@@ -88,7 +95,7 @@ export class DemoTimeline {
     this.total = items.reduce((sum, item) => sum + this.options.duration(item), 0);
     if (this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.total);
     const width = Math.max(this.scroll.clientWidth, this.total * this.pixelsPerSecond, 1);
-    const height = Math.max(80, this.row.clientHeight || 140);
+    const height = this.svg.clientHeight;
     this.svg.replaceChildren();
     this.svg.dataset.pixelsPerSecond = String(this.pixelsPerSecond);
     this.svg.setAttribute("width", String(width));
@@ -129,7 +136,6 @@ export class DemoTimeline {
       const start = offset;
       group.onkeydown = event => {
         if (event.key === "Enter") this.options.seek(start);
-        if (event.key === " ") { event.preventDefault(); this.options.assign(item); }
       };
       offset += this.options.duration(item);
     });

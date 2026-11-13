@@ -2300,6 +2300,8 @@ body.online-readonly #code-save-sketch {
 
 #demo-panel {
     --tl-label-w: var(--demo-track-label-width);
+    display: flex;
+    flex-direction: column;
     box-sizing: border-box;
     flex: none;
     height: var(--demo-height);
@@ -2309,22 +2311,46 @@ body.online-readonly #code-save-sketch {
 }
 
 #demo-panel .demo-content {
+    flex: 1 1 auto;
+    overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
-    height: 100%;
     min-height: 0;
 }
 
 #demo-panel .code-header-row {
+    justify-content: flex-start;
     flex: none;
     flex-wrap: nowrap;
     overflow-x: auto;
 }
 
-#demo-panel .demo-track-row {
-    flex: 1 1 auto;
-    height: auto;
-    min-height: 0;
+#demo-panel .code-header-row > * {
+    flex: none;
+}
+
+.demo-timeline-body {
+    display: grid;
+    grid-template-columns: var(--demo-track-label-width) minmax(0, 1fr) max-content;
+    flex: none;
+    min-width: 0;
+}
+
+#demo-panel .demo-track-row,
+#demo-panel .demo-track-toolbar {
+    display: flex;
+    height: var(--demo-track-height);
+    align-items: center;
+}
+
+#demo-panel .demo-add {
+    flex: none;
+    height: var(--header-height);
+}
+
+#demo-panel .demo-status {
+    flex: none;
 }
 
 #demo-panel .tl-track-label {
@@ -2333,12 +2359,15 @@ body.online-readonly #code-save-sketch {
 }
 
 .demo-timeline-scroll {
-    overflow: auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
     touch-action: none;
     user-select: none;
 }
 
 .demo-timeline {
+    height: var(--demo-track-height);
     display: block;
     overflow: hidden;
 }

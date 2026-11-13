@@ -185,6 +185,7 @@ main.docs-page {
 :root {
     --demo-height: 240px;
     --demo-track-label-width: 80px;
+    --demo-track-height: 140px;
     --demo-duration-width: 6rem;
 }
 

@@ -58,11 +58,12 @@ export function setupTimeControls(controls: TimeControls): () => void {
     controls.seek(time);
   });
   window.addEventListener("keydown", event => {
-    if (event.code !== "Space" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !panel.getClientRects().length) return;
+    if (event.code !== "Space" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || (!panel.getClientRects().length && !document.getElementById("demo-panel"))) return;
     const target = event.target;
     if (target instanceof Element) {
+      if (target.closest("dialog")) return;
       if (target !== seek && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor")) return;
-      if (target.closest("button, a, [role=button], dialog") && !panel.contains(target)) return;
+      if (target.closest("button, a, [role=button], dialog") && !panel.contains(target) && !target.closest("#demo-panel")) return;
     }
     event.preventDefault();
     event.stopPropagation();

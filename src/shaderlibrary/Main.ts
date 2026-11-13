@@ -1952,6 +1952,7 @@ function setActiveSortOption(value: string): void {
 }
 
 let sortOptions: NodeListOf<HTMLButtonElement> = document.querySelectorAll(".sort-option");
+let demoPlayback: import("./Demo").DemoPlayback | null = null;
 let isPaused = false;
 let pausedClockTime = 0;
 let roomClockOffset = 0;
@@ -2443,7 +2444,7 @@ function updateLaunchUI(exp: Experiment): void {
   // Pause button
   if (sketchParams.showPauseButton) {
     pauseBtn.classList.remove("hidden");
-    pauseBtn.onclick = () => setPlaybackPlaying(isPaused);
+    pauseBtn.onclick = () => setPlaybackPlaying(!playbackPlaying());
     pauseBtn.textContent = isPaused ? "\u25b6" : "\u23f8";
   } else {
     pauseBtn.classList.add("hidden");
@@ -2772,10 +2773,11 @@ function tickPreview(delta: number): number {
 }
 
 function playbackPlaying(): boolean {
-  return preview ? preview.playing : !isPaused;
+  return demoPlayback ? demoPlayback.playing() : preview ? preview.playing : !isPaused;
 }
 
 function seekPlayback(time: number): void {
+  if (demoPlayback) { demoPlayback.seek(time); return; }
   const duration = preview?.length ?? shaderCanvas.playbackSettings.duration;
   const target = Math.max(0, Math.min(duration, Number.isFinite(time) ? time : 0));
   if (preview) {
@@ -2796,6 +2798,7 @@ function seekPlayback(time: number): void {
 }
 
 function setPlaybackPlaying(playing: boolean): void {
+  if (demoPlayback) { demoPlayback.setPlaying(playing); return; }
   if (preview) {
     setPreview({ playing });
   } else {
@@ -3123,6 +3126,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   audio = new Audio();
   syncTimeControls = setupTimeControls({
     audioKey: () => {
+      if (demoPlayback) return null;
       const group = activeExperiment?.tweakGroup;
       if (!group) return null;
       const assigned = activeExperiment?.uniformParser?.textures.some(texture =>
@@ -3130,8 +3134,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       );
       return assigned ? activeExperimentId : null;
     },
-    time: () => shaderCanvas.time,
-    duration: () => preview?.length ?? shaderCanvas.playbackSettings.duration,
+    time: () => demoPlayback?.time() ?? shaderCanvas.time,
+    duration: () => demoPlayback?.duration() ?? preview?.length ?? shaderCanvas.playbackSettings.duration,
     playing: playbackPlaying,
     seek: seekPlayback,
     togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
@@ -3818,6 +3822,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     };
     let releaseDemoBuffer: (() => void) | null = null;
     await initDemo(decodeURIComponent(demoMatch[1]), {
+      playback: controls => { demoPlayback = controls; },
       prepare: async (sources, demo, progress, signal, existing) => {
         if (existing) {
           await existing.update(sources, demo, progress, signal);
