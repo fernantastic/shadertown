@@ -1,0 +1,79 @@
+import type { DemoItem, DemoKeyframe, DemoUniformValue } from "../online";
+import type { TweakGroup } from "./thirdparty/tweaks/tweaks/tweaks";
+import type { UniformParser } from "./UniformParser";
+
+export function sampleDemoUniform(frames: DemoKeyframe[], time: number): DemoUniformValue | undefined {
+  if (!frames.length) return undefined;
+  const exact = frames.find(frame => Math.abs(frame.time - time) < 0.0005);
+  if (exact) return structuredClone(exact.value);
+  const sorted = [...frames].sort((a, b) => a.time - b.time);
+  let left = sorted[0];
+  if (time <= left.time) return structuredClone(left.value);
+  for (const right of sorted.slice(1)) {
+    if (time >= right.time) { left = right; continue; }
+    let t = (time - left.time) / (right.time - left.time);
+    if (left.interpolation === "hold") return structuredClone(left.value);
+    if (left.interpolation === "ease-in") t *= t;
+    if (left.interpolation === "ease-out") t = 1 - (1 - t) ** 2;
+    if (left.interpolation === "ease-in-out") t = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    if (typeof left.value === "number" && typeof right.value === "number") return left.value + (right.value - left.value) * t;
+    if (Array.isArray(left.value) && Array.isArray(right.value) && left.value.length === right.value.length) {
+      const end = right.value;
+      return left.value.map((value, i) => value + (end[i] - value) * t);
+    }
+    return structuredClone(left.value);
+  }
+  return structuredClone(left.value);
+}
+
+export interface DemoUniformEdit {
+  key: string;
+  value: DemoUniformValue;
+  baseline: DemoUniformValue;
+}
+
+export class DemoUniforms {
+  private readonly baseline = new Map<string, DemoUniformValue>();
+  private readonly last = new Map<string, DemoUniformValue>();
+  private readonly integers = new Set<string>();
+
+  constructor(private readonly group: TweakGroup, parser: UniformParser) {
+    for (const meta of parser.metas) {
+      if (meta.runtime) continue;
+      const base = `${meta.folder} / ${meta.name}`;
+      const keys = meta.components > 1 && !meta.isColor ? ["x", "y", "z", "w"].slice(0, meta.components).map(axis => `${base}.${axis}`) : [base];
+      for (const key of keys) {
+        const prop = group.nameSpace[key];
+        if (!prop || !this.supported(prop.value)) continue;
+        this.baseline.set(key, structuredClone(prop.value));
+        this.last.set(key, structuredClone(prop.value));
+        if (/^(int|ivec|uint|uvec)/.test(meta.type)) this.integers.add(key);
+      }
+    }
+  }
+
+  private supported(value: unknown): value is DemoUniformValue {
+    return typeof value === "boolean" || typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) || (Array.isArray(value) && value.length > 0 && value.every(v => typeof v === "number" && Number.isFinite(v)));
+  }
+
+  edits(): DemoUniformEdit[] {
+    const edits: DemoUniformEdit[] = [];
+    for (const [key, baseline] of this.baseline) {
+      const value = this.group.nameSpace[key]?.value;
+      if (this.supported(value) && JSON.stringify(value) !== JSON.stringify(this.last.get(key))) {
+        edits.push({ key, value: structuredClone(value), baseline: structuredClone(baseline) });
+        this.last.set(key, structuredClone(value));
+      }
+    }
+    return edits;
+  }
+
+  apply(item: DemoItem | undefined, time: number): void {
+    for (const [key, baseline] of this.baseline) {
+      let value = sampleDemoUniform(item?.keyframes?.[key] ?? [], time) ?? structuredClone(baseline);
+      if (this.integers.has(key)) value = Array.isArray(value) ? value.map(Math.round) : typeof value === "number" ? Math.round(value) : value;
+      this.group.nameSpace[key].value = structuredClone(value);
+      this.last.set(key, structuredClone(value));
+    }
+  }
+}

@@ -394,13 +394,28 @@ export function emergencyDraftKey(id: string): string {
 export function legacyEmergencyDraftKey(id: string): string {
   return `restofus_emergency_${id}`;
 }
+export type DemoUniformValue = number | boolean | string | number[];
+export type DemoInterpolation = "linear" | "hold" | "ease-in" | "ease-out" | "ease-in-out";
+
+export interface DemoKeyframe {
+  id: string;
+  time: number;
+  value: DemoUniformValue;
+  interpolation: DemoInterpolation;
+}
+
 export interface DemoItem {
+  fadeInDuration?: number;
+  fadeOutDuration?: number;
+  keyframes?: Record<string, DemoKeyframe[]>;
   id: string;
   sketchId: string | null;
   duration: number | null;
 }
 
 export interface DemoRecord {
+  fadeInDuration?: number;
+  fadeOutDuration?: number;
   id: string;
   shortId?: string;
   title: string;
@@ -437,7 +452,7 @@ export async function createDemo(): Promise<DemoRecord> {
   }))).demo;
 }
 
-export async function updateDemo(id: string, input: Partial<Pick<DemoRecord, "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "items">>): Promise<DemoRecord> {
+export async function updateDemo(id: string, input: Partial<Pick<DemoRecord, "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "fadeInDuration" | "fadeOutDuration" | "items">>): Promise<DemoRecord> {
   return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   }))).demo;

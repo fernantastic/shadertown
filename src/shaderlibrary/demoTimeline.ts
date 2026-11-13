@@ -1,4 +1,4 @@
-import type { DemoItem, SketchSummary } from "../online";
+import type { DemoItem, DemoKeyframe, SketchSummary } from "../online";
 
 export class DemoTimeline {
   readonly container = document.createElement("div");
@@ -6,11 +6,16 @@ export class DemoTimeline {
   readonly toolbar = document.createElement("div");
   readonly scroll = document.createElement("div");
   readonly svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  private readonly heading = document.createElement("div");
+  private readonly keyframeLabels = document.createElement("div");
+  private readonly toggle = document.createElement("button");
+  private expanded = false;
   private playhead: SVGLineElement | null = null;
   private tip: SVGPathElement | null = null;
   private ruler: SVGGElement | null = null;
   private pixelsPerSecond = 48;
   private fitting = true;
+  private fittedItemId: string | null = null;
   private currentTime = 0;
   private total = 0;
   private dragged = false;
@@ -22,6 +27,9 @@ export class DemoTimeline {
     sketch(id: string): SketchSummary | undefined;
     selected(): number;
     playing(): boolean;
+    selectedKeyframe(): string | null;
+    selectSketch(item: DemoItem, time?: number): void;
+    selectKeyframe(item: DemoItem, key: string, frame: DemoKeyframe): void;
     seek(time: number): void;
     assign(item: DemoItem): void;
   }) {
@@ -30,20 +38,31 @@ export class DemoTimeline {
     this.toolbar.className = "demo-track-toolbar";
     this.toolbar.setAttribute("role", "toolbar");
     this.toolbar.setAttribute("aria-label", "Track 1 actions");
-    const label = document.createElement("div");
-    label.className = "tl-track-label";
-    label.textContent = "Track 1";
+    this.heading.className = "tl-track-label";
+    this.toggle.textContent = "\u25b8 Track 1";
+    this.toggle.setAttribute("aria-expanded", "false");
+    this.toggle.setAttribute("aria-label", "Expand uniform keyframes");
+    this.toggle.onclick = () => {
+      this.expanded = !this.expanded;
+      this.toggle.textContent = `${this.expanded ? "\u25be" : "\u25b8"} Track 1`;
+      this.toggle.setAttribute("aria-expanded", String(this.expanded));
+      this.toggle.setAttribute("aria-label", this.expanded ? "Collapse uniform keyframes" : "Expand uniform keyframes");
+      this.render();
+    };
+    this.heading.append(this.toggle);
+    this.keyframeLabels.className = "demo-keyframe-labels";
     this.scroll.className = "demo-timeline-scroll";
     this.svg.classList.add("demo-timeline");
     this.svg.setAttribute("aria-label", "Demo timeline");
     this.scroll.append(this.svg);
-    this.row.append(label);
+    this.row.append(this.heading, this.keyframeLabels);
     this.container.append(this.row, this.scroll, this.toolbar);
-    let pointer: { id: number; x: number; scroll: number; scrub: boolean } | null = null;
+    let pointer: { id: number; x: number; scroll: number; scrub: boolean; clipIndex: number | null } | null = null;
     this.scroll.addEventListener("pointerdown", event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || (event.target as Element).closest(".demo-keyframe")) return;
       this.dragged = false;
-      pointer = { id: event.pointerId, x: event.clientX, scroll: this.scroll.scrollLeft, scrub: event.clientY - this.svg.getBoundingClientRect().top < 28 || Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8 };
+      const clip = (event.target as Element).closest<SVGGElement>("[data-demo-start]");
+      pointer = { clipIndex: clip ? Number(clip.dataset.index) : null, id: event.pointerId, x: event.clientX, scroll: this.scroll.scrollLeft, scrub: event.clientY - this.svg.getBoundingClientRect().top < 28 || (event.target as Element).closest(".demo-keyframes-row") !== null || Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8 };
       this.scroll.setPointerCapture(event.pointerId);
       if (pointer.scrub) { event.preventDefault(); this.scrub(event.clientX); }
     });
@@ -54,9 +73,9 @@ export class DemoTimeline {
       else if (this.dragged) this.scroll.scrollLeft = pointer.scroll + pointer.x - event.clientX;
     });
     this.scroll.addEventListener("pointerup", event => {
-      if (pointer && !pointer.scrub && !this.dragged) {
-        const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<SVGGElement>("[data-demo-start]");
-        if (target) this.options.seek(Number(target.dataset.demoStart));
+      if (pointer && !this.dragged && pointer.clipIndex !== null) {
+        const item = this.options.items()[pointer.clipIndex];
+        if (item) this.options.selectSketch(item, (event.clientX - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
       }
       pointer = null;
     });
@@ -69,8 +88,15 @@ export class DemoTimeline {
     this.options.seek((x - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
   }
 
-  fit(): void { this.fitting = true; this.scroll.scrollLeft = 0; this.render(); }
-  zoom(scale: number): void { this.fitting = false; this.pixelsPerSecond = scale; this.render(); }
+  fit(): void { this.fitting = true; this.fittedItemId = null; this.scroll.scrollLeft = 0; this.render(); }
+  fitSketch(index: number): void {
+    const item = this.options.items()[index];
+    if (!item) return;
+    this.fitting = false;
+    this.fittedItemId = item.id;
+    this.render();
+  }
+  zoom(scale: number): void { this.fitting = false; this.fittedItemId = null; this.pixelsPerSecond = scale; this.render(); }
   destroy(): void { this.observer.disconnect(); }
 
   update(time: number): void {
@@ -93,13 +119,28 @@ export class DemoTimeline {
   render(): void {
     const items = this.options.items();
     this.total = items.reduce((sum, item) => sum + this.options.duration(item), 0);
+    const fittedIndex = this.fittedItemId ? items.findIndex(item => item.id === this.fittedItemId) : -1;
+    if (this.fittedItemId && fittedIndex < 0) { this.fittedItemId = null; this.fitting = true; }
+    if (fittedIndex >= 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.options.duration(items[fittedIndex]));
     if (this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.total);
     const width = Math.max(this.scroll.clientWidth, this.total * this.pixelsPerSecond, 1);
-    const height = this.svg.clientHeight;
+    const keys = [...new Set(items.flatMap(item => Object.entries(item.keyframes ?? {}).filter(([, frames]) => frames.length).map(([key]) => key)))].sort();
+    const rows = this.expanded && keys.length ? keys : [""];
+    this.keyframeLabels.replaceChildren();
+    for (const key of rows) {
+      const label = document.createElement("div");
+      label.className = "demo-keyframe-label";
+      label.textContent = key ? key.split(" / ").pop() ?? key : "Keyframes";
+      label.title = key || "All uniform keyframes";
+      this.keyframeLabels.append(label);
+    }
+    const height = this.heading.getBoundingClientRect().height;
+    const rowHeight = this.keyframeLabels.firstElementChild!.getBoundingClientRect().height;
+    const totalHeight = height + rows.length * rowHeight;
     this.svg.replaceChildren();
     this.svg.dataset.pixelsPerSecond = String(this.pixelsPerSecond);
     this.svg.setAttribute("width", String(width));
-    this.svg.setAttribute("height", String(height));
+    this.svg.setAttribute("height", String(totalHeight));
     this.ruler = this.element("g", { role: "slider", tabindex: 0, "aria-label": "Scrub demo", "aria-valuemin": 0, "aria-valuemax": this.total, "aria-valuenow": this.currentTime });
     this.element("rect", { x: 0, y: 0, width, height: 28, fill: "var(--panel-color)" }, this.ruler);
     const step = Math.pow(10, Math.floor(Math.log10(Math.max(0.1, 70 / this.pixelsPerSecond))));
@@ -133,14 +174,41 @@ export class DemoTimeline {
       this.element("text", { x: x + 8, y: height - 28, fill: "var(--text-color)", class: "tl-ruler-label" }, inside).textContent = title;
       this.element("text", { x: x + 8, y: height - 10, fill: "var(--muted-color)", class: "tl-ruler-label" }, inside).textContent = `${this.options.duration(item)} s`;
       group.ondblclick = () => this.options.assign(item);
-      const start = offset;
       group.onkeydown = event => {
-        if (event.key === "Enter") this.options.seek(start);
+        if (event.key === "Enter") this.options.selectSketch(item);
       };
+      const keyframes = this.element("g", { class: "demo-clip-keyframes", "data-index": index });
+      rows.forEach((key, row) => {
+        const y = height + row * rowHeight;
+        const lane = this.element("g", { class: "demo-keyframes-row", "data-uniform": key }, keyframes);
+        this.element("rect", { x, y, width: Math.max(0, boxWidth - 2), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, lane);
+        const entries = Object.entries(item.keyframes ?? {}).filter(([uniform]) => !key || uniform === key).flatMap(([uniform, frames]) => frames.filter(frame => frame.time <= this.options.duration(item)).map(frame => ({ key: uniform, frame })));
+        const times = [...new Set(entries.map(entry => entry.frame.time))].sort((a, b) => a - b);
+        for (const time of times) {
+          const coincident = entries.filter(entry => entry.frame.time === time);
+          const entry = coincident.find(entry => this.options.selectedKeyframe() === entry.frame.id) ?? coincident[0];
+          const frame = entry.frame;
+          const markerX = Math.max(x + 6, Math.min(x + boxWidth - 7, x + time * this.pixelsPerSecond));
+          const markerY = y + rowHeight / 2;
+          const marker = this.element("path", {
+            d: `M ${markerX} ${markerY - 5} L ${markerX + 5} ${markerY} L ${markerX} ${markerY + 5} L ${markerX - 5} ${markerY} Z`,
+            class: `demo-keyframe${this.options.selectedKeyframe() === frame.id ? " active" : ""}`,
+            "data-keyframe-id": frame.id, "data-uniform": entry.key, "data-time": frame.time,
+            tabindex: 0, role: "button", "aria-label": coincident.length > 1 ? `${coincident.length} uniform keyframes at ${time.toFixed(2)} seconds` : `${entry.key.split(" / ").pop()} keyframe at ${time.toFixed(2)} seconds`,
+            "aria-pressed": String(this.options.selectedKeyframe() === frame.id),
+          }, lane);
+          marker.onclick = event => { event.stopPropagation(); this.options.selectKeyframe(item, entry.key, frame); };
+          marker.onkeydown = event => {
+            if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); this.options.selectKeyframe(item, entry.key, frame); }
+          };
+          this.element("title", {}, marker).textContent = coincident.map(entry => `${entry.key}: ${JSON.stringify(entry.frame.value)} (${entry.frame.interpolation})`).join("\n");
+        }
+      });
       offset += this.options.duration(item);
     });
-    this.playhead = this.element("line", { x1: 0, x2: 0, y1: 0, y2: height, class: "demo-playhead" });
+    this.playhead = this.element("line", { x1: 0, x2: 0, y1: 0, y2: totalHeight, class: "demo-playhead" });
     this.tip = this.element("path", { d: "M -5 0 L 5 0 L 0 7 Z", class: "demo-playhead-tip" });
+    if (fittedIndex >= 0) this.scroll.scrollLeft = items.slice(0, fittedIndex).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
     this.update(this.currentTime);
   }
 }

@@ -1,3 +1,4 @@
+import { DemoUniforms } from "./demoUniforms";
 import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
 import { sketchFrameSize } from "./utils/sketchFraming";
 import { guardExportNavigation } from "./exportNavigation";
@@ -1952,6 +1953,7 @@ function setActiveSortOption(value: string): void {
 }
 
 let sortOptions: NodeListOf<HTMLButtonElement> = document.querySelectorAll(".sort-option");
+let pollDemoUniforms: (() => boolean) | null = null;
 let demoPlayback: import("./Demo").DemoPlayback | null = null;
 let isPaused = false;
 let pausedClockTime = 0;
@@ -2822,6 +2824,7 @@ function loop(): void {
   // between frames and put motion in the file that was never asked for.
   if (capturing) return;
 
+  pollDemoUniforms?.();
   syncTimeControls();
 
   const now = performance.now() / 1000;
@@ -2842,6 +2845,7 @@ function loop(): void {
 
   shaderCanvas.audioPlaying = playbackPlaying();
   shaderCanvas.time = time;
+  shaderCanvas.playbackFadeOverride = demoPlayback?.fade() ?? null;
   if (audio.ready) audio.setVolume((audioMuted() ? 0 : 1) * shaderCanvas.playbackFade);
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;
@@ -3823,6 +3827,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     let releaseDemoBuffer: (() => void) | null = null;
     await initDemo(decodeURIComponent(demoMatch[1]), {
       playback: controls => { demoPlayback = controls; },
+      flushUniforms: () => { pollDemoUniforms?.(); },
       prepare: async (sources, demo, progress, signal, existing) => {
         if (existing) {
           await existing.update(sources, demo, progress, signal);
@@ -3835,16 +3840,27 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
         shaderCanvas.dispose();
         activeExperiment = null;
         activeExperimentId = null;
-        const entries: Array<{ canvas: ShaderCanvas; experiment: Experiment; runtime: RuntimeSketch; state: Tweaking; source: Online.SketchPackage }> = [];
+        const entries: Array<{ canvas: ShaderCanvas; experiment: Experiment; runtime: RuntimeSketch; state: Tweaking; source: Online.SketchPackage; uniforms: DemoUniforms }> = [];
         const byId = new Map<string, number>();
         const indices: number[] = [];
         let active = -1;
         let activeSlot = -1;
         let mediaPlaying = false;
         let disposed = false;
+        const poll = () => {
+          const entry = entries[active];
+          if (!entry || activeSlot < 0) return false;
+          const edits = entry.uniforms.edits();
+          if (!edits.length) return false;
+          if (demo.editable) demoPlayback?.recordUniforms(activeSlot, edits);
+          entry.uniforms.apply(demoPlayback?.item(activeSlot) ?? demo.items[activeSlot], preview?.time ?? shaderCanvas.time);
+          return demo.editable;
+        };
+        pollDemoUniforms = poll;
         const dispose = () => {
           if (disposed) return;
           disposed = true;
+          pollDemoUniforms = null;
           setPreview(null);
           cancelAnimationFrame(rafId);
           activeExperiment = null;
@@ -3892,7 +3908,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
                 cancelAnimationFrame(rafId);
                 if (!activeExperiment || !runtimeSketch) throw new Error(`Could not prepare ${source.title}`);
-                const entry = { canvas: shaderCanvas, experiment: activeExperiment as Experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
+                for (const timeline of (activeExperiment as Experiment).snapshotTimelines) { timeline.stopPlay(); timeline.editorApplyOverride = false; }
+                (activeExperiment as Experiment).applyTweaks(0);
+                const uniforms = new DemoUniforms((activeExperiment as Experiment).tweakGroup!, (activeExperiment as Experiment).uniformParser!);
+                const entry = { uniforms, canvas: shaderCanvas, experiment: activeExperiment as Experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
                 entries.push(entry);
                 entryIndex = entries.length - 1;
                 byId.set(key, entryIndex);
@@ -3928,7 +3947,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           }
         };
         const activate = (index: number, time: number, duration: number, playing = false) => {
-          if (disposed) return;
+          if (disposed || poll()) return;
           const entryIndex = indices[index];
           const entry = entries[entryIndex];
           if (!entry) return;
@@ -3944,7 +3963,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             runtimeSketch.project.sourceLoaders[runtimeSketch.shaderPath] = async () => entry.source.shader;
             setRuntimeTweaksFile(runtimeSketch.id, entry.source.tweaks as TweaksFile);
             Object.assign(tweaks, entry.state);
-            for (const timeline of activeExperiment.snapshotTimelines) timeline.stopPlay();
+            for (const timeline of activeExperiment.snapshotTimelines) { timeline.stopPlay(); timeline.editorApplyOverride = false; }
             applySketchAspect(tweaks.sketchAspect);
             shaderCanvas.resize();
             shaderCanvas.geoPass?.resetFeedback();
@@ -3962,6 +3981,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             else shaderCanvas.pauseUrlMedia();
           }
           if (!playing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));
+          shaderCanvas.playbackFadeOverride = demoPlayback?.fade(index, time) ?? null;
+          entry.uniforms.apply(demoPlayback?.item(index) ?? demo.items[index], time);
           setPreview({ time, length: duration, playing: false, fps: 60 });
           if (!rafId) rafId = requestAnimationFrame(loop);
         };

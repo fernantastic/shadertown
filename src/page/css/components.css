@@ -2425,3 +2425,20 @@ input[type="range"],
     color: var(--text-color, var(--viewer-text));
     cursor: pointer;
 }
+
+.demo-keyframe {
+    fill: var(--text-color);
+    stroke: var(--panel-color);
+    cursor: pointer;
+}
+
+.demo-keyframe.active,
+.demo-keyframe:focus,
+.demo-keyframe:hover {
+    fill: var(--accent-color);
+    stroke: var(--text-color);
+}
+
+#demo-panel .demo-timeline-controls {
+    border-left: 1px solid var(--border-color);
+}

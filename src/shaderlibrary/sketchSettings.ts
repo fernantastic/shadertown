@@ -67,6 +67,7 @@ export function createSketchMetadataSettings(
   const root = document.createElement("div");
   root.className = "sketch-metadata-settings";
   const editable = metadata.editable && !metadata.historical;
+  let sectionControl: HTMLSelectElement | null = null;
   const row = (labelText: string, control: HTMLElement) => {
     const label = document.createElement("label");
     label.className = "code-sketch-row";
@@ -148,7 +149,9 @@ export function createSketchMetadataSettings(
   };
   const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
     changes.visibility = value as SketchMetadata["visibility"];
-    if (value === "class" && !changes.sectionId && !metadata.sectionId && metadata.sections[0]) changes.sectionId = metadata.sections[0].id;
+    const activeSection = changes.sectionId === undefined ? metadata.sectionId : changes.sectionId;
+    if (value === "class" && !activeSection && metadata.sections[0]) changes.sectionId = metadata.sections[0].id;
+    if (sectionControl) sectionControl.value = (changes.sectionId === undefined ? metadata.sectionId : changes.sectionId) ?? "";
     syncVisibilityNote(value);
   });
   syncVisibilityNote(visibilityValue);
@@ -275,7 +278,7 @@ export function createSketchMetadataSettings(
   });
 
   if (metadata.isAdmin) {
-    select("section", String(changes.sectionId ?? metadata.sectionId ?? ""), [["", "All sections"], ...metadata.sections.map((item) => [item.id, item.name] as [string, string])], (value) => {
+    sectionControl = select("section", String((changes.sectionId === undefined ? metadata.sectionId : changes.sectionId) ?? ""), [["", "All sections"], ...metadata.sections.map((item) => [item.id, item.name] as [string, string])], (value) => {
       changes.sectionId = value || null;
     });
     select("class", String(changes.className ?? metadata.className), [["", "No class"], ...metadata.classes.map((value) => [value, value] as [string, string])], (value) => {

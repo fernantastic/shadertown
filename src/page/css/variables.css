@@ -186,6 +186,8 @@ main.docs-page {
     --demo-height: 240px;
     --demo-track-label-width: 80px;
     --demo-track-height: 140px;
+    --demo-keyframe-row-height: var(--header-height);
+    --demo-selection-height: var(--header-height);
     --demo-duration-width: 6rem;
 }
 

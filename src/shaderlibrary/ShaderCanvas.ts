@@ -425,9 +425,10 @@ export class ShaderCanvas {
 
   public time = 0;
   playbackSettings = normalizeSketchPlayback();
+  playbackFadeOverride: number | null = null;
 
   get playbackFade(): number {
-    return sketchPlaybackFade(this.time, this.playbackSettings);
+    return this.playbackFadeOverride ?? sketchPlaybackFade(this.time, this.playbackSettings);
   }
 
   public mouseX = 0.5;
@@ -3027,7 +3028,7 @@ void main() {
         // reference aspect (screenSize already has it, being derived from the
         // crop rectangle) before anything is scaled into the output frame.
         const useScreenFbo =
-          this.playbackSettings.fadeInOut || this.frameFeedback || crop !== null || screenSize.width < screenW || screenSize.height < screenH;
+          this.playbackSettings.fadeInOut || this.playbackFade !== 1 || this.frameFeedback || crop !== null || screenSize.width < screenW || screenSize.height < screenH;
 
         // The render target, viewport, and u_resolution must all be the SAME
         // size. When downsampling we render into the screen RenderTexture at
