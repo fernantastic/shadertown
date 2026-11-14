@@ -326,6 +326,8 @@ void mix_passes(vec3 col_1, float depth_1, vec4 col_2, float depth_2, out vec3 c
 #define iSampleRate 44100.0
 #endif
 
+uniform sampler2D u_audio_all;
+
 struct AudioHelper {
     float volume;
     float volumeSmooth;

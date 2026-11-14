@@ -19,7 +19,7 @@ import type { TweakGroup, TweakRegister } from "./thirdparty/tweaks/tweaks/tweak
 import type { UniformParser } from "./UniformParser";
 import { groupHasUniform, uniformKeys } from "./UniformParser";
 import type { TweakSchema } from "./tweaking/Tweaking";
-import { AudioTransport, AudioTextureSource, audioSettings, type AudioSettings } from "./utils/audioTextures";
+import { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, type AudioSettings } from "./utils/audioTextures";
 import { Webcam } from "./Webcam";
 import { loadUrlMedia, syncUrlMediaPreview, type UrlMedia } from "./utils/urlMedia";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
@@ -272,6 +272,7 @@ export class ShaderCanvas {
 
   private audioTransport = new AudioTransport();
   private audioTextures = new Map<string, AudioTextureSource>();
+  private combinedAudio: InstanceType<typeof CombinedAudioTexture> | null = null;
 
   private additionalTextures: Map<
     string,
@@ -1067,6 +1068,7 @@ export class ShaderCanvas {
   }
 
   setTextureSource(uniformName: string, key: string): void {
+    if (uniformName === "u_audio_all") return;
     if (uniformName.startsWith("u_audio_")) {
       this.setAudioTextureSource(uniformName, key, audioSettings(key));
       return;
@@ -1470,6 +1472,7 @@ export class ShaderCanvas {
     this.additionalTextures.clear();
     for (const source of this.audioTextures.values()) source.dispose();
     this.audioTextures.clear();
+    this.combinedAudio = null;
     for (const controller of this._urlMediaAbort.values()) controller.abort();
     this._urlMediaAbort.clear();
     for (const media of this._urlMedia.values()) media.dispose();
@@ -2944,6 +2947,37 @@ void main() {
     return { pixels, error: null };
   }
 
+  private usesCombinedAudio(): boolean {
+    if (this._chain) return this._chain.some(pass => this.getUniformLocation("u_audio_all", pass.program) !== null);
+    return this.getUniformLocation("u_audio_all") !== null ||
+      this.hasSecondPass && this.secondPassProgram !== null && this.getUniformLocation("u_audio_all", this.secondPassProgram) !== null;
+  }
+
+  private updateCombinedAudio(): void {
+    if (!this.usesCombinedAudio()) return;
+    let combined = this.additionalTextures.get("u_audio_all");
+    if (!combined) {
+      const gl = this._gl;
+      const texture = gl.createTexture();
+      if (texture) {
+        combined = { texture, unit: this.nextTextureUnit++, url: "" };
+        this.additionalTextures.set("u_audio_all", combined);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 512, 2, 0, gl.RGBA, gl.FLOAT, null);
+      }
+    }
+    if (combined) {
+      const gl = this._gl;
+      gl.bindTexture(gl.TEXTURE_2D, combined.texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 2, gl.RGBA, gl.FLOAT, (this.combinedAudio ??= new CombinedAudioTexture()).update(this.audioTextures.values(), this.time, this.audioPlaying));
+    }
+  }
+
   /** Called by the main loop every frame. Do not call manually.
    *  In TwoPass mode, this renders main() to an FBO texture
    *  first, then renders main_pass_two() (which may sample u_pass_1) to
@@ -2958,6 +2992,7 @@ void main() {
       this._gl.bindTexture(this._gl.TEXTURE_2D, entry.texture);
       this._gl.texSubImage2D(this._gl.TEXTURE_2D, 0, 0, 0, 512, 2, this._gl.RGBA, this._gl.FLOAT, source.update(this.time, this.audioPlaying));
     }
+    this.updateCombinedAudio();
     for (const [uniformName, media] of this._urlMedia) this.updateUrlMedia(uniformName, media);
 
     const gl = this._gl;
@@ -3434,8 +3469,7 @@ void main() {
     return shader;
   }
 
-  private getUniformLocation(name: string): WebGLUniformLocation | null {
-    const program = this.program;
+  private getUniformLocation(name: string, program = this.program): WebGLUniformLocation | null {
     if (!program) {
       return null;
     }

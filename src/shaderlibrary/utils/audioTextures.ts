@@ -287,6 +287,78 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
   }
 
+  class AudioAnalysis {
+    pixels = new Float32Array(512 * 2 * 4);
+    frequency = new Uint8Array(512);
+    magnitudes = new Float32Array(512);
+    waveform = new Float32Array(1024);
+    private smoothVolume = 0;
+
+    constructor() {
+      this.magnitudes.fill(-Infinity);
+      for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
+    }
+
+    update(position: number, settings: AudioSettings, rate: number, active: boolean, gain: number, playing: boolean, reset: boolean, delta: number, fileDuration = 0, minDecibels = -100, maxDecibels = -30): Float32Array {
+      const decibelGain = gain > 0 ? 20 * Math.log10(gain) : -Infinity;
+      const spectrum = (index: number) => {
+        const decibels = this.magnitudes[index] + decibelGain;
+        const min = minDecibels;
+        const max = maxDecibels;
+        return Math.floor(Math.max(0, Math.min(255, 255 * (decibels - min) / (max - min)))) / 255;
+      };
+      let volumeRaw = 0;
+      let peak = 0;
+      let bass = 0;
+      let mids = 0;
+      let treble = 0;
+      let brightness = 0;
+      if (active) {
+        let squares = 0;
+        for (const sample of this.waveform) {
+          squares += sample * sample;
+          peak = Math.max(peak, Math.abs(sample));
+        }
+        volumeRaw = Math.min(1, Math.sqrt(squares / this.waveform.length));
+        peak = Math.min(1, peak * gain);
+        const counts = [0, 0, 0];
+        const bands = [0, 0, 0];
+        let weight = 0;
+        let weightedFrequency = 0;
+        for (let i = 0; i < 512; i++) {
+          const hz = i * rate / 1024;
+          const amplitude = Math.pow(10, this.magnitudes[i] / 20) * gain;
+          weight += amplitude;
+          weightedFrequency += amplitude * hz;
+          const band = hz >= 20 && hz < 250 ? 0 : hz >= 250 && hz < 4000 ? 1 : hz >= 4000 && hz <= 20000 ? 2 : -1;
+          if (band >= 0) {
+            counts[band]++;
+            bands[band] += spectrum(i);
+          }
+        }
+        [bass, mids, treble] = bands.map((value, i) => counts[i] ? value / counts[i] : 0);
+        brightness = weight > 0 ? Math.min(1, weightedFrequency / weight / (rate / 2)) : 0;
+      }
+      if (!active || reset) this.smoothVolume = volumeRaw;
+      else if (playing) this.smoothVolume += (volumeRaw - this.smoothVolume) * (1 - Math.exp(-delta / 0.15));
+      for (let i = 0; i < 512; i++) {
+        this.pixels[i * 4] = active ? spectrum(i) : 0;
+        this.pixels[(512 + i) * 4] = active ? Math.max(0, Math.min(1, this.waveform[i * 2] * gain * 0.5 + 0.5)) : 0.5;
+      }
+      const beatPosition = (position - settings.bpm_samples_delay / rate) * settings.bpm / 60;
+      const hasBeat = active && beatPosition >= 0;
+      const beat = hasBeat ? beatPosition : 0;
+      const phase = hasBeat ? beat - Math.floor(beat) : 0;
+      const pulse = hasBeat ? Math.exp(-phase * 12) : 0;
+      this.pixels.set([volumeRaw * gain, this.smoothVolume * gain, peak], 1);
+      this.pixels.set([bass, mids, treble], 5);
+      this.pixels.set([brightness, active ? 1 : 0, settings.bpm], 9);
+      this.pixels.set([beat, phase, pulse], 13);
+      this.pixels.set([fileDuration, fileDuration > 0 ? position : 0, volumeRaw], 17);
+      return this.pixels;
+    }
+  }
+
   class AudioTextureSource {
     private context: AudioContext | null = null;
     private analyser: AnalyserNode | null = null;
@@ -304,11 +376,11 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private playing = true;
     private lastTime: number | null = null;
     private lastUpdate = 0;
-    private smoothVolume = 0;
-    private pixels = new Float32Array(512 * 2 * 4);
-    private frequency = new Uint8Array(512);
-    private magnitudes = new Float32Array(512);
-    private waveform = new Float32Array(1024);
+    private analysis = new AudioAnalysis();
+    private pixels = this.analysis.pixels;
+    private frequency = this.analysis.frequency;
+    private magnitudes = this.analysis.magnitudes;
+    private waveform = this.analysis.waveform;
     private metadataReady = false;
     private reader: AudioReader | null = null;
     private captureReader: AudioReader | null = null;
@@ -328,8 +400,6 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     constructor(private uniformName: string, readonly key: string, readonly refresh: number, settings: AudioSettings, private transport: AudioTransport) {
       this.transport.add(this);
       this._settings = settings;
-      this.magnitudes.fill(-Infinity);
-      for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
       sources.set(uniformName, this);
     }
 
@@ -674,20 +744,6 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const active = this.enabled && !ended && (offline || !needsAnalysis && this.context?.state === "running" && (this.key === "microphone" ? this.stream?.active : this.audible));
       if (!active) this.sampledTime = null;
       const sampled = offline && (this.sampledTime !== position || this.sampledLoop !== loop);
-      const gain = this.settings.volume * this.playbackGain;
-      const decibelGain = gain > 0 ? 20 * Math.log10(gain) : -Infinity;
-      const spectrum = (index: number) => {
-        const decibels = this.magnitudes[index] + decibelGain;
-        const min = this.analyser?.minDecibels ?? -100;
-        const max = this.analyser?.maxDecibels ?? -30;
-        return Math.floor(Math.max(0, Math.min(255, 255 * (decibels - min) / (max - min)))) / 255;
-      };
-      let volumeRaw = 0;
-      let peak = 0;
-      let bass = 0;
-      let mids = 0;
-      let treble = 0;
-      let brightness = 0;
       if (active && this.analyser && ((!offline && playing) || sampled)) {
         if (sampled) {
           this.audioWindow!.sample(512.5 / (this.sampleRate ?? 48000), false, this.waveform, this.frequency, this.magnitudes, this.analyser.minDecibels, this.analyser.maxDecibels);
@@ -700,53 +756,21 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.sampledTime = null;
         }
       }
-      if (active) {
-        let squares = 0;
-        for (const sample of this.waveform) {
-          squares += sample * sample;
-          peak = Math.max(peak, Math.abs(sample));
-        }
-        volumeRaw = Math.min(1, Math.sqrt(squares / this.waveform.length));
-        peak = Math.min(1, peak * gain);
-        const counts = [0, 0, 0];
-        const bands = [0, 0, 0];
-        let weight = 0;
-        let weightedFrequency = 0;
-        const rate = this.sampleRate!;
-        for (let i = 0; i < 512; i++) {
-          const hz = i * rate / 1024;
-          const amplitude = Math.pow(10, this.magnitudes[i] / 20) * gain;
-          weight += amplitude;
-          weightedFrequency += amplitude * hz;
-          const band = hz >= 20 && hz < 250 ? 0 : hz >= 250 && hz < 4000 ? 1 : hz >= 4000 && hz <= 20000 ? 2 : -1;
-          if (band >= 0) {
-            counts[band]++;
-            bands[band] += spectrum(i);
-          }
-        }
-        [bass, mids, treble] = bands.map((value, i) => counts[i] ? value / counts[i] : 0);
-        brightness = weight > 0 ? Math.min(1, weightedFrequency / weight / (rate / 2)) : 0;
-      }
-      if (!active || sampled || (jumped && playing)) this.smoothVolume = volumeRaw;
-      else if (playing) this.smoothVolume += (volumeRaw - this.smoothVolume) * (1 - Math.exp(-delta / 0.15));
-      for (let i = 0; i < 512; i++) {
-        this.pixels[i * 4] = active ? spectrum(i) : 0;
-        this.pixels[(512 + i) * 4] = active ? Math.max(0, Math.min(1, this.waveform[i * 2] * gain * 0.5 + 0.5)) : 0.5;
-      }
-      const beatPosition = (position - this.settings.bpm_samples_delay / (this.sampleRate ?? 48000)) * this.settings.bpm / 60;
-      const hasBeat = active && beatPosition >= 0;
-      const beat = hasBeat ? beatPosition : 0;
-      const phase = hasBeat ? beat - Math.floor(beat) : 0;
-      const pulse = hasBeat ? Math.exp(-phase * 12) : 0;
-      this.pixels.set([volumeRaw * gain, this.smoothVolume * gain, peak], 1);
-      this.pixels.set([bass, mids, treble], 5);
-      this.pixels.set([brightness, active ? 1 : 0, this.settings.bpm], 9);
-      this.pixels.set([beat, phase, pulse], 13);
       const fileDuration = this.key !== "microphone" && duration !== undefined && Number.isFinite(duration) && duration > 0 ? duration : 0;
-      this.pixels.set([fileDuration, fileDuration > 0 ? position : 0, volumeRaw], 17);
+      this.analysis.update(position, this.settings, this.sampleRate ?? 48000, !!active, this.settings.volume * this.playbackGain, playing, !!sampled || jumped && playing, delta, fileDuration, this.analyser?.minDecibels, this.analyser?.maxDecibels);
       this.lastTime = this.time;
       this.lastUpdate = now;
       return this.pixels;
+    }
+
+    mixInto(waveform: Float32Array, raw: Float32Array): boolean {
+      if (!this.pixels[10]) return false;
+      const gain = this.settings.volume * this.playbackGain;
+      for (let i = 0; i < this.waveform.length; i++) {
+        waveform[i] += this.waveform[i] * gain;
+        raw[i] += this.waveform[i];
+      }
+      return true;
     }
 
     private release(): void {
@@ -777,9 +801,46 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       this.transport.remove(this);
     }
   }
-  return { AudioTransport, AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate };
+  class CombinedAudioTexture {
+    private analysis = new AudioAnalysis();
+    private raw = new Float32Array(1024);
+    private window = new Window({
+      numberOfChannels: 1,
+      length: 1024,
+      sampleRate: 48000,
+      getChannelData: () => this.analysis.waveform,
+    } as unknown as AudioBuffer);
+    private settings = { ...audioSettings({ volume: 1, loop: false }), bpm: 0 };
+    private lastTime: number | null = null;
+    private lastUpdate = 0;
+
+    update(sources: Iterable<AudioTextureSource>, time: number, playing: boolean): Float32Array {
+      const now = performance.now() / 1000;
+      const delta = this.lastUpdate ? Math.max(0, now - this.lastUpdate) : 0;
+      const jumped = this.lastTime !== null && (time < this.lastTime || Math.abs(time - this.lastTime) > Math.max(0.15, delta * 2));
+      this.analysis.waveform.fill(0);
+      this.raw.fill(0);
+      let active = false;
+      for (const source of sources) active = source.mixInto(this.analysis.waveform, this.raw) || active;
+      const silent = this.analysis.waveform.every(sample => sample === 0);
+      if (active && !silent) this.window.sample(512.5 / 48000, false, this.analysis.waveform, this.analysis.frequency, this.analysis.magnitudes, -100, -30);
+      else this.analysis.magnitudes.fill(-Infinity);
+      const pixels = this.analysis.update(0, this.settings, 48000, active, 1, playing, !playing || jumped || silent, delta);
+      let squares = 0;
+      for (const sample of this.raw) squares += sample * sample;
+      pixels[19] = Math.min(1, Math.sqrt(squares / this.raw.length));
+      pixels[13] = 0;
+      pixels[14] = 0;
+      pixels[15] = 0;
+      this.lastTime = time;
+      this.lastUpdate = now;
+      return pixels;
+    }
+  }
+
+  return { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate };
 }
 
 const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader);
-export const { AudioTransport, AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate } = runtime;
+export const { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate } = runtime;
 export type AudioTextureSource = InstanceType<typeof runtime.AudioTextureSource>;

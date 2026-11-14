@@ -1,11 +1,25 @@
 export function createExportPlayback(config: any, dependencies: any, gl: WebGL2RenderingContext, uniform: (name: string, value: any) => void) {
-  const { audioRuntime, setupTimeControls, normalizeSketchPlayback, sketchPlaybackFade } = dependencies;
+  const { audioRuntime, setupTimeControls, normalizeSketchPlayback, sketchPlaybackFade, usesCombinedAudio } = dependencies;
   const settings = normalizeSketchPlayback(config.playback ?? { duration: config.duration });
   const transport = new audioRuntime.AudioTransport();
   let time = 0;
   let playing = !config.audioCount;
   let start = performance.now();
   const audio = new Map<string, any>();
+  const combinedSource = usesCombinedAudio ? new audioRuntime.CombinedAudioTexture() : null;
+  const combinedUnit = Object.keys(config.textures ?? {}).length;
+  const combinedTexture = combinedSource ? gl.createTexture() : null;
+  if (combinedSource && combinedTexture) {
+    gl.activeTexture(gl.TEXTURE0 + combinedUnit);
+    gl.bindTexture(gl.TEXTURE_2D, combinedTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 512, 2, 0, gl.RGBA, gl.FLOAT, combinedSource.update([], 0, false));
+  }
+  const combined = combinedTexture ? { name: "u_audio_all", texture: combinedTexture, unit: combinedUnit } : null;
   let sync = () => {};
   const fullscreen = () => !!document.fullscreenElement;
   const seek = (value: number) => {
@@ -65,6 +79,7 @@ export function createExportPlayback(config: any, dependencies: any, gl: WebGL2R
   window.addEventListener("pagehide", () => { for (const item of audio.values()) item.source.dispose(); }, { once: true });
   return {
     audio,
+    combined,
     settings,
     addAudio(name: string, entry: any, unit: number) { addAudio(name, entry, unit); },
     tick(now: number) {
@@ -84,6 +99,13 @@ export function createExportPlayback(config: any, dependencies: any, gl: WebGL2R
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 2, gl.RGBA, gl.FLOAT, item.source.update(time, playing));
         uniform(item.name, item.unit);
+      }
+      if (combinedSource && combinedTexture) {
+        gl.activeTexture(gl.TEXTURE0 + combinedUnit);
+        gl.bindTexture(gl.TEXTURE_2D, combinedTexture);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 2, gl.RGBA, gl.FLOAT, combinedSource.update([...audio.values()].map(item => item.source), time, playing));
+        uniform("u_audio_all", combinedUnit);
       }
       sync();
       return time;
