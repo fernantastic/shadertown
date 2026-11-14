@@ -19,6 +19,7 @@ import {
 import { registerColorPicker } from "./colorPicker";
 import { activateAudioSource, audioSourceStatus, audioSettings } from "./audioTextures";
 import { openAudioSettingsPopup } from "./audioSettingsPopup";
+import { createAudioSelector } from "./audioSelector";
 import { askForWebcam } from "../Webcam";
 
 export { Color } from "./colorPicker";
@@ -218,9 +219,37 @@ const audioSelector: MediaSelector = {
 };
 
 const audioSettingsChanges = new WeakSet<object>();
+const sharedAudioSelectors = new WeakMap<HTMLElement, ReturnType<typeof createAudioSelector>>();
 
 function registerMediaSelector(type: string, selector: MediaSelector): void {
   registerTypeGUI(type, (originalProp, labelKey) => {
+    if (selector.audio) {
+      const uniformName = textureUniformName(labelKey);
+      GUI.PushId(String(labelKey));
+      GUI.Html(`div.shared-audio-selector[data-audio-selector=${uniformName}]`, "");
+      GUI.PopId();
+      queueMicrotask(() => {
+        const root = document.querySelector<HTMLElement>(`[data-audio-selector="${CSS.escape(uniformName)}"]`);
+        if (!root) return;
+        const options = {
+          uniformName,
+          read: () => audioSettings(originalProp.value),
+          change: (settings: ReturnType<typeof audioSettings>) => {
+            originalProp.value = settings;
+            audioSettingsChanges.add(originalProp);
+            GUI.requestRender();
+          },
+        };
+        const current = sharedAudioSelectors.get(root);
+        if (current) current.update(options);
+        else {
+          const control = createAudioSelector(options);
+          root.append(control.element);
+          sharedAudioSelectors.set(root, control);
+        }
+      });
+      return audioSettingsChanges.delete(originalProp);
+    }
     const prop = selector.audio ? {
       get value(): string { return audioSettings(originalProp.value).source; },
       set value(source: string) { originalProp.value = { ...audioSettings(originalProp.value), source }; },

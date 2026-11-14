@@ -1,10 +1,21 @@
+import { DemoAudio } from "./demoAudio";
+import { DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT } from "./demoDefaults";
+import { createVisualSettings } from "./visualSettings";
+import { openPlaybackWindow } from "./windowPlayback";
+import { createRevisionRow } from "./revisionView";
+import { audioSettings } from "./utils/audioTextures";
+import { createAudioSelector } from "./utils/audioSelector";
 import { demoFade } from "./demoFades";
 import { DemoEditing, demoDraft } from "./demoEditing";
+import { DemoHistory } from "./demoHistory";
+import { DemoDraftStore, chooseDemoDraft } from "./demoDrafts";
 import * as Online from "../online";
 import type { DemoUniformEdit } from "./demoUniforms";
 import { DemoTimeline } from "./demoTimeline";
 import { randomUUID } from "../uuid";
 import { closePopupOnBackdrop } from "./popup";
+import { openVideoExport } from "./capture/videoExport";
+import type { CaptureSettings, CaptureAudioTrack } from "./capture/capture";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 
 export interface PreparedDemo {
@@ -13,6 +24,7 @@ export interface PreparedDemo {
   has(source: Online.SketchPackage | null): boolean;
   activate(index: number, time: number, duration: number, playing?: boolean): void;
   dispose(): void;
+  record(settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, audio: () => Promise<CaptureAudioTrack[]>): Promise<Blob>;
 }
 
 export interface DemoPlayback {
@@ -27,23 +39,40 @@ export interface DemoPlayback {
 }
 
 interface DemoHost {
+  draftsEnabled: boolean;
   playback(controls: DemoPlayback): void;
   prepare(sources: Array<Online.SketchPackage | null>, demo: Online.DemoRecord, progress: (loaded: number, total: number) => void, signal: AbortSignal, existing?: PreparedDemo | null): Promise<PreparedDemo>;
   resize(): void;
   pause(): void;
   thumbnail(): Promise<Blob | null>;
   flushUniforms(): void;
+  visuals(settings: Online.DemoRecord["render"]): void;
 }
 
 export async function initDemo(id: string, host: DemoHost): Promise<void> {
-  let demo = await Online.loadDemo(id);
+  const publicToken = new URLSearchParams(window.location.search).get("public");
+  const revisionId = new URLSearchParams(window.location.search).get("revision");
+  let demo = await Online.loadDemo(id, publicToken, revisionId);
   if (demo.shortId) {
     const url = new URL(window.location.href);
     url.pathname = `/demo/${encodeURIComponent(demo.shortId)}`;
     history.replaceState(history.state, "", url);
   }
-  const [user, sections, categories, classes] = await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
-  const summaries = await Online.listSelectableSketches();
+  const [user, sections, categories, classes] = publicToken ? [await Online.me().catch(() => null), [], [], []] as const : await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
+  const draftStore = host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
+  const pendingDraft = draftStore?.read();
+  let recoveryReady = false;
+  const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`));
+  let selectedAudio = 0;
+  const readAudio = (index = selectedAudio) => index === 0 ? demo.audio ?? null : demo.extraAudio?.[index - 1] ?? null;
+  const writeAudio = (settings: ReturnType<typeof audioSettings> | null, index = selectedAudio) => {
+    if (index === 0) demo.audio = settings;
+    else {
+      demo.extraAudio = [demo.extraAudio?.[0] ?? null, demo.extraAudio?.[1] ?? null];
+      demo.extraAudio[index - 1] = settings;
+    }
+  };
+  const summaries = publicToken ? [] : await Online.listSelectableSketches();
   const names = new Map(summaries.map(sketch => [sketch.id, sketch.title]));
   const sketchSummaries = new Map(summaries.map(sketch => [sketch.id, sketch]));
   const panel = document.createElement("div");
@@ -89,14 +118,18 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   save.hidden = !demo.editable;
   const settings = document.createElement("button");
   settings.textContent = "Demo settings";
+  const exportVideo = document.createElement("button");
+  exportVideo.textContent = "Export Video";
   const sidebar = document.createElement("div");
   sidebar.id = "code-sketch-view";
   const demoSettings = document.createElement("div");
   const selectionDetails = document.createElement("div");
+  selectionDetails.className = "demo-selection-details";
   selectionDetails.hidden = true;
   sidebar.append(demoSettings, selectionDetails);
-  let sidebarMode: "demo" | "selection" = "demo";
+  let sidebarMode: "demo" | "selection" | "audio" = "demo";
   let sidebarSelectionKey = "";
+  let audioSelector: ReturnType<typeof createAudioSelector> | null = null;
   document.getElementById("code-content")!.replaceChildren(sidebar);
   const sidebarSettings = document.getElementById("code-sketch") as HTMLButtonElement;
   document.getElementById("code-sketch-label")!.textContent = "demo settings";
@@ -122,6 +155,31 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   const invalidFades = new Map<string, string>();
   let saving = false;
   const editing = new DemoEditing(demo);
+  const historySnapshot = () => ({
+    draft: { ...demoDraft(demo), title: demo.title, note: demo.note, category: demo.category, className: demo.className },
+    invalidDefaultDuration,
+    invalidDurations: [...invalidDurations],
+    invalidFades: [...invalidFades],
+  });
+  const demoHistory = new DemoHistory(historySnapshot(), 200);
+  let restoringHistory = false;
+  let pointerHistoryGroup: object | null = null;
+  let fieldHistoryGroup: object | null = null;
+  const beginHistoryGesture = () => { pointerHistoryGroup = {}; };
+  const endHistoryGesture = () => { pointerHistoryGroup = null; fieldHistoryGroup = document.activeElement?.matches("input, textarea, select, [contenteditable]") ? {} : null; };
+  const focusHistoryField = (event: FocusEvent) => {
+    fieldHistoryGroup = event.target instanceof Element && event.target.matches("input, textarea, select, [contenteditable]") ? {} : null;
+  };
+  document.addEventListener("pointerdown", beginHistoryGesture, true);
+  document.addEventListener("pointerup", endHistoryGesture);
+  document.addEventListener("pointercancel", endHistoryGesture);
+  document.addEventListener("focusin", focusHistoryField);
+  window.addEventListener("pagehide", () => {
+    document.removeEventListener("pointerdown", beginHistoryGesture, true);
+    document.removeEventListener("pointerup", endHistoryGesture);
+    document.removeEventListener("pointercancel", endHistoryGesture);
+    document.removeEventListener("focusin", focusHistoryField);
+  }, { once: true });
   const menuAction = (title: string, action: () => void, hidden = false) => {
     const button = document.createElement("button");
     button.className = "code-tab";
@@ -131,9 +189,46 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     return button;
   };
   const menuSave = menuAction("Save demo", () => save.click(), !demo.editable);
+  let navigatingAway = false;
+  const navigate = (url: URL | string) => { location.href = String(url); };
+  const copy = async (action: "fork" | "save_as") => {
+    host.flushUniforms();
+    stop();
+    if (!user) { navigate(`/login?return=${encodeURIComponent(location.pathname + location.search)}`); return; }
+    if (invalidDefaultDuration !== null || invalidDurations.size || invalidFades.size) { status.textContent = "Correct invalid values before copying"; return; }
+    try {
+      const submitted = demoDraft(demo);
+      const result = await Online.copyDemo(demo.id, action, submitted, demo.revisionId);
+      if (!editing.matches(demo, submitted)) { status.textContent = "Copy saved; newer changes remain in this demo"; window.open(`/demo/${result.shortId ?? result.id}`, "_blank"); return; }
+      syncDirty();
+      navigatingAway = true;
+      navigate(`/demo/${result.shortId ?? result.id}`);
+    } catch (cause) { report(cause); }
+  };
+  const showRevisions = async () => {
+    stop();
+    const scrim = document.getElementById("revision-scrim")!;
+    const list = document.getElementById("revision-list")!;
+    document.getElementById("revision-close")!.onclick = () => { scrim.hidden = true; };
+    scrim.hidden = false;
+    list.replaceChildren();
+    try {
+      for (const revision of await Online.listDemoRevisions(demo.id)) {
+        list.append(createRevisionRow(revision, () => {
+          const url = new URL(location.href);
+          url.searchParams.set("revision", revision.id);
+          navigate(url);
+        }));
+      }
+    } catch (cause) { list.textContent = cause instanceof Error ? cause.message : String(cause); }
+  };
   moreMenu.replaceChildren(
     menuAction("Demo settings", () => settings.click()),
     menuSave,
+    menuAction("Save As", () => { void copy("save_as"); }),
+    menuAction("Fork", () => { void copy("fork"); }),
+    menuAction("Revisions", () => { void showRevisions(); }, !!publicToken),
+    menuAction("pop out", () => { openPlaybackWindow(); }),
     menuAction("Use current frame as thumbnail", () => sidebar.querySelector<HTMLButtonElement>("[data-demo-action=thumbnail]")?.click(), !demo.editable),
     menuAction("Delete demo", () => sidebar.querySelector<HTMLButtonElement>("[data-demo-action=delete]")?.click(), !demo.manageable),
   );
@@ -157,7 +252,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   transport.append(restart, play);
   const actions = document.createElement("div");
   actions.className = "demo-actions";
-  actions.append(timeDisplay, settings, save);
+  actions.append(timeDisplay, settings, save, exportVideo);
   const timelineControls = document.createElement("div");
   timelineControls.className = "demo-timeline-controls";
   timelineControls.append(fit, fitSketch, zoom);
@@ -180,6 +275,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   let playing = false;
   let dirty = false;
   let loading = false;
+  let exporting = false;
   let preparing: AbortController | null = null;
   let buffer: PreparedDemo | null = null;
   const loadedSketches = new Map<string, Online.SketchPackage | null>();
@@ -194,9 +290,17 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     selected: () => selected,
     playing: () => playing,
     selectedKeyframe: () => selectedKeyframe?.id ?? null,
-    editable: () => demo.editable && !preparing && !loading,
+    audioSource: index => readAudio(index)?.source ?? null,
+    audioSelected: index => sidebarMode === "audio" && selectedAudio === index,
+    selectAudio: index => {
+      selectedAudio = index;
+      sidebarMode = "audio";
+      stop();
+      renderSlots();
+    },
+    editable: () => demo.editable && !preparing && !loading && !exporting,
     beginEdit: () => {
-      if (!demo.editable || preparing || loading) return false;
+      if (!demo.editable || preparing || loading || exporting) return false;
       stop();
       renderSlots();
       return true;
@@ -220,8 +324,8 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       markDirty();
       void seek(currentTime);
     },
-    moveKeyframes: (frames, delta) => {
-      if (!demo.editable || !frames.length) return;
+    moveKeyframes: (frames, delta, clone) => {
+      if (!demo.editable || !frames.length) return [];
       const movingIds = new Set(frames.map(frame => frame.id));
       const edits = frames.map(selection => {
         const item = demo.items.find(item => item.id === selection.itemId);
@@ -230,18 +334,27 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         const time = selection.time + delta;
         return { item, channel, frame, time, selection };
       });
-      if (edits.some(edit => !edit.frame || !edit.channel || edit.time < 0 || edit.channel.some(frame => !movingIds.has(frame.id) && Math.abs(frame.time - edit.time) < 0.0005))) return;
+      if (edits.some(edit => !edit.frame || !edit.channel || edit.time < 0 || edit.channel.some(frame => (clone || !movingIds.has(frame.id)) && Math.abs(frame.time - edit.time) < 0.0005))) return [];
+      const ids: string[] = [];
       for (const edit of edits) {
-        edit.frame!.time = edit.time;
+        if (clone) {
+          const copy = { ...edit.frame!, id: randomUUID(), time: edit.time, value: structuredClone(edit.frame!.value) };
+          edit.channel!.push(copy);
+          ids.push(copy.id);
+        } else {
+          edit.frame!.time = edit.time;
+          ids.push(edit.frame!.id);
+        }
         edit.channel!.sort((a, b) => a.time - b.time);
       }
       sidebarMode = "selection";
       selectedSketchId = null;
       const first = frames[0];
-      selectedKeyframe = { itemId: first.itemId, key: first.key, id: first.id };
-      if (delta !== 0) markDirty();
+      selectedKeyframe = { itemId: first.itemId, key: first.key, id: ids[0] };
+      if (delta !== 0 || clone) markDirty();
       const index = demo.items.findIndex(item => item.id === first.itemId);
       void seek(demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0) + first.time + delta, index);
+      return ids;
     },
     swapSketches: (first, second) => {
       const from = demo.items.findIndex(item => item.id === first.id);
@@ -254,18 +367,22 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       markDirty();
       void preview(to);
     },
-    fade: field => demo[field] ?? 0,
-    changeFade: (field, nextDuration) => {
+    fade: (field, item) => (item ?? demo)[field] ?? 0,
+    changeFade: (field, nextDuration, item) => {
       if (!demo.editable) return;
-      const invalid = invalidFades.delete(JSON.stringify([null, field]));
-      if ((demo[field] ?? 0) !== nextDuration || invalid) {
-        demo[field] = nextDuration;
+      const owner = item ?? demo;
+      const invalid = invalidFades.delete(JSON.stringify([item?.id ?? null, field]));
+      if (item) { sidebarMode = "selection"; selectedSketchId = item.id; selectedKeyframe = null; }
+      if ((owner[field] ?? 0) !== nextDuration || invalid) {
+        owner[field] = nextDuration;
         markDirty();
       }
-      const label = field === "fadeInDuration" ? "Demo fade in (seconds)" : "Demo fade out (seconds)";
+      const label = `${item ? "Sketch" : "Demo"} ${field === "fadeInDuration" ? "fade in" : "fade out"} (seconds)`;
       const input = panel.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`) ?? sidebar.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
       if (input) input.value = String(nextDuration);
-      void seek(currentTime);
+      const index = item ? demo.items.indexOf(item) : -1;
+      const offset = demo.items.slice(0, Math.max(0, index)).reduce((sum, clip) => sum + duration(clip), 0);
+      void seek(item ? Math.max(offset, Math.min(offset + duration(item), currentTime)) : currentTime, item ? index : undefined);
     },
     resizeSketch: (item, nextDuration, stretch) => {
       const index = demo.items.findIndex(clip => clip.id === item.id);
@@ -305,6 +422,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   const updateTime = (time: number) => {
     currentTime = Math.max(0, Math.min(totalDuration(), time));
     timeline.update(currentTime);
+    demoAudio.forEach((audio, index) => audio.sync(readAudio(index), currentTime, playing, demoFade(currentTime, totalDuration(), demo.fadeInDuration, demo.fadeOutDuration)));
     timeDisplay.textContent = `${currentTime.toFixed(2)} / ${totalDuration().toFixed(2)} s`;
     syncSidebar();
   };
@@ -314,7 +432,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       const [id] = JSON.parse(key) as [string | null, string];
       if (id !== null && !demo.items.some(item => item.id === id)) invalidFades.delete(key);
     }
+    if (!restoringHistory) demoHistory.record(historySnapshot(), pointerHistoryGroup ?? fieldHistoryGroup);
     dirty = editing.dirty(demo) || invalidDefaultDuration !== null || invalidDurations.size > 0 || invalidFades.size > 0;
+    if (recoveryReady && draftStore && demo.editable) {
+      if (!dirty) draftStore.clear();
+      else if (!draftStore.write(historySnapshot(), demo.editVersion ?? 0)) status.textContent = "Local recovery storage is unavailable. Save your demo before leaving this page.";
+    }
     save.disabled = saving || !dirty || !demo.editable;
     save.classList.toggle("dirty", dirty);
     menuSave.disabled = save.disabled;
@@ -329,6 +452,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     preparing?.abort();
     cancelAnimationFrame(playbackFrame);
     host.pause();
+    for (const audio of demoAudio) audio.pause();
     updatePlay(false);
   };
   const duration = (item: Online.DemoItem) => item.duration ?? demo.defaultDuration;
@@ -352,7 +476,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       const sources: Array<Online.SketchPackage | null> = [];
       for (const item of demo.items) {
         abort.signal.throwIfAborted();
-        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await Online.loadSketch(item.sketchId).catch(() => null));
+        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await (publicToken ? Online.loadDemoSketch(publicToken, item.sketchId) : Online.loadSketch(item.sketchId)).catch(() => null));
         sources.push(item.sketchId ? loadedSketches.get(item.sketchId) ?? null : null);
       }
       if (!sources.length) sources.push(null);
@@ -444,7 +568,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   add.className = "demo-add";
   add.textContent = "+ Add sketch";
   add.onclick = () => {
-    const item = { id: randomUUID(), sketchId: null, duration: null };
+    const item = { id: randomUUID(), sketchId: null, duration: null, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
     demo.items.push(item);
     selected = demo.items.length - 1;
     sidebarMode = "selection";
@@ -455,8 +579,49 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     pick(item);
   };
   if (demo.editable) timeline.toolbar.append(add);
+  for (let index = 0; index < DEMO_AUDIO_TRACK_COUNT; index++) {
+    const addAudio = document.createElement("button");
+    addAudio.className = "demo-add";
+    addAudio.textContent = "+ Add audio";
+    addAudio.setAttribute("aria-label", index === 0 ? "+ Add audio" : `+ Add audio ${index + 1}`);
+    addAudio.onclick = () => {
+      selectedAudio = index;
+      sidebarMode = "audio";
+      if (!readAudio()) { writeAudio(audioSettings(null)); markDirty(); }
+      else { stop(); renderSlots(); }
+    };
+    if (demo.editable) timeline.audioToolbars[index].append(addAudio);
+  }
 
   function syncSidebar() {
+    if (sidebarMode === "audio") {
+      demoSettings.hidden = true;
+      selectionDetails.hidden = false;
+      selectionDetails.classList.remove("demo-sketch-selected");
+      document.getElementById("code-sketch-label")!.textContent = "audio";
+      const index = selectedAudio;
+      const signature = `audio:${index}:${readAudio(index)?.source ?? ""}:${readAudio(index) !== null}`;
+      if (sidebarSelectionKey === signature) { audioSelector?.update(); return; }
+      sidebarSelectionKey = signature;
+      const heading = document.createElement("h2");
+      heading.textContent = index === 0 ? "Demo audio" : `Demo audio ${index + 1}`;
+      const selector = createAudioSelector({
+        uniformName: demoAudio[index].uniformName,
+        label: "Audio",
+        read: () => audioSettings(readAudio(index)),
+        change: settings => { if (!demo.editable) return; writeAudio(settings, index); markDirty(); },
+        disabled: !demo.editable,
+        inlineSettings: true,
+        expanded: true,
+      });
+      audioSelector = selector;
+      const remove = document.createElement("button");
+      remove.textContent = "Remove audio";
+      remove.hidden = !demo.editable || !readAudio(index);
+      remove.onclick = () => { writeAudio(null, index); sidebarSelectionKey = ""; markDirty(); };
+      selectionDetails.replaceChildren(heading, selector.element, remove);
+      return;
+    }
     const item = demo.items.find(item => item.id === (selectedKeyframe?.itemId ?? selectedSketchId));
     if (!item) sidebarMode = "demo";
     const showSelection = sidebarMode === "selection" && !!item;
@@ -470,11 +635,14 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const title = item.sketchId ? source?.title ?? names.get(item.sketchId) ?? "Unavailable sketch" : "Empty sketch slot";
     const selection = selectedKeyframe;
     const frame = selection ? item.keyframes?.[selection.key]?.find(frame => frame.id === selection.id) : null;
-    const available = !!item.sketchId && (!loadedSketches.has(item.sketchId) || loadedSketches.get(item.sketchId) !== null);
+    const available = !publicToken && !!item.sketchId && (!loadedSketches.has(item.sketchId) || loadedSketches.get(item.sketchId) !== null);
     const signature = JSON.stringify([item.id, index, item.sketchId, title, source?.shortId, available, duration(item), item.fadeInDuration, item.fadeOutDuration, selection?.key, frame]);
     if (signature === sidebarSelectionKey) return;
     sidebarSelectionKey = signature;
     selectionDetails.replaceChildren();
+    selectionDetails.classList.toggle("demo-sketch-selected", !frame);
+    const details = document.createElement("div");
+    selectionDetails.append(details);
     const heading = document.createElement("h2");
     heading.textContent = frame ? "Keyframe" : title;
     const description = document.createElement("p");
@@ -490,16 +658,16 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       row.append(label, text);
       return row;
     };
-    selectionDetails.append(heading, description);
+    details.append(heading, description);
     if (frame && selection) {
-      selectionDetails.append(
+      details.append(
         info("uniform", selection.key),
         info("time", `${frame.time.toFixed(2)} s`),
         info("value", JSON.stringify(frame.value)),
         info("interpolation", frame.interpolation),
       );
     } else {
-      selectionDetails.append(
+      details.append(
         info("duration", `${duration(item)} s`),
         info("fade in", `${item.fadeInDuration ?? 0} s`),
         info("fade out", `${item.fadeOutDuration ?? 0} s`),
@@ -512,7 +680,15 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     edit.onclick = () => {
       if (item.sketchId) window.open(`/sketch/${encodeURIComponent(source?.shortId ?? item.sketchId)}`, "_blank", "noopener,noreferrer");
     };
-    selectionDetails.append(edit);
+    if (frame) selectionDetails.append(edit);
+    else {
+      const action = document.createElement("div");
+      action.className = "demo-edit-sketch";
+      const note = document.createElement("p");
+      note.textContent = "Refresh this page to see any changes.";
+      action.append(edit, note);
+      selectionDetails.append(action);
+    }
   }
   function renderSlots() {
     slots.replaceChildren();
@@ -520,6 +696,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     updateTime(currentTime);
     add.disabled = playing || !!preparing;
     fitSketch.disabled = !demo.items.length;
+    exportVideo.disabled = !demo.items.length || !!preparing || loading || exporting;
     const item = demo.items.find(item => item.id === (selectedKeyframe?.itemId ?? selectedSketchId));
     if (!item) return;
     const index = demo.items.indexOf(item);
@@ -719,7 +896,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     setPlaying: active => { if (active !== playing || preparing) void togglePlaying(); },
     item: index => demo.items[index],
     recordUniforms: (index, edits) => {
-      if (!demo.editable || !demo.items[index] || loading || preparing || !edits.length) return;
+      if (!demo.editable || !demo.items[index] || loading || preparing || exporting || !edits.length) return;
       selected = index;
       sidebarMode = "selection";
       selectedSketchId = null;
@@ -729,11 +906,11 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       item.keyframes ??= {};
       for (const edit of edits) {
         const frames = item.keyframes[edit.key] ??= [];
-        if (!frames.length && time > 0) frames.push({ id: randomUUID(), time: 0, value: edit.baseline, interpolation: "linear" });
+        if (!frames.length && time > 0) frames.push({ id: randomUUID(), time: 0, value: edit.baseline, interpolation: DEMO_DEFAULT_INTERPOLATION });
         let frame = frames.find(frame => Math.abs(frame.time - time) < 0.0005);
         if (frame) frame.value = edit.value;
         else {
-          frame = { id: randomUUID(), time, value: edit.value, interpolation: "linear" };
+          frame = { id: randomUUID(), time, value: edit.value, interpolation: DEMO_DEFAULT_INTERPOLATION };
           frames.push(frame);
           frames.sort((a, b) => a.time - b.time);
         }
@@ -762,7 +939,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   resizeHandle.onpointercancel = endResize;
   resizeHandle.onkeydown = event => { if (preparing) return; if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); resizePanel(panel.clientHeight + (event.key === "ArrowUp" ? 20 : -20)); } };
   window.addEventListener("resize", () => { stop(); host.resize(); });
-  window.addEventListener("pagehide", () => { stop(); buffer?.dispose(); timeline.destroy(); });
+  window.addEventListener("pagehide", () => { stop(); for (const audio of demoAudio) audio.dispose(); buffer?.dispose(); timeline.destroy(); });
   const saveDemo = async () => {
     if (saving || !demo.editable) return;
     saving = true;
@@ -784,10 +961,11 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         return;
       }
       const submitted = demoDraft(demo);
-      const updated = await Online.updateDemo(demo.id, submitted);
+      const updated = await Online.updateDemo(demo.id, submitted, demo.editVersion ?? 0);
+      demo.editVersion = updated.editVersion ?? demo.editVersion;
       editing.accept(submitted, updated);
       const unchanged = editing.matches(demo, submitted) && invalidDefaultDuration === null && !invalidDurations.size && !invalidFades.size;
-      if (unchanged) demo = updated;
+      if (unchanged) { demo = updated; demoHistory.replace(historySnapshot()); }
       syncDirty();
       document.getElementById("header-editing-name")!.textContent = demo.title;
       renderSlots();
@@ -809,7 +987,19 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const heading = document.createElement("h2");
     heading.textContent = "Demo settings";
     const changes: SketchMetadataChanges = {};
-    const fields = createSketchMetadataSettings({ ...demo, kind: "demo", purpose: null, publicLink: null, historical: false, canSetEditableBy: true, isAdmin: user?.role === "admin", sections, categories, classes }, changes, () => { Object.assign(demo, changes); markDirty(); });
+    const fields = createSketchMetadataSettings({ ...demo, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("fork"); }, {
+      create: async () => {
+        const link = await Online.createPublicLink(demo.id, "demo");
+        demo.publicLink = link;
+        demo.hasPublicLink = true;
+        return link;
+      },
+      revoke: async () => {
+        await Online.revokePublicLink(demo.id, "demo");
+        demo.publicLink = null;
+        demo.hasPublicLink = false;
+      },
+    });
     const defaultLabel = document.createElement("label");
     defaultLabel.className = "code-sketch-row";
     const seconds = document.createElement("input");
@@ -852,12 +1042,119 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       try { await Online.deleteDemo(demo.id); dirty = false; location.href = "/browse?list=demos"; } catch (cause) { report(cause); }
     };
     demoSettings.append(heading, fields, defaultLabel, fadeControl("fadeInDuration", null, () => demo), fadeControl("fadeOutDuration", null, () => demo), apply, thumbnail, remove);
+    demoSettings.append(createVisualSettings({ ...(demo.render ?? { aspect: null, downsample: null, fixedResolution: null }) }, changes => {
+      demo.render = { ...(demo.render ?? { aspect: null, downsample: null, fixedResolution: null }), ...changes };
+      host.visuals(demo.render);
+      markDirty();
+    }, demo.editable));
+    if (demo.historical) {
+      const saved = document.createElement("button");
+      saved.textContent = "Open saved demo";
+      saved.onclick = () => { const url = new URL(location.href); url.searchParams.delete("revision"); navigate(url); };
+      const restore = document.createElement("button");
+      restore.textContent = "Restore revision";
+      restore.hidden = !demo.canRestore;
+      restore.onclick = async () => {
+        restore.disabled = true;
+        try {
+          await Online.updateDemo(demo.id, { restoreRevisionId: demo.revisionId }, demo.editVersion ?? 0);
+          saved.click();
+        } catch (cause) { report(cause); restore.disabled = false; }
+      };
+      demoSettings.append(saved, restore);
+    }
     syncDirty();
   };
+  exportVideo.onclick = () => {
+    host.flushUniforms();
+    stop();
+    renderSlots();
+    openVideoExport({
+      id: `demo:${demo.id}`,
+      title: demo.title,
+      length: totalDuration(),
+      record: async (settings, progress, signal) => {
+        const restoreTime = currentTime;
+        exporting = true;
+        stop();
+        renderSlots();
+        try {
+          await ensureBuffered();
+          if (signal.cancelled) throw new DOMException("Export cancelled", "AbortError");
+          return await buffer!.record(settings, progress, signal, async () => {
+            const tracks: CaptureAudioTrack[] = [];
+            try {
+              for (const audio of demoAudio) tracks.push(...await audio.capture(settings.length, signal));
+              return tracks;
+            } catch (cause) {
+              for (const track of tracks) track.restore();
+              throw cause;
+            }
+          });
+        } finally {
+          exporting = false;
+          await seek(restoreTime);
+          host.resize();
+          renderSlots();
+        }
+      },
+    });
+  };
+  const restoreHistory = (redo: boolean) => {
+    if (!demo.editable || preparing || timeline.interacting) return;
+    host.flushUniforms();
+    syncDirty();
+    const snapshot = redo ? demoHistory.redo() : demoHistory.undo();
+    if (!snapshot) return;
+    stop();
+    restoringHistory = true;
+    try {
+      Object.assign(demo, snapshot.draft);
+      host.visuals(demo.render);
+      invalidDefaultDuration = snapshot.invalidDefaultDuration;
+      invalidDurations.clear();
+      invalidFades.clear();
+      for (const [id, value] of snapshot.invalidDurations) invalidDurations.set(id, value);
+      for (const [id, value] of snapshot.invalidFades) invalidFades.set(id, value);
+      pointerHistoryGroup = null;
+      fieldHistoryGroup = null;
+      selectedKeyframe = null;
+      sidebarSelectionKey = "";
+      if (!demo.items.some(item => item.id === selectedSketchId)) selectedSketchId = null;
+      timeline.clearSelection(false);
+      if (sidebarMode === "demo") settings.click();
+      syncDirty();
+      renderSlots();
+      void seek(currentTime);
+    } finally { restoringHistory = false; }
+  };
   const navigateTimeline = (event: KeyboardEvent) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || timeline.interacting) return;
+    if (event.defaultPrevented || event.isComposing || event.altKey || timeline.interacting) return;
     const target = event.target;
     if (target instanceof Element && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor, dialog")) return;
+    const command = event.ctrlKey || event.metaKey;
+    if (command && event.key.toLowerCase() === "z") {
+      event.preventDefault(); event.stopPropagation();
+      restoreHistory(event.shiftKey);
+      return;
+    }
+    if (command && event.key.toLowerCase() === "a") {
+      event.preventDefault(); event.stopPropagation(); timeline.selectAll(); return;
+    }
+    if (command) return;
+    if (["Delete", "Backspace"].includes(event.key)) {
+      event.preventDefault(); event.stopPropagation(); timeline.deleteSelection(); return;
+    }
+    if (event.key === "Escape") { timeline.clearSelection(); return; }
+    if (["+", "=", "-", "_"].includes(event.key)) {
+      event.preventDefault(); event.stopPropagation(); timeline.zoomAt(["+", "="].includes(event.key) ? 1.25 : 0.8); return;
+    }
+    if (event.key.toLowerCase() === "f") {
+      event.preventDefault(); event.stopPropagation();
+      if (event.shiftKey) timeline.fitSketch(selected); else timeline.fit();
+      return;
+    }
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
     let next = currentTime;
@@ -869,8 +1166,34 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   };
   window.addEventListener("keydown", navigateTimeline, { capture: true });
   window.addEventListener("pagehide", () => window.removeEventListener("keydown", navigateTimeline, { capture: true }), { once: true });
-  window.addEventListener("beforeunload", event => { if (dirty) { event.preventDefault(); event.returnValue = ""; } });
+  window.addEventListener("beforeunload", event => {
+    host.flushUniforms();
+    syncDirty();
+    if (dirty && !navigatingAway) { event.preventDefault(); event.returnValue = ""; }
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { host.flushUniforms(); syncDirty(); } });
+  let recovered = false;
+  if (pendingDraft && draftStore) {
+    const snapshot = pendingDraft.snapshot;
+    const valid = snapshot.invalidDefaultDuration === null && !snapshot.invalidDurations.length && !snapshot.invalidFades.length;
+    if (valid && editing.matches(snapshot.draft, demo)) draftStore.clear(pendingDraft);
+    else {
+      const sameTabAndVersion = pendingDraft.tabId === draftStore.tabId && pendingDraft.baseVersion === (demo.editVersion ?? 0);
+      const restore = demo.editable && sameTabAndVersion || await chooseDemoDraft(pendingDraft, demo.editable);
+      if (restore) {
+        Object.assign(demo, structuredClone(snapshot.draft));
+        invalidDefaultDuration = snapshot.invalidDefaultDuration;
+        for (const [id, value] of snapshot.invalidDurations) invalidDurations.set(id, value);
+        for (const [id, value] of snapshot.invalidFades) invalidFades.set(id, value);
+        recovered = true;
+      } else if (demo.editable) draftStore.clear(pendingDraft);
+    }
+  }
+  recoveryReady = true;
+  host.visuals(demo.render);
   renderSlots();
   settings.click();
   await preview(demo.items.length ? 0 : -1);
+  if (new URLSearchParams(location.search).has("kiosk")) await togglePlaying();
+  if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }

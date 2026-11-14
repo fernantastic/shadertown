@@ -766,7 +766,7 @@ export async function initBrowse(): Promise<void> {
       window.parent.postMessage({ type: "demo-sketch-selection", picker, sketchId: decodeURIComponent(match[1]) }, window.location.origin);
     }, true);
   }
-  document.getElementById("browse-new-demo")!.hidden = !showDemoFeature || user.role !== "admin" || !!picker;
+  document.getElementById("browse-new-demo")!.hidden = !showDemoFeature || !!picker;
   document.getElementById("browse-new-demo")!.addEventListener("click", async () => {
     if (!showDemoFeature) return;
     try {

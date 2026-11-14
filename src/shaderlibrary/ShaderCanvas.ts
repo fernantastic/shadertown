@@ -287,6 +287,7 @@ export class ShaderCanvas {
   private _urlMediaLoads = new Map<string, Promise<void>>();
   private _urlMediaGeneration = new Map<string, number>();
   private _urlMediaSerial = 0;
+  private mediaPlaybackGeneration = 0;
   private _urlMediaRefresh = new Map<string, number>();
   private webcam: Webcam;
   /** Cube map textures loaded from a URL and bound as samplerCube uniforms. */
@@ -1223,21 +1224,29 @@ export class ShaderCanvas {
   }
 
   async prepareUrlMedia(time: number): Promise<void> {
+    const generation = ++this.mediaPlaybackGeneration;
     this.audioPlaying = false;
+    for (const source of this.audioTextures.values()) source.update(time, false);
+    for (const media of this._urlMedia.values()) media.pause?.();
     await Promise.all(this._urlMediaLoads.values());
+    if (generation !== this.mediaPlaybackGeneration) return;
     await Promise.all([...this._urlMedia.values()].map((media) => media.seek?.(time)));
+    if (generation !== this.mediaPlaybackGeneration) return;
     await Promise.all([...this.audioTextures.values()].map(source => source.preparePaused(time)));
   }
 
   pauseUrlMedia(): void {
+    this.mediaPlaybackGeneration++;
     this.audioPlaying = false;
     for (const source of this.audioTextures.values()) source.update(this.time, false);
     for (const media of this._urlMedia.values()) media.pause?.();
   }
 
   resumeUrlMedia(): void {
+    this.mediaPlaybackGeneration++;
     this.audioPlaying = true;
     for (const source of this.audioTextures.values()) {
+      source.setPlaybackGain(this.playbackFade);
       source.update(this.time, true);
       void source.start();
     }

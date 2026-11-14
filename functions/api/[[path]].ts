@@ -1,4 +1,5 @@
-import { handleDemos } from "../../server/demos";
+import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
+import { createPublicLink as createSharedPublicLink, revokePublicLink as revokeSharedPublicLink } from "../../server/publicLinks";
 import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
 import { inferTextureChannel, inferTextureItemId } from "../../src/shaderlibrary/utils/textureMetadata";
 
@@ -1078,7 +1079,11 @@ async function getSketch(env: Env, user: AppUser, id: string, revisionId?: strin
 async function getPublicSketch(env: Env, slug: string): Promise<Response> {
   const publicRow = await env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(slug).first<{ id: string }>();
   if (!publicRow) return error("Sketch not found", 404);
-  const sketch = await sketchById(env, publicRow.id);
+  return getReadonlySketch(env, publicRow.id, `/api/public/${encodeURIComponent(slug)}/thumbnail`);
+}
+
+async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string): Promise<Response> {
+  const sketch = await sketchById(env, id);
   if (!sketch) return error("Sketch not found", 404);
   const revision = await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
@@ -1106,7 +1111,7 @@ async function getPublicSketch(env: Env, slug: string): Promise<Response> {
       manageable: false,
       room: null,
       publicLink: null,
-      thumbnailUrl: `/api/public/${encodeURIComponent(slug)}/thumbnail`,
+      thumbnailUrl,
       provenance: provenance.results,
       shader: revision.shader_frag,
       tweaks: JSON.parse(revision.tweaks_json),
@@ -1120,19 +1125,12 @@ async function getPublicSketch(env: Env, slug: string): Promise<Response> {
 
 async function createPublicLink(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
-  const candidate = hex(crypto.getRandomValues(new Uint8Array(32)));
-  await env.DB.prepare("UPDATE sketches SET public_slug = COALESCE(public_slug, ?), updated_at = ? WHERE id = ?")
-    .bind(candidate, new Date().toISOString(), sketch.id).run();
-  const row = await env.DB.prepare("SELECT public_slug FROM sketches WHERE id = ?")
-    .bind(sketch.id).first<{ public_slug: string }>();
-  if (!row?.public_slug) return error("Could not create public link", 500);
-  return json({ publicLink: `/sketch/${encodeURIComponent(sketch.short_id)}?public=${encodeURIComponent(row.public_slug)}` });
+  return json({ publicLink: await createSharedPublicLink(env.DB, "sketch", sketch.id, sketch.short_id) });
 }
 
 async function revokePublicLink(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
-  await env.DB.prepare("UPDATE sketches SET public_slug = NULL, updated_at = ? WHERE id = ?")
-    .bind(new Date().toISOString(), sketch.id).run();
+  await revokeSharedPublicLink(env.DB, "sketch", sketch.id);
   return json({ ok: true });
 }
 
@@ -1577,6 +1575,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts[0] === "previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) {
       return thumbnailResponse(env, parts[1], true);
     }
+    if (request.method === "GET" && parts[0] === "demo-previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) return demoThumbnail(env, parts[1]);
+    if (parts[0] === "public-demos") return handlePublicDemo(request, env, parts.slice(1), {
+      sketch: (id, thumbnailUrl) => getReadonlySketch(env, id, thumbnailUrl),
+      thumbnail: id => thumbnailResponse(env, id),
+    });
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if (request.method === "GET" && parts.join("/") === "texture-source") return proxyTextureSource(request);

@@ -1,4 +1,7 @@
 import type { AppUser, Env } from "../functions/api/[[path]]";
+import { createPublicLink, revokePublicLink } from "./publicLinks";
+import { sharePath } from "../src/publicLinks";
+import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
 interface DemoRow {
   id: string;
@@ -17,6 +20,13 @@ interface DemoRow {
   fade_in_duration: number;
   fade_out_duration: number;
   items_json: string;
+  audio_json: string | null;
+  extra_audio_json: string;
+  public_slug: string | null;
+  edit_version: number;
+  render_json: string | null;
+  source_demo_id: string | null;
+  source_revision_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -29,36 +39,112 @@ function summary(row: DemoRow, user: AppUser) {
     owned: row.owner_id === user.id,
     editable: row.owner_id === user.id || row.editable_by === "everyone",
     manageable: row.owner_id === user.id || user.role === "admin",
+    hasPublicLink: !!row.public_slug,
+    publicLink: row.public_slug && (row.owner_id === user.id || user.role === "admin") ? sharePath("demo", row.short_id, row.public_slug) : null,
+    editVersion: row.edit_version ?? 0,
+    render: row.render_json ? JSON.parse(row.render_json) : { aspect: null, downsample: null, fixedResolution: null },
+    sourceDemoId: row.source_demo_id,
+    sourceRevisionId: row.source_revision_id,
+    historical: false,
     fadeInDuration: row.fade_in_duration ?? 0, fadeOutDuration: row.fade_out_duration ?? 0,
     defaultDuration: row.default_duration, items: JSON.parse(row.items_json),
+    audio: row.audio_json ? JSON.parse(row.audio_json) : null,
+    extraAudio: JSON.parse(row.extra_audio_json ?? "[null,null]"),
     createdAt: row.created_at, updatedAt: row.updated_at, savedAt: row.updated_at,
     thumbnailUrl: `/api/demos/${row.short_id}/thumbnail?v=${encodeURIComponent(row.updated_at)}`,
   };
 }
 
-export async function handleDemos(request: Request, env: Env, user: AppUser, parts: string[]): Promise<Response> {
+export async function demoThumbnail(env: Env, id: string): Promise<Response> {
+  const image = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM demos WHERE id = ?").bind(id).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
+  if (!image?.thumbnail) return new Response(null, { status: 404 });
+  return new Response(Array.isArray(image.thumbnail) ? Uint8Array.from(image.thumbnail) : image.thumbnail, { headers: { "Content-Type": image.thumbnail_type ?? "image/jpeg", "Cache-Control": "private, no-store" } });
+}
+
+export async function handlePublicDemo(request: Request, env: Env, parts: string[], resources: {
+  sketch(id: string, thumbnailUrl: string): Promise<Response>;
+  thumbnail(id: string): Promise<Response>;
+}): Promise<Response> {
+  const fail = () => Response.json({ error: "Demo not found" }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+  if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405 });
+  if (!parts[0]) return fail();
+  const row = await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
+  if (!row) return fail();
+  const prefix = `/api/public-demos/${encodeURIComponent(parts[0])}`;
+  if (parts.length === 1) {
+    const viewer: AppUser = { id: "", username: "", displayName: "Guest", role: "student", sectionId: null, sectionName: null, className: "" };
+    return Response.json({ demo: { ...summary(row, viewer), editable: false, manageable: false, owned: false, publicLink: null, thumbnailUrl: `${prefix}/thumbnail` } }, { headers: { "Cache-Control": "private, no-store" } });
+  }
+  if (parts.length === 2 && parts[1] === "thumbnail") return demoThumbnail(env, row.id);
+  if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
+  const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
+  if (!items.some(item => item.sketchId === parts[2])) return fail();
+  if (parts.length === 3) return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`);
+  if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
+  return fail();
+}
+
+const demoQuery = "SELECT d.*, u.display_name AS owner_name, s.name AS section_name FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = d.section_id";
+
+function revisionStatement(env: Env, id: string, version: number, action: string, userId: string) {
+  return env.DB.prepare("INSERT OR IGNORE INTO demo_revisions (id, demo_id, edit_version, data_json, action, created_by, created_at) SELECT ?, id, edit_version, json_object('title',title,'note',note,'category',category,'defaultDuration',default_duration,'fadeInDuration',fade_in_duration,'fadeOutDuration',fade_out_duration,'items',json(items_json),'audio',json(audio_json),'extraAudio',json(extra_audio_json),'render',json(render_json)), ?, ?, updated_at FROM demos WHERE id = ? AND edit_version = ?")
+    .bind(crypto.randomUUID(), action, userId, id, version);
+}
+
+export async function handleDemos(request: Request, env: Env, user: AppUser, parts: string[], initialAction?: "fork" | "save_as"): Promise<Response> {
   const fail = (error: string, status = 400) => Response.json({ error }, { status });
-  const query = `SELECT d.*, u.display_name AS owner_name, s.name AS section_name FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = d.section_id`;
   if (!parts.length && request.method === "GET") {
-    const rows = await env.DB.prepare(`${query} ORDER BY d.updated_at DESC`).all<DemoRow>();
+    const where = user.role === "admin" ? "1 = 1" : "d.owner_id = ? OR (d.editable_by != 'everyone' AND (d.visibility = 'professor' OR (d.visibility = 'class' AND d.section_id = ?)))";
+    const rows = await env.DB.prepare(`${demoQuery} WHERE ${where} ORDER BY d.updated_at DESC`).bind(...(user.role === "admin" ? [] : [user.id, user.sectionId])).all<DemoRow>();
     return Response.json({ demos: rows.results.map(row => summary(row, user)) });
   }
   if (!parts.length && request.method === "POST") {
     const body = await request.json<Record<string, unknown>>();
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    await env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, user.id, user.sectionId, user.className, String(body.title ?? "Untitled Demo").trim().slice(0, 120) || "Untitled Demo", now, now).run();
-    const row = await env.DB.prepare(`${query} WHERE d.id = ?`).bind(id).first<DemoRow>();
+    const create = env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, created_at, updated_at, default_duration, fade_in_duration, fade_out_duration, render_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, user.id, user.sectionId, user.className, String(body.title ?? "Untitled Demo").trim().slice(0, 120) || "Untitled Demo", now, now, DEMO_DEFAULT_DURATION, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT, JSON.stringify({ aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null }));
+    await env.DB.batch([create, revisionStatement(env, id, 0, "create", user.id)]);
+    const row = await env.DB.prepare(`${demoQuery} WHERE d.id = ?`).bind(id).first<DemoRow>();
     return Response.json({ demo: summary(row!, user) }, { status: 201 });
   }
-  const row = await env.DB.prepare(`${query} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
+  const row = await env.DB.prepare(`${demoQuery} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
   if (!row) return fail("Demo not found", 404);
+  if (parts.length === 2 && parts[1] === "revisions") {
+    if (request.method !== "GET") return fail("Method not allowed", 405);
+    const revisions = await env.DB.prepare("SELECT r.id, r.action, r.created_at AS createdAt, COALESCE(u.display_name, 'Unknown') AS createdByName, r.edit_version = ? AS saved FROM demo_revisions r LEFT JOIN users u ON u.id = r.created_by WHERE r.demo_id = ? ORDER BY r.edit_version DESC").bind(row.edit_version, row.id).all();
+    return Response.json({ revisions: revisions.results });
+  }
+  if (parts.length === 2 && parts[1] === "copy") {
+    if (request.method !== "POST") return fail("Method not allowed", 405);
+    const body = await request.json<Record<string, unknown>>();
+    if (body.action !== "fork" && body.action !== "save_as") return fail("Invalid copy action");
+    if (body.revisionId !== undefined && typeof body.revisionId !== "string") return fail("Invalid source revision");
+    const sourceRevision = await env.DB.prepare("SELECT id FROM demo_revisions WHERE demo_id = ? AND edit_version = ?").bind(row.id, row.edit_version).first<{ id: string }>();
+    let source = summary(row, user);
+    if (body.revisionId) {
+      const revision = await env.DB.prepare("SELECT data_json FROM demo_revisions WHERE id = ? AND demo_id = ?").bind(body.revisionId, row.id).first<{ data_json: string }>();
+      if (!revision) return fail("Revision not found", 404);
+      source = { ...source, extraAudio: [null, null], ...JSON.parse(revision.data_json) };
+    }
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    await env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, source_demo_id, source_revision_id, thumbnail, thumbnail_type, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, thumbnail, thumbnail_type, ?, ? FROM demos WHERE id = ?")
+      .bind(id, user.id, user.sectionId, user.className, source.title, body.action === "fork" ? row.id : null, body.action === "fork" ? body.revisionId ?? sourceRevision?.id ?? null : null, now, now, row.id).run();
+    const draft = body.draft && typeof body.draft === "object" ? body.draft as Record<string, unknown> : source;
+    const response = await handleDemos(new Request(request.url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...draft, visibility: "private", editableBy: "only_me", sectionId: user.sectionId, className: user.className, title: body.action === "save_as" ? `${String(draft.title ?? source.title).slice(0, 113).trimEnd()} (Copy)` : draft.title ?? source.title, baseVersion: 0 }) }), env, user, [id], body.action);
+    if (!response.ok) { await env.DB.prepare("DELETE FROM demos WHERE id = ?").bind(id).run(); return response; }
+    return new Response(response.body, { status: 201, headers: response.headers });
+  }
+  if (parts.length === 2 && parts[1] === "public-link") {
+    if (row.owner_id !== user.id && user.role !== "admin") return fail("Forbidden", 403);
+    if (request.method === "POST") return Response.json({ publicLink: await createPublicLink(env.DB, "demo", row.id, row.short_id) });
+    if (request.method === "DELETE") { await revokePublicLink(env.DB, "demo", row.id); return Response.json({ ok: true }); }
+    return fail("Method not allowed", 405);
+  }
   if (parts.length === 2 && parts[1] === "thumbnail") {
     if (request.method === "GET") {
-      const image = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM demos WHERE id = ?").bind(row.id).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
-      if (!image?.thumbnail) return new Response(null, { status: 404 });
-      return new Response(Array.isArray(image.thumbnail) ? Uint8Array.from(image.thumbnail) : image.thumbnail, { headers: { "Content-Type": image.thumbnail_type ?? "image/jpeg" } });
+      return demoThumbnail(env, row.id);
     }
     if (request.method === "PUT") {
       if (row.owner_id !== user.id && row.editable_by !== "everyone") return fail("Forbidden", 403);
@@ -71,7 +157,13 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     }
   }
   if (parts.length !== 1) return fail("Not found", 404);
-  if (request.method === "GET") return Response.json({ demo: summary(row, user) });
+  if (request.method === "GET") {
+    const revisionId = new URL(request.url).searchParams.get("revision");
+    if (!revisionId) return Response.json({ demo: summary(row, user) });
+    const revision = await env.DB.prepare("SELECT data_json FROM demo_revisions WHERE id = ? AND demo_id = ?").bind(revisionId, row.id).first<{ data_json: string }>();
+    if (!revision) return fail("Revision not found", 404);
+    return Response.json({ demo: { ...summary(row, user), extraAudio: [null, null], ...JSON.parse(revision.data_json), historical: true, revisionId, editable: false, canRestore: row.owner_id === user.id || row.editable_by === "everyone" } });
+  }
   if (request.method === "DELETE") {
     if (row.owner_id !== user.id && user.role !== "admin") return fail("Forbidden", 403);
     await env.DB.prepare("DELETE FROM demos WHERE id = ?").bind(row.id).run();
@@ -80,7 +172,33 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   if (request.method !== "PATCH") return fail("Method not allowed", 405);
   if (row.owner_id !== user.id && row.editable_by !== "everyone") return fail("Forbidden", 403);
   const body = await request.json<Record<string, unknown>>();
+  if (body.restoreRevisionId) {
+    const revision = await env.DB.prepare("SELECT data_json FROM demo_revisions WHERE id = ? AND demo_id = ?").bind(body.restoreRevisionId, row.id).first<{ data_json: string }>();
+    if (!revision) return fail("Revision not found", 404);
+    Object.assign(body, { extraAudio: [null, null] }, JSON.parse(revision.data_json));
+  }
+  if (body.baseVersion !== undefined && body.baseVersion !== (row.edit_version ?? 0)) return fail("This demo changed in another tab or by another user. Your changes are still unsaved. Reload to review the saved version before trying again.", 409);
+  if (row.owner_id !== user.id && user.role !== "admin" && [
+    ["visibility", row.visibility], ["editableBy", row.editable_by], ["sectionId", row.section_id], ["className", row.class],
+  ].some(([key, value]) => body[key as string] !== undefined && body[key as string] !== value)) return fail("Only the owner or an admin can change demo permissions", 403);
   const duration = body.defaultDuration ?? row.default_duration;
+  const render = body.render === undefined ? row.render_json ? JSON.parse(row.render_json) : null : body.render;
+  if (render !== null) {
+    if (!render || typeof render !== "object" || Array.isArray(render)) return fail("Invalid render settings");
+    const settings = render as Record<string, unknown>;
+    if (settings.aspect !== null && (typeof settings.aspect !== "number" || !Number.isFinite(settings.aspect) || settings.aspect < 0.1 || settings.aspect > 10)) return fail("Invalid aspect ratio");
+    if (settings.downsample !== null && (typeof settings.downsample !== "number" || !Number.isFinite(settings.downsample) || settings.downsample < 0.1 || settings.downsample > 1)) return fail("Invalid custom resolution");
+    if (settings.fixedResolution !== null && ![256, 512, 1024].includes(settings.fixedResolution as number)) return fail("Invalid fixed resolution");
+  }
+  const audio = body.audio === undefined ? row.audio_json ? JSON.parse(row.audio_json) : null : body.audio;
+  const extraAudio = body.extraAudio === undefined ? JSON.parse(row.extra_audio_json ?? "[null,null]") : body.extraAudio;
+  if (!Array.isArray(extraAudio) || extraAudio.length !== 2) return fail("Invalid demo audio tracks");
+  for (const track of [audio, ...extraAudio]) {
+    if (track === null) continue;
+    if (!track || typeof track !== "object" || Array.isArray(track)) return fail("Invalid demo audio");
+    const settings = track as Record<string, unknown>;
+    if (typeof settings.source !== "string" || settings.source.length > 4096 || typeof settings.loop !== "boolean" || typeof settings.volume !== "number" || !Number.isFinite(settings.volume) || settings.volume < 0 || settings.volume > 1 || typeof settings.bpm !== "number" || !Number.isFinite(settings.bpm) || settings.bpm < 1 || settings.bpm > 1000 || typeof settings.bpm_samples_delay !== "number" || !Number.isSafeInteger(settings.bpm_samples_delay) || settings.bpm_samples_delay < 0) return fail("Invalid demo audio settings");
+  }
   if (typeof duration !== "number" || !Number.isFinite(duration) || duration < 0.25) return fail("Invalid default duration");
   const fadeIn = body.fadeInDuration === undefined ? row.fade_in_duration ?? 0 : body.fadeInDuration;
   const fadeOut = body.fadeOutDuration === undefined ? row.fade_out_duration ?? 0 : body.fadeOutDuration;
@@ -127,8 +245,10 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   if (visibility === "class" && !sectionId) return fail("This demo is not assigned to a section");
   const category = String(body.category ?? row.category).trim().slice(0, 120);
   if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return fail("Category not found");
-  await env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ? WHERE id = ?")
-    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), row.id).run();
-  const updated = await env.DB.prepare(`${query} WHERE d.id = ?`).bind(row.id).first<DemoRow>();
+  const statement = env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ?, audio_json = ?, render_json = ?, extra_audio_json = ?, edit_version = edit_version + 1 WHERE id = ? AND edit_version = ?")
+    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
+  const [result] = await env.DB.batch([statement, revisionStatement(env, row.id, (row.edit_version ?? 0) + 1, initialAction ?? (body.restoreRevisionId ? "restore" : "save"), user.id)]);
+  if (!result.meta.changes) return fail("This demo changed while saving. Your changes are still unsaved. Reload to review the saved version.", 409);
+  const updated = await env.DB.prepare(`${demoQuery} WHERE d.id = ?`).bind(row.id).first<DemoRow>();
   return Response.json({ demo: summary(updated!, user) });
 }

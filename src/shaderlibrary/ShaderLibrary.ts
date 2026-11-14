@@ -38,6 +38,13 @@ class ShaderLibrary extends HTMLElement {
     const page = showingDocs ? docsHtml : loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
     const pageWithPopups = `${page}${helpHtml}${userHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
+    if (kiosk && /^\/demo\/[^/]+\/?$/.test(window.location.pathname)) {
+      const template = document.createElement("template");
+      template.innerHTML = editHtml;
+      const panel = template.content.querySelector<HTMLElement>("#code-panel")!;
+      panel.hidden = true;
+      this.querySelector("#app-row")!.prepend(panel);
+    }
     this.hidden = browsing;
     const helpSections: Record<string, string> = {
       recent: renderHelpMarkdown(recentMarkdown),

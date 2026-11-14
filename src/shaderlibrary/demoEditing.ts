@@ -1,9 +1,12 @@
 import type { DemoRecord } from "../online";
 
-export type DemoDraft = Pick<DemoRecord, "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "fadeInDuration" | "fadeOutDuration" | "items">;
+export type DemoDraft = Pick<DemoRecord, "extraAudio" | "render" | "audio" | "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "fadeInDuration" | "fadeOutDuration" | "items">;
 
 export function demoDraft(demo: DemoDraft): DemoDraft {
   return structuredClone({
+    render: demo.render ?? { aspect: null, downsample: null, fixedResolution: null },
+    audio: demo.audio ?? null,
+    extraAudio: [demo.extraAudio?.[0] ?? null, demo.extraAudio?.[1] ?? null],
     title: demo.title.trim().slice(0, 120) || "Untitled Demo",
     note: demo.note.slice(0, 4000),
     category: demo.category.trim().slice(0, 120),

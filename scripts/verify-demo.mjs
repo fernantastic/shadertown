@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
 import { chromium, request } from "playwright";
 
 if (process.argv.includes("--help")) {
@@ -25,7 +26,7 @@ const credentials = process.env.TEST_USERNAME && process.env.TEST_PASSWORD
 const output = process.env.DEMO_TEST_OUTPUT ?? "playwright/.auth/demo-regression";
 await mkdir(output, { recursive: true });
 const executablePath = [process.env.CHROME_PATH, chromium.executablePath(), "C:/Program Files/Google/Chrome/Application/chrome.exe", "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(path => path && existsSync(path));
-const browser = await chromium.launch({ executablePath, headless: process.env.HEADED !== "1", ignoreDefaultArgs: ["--hide-scrollbars"] });
+const browser = await chromium.launch({ executablePath, headless: process.env.HEADED !== "1", ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
 const api = await request.newContext({ baseURL: apiBase });
 const contexts = [];
 const fixtures = { demos: new Set(), sketches: new Set(), users: new Set() };
@@ -51,7 +52,7 @@ const time = () => page.locator("#demo-panel .tl-time").evaluate(element => pars
 const item = (sketchId, duration = 4) => ({ id: randomUUID(), sketchId, duration });
 
 async function json(path, method = "GET", data, status = 200, client = api) {
-  const response = await client.fetch(path, { method, data });
+  const response = await client.fetch(new URL(path, apiBase).href, { method, data });
   const body = await response.json();
   assert.equal(response.status(), status, `${method} ${path}: ${JSON.stringify(body)}`);
   return body;
@@ -195,6 +196,17 @@ async function waitColor(expected) {
 
 async function screenshot(name) {
   await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
+}
+
+async function serveTone(url, frequency, seconds = 6) {
+  const rate = 16000, frames = rate * seconds, wav = Buffer.alloc(44 + frames * 2);
+  wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(frames * 2, 40);
+  for (let index = 0; index < frames; index++) wav.writeInt16LE(Math.round(10000 * Math.sin(index * 2 * Math.PI * frequency / rate)), 44 + index * 2);
+  await context.route(url, route => {
+    const range = route.request().headers().range?.match(/bytes=(\d+)-(\d*)/);
+    const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
+    return route.fulfill({ status: range ? 206 : 200, contentType: "audio/wav", headers: { "Accept-Ranges": "bytes", ...(range ? { "Content-Range": `bytes ${start}-${end}/${wav.length}` } : {}) }, body: wav.subarray(start, end + 1) });
+  });
 }
 
 async function scenario(name, run) {
@@ -371,9 +383,9 @@ try {
     await seek(0.5);
     await waitColor([51, 38, 128]);
     check("Color uniforms interpolate");
-    check("Expanded track shows one row for each animated uniform", await page.locator(".demo-keyframe-label:not(.demo-fade-label)").count() === 3);
+    check("Expanded track shows one row for each animated uniform", await page.locator(".demo-keyframe-labels > .demo-keyframe-label").count() === 3);
     check("Diamonds are below the sketch clip", await page.locator(".demo-keyframe").first().evaluate(marker => marker.getBoundingClientRect().top >= document.querySelector(".demo-clip-box").getBoundingClientRect().bottom));
-    check("Uniform rows stay expanded", await page.locator(".demo-keyframe-label:not(.demo-fade-label)").count() === 3);
+    check("Uniform rows stay expanded", await page.locator(".demo-keyframe-labels > .demo-keyframe-label").count() === 3);
     await page.locator('.demo-clip-keyframes[data-index="0"] .demo-keyframe[data-time="0"]').first().click();
     await page.getByRole("combobox", { name: "Selected keyframe uniform", exact: true }).selectOption({ label: "u_position.x" });
     check("Coincident keyframes allow selecting each uniform", (await page.locator(".demo-slot").textContent()).includes("u_position.x"));
@@ -445,7 +457,7 @@ try {
     const second = item(blueSketch.id);
     const demo = await makeDemo("dragging", [first, second]);
     await openDemo(demo);
-    check("Keyframe rows are always expanded and Track 1 is a label", await page.locator(".demo-keyframe-label:not(.demo-fade-label)").count() === 1 && await button("Track 1").count() === 0);
+    check("Keyframe rows are always expanded and Track 1 is a label", await page.locator(".demo-keyframe-labels > .demo-keyframe-label").count() === 1 && await button("Track 1").count() === 0);
     const marker = id => page.locator(`.demo-keyframe[data-keyframe-id="${id}"]`);
     const scale = () => page.locator(".demo-timeline").evaluate(svg => Number(svg.dataset.pixelsPerSecond));
     const drag = async (locator, delta, during) => {
@@ -461,6 +473,7 @@ try {
       await page.mouse.up();
       await settle();
     };
+    await marker(frames[1].id).scrollIntoViewIfNeeded();
     const hit = await marker(frames[1].id).locator(".demo-keyframe-hit").boundingBox();
     await page.mouse.click(hit.x + hit.width / 2, hit.y + 2);
     await eventually(time, value => near(value, 3), "Clicking outside diamond selects keyframe");
@@ -514,6 +527,442 @@ try {
     check("Home seeks demo start", await time() === 0);
     check("Timeline navigation stays clean", !await page.locator("#demo-save").isEnabled());
     await screenshot("dragging-saved-reloaded");
+  });
+
+
+  await scenario("selection-snapping-cloning-stretch-and-fades", async () => {
+    const key = "Uniforms / u_amount", vector = "Uniforms / u_position.x";
+    const frame = (time, value) => ({ id: randomUUID(), time, value, interpolation: "linear" });
+    const frames = [frame(1, 0.2), frame(3, 0.8)], positions = [frame(1.5, 0.1), frame(2.5, 0.4), frame(5, 0.6)];
+    const clip = { ...item(uniformSketch.id), keyframes: { [key]: frames, [vector]: positions } };
+    const demo = await makeDemo("selection", [clip]);
+    await openDemo(demo);
+    await page.locator("#demo-panel-resize-handle").focus();
+    for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowUp");
+    const scale = () => page.locator(".demo-timeline").evaluate(svg => Number(svg.dataset.pixelsPerSecond));
+    const marker = id => page.locator(`.demo-keyframe[data-keyframe-id="${id}"]`);
+    const drag = async (locator, seconds, modifiers = [], during) => {
+      await locator.scrollIntoViewIfNeeded();
+      const bounds = await locator.boundingBox();
+      const delta = seconds * await scale();
+      for (const key of modifiers) await page.keyboard.down(key);
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width / 2 + delta, bounds.y + bounds.height / 2, { steps: 8 });
+      if (during) await during();
+      await page.mouse.up();
+      for (const key of modifiers.reverse()) await page.keyboard.up(key);
+      await settle();
+    };
+    await seek(0.5);
+    const lanes = await page.locator('.demo-clip-keyframes[data-index="0"] .demo-keyframes-row').all();
+    const first = await lanes[0].boundingBox(), last = await lanes[1].boundingBox();
+    const svg = await page.locator(".demo-timeline").boundingBox();
+    const pps = await scale();
+    await page.mouse.move(svg.x + 0.8 * pps, first.y + 1);
+    await page.mouse.down();
+    await page.mouse.move(svg.x + 1.8 * pps, last.y + last.height - 1, { steps: 8 });
+    check("Dragging keyframe rows draws a selection box and leaves the playhead still", await page.locator(".demo-keyframe-selection").count() === 1 && await time() === 0.5);
+    await screenshot("keyframe-box-selection");
+    await page.mouse.up();
+    check("Box selection selects keys across uniforms", await page.locator('.demo-keyframe[aria-pressed="true"]').count() === 2);
+    await drag(marker(frames[0].id), 0.5);
+    let saved = await save(demo);
+    check("Selected keyframes move together with their spacing preserved", saved.items[0].keyframes[key][0].time === 1.5 && saved.items[0].keyframes[vector][0].time === 2);
+    await page.keyboard.press("Escape");
+    await marker(frames[0].id).click();
+    await settle();
+    await drag(marker(frames[0].id), 0.98, ["Shift"]);
+    saved = await save(demo);
+    check("Shift dragging snaps to another uniform's keyframe in the same sketch", saved.items[0].keyframes[key][0].time === 2.5);
+    await drag(marker(frames[0].id), -0.5, ["Alt"]);
+    saved = await save(demo);
+    const clone = saved.items[0].keyframes[key].find(frame => !frames.some(original => original.id === frame.id));
+    check("Alt dragging clones a keyframe and preserves its original ID and value", clone?.time === 2 && clone.value === frames[0].value && saved.items[0].keyframes[key].find(frame => frame.id === frames[0].id).time === 2.5);
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Delete");
+    saved = await save(demo);
+    check("Delete removes only the selected clone", saved.items[0].keyframes[key].length === 2 && !saved.items[0].keyframes[key].some(frame => frame.id === clone.id));
+    await page.getByRole("slider", { name: "Timeline zoom", exact: true }).fill("48");
+    await drag(page.locator('.demo-clip-resize[data-index="0"]'), 4, ["Shift"], async () => {
+      check("Shift resizing previews normalized keyframe times", near(Number(await marker(frames[0].id).getAttribute("data-time")), 5));
+    });
+    saved = await save(demo);
+    check("Shift resizing scales every uniform including hidden keys", saved.items[0].duration === 8 && saved.items[0].keyframes[key][0].time === 5 && saved.items[0].keyframes[vector][2].time === 10);
+    check("Demo Fade is above Track 1, has no curve, and owns both white handles", await page.locator(".demo-fade-row polyline").count() === 0 && await page.locator(".demo-fade-row .demo-fade-handle").count() === 2 && await page.locator(".demo-fade-label").evaluate(label => label.getBoundingClientRect().bottom <= document.querySelector(".tl-track-label").getBoundingClientRect().top));
+    await drag(page.locator('.demo-fade-handle[data-fade="fadeInDuration"]'), 1);
+    await drag(page.locator('.demo-fade-handle[data-fade="fadeOutDuration"]'), -0.5);
+    saved = await save(demo);
+    check("Fade handles save demo fades without changing sketch fades or keyframes", saved.fadeInDuration === 1 && saved.fadeOutDuration === 0.5 && !saved.items[0].fadeInDuration && saved.items[0].keyframes[vector][2].time === 10);
+    await selectSketch(0);
+    check("Sketch clips contain only their thumbnail", await page.locator(".demo-clip text").count() === 0);
+    check("Click focus does not outline the timeline", await page.locator(".demo-timeline-scroll").evaluate(element => { element.focus(); return getComputedStyle(element).outlineStyle === "none"; }));
+    await button("Zoom All").click();
+    const area = await page.locator(".demo-timeline-scroll").boundingBox();
+    const cursor = area.width * 0.4;
+    const before = await page.locator(".demo-timeline-scroll").evaluate((element, cursor) => ({ pps: Number(element.querySelector("svg").dataset.pixelsPerSecond), time: (element.scrollLeft + cursor) / Number(element.querySelector("svg").dataset.pixelsPerSecond) }), cursor);
+    await page.mouse.move(area.x + cursor, area.y + 20);
+    await page.mouse.wheel(0, -150);
+    const after = await page.locator(".demo-timeline-scroll").evaluate((element, cursor) => ({ pps: Number(element.querySelector("svg").dataset.pixelsPerSecond), time: (element.scrollLeft + cursor) / Number(element.querySelector("svg").dataset.pixelsPerSecond) }), cursor);
+    check("Wheel zoom increases scale and anchors the time under the cursor", after.pps > before.pps && near(after.time, before.time, 0.01));
+    const side = await page.locator(".demo-selection-details").boundingBox();
+    const editButton = await page.locator(".demo-edit-sketch > button").boundingBox();
+    check("Edit sketch is centered in both axes and doubled", Math.abs(editButton.x + editButton.width / 2 - side.x - side.width / 2) < 2 && Math.abs(editButton.y + editButton.height / 2 - side.y - side.height / 2) < 3 && await page.locator(".demo-edit-sketch > button").evaluate(button => getComputedStyle(button).transform.startsWith("matrix(2,")));
+    check("Edit sketch shows the requested refresh note", await page.getByText("Refresh this page to see any changes.", { exact: true }).isVisible());
+    const popupEvent = page.waitForEvent("popup");
+    await page.locator(".demo-edit-sketch > button").click();
+    const popup = await popupEvent;
+    await popup.waitForURL(`**/sketch/${uniformSketch.shortId ?? uniformSketch.id}`);
+    await popup.close();
+    check("Edit sketch opens the source in another page");
+    await screenshot("demo-sidebar-and-fades");
+  });
+
+  await scenario("group-clone-selection-shortcuts-and-docs", async () => {
+    const frame = (time, value) => ({ id: randomUUID(), time, value, interpolation: "linear" });
+    const key = "Uniforms / u_amount", vector = "Uniforms / u_position.x";
+    const keys = { [key]: [frame(0, 0), frame(2, 1)], [vector]: [frame(1, 0), frame(3, 1)] };
+    const demo = await makeDemo("group clone", [{ ...item(uniformSketch.id), keyframes: keys }]);
+    await openDemo(demo);
+    await page.locator("#demo-panel-resize-handle").focus();
+    for (let index = 0; index < 8; index++) await page.keyboard.press("ArrowUp");
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Control+a");
+    check("Ctrl A selects all visible keyframes without dirtying the demo", await page.locator('.demo-keyframe[aria-pressed="true"]').count() === 4 && !await page.locator("#demo-save").isEnabled());
+    const marker = page.locator(`.demo-keyframe[data-keyframe-id="${keys[key][0].id}"]`);
+    await marker.scrollIntoViewIfNeeded();
+    const box = await marker.boundingBox();
+    const scale = await page.locator(".demo-timeline").evaluate(svg => Number(svg.dataset.pixelsPerSecond));
+    await page.keyboard.down("Alt");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + scale * 0.25, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await settle();
+    let saved = await save(demo);
+    check("Alt dragging clones the entire selection with independent IDs", Object.values(saved.items[0].keyframes).flat().length === 8 && await page.locator('.demo-keyframe[aria-pressed="true"]').count() === 4 && Object.values(keys).flat().every(original => Object.values(saved.items[0].keyframes).flat().some(frame => frame.id === original.id && frame.time === original.time)));
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Backspace");
+    check("Backspace deletes the selected group", await page.locator(".demo-keyframe").count() === 4);
+    await page.keyboard.press("Control+z");
+    await settle();
+    check("Group deletion undoes atomically and restores the saved baseline", await page.locator(".demo-keyframe").count() === 8 && !await page.locator("#demo-save").isEnabled());
+    await page.keyboard.press("Escape");
+    check("Escape clears keyframe selection", await page.locator('.demo-keyframe[aria-pressed="true"]').count() === 0);
+    const docs = await context.newPage();
+    await docs.goto(`${base}/docs#demo`);
+    await docs.getByRole("heading", { name: "Demo Editor", exact: true }).waitFor();
+    check("Demo documentation loads and lists the new shortcuts", await docs.getByText("Clone selection", { exact: true }).isVisible() && await docs.getByText("Undo (up to 200 edits)", { exact: true }).isVisible());
+    await docs.screenshot({ path: `${output}/demo-docs.png`, fullPage: true });
+    await docs.close();
+  });
+
+  await scenario("undo-redo-and-history-limit", async () => {
+    const demo = await makeDemo("history", [item(uniformSketch.id)]);
+    await openDemo(demo);
+    await selectSketch(0);
+    const duration = () => page.locator('.demo-slot input[type="number"]:not([data-demo-fade])');
+    await duration().fill("6");
+    await duration().blur();
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Control+z");
+    await settle();
+    await selectSketch(0);
+    check("Ctrl Z restores a duration edit and clears its dirty flag", await duration().inputValue() === "4" && !await page.locator("#demo-save").isEnabled());
+    await page.keyboard.press("Control+Shift+z");
+    await settle();
+    await selectSketch(0);
+    check("Ctrl Shift Z redoes the duration edit", await duration().inputValue() === "6" && await page.locator("#demo-save").isEnabled());
+    await save(demo);
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Control+z");
+    await settle();
+    check("Undo remains available after saving", await page.locator("#demo-save").isEnabled());
+    await page.keyboard.press("Control+Shift+z");
+    await settle();
+    check("Redo returns to the saved baseline cleanly", !await page.locator("#demo-save").isEnabled());
+    await seek(2);
+    await edit("u_amount", "0.8");
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Control+z");
+    await settle();
+    check("Uniform recording undoes both the key and generated baseline key", await page.locator(".demo-keyframe").count() === 0 && !await page.locator("#demo-save").isEnabled());
+    await page.keyboard.press("Control+Shift+z");
+    await settle();
+    check("Uniform keyframes redo together", await page.locator(".demo-keyframe").count() === 2);
+    await save(demo);
+    await openDemo(demo);
+    await selectSketch(0);
+    await duration().evaluate(input => {
+      for (let index = 0; index < 205; index++) {
+        input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        input.value = String(2 + index / 100);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.evaluate(() => { for (let index = 0; index < 200; index++) window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })); });
+    await settle();
+    await selectSketch(0);
+    check("History keeps exactly the most recent 200 undo steps", near(Number(await duration().inputValue()), 2.04, 0.00001));
+    await page.keyboard.press("Control+z");
+    await settle();
+    await selectSketch(0);
+    check("Undo beyond the 200-step limit is a no-op", near(Number(await duration().inputValue()), 2.04, 0.00001));
+    await duration().fill("9");
+    await duration().blur();
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Control+Shift+z");
+    await settle();
+    await selectSketch(0);
+    check("A new edit after undo clears redo", await duration().inputValue() === "9");
+    await save(demo);
+    await screenshot("undo-redo-history");
+  });
+  await scenario("audio-track-and-sketch-audio", async () => {
+    const demoTone = `${base}/demo-tone-${runId}.wav`, sketchTone = `${base}/sketch-tone-${runId}.wav`;
+    await serveTone(demoTone, 440);
+    await serveTone(sketchTone, 880);
+    await page.addInitScript(() => {
+      window.demoTestMedia = [];
+      window.demoTestGains = [];
+      window.demoTestStreams = [];
+      const NativeAudio = window.Audio;
+      window.Audio = function (...args) { const media = new NativeAudio(...args); window.demoTestMedia.push(media); return media; };
+      window.Audio.prototype = NativeAudio.prototype;
+      const NativeContext = window.AudioContext;
+      window.AudioContext = class extends NativeContext {
+        createGain() { const gain = super.createGain(); window.demoTestGains.push(gain); return gain; }
+      };
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async options => { const stream = await getUserMedia(options); window.demoTestStreams.push(stream); return stream; };
+    });
+    const sourceAudio = { source: sketchTone, volume: 0.4, bpm: 100, bpm_samples_delay: 100, loop: false };
+    const soundSketch = await makeSketch("sound", "uniform sampler2D u_audio_music; uniform float u_amount; void main() { AudioHelper a = read_audio_data(u_audio_music); fragColor = vec4(u_amount, 0.0, a.isActive * 0.00001, 1.0); }", { baseline: { sketch: { Uniforms: { u_audio_music: sourceAudio, u_amount: 1 } } } });
+    const demo = await makeDemo("audio", [item(soundSketch.id, 1.2), item(blueSketch.id, 1.2), item(soundSketch.id, 1.2)]);
+    await openDemo(demo);
+    check("Buffered sketch audio is silent before demo playback", await page.evaluate(() => window.demoTestMedia.length === 1 && window.demoTestMedia.every(media => media.paused)));
+    await button("+ Add audio").scrollIntoViewIfNeeded();
+    await button("+ Add audio").click();
+    let selector = page.locator("#code-sketch-view .shared-audio-control");
+    check("Add audio opens the shared selector and inline settings", await selector.count() === 1 && await selector.locator('[data-audio-setting="bpm"] input').isVisible());
+    const waveform = await selector.getByRole("img", { name: "Audio waveform", exact: true }).boundingBox();
+    check("The shared waveform icon is visible in the sidebar", waveform.width > 0 && waveform.height > 0 && await selector.getByRole("img", { name: "Audio waveform", exact: true }).evaluate(element => getComputedStyle(element).maskImage.includes("audio-waveform.svg")));
+    await selector.getByRole("button", { name: "URL", exact: true }).click();
+    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).fill(demoTone);
+    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).press("Enter");
+    selector = page.locator("#code-sketch-view .shared-audio-control");
+    await selector.getByRole("spinbutton", { name: "Volume", exact: true }).fill("0.25");
+    await selector.locator('[data-audio-setting="bpm"] input').fill("140");
+    await selector.locator('[data-audio-setting="delay"] input').fill("800");
+    await selector.locator('[data-audio-setting="loop"] input').uncheck();
+    let saved = await save(demo);
+    check("Audio source, volume, BPM, beat delay and loop save", saved.audio.source === demoTone && saved.audio.volume === 0.25 && saved.audio.bpm === 140 && saved.audio.bpm_samples_delay === 800 && saved.audio.loop === false);
+    await page.waitForFunction(() => window.demoTestMedia.length === 2 && window.demoTestMedia.every(media => media.readyState >= 2));
+    check("Demo soundtrack also remains silent while paused", await page.evaluate(() => window.demoTestMedia.every(media => media.paused)));
+    await seek(0.4);
+    await button("Play demo").click();
+    await page.waitForFunction(() => window.demoTestMedia.filter(media => !media.paused).length === 2);
+    check("Demo playback starts the soundtrack and active sketch audio together");
+    await button("Pause demo").click();
+    await page.waitForFunction(() => window.demoTestMedia.every(media => media.paused));
+    check("Pause stops both audio tracks");
+    await seek(1.5);
+    await button("Play demo").click();
+    await page.waitForFunction(() => window.demoTestMedia.some(media => media.src.includes("demo-tone") && !media.paused));
+    check("A silent sketch silences the previous sketch while soundtrack continues", await page.evaluate(() => window.demoTestMedia.filter(media => media.src.includes("sketch-tone")).every(media => media.paused)));
+    await button("Pause demo").click();
+    await seek(2.6);
+    await button("Play demo").click();
+    await page.waitForFunction(() => window.demoTestMedia.filter(media => !media.paused).length === 2);
+    check("Repeated sketch audio restarts at clip-local time", await page.evaluate(() => window.demoTestMedia.find(media => media.src.includes("sketch-tone")).currentTime < 0.8 && window.demoTestMedia.find(media => media.src.includes("demo-tone")).currentTime > 2.5));
+    await page.getByRole("button", { name: "Mute audio", exact: true }).click();
+    await page.waitForFunction(() => window.demoTestGains.every(node => node.gain.value < 0.01));
+    check("Mute reaches soundtrack and cached sketch audio");
+    await page.getByRole("button", { name: "Unmute audio", exact: true }).click();
+    await page.waitForFunction(() => window.demoTestMedia.every(media => media.paused));
+    check("Reaching demo end stops all audio");
+    await page.locator(".demo-audio-row").focus();
+    await page.keyboard.press("Enter");
+    selector = page.locator("#code-sketch-view .shared-audio-control");
+    await selector.getByRole("button", { name: "Microphone", exact: true }).click();
+    await selector.getByRole("button", { name: "Ask for microphone", exact: true }).click();
+    await page.waitForFunction(() => window.demoTestStreams.some(stream => stream.active));
+    check("Shared selector supports microphone and disables looping", await selector.locator('[data-audio-setting="loop"] input').isDisabled());
+    await selector.getByRole("button", { name: "URL", exact: true }).click();
+    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).fill(demoTone);
+    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).press("Enter");
+    await page.waitForFunction(() => window.demoTestStreams.every(stream => stream.getTracks().every(track => track.readyState === "ended")));
+    check("Replacing microphone audio releases the stream");
+    check("Returning to the saved audio settings clears dirty state", !await page.locator("#demo-save").isEnabled());
+    await openDemo(demo);
+    await page.locator(".demo-audio-row").focus();
+    await page.keyboard.press("Enter");
+    check("Reload restores audio settings in the sidebar", await page.locator('[data-audio-setting="bpm"] input').inputValue() === "140" && await page.locator('[data-audio-setting="delay"] input').inputValue() === "800");
+    await screenshot("audio-track-sidebar");
+    await button("Remove audio").click();
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Control+z");
+    await settle();
+    check("Removing demo audio is undoable", await page.locator(".demo-audio-clip").count() === 1);
+    await page.keyboard.press("Control+Shift+z");
+    await settle();
+    saved = await save(demo);
+    check("Removing audio redoes and persists", saved.audio === null);
+    const sourcePage = await context.newPage();
+    await sourcePage.goto(`${base}/sketch/${soundSketch.shortId ?? soundSketch.id}`);
+    await sourcePage.locator('.shared-audio-selector[data-audio-selector="u_audio_music"]').waitFor();
+    check("Sketch uniforms use the same selector component", await sourcePage.locator('.shared-audio-selector .shared-audio-control').count() === 1);
+    await sourcePage.getByRole("button", { name: "Audio settings", exact: true }).click();
+    await sourcePage.locator("dialog[data-audio-settings-uniform]").waitFor();
+    check("Uniform audio popup uses the same volume and BPM fields", await sourcePage.locator('dialog [data-audio-setting="bpm"] input').inputValue() === "100" && await sourcePage.locator('dialog [data-audio-setting="volume"] input[type=number]').inputValue() === "0.4");
+    await sourcePage.close();
+  });
+
+  await scenario("sharing-and-public-demo", async () => {
+    const demo = await makeDemo("sharing", [item(uniformSketch.id, 1), item(blueSketch.id, 1)]);
+    await json(`/api/demos/${demo.id}`, "PATCH", { editableBy: "everyone" });
+    await openDemo(demo);
+    const sidebar = page.locator("#code-sketch-view");
+    const headings = await sidebar.locator("h3").allTextContents();
+    check("Demo shares the sketch Share UI directly after Permissions", headings.indexOf("Share") === headings.indexOf("Permissions") + 1 && await button("COPY LINK FOR OTHER STUDENTS").count() === 1 && await button("MAKE PUBLIC LINK").count() === 1);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await button("COPY LINK FOR OTHER STUDENTS").click();
+    const classLink = await page.evaluate(() => navigator.clipboard.readText());
+    check("Class link points to the demo without a public token", new URL(classLink).pathname === `/demo/${demo.shortId}` && !new URL(classLink).search);
+    page.once("dialog", dialog => dialog.accept());
+    const created = page.waitForResponse(response => response.url().endsWith(`/api/demos/${demo.id}/public-link`) && response.request().method() === "POST");
+    await button("MAKE PUBLIC LINK").click();
+    const { publicLink } = await (await created).json();
+    const token = new URL(publicLink, base).searchParams.get("public");
+    check("Public demo link uses the shared short-URL design", publicLink.startsWith(`/demo/${demo.shortId}?public=`) && token.length === 64);
+    await button("COPY PUBLIC LINK").click();
+    check("Public link copies correctly", await page.evaluate(() => navigator.clipboard.readText()) === `${base}${publicLink}`);
+    check("Creating a public link again preserves the existing token", (await json(`/api/demos/${demo.id}/public-link`, "POST")).publicLink === publicLink);
+    await screenshot("demo-sharing-settings");
+    const guest = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    contexts.push(guest);
+    const guestPage = await guest.newPage();
+    guestPage.on("pageerror", error => errors.push({ url: guestPage.url(), error: error.stack }));
+    await guestPage.goto(`${base}${publicLink}`);
+    await guestPage.locator(".demo-status").filter({ hasText: "Buffered" }).waitFor();
+    check("A public demo opens without signing in", !guestPage.url().includes("/login") && await guestPage.locator("#canvas").isVisible());
+    check("Public demo stays read-only even when editable by everyone", !await guestPage.locator("#demo-save").isVisible() && await guestPage.getByRole("button", { name: "+ Add sketch", exact: true }).count() === 0);
+    await guestPage.getByRole("button", { name: "Play demo", exact: true }).click();
+    await guestPage.getByRole("button", { name: "Pause demo", exact: true }).waitFor();
+    await guestPage.getByRole("button", { name: "Pause demo", exact: true }).click();
+    check("Anonymous public demo playback works");
+    const publicDemo = await json(`/api/public-demos/${token}`, "GET", undefined, 200, guest.request);
+    const source = await json(`/api/public-demos/${token}/sketches/${uniformSketch.id}`, "GET", undefined, 200, guest.request);
+    check("Public source payloads are read-only and contain the saved shader", !publicDemo.demo.editable && !source.sketch.editable && !source.sketch.manageable && source.sketch.shader.includes("u_amount"));
+    const thumbnail = await guest.request.get(new URL(source.sketch.thumbnailUrl, base).href);
+    check("Public demo sources expose their thumbnails through the demo token", thumbnail.status() === 200 && thumbnail.headers()["content-type"] === "image/png");
+    await json(`/api/public-demos/${token}/sketches/${clockSketch.id}`, "GET", undefined, 404, guest.request);
+    await json(`/api/public-demos/${token}`, "PATCH", { title: "Forbidden" }, 405, guest.request);
+    await json(`/api/demos/${demo.id}`, "GET", undefined, 401, guest.request);
+    check("Public tokens cannot access unrelated sketches or edit demos");
+    await guestPage.screenshot({ path: `${output}/public-demo-guest.png`, fullPage: true });
+    page.once("dialog", dialog => dialog.accept());
+    const revoked = page.waitForResponse(response => response.url().endsWith(`/api/demos/${demo.id}/public-link`) && response.request().method() === "DELETE");
+    await button("REMOVE PUBLIC LINK").click();
+    assert.equal((await revoked).status(), 200);
+    await json(`/api/public-demos/${token}`, "GET", undefined, 404, guest.request);
+    await json(`/api/public-demos/${token}/sketches/${uniformSketch.id}`, "GET", undefined, 404, guest.request);
+    await guestPage.reload();
+    await guestPage.getByRole("alert").filter({ hasText: "Demo not found" }).waitFor();
+    check("Revoking a public link removes demo and source access");
+    const replacement = await json(`/api/demos/${demo.id}/public-link`, "POST");
+    check("Recreating a revoked public link generates a new token", replacement.publicLink !== publicLink);
+    const sketchLink = await json(`/api/sketches/${uniformSketch.id}/public-link`, "POST");
+    const sketchToken = new URL(sketchLink.publicLink, base).searchParams.get("public");
+    const sharedSketch = await json(`/api/public/${sketchToken}`, "GET", undefined, 200, guest.request);
+    check("Shared link helpers preserve normal sketch public playback payloads", !sharedSketch.sketch.editable && sharedSketch.sketch.shader === source.sketch.shader && sketchLink.publicLink.startsWith(`/sketch/${uniformSketch.shortId}?public=`));
+    await json(`/api/sketches/${uniformSketch.id}/public-link`, "DELETE");
+    await json(`/api/public/${sketchToken}`, "GET", undefined, 404, guest.request);
+    check("Normal sketch public links remain revocable");
+    await guestPage.close();
+  });
+
+  await scenario("video-export-and-audio-mix", async () => {
+    const musicUrl = `${base}/export-music-${runId}.wav`, sketchUrl = `${base}/export-sketch-${runId}.wav`;
+    await serveTone(musicUrl, 440);
+    await serveTone(sketchUrl, 880);
+    const settings = { source: sketchUrl, volume: 0.3, bpm: 120, bpm_samples_delay: 0, loop: true };
+    const sketch = await makeSketch("export sound", "uniform sampler2D u_audio_music; uniform float u_amount; void main() { AudioHelper a = read_audio_data(u_audio_music); fragColor = vec4(u_amount, 0.0, a.isActive * 0.00001, 1.0); }", { baseline: { sketch: { Uniforms: { u_audio_music: settings, u_amount: 1 } } } });
+    const first = { ...item(sketch.id, 0.5), fadeInDuration: 0.1, fadeOutDuration: 0.1, keyframes: { "Uniforms / u_amount": [{ id: randomUUID(), time: 0, value: 0, interpolation: "linear" }, { id: randomUUID(), time: 0.5, value: 1, interpolation: "linear" }] } };
+    const clips = [first, item(blueSketch.id, 0.5), item(sketch.id, 0.5)];
+    const demo = await makeDemo("export", clips);
+    await json(`/api/demos/${demo.id}`, "PATCH", { audio: { ...settings, source: musicUrl }, fadeInDuration: 0.1, fadeOutDuration: 0.1 });
+    await openDemo(demo);
+    await seek(0.2);
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    const ffmpeg = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+    const ffprobe = process.platform === "win32" ? "ffprobe.exe" : "ffprobe";
+    const run = (program, args) => {
+      const result = spawnSync(program, args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+      assert.equal(result.status, 0, result.stderr?.toString() || result.error?.message);
+      return result.stdout;
+    };
+    for (const format of ["mp4", "webm"]) {
+      await button("Export Video").click();
+      const dialog = page.locator("dialog").filter({ has: page.getByRole("heading", { name: "Export Video", exact: true }) });
+      await dialog.getByLabel("Width", { exact: true }).fill("160");
+      await dialog.getByLabel("Height", { exact: true }).fill("90");
+      await dialog.getByLabel("FPS", { exact: true }).selectOption("24");
+      await dialog.getByLabel("Video", { exact: true }).selectOption(format);
+      await dialog.getByLabel("Bitrate (Mbps)", { exact: true }).fill("1");
+      const downloadEvent = page.waitForEvent("download", { timeout: 60000 });
+      await dialog.getByRole("button", { name: "Export Video", exact: true }).click();
+      const download = await downloadEvent;
+      const path = `${output}/demo-export.${format}`;
+      await download.saveAs(path);
+      await dialog.getByRole("status").filter({ hasText: "Video exported" }).waitFor();
+      const metadata = JSON.parse(run(ffprobe, ["-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", path]).toString());
+      await writeFile(`${output}/demo-export-${format}-metadata.json`, JSON.stringify(metadata, null, 2));
+      const video = metadata.streams.find(stream => stream.codec_type === "video"), audio = metadata.streams.find(stream => stream.codec_type === "audio");
+      check(`${format.toUpperCase()} exports a decodable video with correct resolution, duration and frame count`, video.width === 160 && video.height === 90 && Number(video.nb_read_frames) === 36 && near(Number(metadata.format.duration), 1.5, 0.06) && !!audio);
+      for (const [seconds, expected] of [[0.25, [128, 0, 0]], [0.75, [0, 0, 255]], [1.25, [255, 0, 0]]]) {
+        const rgb = run(ffmpeg, ["-v", "error", "-ss", String(seconds), "-i", path, "-frames:v", "1", "-vf", "crop=2:2:(iw-2)/2:(ih-2)/2,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+        assert.ok(expected.every((value, index) => Math.abs(rgb[index] - value) < 25), `${format} color at ${seconds}: ${[...rgb]}`);
+      }
+      check(`${format.toUpperCase()} includes interpolated keys, sketch switches and repeated-clip baselines`);
+      const pcm = run(ffmpeg, ["-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"]);
+      const amplitude = (time, frequency) => {
+        const start = Math.floor(time * 48000), count = 4800;
+        let real = 0, imaginary = 0;
+        for (let index = 0; index < count; index++) {
+          const value = pcm.readFloatLE((start + index) * 4), phase = index * 2 * Math.PI * frequency / 48000;
+          real += value * Math.cos(phase); imaginary += value * Math.sin(phase);
+        }
+        return Math.hypot(real, imaginary) * 2 / count;
+      };
+      const measurements = [0.2, 0.7, 1.2].map(time => ({ time, music: amplitude(time, 440), sketch: amplitude(time, 880) }));
+      await writeFile(`${output}/demo-export-${format}-audio.json`, JSON.stringify(measurements, null, 2));
+      check(`${format.toUpperCase()} mixes the soundtrack continuously and sketch audio only during its clips`, measurements.every(value => value.music > 0.02) && measurements[0].sketch > 0.02 && measurements[2].sketch > 0.02 && measurements[1].sketch < 0.005);
+      check(`${format.toUpperCase()} applies demo fades to exported audio`, amplitude(0, 440) < measurements[0].music * 0.7 && amplitude(1.4, 440) < measurements[2].music * 0.7);
+      run(ffmpeg, ["-v", "error", "-y", "-ss", "0.25", "-i", path, "-frames:v", "1", `${output}/demo-export-${format}-early.png`]);
+      run(ffmpeg, ["-v", "error", "-y", "-ss", "0.75", "-i", path, "-frames:v", "1", `${output}/demo-export-${format}-middle.png`]);
+      check(`${format.toUpperCase()} export restores paused editor time and leaves the demo clean`, await time() === 0.2 && !await page.locator("#demo-save").isEnabled());
+      await screenshot(`video-export-${format}`);
+      await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    }
+    await button("Export Video").click();
+    const dialog = page.locator("dialog").filter({ has: page.getByRole("heading", { name: "Export Video", exact: true }) });
+    await dialog.getByLabel("Width", { exact: true }).fill("640");
+    await dialog.getByLabel("Height", { exact: true }).fill("360");
+    await dialog.getByLabel("FPS", { exact: true }).selectOption("60");
+    await dialog.getByRole("button", { name: "Export Video", exact: true }).click();
+    await eventually(() => dialog.locator("progress").evaluate(element => ({ value: element.value, max: element.max, status: element.nextElementSibling.textContent })), value => value.value > 1, "Video export advances before cancellation");
+    const count = downloads;
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await dialog.getByRole("status").filter({ hasText: "Export cancelled" }).waitFor();
+    check("Canceling an active video export restores the editor and downloads nothing", downloads === count && await time() === 0.2 && !await page.locator("#demo-save").isEnabled());
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    const stored = (await json(`/api/demos/${demo.id}`)).demo;
+    assert.deepEqual(stored.items, clips);
+    check("Video export never rewrites demo keyframes or sketch sources");
   });
 
   await scenario("playback-and-buffering", async () => {
@@ -663,6 +1112,7 @@ try {
       const svg = lane.querySelector("svg");
       return { width: lane.clientWidth, scrollWidth: lane.scrollWidth, left: lane.scrollLeft, svgHeight: svg.getAttribute("height"), clipHeight: document.querySelector(".demo-clip-box").getAttribute("height") };
     });
+    const clipHeightBeforeResize = Number((await measure()).clipHeight);
     for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       let baseline;
@@ -696,7 +1146,7 @@ try {
     await page.keyboard.press("ArrowUp");
     const height = await page.locator("#demo-panel").evaluate(element => element.clientHeight);
     await openDemo(demo);
-    check("Panel resize persists without changing clip height", await page.locator("#demo-panel").evaluate(element => element.clientHeight) === height && Number((await measure()).clipHeight) === 108);
+    check("Panel resize persists without changing clip height", await page.locator("#demo-panel").evaluate(element => element.clientHeight) === height && Number((await measure()).clipHeight) === clipHeightBeforeResize);
   });
 
   await scenario("dirty-state-and-save-recovery", async () => {
@@ -765,7 +1215,7 @@ try {
     check("Reopening settings preserves invalid input instead of discarding it", await defaultDuration.inputValue() === "");
     await defaultDuration.fill(originalDuration);
     await expectClean("Restoring default duration clears dirty state");
-    const metadataControls = await sidebar.locator("select").all();
+    const metadataControls = await sidebar.locator(".sketch-metadata-settings select").all();
     const originalMetadataValues = await Promise.all(metadataControls.map(control => control.inputValue()));
     for (const control of metadataControls) {
       if (await control.isDisabled()) continue;

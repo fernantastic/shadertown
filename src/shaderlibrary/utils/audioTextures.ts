@@ -22,6 +22,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
   }
 
   const sources = new Map<string, AudioTextureSource>();
+  const allSources = new Set<AudioTextureSource>();
   let muted = false;
 
   function audioMuted(): boolean {
@@ -30,7 +31,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
   function setAudioMuted(value: boolean): void {
     muted = value;
-    for (const source of sources.values()) source.setMuted(value);
+    for (const source of allSources) source.setMuted(value);
   }
 
   function activateAudioSource(uniformName: string): void {
@@ -42,7 +43,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
   }
 
   const resumeAudioSources = () => {
-    for (const source of sources.values()) source.resumeFromInteraction();
+    for (const source of allSources) source.resumeFromInteraction();
   };
 
   for (const event of ["pointerdown", "keydown", "touchend"]) {
@@ -90,6 +91,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       this.magnitudes.fill(-Infinity);
       for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
       sources.set(uniformName, this);
+      allSources.add(this);
     }
 
     get settings(): AudioSettings {
@@ -274,8 +276,10 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
 
     async preparePaused(time: number): Promise<void> {
+      if (this.disposed) return;
+      this.update(time, false);
       await this.analysisLoad;
-      if (!this.disposed) this.update(time, false);
+      if (!this.disposed && !this.playing && this.time === time) this.update(time, false);
     }
 
     private position(): number {
@@ -317,6 +321,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
 
     update(time = this.time, playing = this.playing): Float32Array {
+      if (!this.disposed) sources.set(this.uniformName, this);
       const now = performance.now() / 1000;
       const delta = this.lastUpdate ? Math.max(0, now - this.lastUpdate) : 0;
       const jumped = this.lastTime !== null && (time < this.lastTime || Math.abs(time - this.lastTime) > Math.max(0.15, delta * 2));
@@ -420,6 +425,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
     dispose(): void {
       this.disposed = true;
+      allSources.delete(this);
       if (sources.get(this.uniformName) === this) sources.delete(this.uniformName);
       this.release();
     }

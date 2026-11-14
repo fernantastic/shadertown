@@ -372,12 +372,20 @@ export function estimateGifFrameSize(
   return Math.round(sampleSize * (width * height / (sampleWidth * sampleHeight)));
 }
 
+export type CaptureAudioTrack = Awaited<ReturnType<ShaderCanvas["prepareCaptureAudio"]>>[number] & {
+  start?: number;
+  duration?: number;
+  fade?(time: number): number;
+};
+
 export interface CaptureHooks {
   canvas: ShaderCanvas;
   /** Timelines to drive; only the applied ones are seeked. */
   timelines(): SnapshotTimeline[];
   /** Render one frame at the current state. */
-  renderFrame(): void | Promise<void>;
+  renderFrame(time?: number): void | Promise<void>;
+  prepareAudio?(duration: number, signal?: { cancelled: boolean }): Promise<CaptureAudioTrack[]>;
+  audioFade?(time: number): number;
   /** Called after each frame so a UI can show progress. */
   onProgress?(frame: number, total: number): void;
   /** The size to render at, once the aspect override has been resolved. */
@@ -402,7 +410,7 @@ export async function canEncode(
   }
   try {
     const support = await VideoEncoder.isConfigSupported({
-      codec: "avc1.640033",
+      codec: settings.videoFormat === "webm" ? "vp09.00.51.08" : "avc1.640033",
       width: settings.width,
       height: settings.height,
       framerate: settings.fps,
@@ -410,7 +418,7 @@ export async function canEncode(
     });
     return support.supported
       ? { ok: true }
-      : { ok: false, reason: "H.264 is not supported at this size." };
+      : { ok: false, reason: `${settings.videoFormat === "webm" ? "VP9" : "H.264"} is not supported at this size.` };
   } catch (err) {
     return {
       ok: false,
@@ -505,7 +513,7 @@ export async function captureToMp4(
   canvas.captureFullRes = settings.fullRes;
   canvas.resetFrameFeedback();
 
-  const audio: Awaited<ReturnType<ShaderCanvas["prepareCaptureAudio"]>> = [];
+  const audio: CaptureAudioTrack[] = [];
   let output: Output | null = null;
   const timelines = hooks.timelines().filter((tl) => tl.applied);
   // Remember where each timeline was, so a capture does not leave the sketch
@@ -516,7 +524,8 @@ export async function captureToMp4(
   try {
     canvas.pauseUrlMedia();
     hooks.onProgress?.(0, total);
-    audio.push(...await canvas.prepareCaptureAudio(total / settings.fps, signal));
+    audio.push(...await (hooks.prepareAudio ? hooks.prepareAudio(total / settings.fps, signal) : canvas.prepareCaptureAudio(total / settings.fps, signal)));
+    if (signal?.cancelled) throw new DOMException("Export cancelled", "AbortError");
     const webm = settings.videoFormat === "webm";
     const audioBitrate = settings.audioBitrate || 192_000;
     let audioCodec: "aac" | "opus" | undefined;
@@ -558,7 +567,7 @@ export async function captureToMp4(
       const progress = total > 1 ? frame / (total - 1) : 0;
       for (const tl of timelines) tl.setTime(progress);
 
-      await hooks.renderFrame();
+      await hooks.renderFrame(seconds);
       await source.add(seconds, 1 / settings.fps);
       if (soundtrack) {
         const start = Math.round(frame * 48000 / settings.fps);
@@ -571,14 +580,16 @@ export async function captureToMp4(
             let value = 0;
             for (let track = 0; track < audio.length; track++) {
               const { buffer, loop, volume } = audio[track];
-              const position = time * buffer.sampleRate;
+              const localTime = time - (audio[track].start ?? 0);
+              if (localTime < 0 || localTime >= (audio[track].duration ?? Infinity)) continue;
+              const position = localTime * buffer.sampleRate;
               if (!loop && position >= buffer.length) continue;
               const index = Math.floor(position) % buffer.length;
               const next = loop ? (index + 1) % buffer.length : Math.min(index + 1, buffer.length - 1);
               const data = channels[track][Math.min(channel, channels[track].length - 1)];
-              value += (data[index] + (data[next] - data[index]) * (position - Math.floor(position))) * volume;
+              value += (data[index] + (data[next] - data[index]) * (position - Math.floor(position))) * volume * (audio[track].fade?.(localTime) ?? 1);
             }
-            samples[sample] = Math.max(-1, Math.min(1, value * sketchPlaybackFade(time, canvas.playbackSettings)));
+            samples[sample] = Math.max(-1, Math.min(1, value * (hooks.audioFade?.(time) ?? sketchPlaybackFade(time, canvas.playbackSettings))));
           }
         }
         await soundtrack.add(mixed);
@@ -698,12 +709,15 @@ export async function captureStill(
 }
 
 /** Hand a finished capture to the browser as a download. */
-export function downloadBlob(blob: Blob, filename: string): void {
+export function downloadBlob(blob: Blob, filename: string, parent: HTMLElement = document.body): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
+  a.hidden = true;
+  parent.append(a);
   a.click();
+  a.remove();
   // Revoking immediately can cancel the download in some browsers.
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

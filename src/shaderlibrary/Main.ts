@@ -1,4 +1,6 @@
 import { DemoUniforms } from "./demoUniforms";
+import { openPlaybackWindow } from "./windowPlayback";
+import { createRevisionRow, revisionActionLabel } from "./revisionView";
 import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
 import { sketchFrameSize } from "./utils/sketchFraming";
 import { guardExportNavigation } from "./exportNavigation";
@@ -34,8 +36,11 @@ import {
   captureToMp4,
   estimateGifFrameSize,
   effectiveSize,
+  cropViewport,
+  type CaptureAudioTrack,
   type CaptureSettings,
 } from "./capture/capture";
+import { demoFade } from "./demoFades";
 
 import * as Debug from "./Debug";
 import type { SnapshotTimeline } from "./tweaking/timeline/SnapshotTimeline";
@@ -101,6 +106,8 @@ let autosaveDisabled = false;
 let defaultSketchVisibility: Online.SketchSummary["visibility"] = "private";
 let defaultSketchEditableBy: Online.SketchSummary["editableBy"] = "only_me";
 let allowUsersToSetEditableBy = false;
+let demoRenderSettings: Online.DemoRecord["render"] | undefined;
+let demoDraftsEnabled = false;
 
 async function loadFeatures(): Promise<void> {
   document.body.classList.add("codeeditor-show-uniform-values");
@@ -108,6 +115,7 @@ async function loadFeatures(): Promise<void> {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
     if (!response.ok) return;
     const features = (await response.json()) as {
+      demoDrafts?: boolean;
       autosave?: boolean;
       enableClearerErrorsAndHighlighting?: boolean;
       timelines?: boolean;
@@ -126,6 +134,7 @@ async function loadFeatures(): Promise<void> {
       codeeditor?: { showUniformValuesInCode?: boolean };
     };
     autosaveDisabled = features.autosave !== true;
+    demoDraftsEnabled = features.demoDrafts === true;
     document.body.classList.toggle("clearer-errors-disabled", features.enableClearerErrorsAndHighlighting === false);
     if (features.sketchPermissions?.defaultVisibility === "private" || features.sketchPermissions?.defaultVisibility === "class" || features.sketchPermissions?.defaultVisibility === "professor") {
       defaultSketchVisibility = features.sketchPermissions.defaultVisibility;
@@ -314,9 +323,7 @@ function makeCaptureController() {
 
     /** A bare window showing the same frames â€” for a second monitor. */
     openKiosk(): void {
-      const url = new URL(window.location.href);
-      url.searchParams.set("kiosk", "");
-      window.open(url.toString(), "shaderlibrary-kiosk", "width=960,height=540");
+      openPlaybackWindow();
     },
 
     /** Render a single frame at the capture framing. */
@@ -392,6 +399,7 @@ function makeCaptureController() {
  */
 function applySketchAspect(ratio: number | null): void {
   if (!shaderCanvas) return;
+  if (demoRenderSettings !== undefined && !capturing) ratio = demoRenderSettings?.aspect ?? null;
   const parent = document.getElementById("canvas-parent");
   if (!ratio) {
     shaderCanvas.setCaptureSize(null);
@@ -987,7 +995,7 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
   if (existing) {
     return existing;
   }
-  if (publicSlugFromLocation() && sketchIdFromLocation()) {
+  if (publicSlugFromLocation() && (sketchIdFromLocation() || /^\/demo\/[^/]+\/?$/.test(window.location.pathname))) {
     anonymousPublicViewer = true;
     return {
       username: "",
@@ -1219,15 +1227,7 @@ async function showRevisions(): Promise<void> {
     }
     const savedRevisions = revisions.filter((revision) => revision.kind !== "autosave");
     const recoveryRevisions = revisions.filter((revision) => revision.kind === "autosave");
-    const actionLabel = (revision: Online.SketchRevision) => {
-      if (revision.action === "create") return "Created";
-      if (revision.action === "save") return "Saved";
-      if (revision.action === "restore") return "Restored from an earlier version";
-      if (revision.action === "fork") return "Created as a fork";
-      if (revision.action === "save_as") return "Created with Save As";
-      if (revision.action === "collaboration_snapshot") return revision.kind === "manual" ? "Saved collaboration snapshot" : "Collaboration recovery autosave";
-      return "Recovery autosave";
-    };
+    const actionLabel = (revision: Online.SketchRevision) => revisionActionLabel(revision.action, revision.kind === "manual");
     const appendHeading = (text: string) => {
       const heading = document.createElement("h3");
       heading.textContent = text;
@@ -1235,15 +1235,10 @@ async function showRevisions(): Promise<void> {
     };
     appendHeading("Saved versions");
     for (const revision of savedRevisions) {
-      const button = document.createElement("button");
-      button.className = "revision-row";
-      button.classList.toggle("current-saved", revision.saved);
-      button.type = "button";
-      const label = document.createElement("span");
-       label.textContent = new Date(revision.createdAt).toLocaleString();
-       const detail = document.createElement("small");
-       detail.textContent = `${actionLabel(revision)} · ${revision.createdByName}`;
-       if (revision.saved) detail.textContent += " · Current saved";
+      const button = createRevisionRow(revision, () => {
+        scrim.hidden = true;
+        void openOnlineSketch({ id: sketchId }, revision.id);
+      });
       const thumb = document.createElement("img");
       thumb.src = revision.thumbnailUrl;
       thumb.alt = "";
@@ -1251,12 +1246,7 @@ async function showRevisions(): Promise<void> {
       const status = document.createElement("small");
        status.textContent = revision.compiled ? "Compiled" : "Compile failed";
       button.prepend(thumb);
-      button.append(status);
-      button.append(label, detail);
-      button.addEventListener("click", () => {
-        scrim.hidden = true;
-        void openOnlineSketch({ id: sketchId }, revision.id);
-      });
+      button.insertBefore(status, button.children[1]);
       list.appendChild(button);
     }
     if (recoveryRevisions.length) {
@@ -2868,7 +2858,7 @@ function loop(): void {
   // Push the tweak group (uniforms + passes + plugged-in sources) to the shader
   // every frame. Centralised here so sketches don't each wire it.
   activeExperiment?.applyTweaks(playbackDelta);
-  applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
+  applyDownsample(shaderCanvas, demoRenderSettings?.downsample ?? tweaks?.sketchDownsample);
   shaderCanvas.render();
   syncTimeControls();
   graphPanel?.update();
@@ -3819,13 +3809,22 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     };
     const freshCanvas = () => {
       const canvas = new ShaderCanvas(canvasEl, { preserveDrawingBuffer: true, observeResize: false });
+      canvas.audioPlaying = false;
       canvas.interaction = input.interaction;
       canvas.onRecompileSuccess = callbacks.success;
       canvas.onRecompileError = callbacks.error;
       return canvas;
     };
     let releaseDemoBuffer: (() => void) | null = null;
+    const applyDemoVisuals = () => {
+      if (capturing) return;
+      applyDownsample(shaderCanvas, demoRenderSettings?.downsample ?? tweaks.sketchDownsample);
+      shaderCanvas.fixedPassResolution = demoRenderSettings?.fixedResolution ?? null;
+      applySketchAspect(demoRenderSettings?.aspect ?? null);
+      shaderCanvas.resize();
+    };
     await initDemo(decodeURIComponent(demoMatch[1]), {
+      draftsEnabled: demoDraftsEnabled,
       playback: controls => { demoPlayback = controls; },
       flushUniforms: () => { pollDemoUniforms?.(); },
       prepare: async (sources, demo, progress, signal, existing) => {
@@ -3947,7 +3946,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           }
         };
         const activate = (index: number, time: number, duration: number, playing = false) => {
-          if (disposed || poll()) return;
+          if (disposed || (!capturing && poll())) return;
           const entryIndex = indices[index];
           const entry = entries[entryIndex];
           if (!entry) return;
@@ -3964,7 +3963,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             setRuntimeTweaksFile(runtimeSketch.id, entry.source.tweaks as TweaksFile);
             Object.assign(tweaks, entry.state);
             for (const timeline of activeExperiment.snapshotTimelines) { timeline.stopPlay(); timeline.editorApplyOverride = false; }
-            applySketchAspect(tweaks.sketchAspect);
+            applyDemoVisuals();
             shaderCanvas.resize();
             shaderCanvas.geoPass?.resetFeedback();
             updateLaunchUI(activeExperiment);
@@ -3975,13 +3974,14 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             lastTime = performance.now() / 1000;
           }
           if (activeSlot !== index) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
+          shaderCanvas.time = time;
+          shaderCanvas.playbackFadeOverride = demoPlayback?.fade(index, time) ?? null;
           if (playing !== mediaPlaying) {
             mediaPlaying = playing;
             if (playing) shaderCanvas.resumeUrlMedia();
             else shaderCanvas.pauseUrlMedia();
           }
-          if (!playing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));
-          shaderCanvas.playbackFadeOverride = demoPlayback?.fade(index, time) ?? null;
+          if (!playing && !capturing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));
           entry.uniforms.apply(demoPlayback?.item(index) ?? demo.items[index], time);
           setPreview({ time, length: duration, playing: false, fps: 60 });
           if (!rafId) rafId = requestAnimationFrame(loop);
@@ -3997,13 +3997,101 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             const sketch = packageForDemo(source, demo);
             return !disposed && byId.has(`${sketch.id}:${sketch.revisionId}`);
           };
-          return { activate, dispose, update, reset, has };
+          const record = async (settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, soundtrack: () => Promise<CaptureAudioTrack[]>) => {
+            const prepared: CaptureAudioTrack[] = [];
+            const size = { width: settings.width, height: settings.height };
+            const aspect = shaderCanvas.basePixelSize();
+            const referenceAspect = aspect.width / aspect.height;
+            capturing = true;
+            reset();
+            let previousSlot = -1;
+            try {
+              for (const entry of entries) {
+                entry.canvas.pauseUrlMedia();
+                applyDownsample(entry.canvas, demoRenderSettings?.downsample ?? entry.state.sketchDownsample);
+                entry.canvas.fixedPassResolution = demoRenderSettings?.fixedResolution ?? null;
+                entry.canvas.setCaptureSize(size);
+                entry.canvas.setCaptureViewport(cropViewport({ ...settings, referenceAspect: demoRenderSettings?.aspect ?? referenceAspect }, size));
+                entry.canvas.captureFullRes = settings.fullRes;
+                entry.canvas.resetFrameFeedback();
+              }
+              return await captureToMp4({
+                canvas: shaderCanvas,
+                timelines: () => [],
+                effectiveSize: () => size,
+                audioFade: time => demoFade(time, settings.length, demo.fadeInDuration, demo.fadeOutDuration),
+                prepareAudio: async () => {
+                  prepared.push(...await soundtrack());
+                  const tracks: CaptureAudioTrack[] = prepared.map(source => ({ ...source, restore() {} }));
+                  const audioByEntry = new Map<number, CaptureAudioTrack[]>();
+                  let offset = 0;
+                  for (let index = 0; index < demo.items.length; index++) {
+                    if (signal.cancelled) throw new DOMException("Export cancelled", "AbortError");
+                    const item = demo.items[index];
+                    const duration = item.duration ?? demo.defaultDuration;
+                    const entryIndex = indices[index];
+                    let audio = audioByEntry.get(entryIndex);
+                    if (!audio) {
+                      const captureDuration = Math.max(...demo.items.filter((_, slot) => indices[slot] === entryIndex).map(clip => clip.duration ?? demo.defaultDuration));
+                      audio = await entries[entryIndex].canvas.prepareCaptureAudio(captureDuration, signal);
+                      prepared.push(...audio);
+                      audioByEntry.set(entryIndex, audio);
+                    }
+                    for (const source of audio) tracks.push({ ...source, start: offset, duration, fade: time => demoFade(time, duration, item.fadeInDuration, item.fadeOutDuration), restore() {} });
+                    offset += duration;
+                  }
+                  return tracks;
+                },
+                renderFrame: async (seconds = 0) => {
+                  let offset = 0;
+                  let index = 0;
+                  for (; index < demo.items.length - 1; index++) {
+                    const duration = demo.items[index].duration ?? demo.defaultDuration;
+                    if (seconds < offset + duration) break;
+                    offset += duration;
+                  }
+                  const item = demo.items[index];
+                  const duration = item.duration ?? demo.defaultDuration;
+                  const localTime = seconds - offset;
+                  activate(index, localTime, duration, false);
+                  const entry = entries[indices[index]];
+                  if (previousSlot !== index) {
+                    shaderCanvas.setCaptureSize(size);
+                    shaderCanvas.setCaptureViewport(cropViewport({ ...settings, referenceAspect: demoRenderSettings?.aspect ?? referenceAspect }, size));
+                    shaderCanvas.resetFrameFeedback();
+                    previousSlot = index;
+                  }
+                  shaderCanvas.time = localTime;
+                  shaderCanvas.audioPlaying = false;
+                  activeExperiment?.update(localTime, 1 / settings.fps);
+                  entry.uniforms.apply(item, localTime);
+                  activeExperiment?.applyTweaks(1 / settings.fps);
+                  shaderCanvas.playbackFadeOverride = demoFade(seconds, settings.length, demo.fadeInDuration, demo.fadeOutDuration) * demoFade(localTime, duration, item.fadeInDuration, item.fadeOutDuration);
+                  await shaderCanvas.prepareUrlMedia(localTime);
+                  shaderCanvas.render();
+                },
+                onProgress,
+              }, { ...settings, referenceAspect: demoRenderSettings?.aspect ?? referenceAspect }, signal);
+            } finally {
+              for (const source of prepared) source.restore();
+              for (const entry of entries) {
+                entry.canvas.pauseUrlMedia();
+                entry.canvas.captureFullRes = false;
+                entry.canvas.setCaptureViewport(null);
+                entry.canvas.setCaptureSize(null);
+              }
+              capturing = false;
+              reset();
+            }
+          };
+          return { activate, dispose, update, reset, has, record };
         } catch (cause) {
           dispose();
           throw cause;
         }
       },
-      resize: () => { shaderCanvas.resize(); applySketchAspect(tweaks.sketchAspect); },
+      visuals: settings => { demoRenderSettings = settings ?? null; applyDemoVisuals(); },
+      resize: applyDemoVisuals,
       pause: () => shaderCanvas.pauseUrlMedia(),
       thumbnail: () => new Promise(resolve => {
         shaderCanvas.render();

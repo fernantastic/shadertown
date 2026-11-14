@@ -1,40 +1,15 @@
 import { closePopupOnBackdrop } from "../popup";
 import { audioSampleRate, audioSettings, type AudioSettings } from "./audioTextures";
 
-export function createAudioSettingsPopup(
-  audioSettings: (value: unknown) => AudioSettings,
-  audioSampleRate: (uniformName: string) => number | null,
-  closePopupOnBackdrop: (dialog: HTMLDialogElement) => void,
-) {
-  function openAudioSettingsPopup(
-    uniformName: string,
-    read: () => AudioSettings,
-    change: (settings: AudioSettings) => void,
-  ): void {
-    const dialog = document.createElement("dialog");
-    dialog.className = "popup sketch-settings-popup";
-    dialog.dataset.audioSettingsUniform = uniformName;
-    const heading = document.createElement("h2");
-    heading.id = "audio-settings-title";
-    heading.textContent = "Audio settings";
-    dialog.setAttribute("aria-labelledby", heading.id);
-    const close = document.createElement("button");
-    close.type = "button";
-    close.textContent = "CLOSE";
-    const actions = document.createElement("div");
-    actions.className = "popup-header-actions";
-    actions.append(close);
-    const header = document.createElement("div");
-    header.className = "popup-header";
-    header.append(heading, actions);
-    const form = document.createElement("form");
-    const content = document.createElement("div");
-    content.className = "popup-content";
+export function createAudioSettingsFields(
+  uniformName: string,
+  read: () => AudioSettings,
+  change: (settings: AudioSettings) => void,
+  normalize = audioSettings,
+  sampleRate = audioSampleRate,
+): HTMLElement {
     const settings = document.createElement("div");
     settings.className = "popup-settings";
-    const name = document.createElement("strong");
-    name.textContent = uniformName;
-    settings.append(name);
     const row = (caption: string, key: string, input: HTMLInputElement, secondInput?: HTMLInputElement) => {
       const label = document.createElement(secondInput ? "div" : "label");
       label.className = "code-sketch-row";
@@ -66,7 +41,7 @@ export function createAudioSettingsPopup(
     row("Volume", "volume", volumeSlider, volume);
     const commitVolume = (input: HTMLInputElement) => {
       if (!Number.isFinite(input.valueAsNumber)) return;
-      change(audioSettings({ ...read(), volume: input.valueAsNumber }));
+      change(normalize({ ...read(), volume: input.valueAsNumber }));
       volumeSlider.value = String(read().volume);
       if (input === volumeSlider) volume.value = volumeSlider.value;
     };
@@ -95,10 +70,11 @@ export function createAudioSettingsPopup(
     row("First beat delay", "delay", delay);
     const seconds = document.createElement("small");
     const updateSeconds = () => {
-      const rate = audioSampleRate(uniformName);
+      const rate = sampleRate(uniformName);
       seconds.textContent = rate ? `Delay in samples. ${(read().bpm_samples_delay / rate).toFixed(3)} s at ${rate.toLocaleString()} Hz` : "Delay in samples. Seconds shown after enabling audio.";
     };
     updateSeconds();
+    settings.addEventListener("audio-settings-update", updateSeconds);
     settings.append(seconds);
     const loop = document.createElement("input");
     loop.type = "checkbox";
@@ -111,7 +87,7 @@ export function createAudioSettingsPopup(
       settings.append(notice);
     }
     const commit = () => {
-      change(audioSettings({
+      change(normalize({
         ...read(),
         bpm: Number.isFinite(bpm.valueAsNumber) ? bpm.valueAsNumber : read().bpm,
         bpm_samples_delay: Number.isFinite(delay.valueAsNumber) ? delay.valueAsNumber : read().bpm_samples_delay,
@@ -127,6 +103,42 @@ export function createAudioSettingsPopup(
       bpm.value = String(read().bpm);
       delay.value = String(read().bpm_samples_delay);
     });
+    return settings;
+}
+
+export function createAudioSettingsPopup(
+  audioSettings: (value: unknown) => AudioSettings,
+  audioSampleRate: (uniformName: string) => number | null,
+  closePopupOnBackdrop: (dialog: HTMLDialogElement) => void,
+) {
+  function openAudioSettingsPopup(
+    uniformName: string,
+    read: () => AudioSettings,
+    change: (settings: AudioSettings) => void,
+  ): void {
+    const dialog = document.createElement("dialog");
+    dialog.className = "popup sketch-settings-popup";
+    dialog.dataset.audioSettingsUniform = uniformName;
+    const heading = document.createElement("h2");
+    heading.id = "audio-settings-title";
+    heading.textContent = "Audio settings";
+    dialog.setAttribute("aria-labelledby", heading.id);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "CLOSE";
+    const actions = document.createElement("div");
+    actions.className = "popup-header-actions";
+    actions.append(close);
+    const header = document.createElement("div");
+    header.className = "popup-header";
+    header.append(heading, actions);
+    const form = document.createElement("form");
+    const content = document.createElement("div");
+    content.className = "popup-content";
+    const settings = createAudioSettingsFields(uniformName, read, change, audioSettings, audioSampleRate);
+    const name = document.createElement("strong");
+    name.textContent = uniformName;
+    settings.prepend(name);
     form.addEventListener("submit", event => event.preventDefault());
     content.append(settings);
     form.append(content);

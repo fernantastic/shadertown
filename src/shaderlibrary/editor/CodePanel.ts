@@ -14,6 +14,7 @@
  */
 
 import type * as Monaco from "monaco-editor";
+import { bindVisualSettings } from "../visualSettings";
 import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
 import { setupFolding } from "./folding";
@@ -2336,19 +2337,16 @@ export async function setupCodePanel(
     const size = host.renderResolution();
     downsampleResolution.textContent = size ? `Current main pass: ${size.width}×${size.height}` : "";
     sketchAspect.value = host.sketchAspect() == null ? "" : String(host.sketchAspect());
-    downsampleEnabled.onchange = () => { host.setRenderSettings({ mainDownsample: downsampleEnabled.checked ? Number(mainDownsample.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
-    mainDownsample.oninput = () => { host.setRenderSettings({ mainDownsample: Number(mainDownsample.value) }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
-    fixedResolutionEnabled.onchange = () => { fixedResolutionRow.hidden = !fixedResolutionEnabled.checked; host.setRenderSettings({ fixedResolution: fixedResolutionEnabled.checked ? Number(fixedResolution.value) : null }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
-    fixedResolution.onchange = () => { host.setRenderSettings({ fixedResolution: Number(fixedResolution.value) }); renderSettingsDirty = true; syncSketchActions(); };
-    twoPassEnabled.onchange = () => { host.setRenderSettings({ twoPass: twoPassEnabled.checked }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
-    frameFeedbackEnabled.onchange = () => { host.setRenderSettings({ frameFeedback: frameFeedbackEnabled.checked }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
-    sketchAspect.onchange = () => {
-      const ratio = sketchAspect.value ? parseFloat(sketchAspect.value) : null;
-      host.setSketchAspect(ratio);
-      host.capture.setSketchAspect(ratio);
+    bindVisualSettings({ aspect: sketchAspect, custom: downsampleEnabled, downsample: mainDownsample, fixed: fixedResolutionEnabled, resolution: fixedResolution }, { aspect: host.sketchAspect(), downsample: state.downsampleOverridden ? state.mainDownsample : null, fixedResolution: state.fixedResolution }, settings => {
+      if (settings.aspect !== undefined) { host.setSketchAspect(settings.aspect); host.capture.setSketchAspect(settings.aspect); }
+      if (settings.downsample !== undefined) host.setRenderSettings({ mainDownsample: settings.downsample });
+      if (settings.fixedResolution !== undefined) host.setRenderSettings({ fixedResolution: settings.fixedResolution });
+      renderSettingsDirty = true;
       renderSketchView();
       syncSketchActions();
-    };
+    }, true, state.mainDownsample);
+    twoPassEnabled.onchange = () => { host.setRenderSettings({ twoPass: twoPassEnabled.checked }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
+    frameFeedbackEnabled.onchange = () => { host.setRenderSettings({ frameFeedback: frameFeedbackEnabled.checked }); renderSettingsDirty = true; renderSketchView(); syncSketchActions(); };
     sketchEl.replaceChildren();
     const params = host.sketchParams();
     if (!params) {

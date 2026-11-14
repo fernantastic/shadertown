@@ -2309,11 +2309,31 @@ button.icon-card:focus-visible {
     outline: none;
 }
 
+.demo-edit-sketch > button {
+    transform: scale(var(--demo-edit-sketch-scale));
+    margin: var(--header-height);
+}
+
 .demo-fade-handle {
     fill: var(--demo-fade-handle-color);
     stroke: var(--panel-color);
     cursor: ew-resize;
     pointer-events: all;
+}
+
+.demo-audio-row {
+    cursor: pointer;
+}
+
+.demo-audio-clip {
+    fill: var(--accent-color);
+    fill-opacity: var(--demo-drag-overlay-opacity);
+    stroke: var(--border-color);
+}
+
+.demo-audio-row.active rect,
+.demo-audio-row:hover rect {
+    stroke: var(--accent-color);
 }
 
 .demo-clip,

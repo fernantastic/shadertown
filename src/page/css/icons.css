@@ -2000,7 +2000,8 @@ span[data-icon="transport vespa"] {
     transform: scale(var(--code-folding-arrow-scale));
 }
 
-#dev-panel .gui_root span[data-icon="audio waveform"] {
+#dev-panel .gui_root span[data-icon="audio waveform"],
+.shared-audio-control span[data-icon="audio waveform"] {
     display: block;
     width: 100%;
     height: 100%;

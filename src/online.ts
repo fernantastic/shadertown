@@ -177,13 +177,13 @@ export async function loadPublicSketch(slug: string): Promise<SketchPackage> {
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
 }
 
-export async function createPublicLink(id: string): Promise<string> {
-  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}/public-link`, { method: "POST" });
+export async function createPublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<string> {
+  const response = await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "POST" });
   return (await responseJson<{ publicLink: string }>(response)).publicLink;
 }
 
-export async function revokePublicLink(id: string): Promise<void> {
-  await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
+export async function revokePublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<void> {
+  await responseJson(await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
 }
 
 export async function createSketch(input: {
@@ -414,6 +414,17 @@ export interface DemoItem {
 }
 
 export interface DemoRecord {
+  extraAudio?: Array<import("./shaderlibrary/utils/audioTextures").AudioSettings | null>;
+  render?: import("./shaderlibrary/visualSettings").VisualSettings | null;
+  historical?: boolean;
+  revisionId?: string;
+  canRestore?: boolean;
+  sourceDemoId?: string | null;
+  sourceRevisionId?: string | null;
+  editVersion?: number;
+  publicLink?: string | null;
+  hasPublicLink?: boolean;
+  audio?: import("./shaderlibrary/utils/audioTextures").AudioSettings | null;
   fadeInDuration?: number;
   fadeOutDuration?: number;
   id: string;
@@ -442,8 +453,13 @@ export async function listDemos(): Promise<DemoRecord[]> {
   return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos"))).demos;
 }
 
-export async function loadDemo(id: string): Promise<DemoRecord> {
-  return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}`))).demo;
+export async function loadDemo(id: string, token?: string | null, revisionId?: string | null): Promise<DemoRecord> {
+  const path = token ? `/api/public-demos/${encodeURIComponent(token)}` : `/api/demos/${encodeURIComponent(id)}${revisionId ? `?revision=${encodeURIComponent(revisionId)}` : ""}`;
+  return (await responseJson<{ demo: DemoRecord }>(await fetch(path))).demo;
+}
+
+export async function loadDemoSketch(token: string, id: string): Promise<SketchPackage> {
+  return (await responseJson<{ sketch: SketchPackage }>(await fetch(`/api/public-demos/${encodeURIComponent(token)}/sketches/${encodeURIComponent(id)}`))).sketch;
 }
 
 export async function createDemo(): Promise<DemoRecord> {
@@ -452,14 +468,22 @@ export async function createDemo(): Promise<DemoRecord> {
   }))).demo;
 }
 
-export async function updateDemo(id: string, input: Partial<Pick<DemoRecord, "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "fadeInDuration" | "fadeOutDuration" | "items">>): Promise<DemoRecord> {
+export async function updateDemo(id: string, input: Partial<Pick<DemoRecord, "extraAudio" | "render" | "audio" | "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "fadeInDuration" | "fadeOutDuration" | "items">> & { restoreRevisionId?: string }, baseVersion?: number): Promise<DemoRecord> {
   return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}`, {
-    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...input, ...(baseVersion === undefined ? {} : { baseVersion }) }),
   }))).demo;
 }
 
 export async function deleteDemo(id: string): Promise<void> {
   await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}`, { method: "DELETE" }));
+}
+
+export async function listDemoRevisions(id: string): Promise<Array<{ id: string; action: SketchRevision["action"]; createdAt: string; createdByName: string; saved: boolean }>> {
+  return (await responseJson<{ revisions: Awaited<ReturnType<typeof listDemoRevisions>> }>(await fetch(`/api/demos/${encodeURIComponent(id)}/revisions`))).revisions;
+}
+
+export async function copyDemo(id: string, action: "fork" | "save_as", draft: import("./shaderlibrary/demoEditing").DemoDraft, revisionId?: string): Promise<DemoRecord> {
+  return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}/copy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, draft, revisionId }) }))).demo;
 }
 
 export async function uploadDemoThumbnail(id: string, blob: Blob): Promise<void> {

@@ -1,3 +1,5 @@
+import { sharePath } from "../publicLinks";
+
 export interface SketchPlaybackSettings {
   duration: number;
   fadeInOut: boolean;
@@ -38,6 +40,7 @@ export interface SketchMetadata {
   editableBy: "only_me" | "everyone";
   purpose: "party" | null;
   canSetEditableBy: boolean;
+  canSetPermissions?: boolean;
   sectionId: string | null;
   visibility: "private" | "class" | "professor";
   editable: boolean;
@@ -69,7 +72,7 @@ export function createSketchMetadataSettings(
   const editable = metadata.editable && !metadata.historical;
   let sectionControl: HTMLSelectElement | null = null;
   const row = (labelText: string, control: HTMLElement) => {
-    const label = document.createElement("label");
+    const label = document.createElement(control.matches("input, textarea, select") ? "label" : "div");
     label.className = "code-sketch-row";
     const caption = document.createElement("span");
     caption.className = "code-sketch-label";
@@ -114,11 +117,11 @@ export function createSketchMetadataSettings(
   if (!editable) {
     const notice = document.createElement("div");
     notice.className = "code-sketch-readonly-notice";
-    notice.append(metadata.kind === "demo" ? "This demo is read only." : "This shader is read only, fork it to make your own copy. ");
+    notice.append(metadata.kind === "demo" ? "This demo is read only. " : "This shader is read only, fork it to make your own copy. ");
     if (onFork) {
       const fork = document.createElement("a");
       fork.href = "#fork";
-      fork.textContent = "Fork this shader";
+      fork.textContent = metadata.kind === "demo" ? "Fork this demo" : "Fork this shader";
       fork.addEventListener("click", (event) => {
         event.preventDefault();
         onFork();
@@ -154,6 +157,7 @@ export function createSketchMetadataSettings(
     if (sectionControl) sectionControl.value = (changes.sectionId === undefined ? metadata.sectionId : changes.sectionId) ?? "";
     syncVisibilityNote(value);
   });
+  visibility.disabled ||= metadata.canSetPermissions === false;
   syncVisibilityNote(visibilityValue);
   row("", visibilityNote);
   if (metadata.canSetEditableBy) {
@@ -186,7 +190,7 @@ export function createSketchMetadataSettings(
     heading("Share");
     const classLinkSection = document.createElement("div");
     classLinkSection.className = "code-sketch-public-link";
-    const classLink = new URL(`/sketch/${encodeURIComponent(metadata.shortId ?? metadata.id)}`, window.location.origin).toString();
+    const classLink = new URL(sharePath(metadata.kind ?? "sketch", metadata.shortId ?? metadata.id), window.location.origin).toString();
     const copyClassLink = document.createElement("button");
     copyClassLink.type = "button";
     copyClassLink.className = "code-sketch-save";
@@ -201,7 +205,7 @@ export function createSketchMetadataSettings(
       window.setTimeout(() => { copyClassLink.textContent = "COPY LINK FOR OTHER STUDENTS"; }, 1800);
     });
     const classLinkNote = document.createElement("small");
-    classLinkNote.textContent = "Other logged-in students can use this link to see the shader.";
+    classLinkNote.textContent = `Other logged-in students can use this link to see the ${metadata.kind === "demo" ? "demo" : "shader"}.`;
     const classLinkControls = document.createElement("div");
     classLinkControls.appendChild(copyClassLink);
     classLinkSection.append(classLinkControls, classLinkNote);

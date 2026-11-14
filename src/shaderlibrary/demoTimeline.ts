@@ -1,4 +1,5 @@
 import type { DemoItem, DemoKeyframe, SketchSummary } from "../online";
+import { DEMO_AUDIO_TRACK_COUNT } from "./demoDefaults";
 
 interface FrameSelection { itemId: string; key: string; id: string; time: number; }
 
@@ -22,6 +23,7 @@ interface DemoPointer {
   fitting: boolean;
   fittedItemId: string | null;
   shift: boolean;
+  clone: boolean;
   additive: boolean;
   startContentX: number;
   startContentY: number;
@@ -33,6 +35,10 @@ export class DemoTimeline {
   readonly container = document.createElement("div");
   readonly row = document.createElement("div");
   readonly toolbar = document.createElement("div");
+  readonly audioToolbar = document.createElement("div");
+  readonly audioToolbars = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => index === 0 ? this.audioToolbar : document.createElement("div"));
+  private readonly audioLabel = document.createElement("div");
+  private readonly keyframeActions = document.createElement("div");
   readonly scroll = document.createElement("div");
   readonly svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   private readonly fadeLabel = document.createElement("div");
@@ -52,6 +58,7 @@ export class DemoTimeline {
   private currentTime = 0;
   private total = 0;
   private observer: ResizeObserver;
+  private resizeFrame = 0;
 
   constructor(private readonly options: {
     items(): DemoItem[];
@@ -60,15 +67,18 @@ export class DemoTimeline {
     selected(): number;
     playing(): boolean;
     selectedKeyframe(): string | null;
+    audioSource(index: number): string | null;
+    audioSelected(index: number): boolean;
+    selectAudio(index: number): void;
     editable(): boolean;
     beginEdit(): boolean;
-    moveKeyframes(frames: FrameSelection[], delta: number): void;
+    moveKeyframes(frames: FrameSelection[], delta: number, clone: boolean): string[];
     selectKeyframes(frames: FrameSelection[]): void;
     removeKeyframes(ids: Set<string>): void;
     swapSketches(first: DemoItem, second: DemoItem): void;
     resizeSketch(item: DemoItem, duration: number, stretch: boolean): void;
-    fade(field: "fadeInDuration" | "fadeOutDuration"): number;
-    changeFade(field: "fadeInDuration" | "fadeOutDuration", duration: number): void;
+    fade(field: "fadeInDuration" | "fadeOutDuration", item?: DemoItem | null): number;
+    changeFade(field: "fadeInDuration" | "fadeOutDuration", duration: number, item?: DemoItem | null): void;
     selectSketch(item: DemoItem, time?: number): void;
     selectKeyframe(item: DemoItem, key: string, frame: DemoKeyframe): void;
     seek(time: number): void;
@@ -88,9 +98,27 @@ export class DemoTimeline {
     this.scroll.append(this.svg);
     this.fadeLabel.className = "demo-keyframe-label demo-fade-label";
     this.fadeLabel.textContent = "Fade";
-    this.row.append(this.fadeLabel, this.heading, this.keyframeLabels);
-    this.container.append(this.row, this.scroll, this.toolbar);
+    for (let index = 0; index < DEMO_AUDIO_TRACK_COUNT; index++) {
+      const label = document.createElement("div");
+      label.className = "demo-keyframe-label demo-audio-label";
+      label.textContent = index === 0 ? "Audio" : `Audio ${index + 1}`;
+      this.audioLabel.append(label);
+      this.audioToolbars[index].className = "demo-audio-toolbar";
+    }
+    const actions = document.createElement("div");
+    actions.className = "demo-track-actions";
+    actions.append(this.toolbar, this.keyframeActions, ...this.audioToolbars);
+    this.row.append(this.fadeLabel, this.heading, this.keyframeLabels, this.audioLabel);
+    this.container.append(this.row, this.scroll, actions);
     this.scroll.tabIndex = 0;
+    this.container.addEventListener("wheel", event => {
+      if (this.pointer || this.total <= 0 || event.deltaY === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.scroll.clientHeight : 1);
+      const x = Math.max(0, Math.min(this.scroll.clientWidth, event.clientX - this.scroll.getBoundingClientRect().left));
+      this.zoomAt(Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.003), x);
+    }, { passive: false });
     this.scroll.addEventListener("pointerdown", event => this.pointerDown(event));
     this.scroll.addEventListener("pointermove", event => this.pointerMove(event));
     this.scroll.addEventListener("pointerup", event => this.pointerUp(event));
@@ -101,13 +129,18 @@ export class DemoTimeline {
     });
     window.addEventListener("keydown", this.cancelKey);
     window.addEventListener("keyup", this.modifierKey);
-    this.observer = new ResizeObserver(() => this.render());
+    this.observer = new ResizeObserver(() => {
+      if (this.resizeFrame) return;
+      this.resizeFrame = requestAnimationFrame(() => { this.resizeFrame = 0; this.render(); });
+    });
     this.observer.observe(this.scroll);
   }
 
   private readonly modifierKey = (event: KeyboardEvent) => {
-    if (event.key !== "Shift" || !this.pointer) return;
+    if (!["Shift", "Alt"].includes(event.key) || !this.pointer) return;
     this.pointer.shift = event.shiftKey;
+    this.pointer.clone = event.altKey;
+    if (this.pointer.kind === "scrub") { this.scrub(this.pointer.latestX); return; }
     if (this.pointer.moved) { this.updateDrag(); this.render(); }
   };
 
@@ -119,6 +152,13 @@ export class DemoTimeline {
   private pointerDown(event: PointerEvent): void {
     if (event.button !== 0 || this.pointer) return;
     const target = event.target as Element;
+    const audioRow = target.closest<SVGGElement>(".demo-audio-row");
+    if (audioRow) {
+      event.preventDefault();
+      this.scroll.focus({ preventScroll: true });
+      this.options.selectAudio(Number(audioRow.dataset.audioIndex));
+      return;
+    }
     const marker = target.closest<SVGGElement>(".demo-keyframe");
     const edge = target.closest<SVGRectElement>(".demo-clip-resize");
     const fadeHandle = target.closest<SVGRectElement>(".demo-fade-handle");
@@ -131,7 +171,7 @@ export class DemoTimeline {
     const head = Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8;
     const kind: DemoPointer["kind"] = fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip && !head ? "clip" : head ? "scrub" : "pan";
     const editable = (kind === "select" || !!item || !!fadeHandle) && ["keyframe", "resize", "clip", "fade-in", "fade-out", "select"].includes(kind) && this.options.editable() && this.options.beginEdit();
-    const originalValue = kind === "fade-in" ? this.options.fade("fadeInDuration") : kind === "fade-out" ? this.options.fade("fadeOutDuration") : frame?.time ?? (item ? this.options.duration(item) : 0);
+    const originalValue = kind === "fade-in" ? this.options.fade("fadeInDuration", item) : kind === "fade-out" ? this.options.fade("fadeOutDuration", item) : frame?.time ?? (item ? this.options.duration(item) : 0);
     const previousSelection = new Set(this.selectedFrames);
     if (frame && !this.selectedFrames.has(frame.id)) {
       if (!event.ctrlKey && !event.metaKey) this.selectedFrames.clear();
@@ -144,7 +184,7 @@ export class DemoTimeline {
       originalValue,
       value: originalValue, target: null, moved: false, editable,
       fitting: this.fitting, fittedItemId: this.fittedItemId,
-      shift: event.shiftKey, additive: event.ctrlKey || event.metaKey, startContentX: event.clientX - bounds.left, startContentY: event.clientY - bounds.top, selection: previousSelection, frames: this.frameSelection(),
+      shift: event.shiftKey, clone: event.altKey, additive: event.ctrlKey || event.metaKey, startContentX: event.clientX - bounds.left, startContentY: event.clientY - bounds.top, selection: previousSelection, frames: this.frameSelection(),
     };
     this.scroll.focus({ preventScroll: true });
     this.scroll.setPointerCapture(event.pointerId);
@@ -163,6 +203,7 @@ export class DemoTimeline {
     }
     if (event.pointerId !== p.id) return;
     p.shift = event.shiftKey;
+    p.clone = event.altKey;
     p.latestX = event.clientX;
     p.latestY = event.clientY;
     p.moved ||= Math.hypot(event.clientX - p.startX, event.clientY - p.startY) > 3;
@@ -183,7 +224,7 @@ export class DemoTimeline {
     if (!p) return;
     const delta = (p.latestX - p.startX + this.scroll.scrollLeft - p.startScroll) / p.scale;
     if (p.kind === "fade-in" || p.kind === "fade-out") {
-      p.value = Math.max(0, Math.min(this.total, Math.round((p.originalValue + delta * (p.kind === "fade-out" ? -1 : 1)) * 60) / 60));
+      p.value = Math.max(0, Math.min(p.item ? this.options.duration(p.item) : this.total, Math.round((p.originalValue + delta * (p.kind === "fade-out" ? -1 : 1)) * 60) / 60));
       return;
     }
     if (p.kind === "select") {
@@ -260,18 +301,36 @@ export class DemoTimeline {
   }
 
   deleteSelection(): boolean {
-    if (this.selectedFrames.size < 2) return false;
+    if (!this.options.editable() || !this.selectedFrames.size) return false;
     this.options.removeKeyframes(new Set(this.selectedFrames));
     this.selectedFrames.clear();
     this.render();
     return true;
   }
 
+  selectAll(): void {
+    this.selectedFrames = new Set(this.options.items().flatMap(item => Object.values(item.keyframes ?? {}).flat().filter(frame => frame.time <= this.options.duration(item)).map(frame => frame.id)));
+    this.options.selectKeyframes(this.frameSelection());
+    this.render();
+  }
+
+  clearSelection(notify = true): void {
+    this.selectedFrames.clear();
+    if (notify) this.options.selectKeyframes([]);
+    this.render();
+  }
+
+  zoomAt(factor: number, x = this.scroll.clientWidth / 2): void {
+    const time = (this.scroll.scrollLeft + x) / this.pixelsPerSecond;
+    this.zoom(Math.max(0.1, Math.min(10000, this.pixelsPerSecond * factor)));
+    this.scroll.scrollLeft = Math.max(0, time * this.pixelsPerSecond - x);
+  }
+
   private keyframeCollision(p: DemoPointer): boolean {
     const delta = p.value - p.originalValue;
     return p.frames.some(moving => {
       const item = this.options.items().find(item => item.id === moving.itemId);
-      return (item?.keyframes?.[moving.key] ?? []).some(frame => !this.selectedFrames.has(frame.id) && Math.abs(frame.time - moving.time - delta) < 0.0005);
+      return (item?.keyframes?.[moving.key] ?? []).some(frame => (p.clone || !this.selectedFrames.has(frame.id)) && Math.abs(frame.time - moving.time - delta) < 0.0005);
     });
   }
 
@@ -289,16 +348,20 @@ export class DemoTimeline {
       this.options.selectKeyframes(this.frameSelection());
       this.render();
     } else if (p.kind === "keyframe" && p.item && p.key && p.frame) {
-      if (p.moved && p.editable && !this.keyframeCollision(p)) this.options.moveKeyframes(p.frames, p.value - p.originalValue);
+      if (p.moved && p.editable && !this.keyframeCollision(p)) {
+        const ids = this.options.moveKeyframes(p.frames, p.value - p.originalValue, p.clone);
+        if (ids.length) this.selectedFrames = new Set(ids);
+        this.render();
+      }
       else {
         if (!p.moved && p.additive && p.selection.has(p.frame.id)) this.selectedFrames.delete(p.frame.id);
         if (this.selectedFrames.size > 1 || !this.selectedFrames.has(p.frame.id)) this.options.selectKeyframes(this.frameSelection());
         else this.options.selectKeyframe(p.item, p.key, p.frame);
       }
-    } else if ((p.kind === "fade-in" || p.kind === "fade-out") && p.moved && p.editable) this.options.changeFade(p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", p.value);
+    } else if ((p.kind === "fade-in" || p.kind === "fade-out") && p.moved && p.editable) this.options.changeFade(p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", p.value, p.item);
     else if (p.kind === "resize" && p.item && p.moved && p.editable) this.options.resizeSketch(p.item, p.value, p.shift);
     else if (p.kind === "clip" && p.item && p.moved && p.editable && p.target) this.options.swapSketches(p.item, p.target);
-    else if (!p.moved && p.item) this.options.selectSketch(p.item, (event.clientX - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
+    else if (!p.moved && p.item) this.options.selectSketch(p.item, this.timeAt(event.clientX, event.shiftKey));
   }
 
   private cancelPointer(): void {
@@ -321,7 +384,21 @@ export class DemoTimeline {
   }
 
   private scrub(x: number): void {
-    this.options.seek((x - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
+    this.options.seek(this.timeAt(x, this.pointer?.shift ?? false));
+  }
+
+  private timeAt(x: number, snap: boolean): number {
+    const time = (x - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond;
+    if (!snap) return time;
+    let closest = time;
+    let distance = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-playhead-snap-distance"));
+    let edge = 0;
+    for (const duration of [0, ...this.options.items().map(item => this.options.duration(item))]) {
+      edge += duration;
+      const pixels = Math.abs(edge - time) * this.pixelsPerSecond;
+      if (pixels <= distance) { closest = edge; distance = pixels; }
+    }
+    return closest;
   }
 
   get interacting(): boolean { return this.pointer !== null; }
@@ -335,7 +412,7 @@ export class DemoTimeline {
     this.render();
   }
   zoom(scale: number): void { this.fitting = false; this.fittedItemId = null; this.pixelsPerSecond = scale; this.render(); }
-  destroy(): void { this.observer.disconnect(); cancelAnimationFrame(this.dragFrame); window.removeEventListener("keydown", this.cancelKey); window.removeEventListener("keyup", this.modifierKey); }
+  destroy(): void { this.observer.disconnect(); cancelAnimationFrame(this.resizeFrame); cancelAnimationFrame(this.dragFrame); window.removeEventListener("keydown", this.cancelKey); window.removeEventListener("keyup", this.modifierKey); }
 
   update(time: number): void {
     this.currentTime = Math.max(0, Math.min(this.total, time));
@@ -352,6 +429,21 @@ export class DemoTimeline {
     for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
     parent.append(node);
     return node;
+  }
+
+  private fadeHandles(parent: SVGGElement, x: number, y: number, width: number, height: number, duration: number, index = -1): void {
+    if (!this.options.editable() || width <= 0) return;
+    const item = this.options.items()[index] ?? null;
+    const size = Math.min(width / 2, height, parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-fade-handle-width")));
+    for (const field of ["fadeInDuration", "fadeOutDuration"] as const) {
+      const kind = field === "fadeInDuration" ? "fade-in" : "fade-out";
+      const p = this.pointer;
+      const moving = p?.kind === kind && p.item?.id === item?.id && p.moved && p.editable;
+      const value = Math.min(duration, Math.max(0, moving ? p.value : this.options.fade(field, item)));
+      const time = field === "fadeInDuration" ? value : duration - value;
+      const handle = this.element("rect", { x: x + Math.max(0, Math.min(width - size, time * this.pixelsPerSecond - size / 2)), y: y + (height - size) / 2, width: size, height: size, class: "demo-fade-handle", "data-fade": field, "data-index": index, "aria-label": `${item ? `Sketch ${index + 1}` : "Demo"} ${field === "fadeInDuration" ? "fade in" : "fade out"}` }, parent);
+      this.element("title", {}, handle).textContent = `${value.toFixed(2)} s`;
+    }
   }
 
   render(): void {
@@ -376,18 +468,30 @@ export class DemoTimeline {
     const keys = [...new Set(items.flatMap(item => Object.entries(item.keyframes ?? {}).filter(([, frames]) => frames.length).map(([key]) => key)))].sort();
     const rows = keys.length ? keys : [""];
     this.keyframeLabels.replaceChildren();
+    this.keyframeActions.replaceChildren();
+    const sketchFadeLabel = document.createElement("div");
+    sketchFadeLabel.className = "demo-keyframe-label";
+    sketchFadeLabel.textContent = "Fade";
+    this.keyframeLabels.append(sketchFadeLabel);
+    const sketchFadeActions = document.createElement("div");
+    sketchFadeActions.className = "demo-keyframe-label";
+    this.keyframeActions.append(sketchFadeActions);
     for (const key of rows) {
       const label = document.createElement("div");
       label.className = "demo-keyframe-label";
       label.textContent = key ? key.split(" / ").pop() ?? key : "Keyframes";
       label.title = key || "All uniform keyframes";
       this.keyframeLabels.append(label);
+      const spacer = document.createElement("div");
+      spacer.className = "demo-keyframe-label";
+      this.keyframeActions.append(spacer);
     }
     const height = this.heading.getBoundingClientRect().height;
     const rowHeight = this.keyframeLabels.firstElementChild!.getBoundingClientRect().height;
     const clipTop = 30 + rowHeight;
     const clipBottom = 28 + rowHeight + height;
-    const totalHeight = clipBottom + rows.length * rowHeight;
+    const audioTop = clipBottom + (rows.length + 1) * rowHeight;
+    const totalHeight = audioTop + DEMO_AUDIO_TRACK_COUNT * rowHeight;
     this.svg.replaceChildren();
     this.svg.dataset.pixelsPerSecond = String(this.pixelsPerSecond);
     this.svg.setAttribute("width", String(width));
@@ -404,17 +508,7 @@ export class DemoTimeline {
     const fade = this.element("g", { class: "demo-fade-row" });
     const fadeWidth = this.total * this.pixelsPerSecond;
     this.element("rect", { x: 0, y: 28, width: Math.max(0, fadeWidth), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, fade);
-    if (this.options.editable() && fadeWidth > 0) {
-      const handleWidth = Math.min(fadeWidth / 2, parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-fade-handle-width")));
-      for (const field of ["fadeInDuration", "fadeOutDuration"] as const) {
-        const kind = field === "fadeInDuration" ? "fade-in" : "fade-out";
-        const p = this.pointer;
-        const duration = Math.min(this.total, Math.max(0, p?.kind === kind && p.moved && p.editable ? p.value : this.options.fade(field)));
-        const time = field === "fadeInDuration" ? duration : this.total - duration;
-        const center = time * this.pixelsPerSecond;
-        this.element("rect", { x: Math.max(0, Math.min(fadeWidth - handleWidth, center - handleWidth / 2)), y: 28, width: handleWidth, height: rowHeight, class: "demo-fade-handle", "data-fade": field }, fade);
-      }
-    }
+    this.fadeHandles(fade, 0, 28, fadeWidth, rowHeight, this.total);
     let offset = 0;
     items.forEach((item, index) => {
       const x = offset * this.pixelsPerSecond;
@@ -444,9 +538,12 @@ export class DemoTimeline {
       group.onkeydown = event => {
         if (event.key === "Enter") this.options.selectSketch(item);
       };
+      const sketchFade = this.element("g", { class: "demo-fade-row demo-sketch-fade-row", "data-index": index });
+      this.element("rect", { x, y: clipBottom, width: Math.max(0, boxWidth - 2), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, sketchFade);
+      this.fadeHandles(sketchFade, x, clipBottom, boxWidth, rowHeight, clipDuration, index);
       const keyframes = this.element("g", { class: "demo-clip-keyframes", "data-index": index });
       rows.forEach((key, row) => {
-        const y = clipBottom + row * rowHeight;
+        const y = clipBottom + (row + 1) * rowHeight;
         const lane = this.element("g", { class: "demo-keyframes-row", "data-uniform": key }, keyframes);
         this.element("rect", { x, y, width: Math.max(0, boxWidth - 2), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, lane);
         const frameTime = (frame: DemoKeyframe) => {
@@ -460,6 +557,11 @@ export class DemoTimeline {
           const coincident = entries.filter(entry => frameTime(entry.frame) === time);
           const entry = coincident.find(entry => p?.kind === "keyframe" && p.frame?.id === entry.frame.id) ?? coincident.find(entry => this.options.selectedKeyframe() === entry.frame.id) ?? coincident[0];
           const frame = entry.frame;
+          if (p?.clone && p.kind === "keyframe" && p.moved && p.editable && this.selectedFrames.has(frame.id)) {
+            const originalX = Math.max(x + 6, Math.min(x + boxWidth - 7, x + frame.time * this.pixelsPerSecond));
+            const originalY = y + rowHeight / 2;
+            this.element("path", { d: `M ${originalX} ${originalY - 5} L ${originalX + 5} ${originalY} L ${originalX} ${originalY + 5} L ${originalX - 5} ${originalY} Z`, class: "demo-keyframe-diamond" }, lane);
+          }
           const markerX = Math.max(x + 6, Math.min(x + boxWidth - 7, x + time * this.pixelsPerSecond));
           const markerY = y + rowHeight / 2;
           const moving = p?.kind === "keyframe" && this.selectedFrames.has(frame.id) && p.moved;
@@ -485,6 +587,13 @@ export class DemoTimeline {
       });
       offset += clipDuration;
     });
+    for (let index = 0; index < DEMO_AUDIO_TRACK_COUNT; index++) {
+      const audio = this.element("g", { class: `demo-audio-row${this.options.audioSelected(index) ? " active" : ""}`, "data-audio-index": index, role: "button", tabindex: 0, "aria-label": index === 0 ? "Demo audio" : `Demo audio ${index + 1}` });
+      this.element("rect", { x: 0, y: audioTop + index * rowHeight, width: Math.max(this.total * this.pixelsPerSecond, 1), height: rowHeight, class: this.options.audioSource(index) ? "demo-audio-clip" : "demo-clip-box" }, audio);
+      audio.onkeydown = event => {
+        if (event.key === "Enter") { event.preventDefault(); this.options.selectAudio(index); }
+      };
+    }
     const drag = this.pointer;
     if (drag?.kind === "select" && drag.moved) this.element("rect", { ...this.selectionBox(drag), class: "demo-keyframe-selection" });
     if (drag?.kind === "clip" && drag.moved && drag.editable && drag.item) {
