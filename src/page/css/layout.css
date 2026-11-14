@@ -2357,7 +2357,8 @@ body.online-readonly #code-save-sketch {
 
 #demo-panel .demo-track-toolbar {
     display: flex;
-    height: var(--demo-track-height);
+    margin-top: calc(var(--demo-ruler-height) + var(--demo-keyframe-row-height));
+    height: calc(var(--demo-track-height) - var(--demo-ruler-height));
     align-items: center;
 }
 
@@ -2372,7 +2373,7 @@ body.online-readonly #code-save-sketch {
 
 #demo-panel .tl-track-label {
     flex: none;
-    height: var(--demo-track-height);
+    height: calc(var(--demo-track-height) - var(--demo-ruler-height));
     align-items: center;
     justify-content: center;
 }
@@ -2410,6 +2411,12 @@ body.online-readonly #code-save-sketch {
     height: var(--demo-keyframe-row-height);
     width: var(--demo-track-label-width);
     overflow: hidden;
+}
+
+#demo-panel .demo-fade-label {
+    padding-top: var(--demo-ruler-height);
+    height: calc(var(--demo-ruler-height) + var(--demo-keyframe-row-height));
+    flex: none;
 }
 
 .demo-slot input {

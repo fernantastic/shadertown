@@ -194,6 +194,95 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     selected: () => selected,
     playing: () => playing,
     selectedKeyframe: () => selectedKeyframe?.id ?? null,
+    editable: () => demo.editable && !preparing && !loading,
+    beginEdit: () => {
+      if (!demo.editable || preparing || loading) return false;
+      stop();
+      renderSlots();
+      return true;
+    },
+    selectKeyframes: frames => {
+      sidebarMode = "selection";
+      selectedSketchId = null;
+      const first = frames[0];
+      selectedKeyframe = first ? { itemId: first.itemId, key: first.key, id: first.id } : null;
+      renderSlots();
+    },
+    removeKeyframes: ids => {
+      if (!demo.editable) return;
+      for (const item of demo.items) {
+        for (const [key, frames] of Object.entries(item.keyframes ?? {})) {
+          item.keyframes![key] = frames.filter(frame => !ids.has(frame.id));
+          if (!item.keyframes![key].length) delete item.keyframes![key];
+        }
+      }
+      selectedKeyframe = null;
+      markDirty();
+      void seek(currentTime);
+    },
+    moveKeyframes: (frames, delta) => {
+      if (!demo.editable || !frames.length) return;
+      const movingIds = new Set(frames.map(frame => frame.id));
+      const edits = frames.map(selection => {
+        const item = demo.items.find(item => item.id === selection.itemId);
+        const channel = item?.keyframes?.[selection.key];
+        const frame = channel?.find(frame => frame.id === selection.id);
+        const time = selection.time + delta;
+        return { item, channel, frame, time, selection };
+      });
+      if (edits.some(edit => !edit.frame || !edit.channel || edit.time < 0 || edit.channel.some(frame => !movingIds.has(frame.id) && Math.abs(frame.time - edit.time) < 0.0005))) return;
+      for (const edit of edits) {
+        edit.frame!.time = edit.time;
+        edit.channel!.sort((a, b) => a.time - b.time);
+      }
+      sidebarMode = "selection";
+      selectedSketchId = null;
+      const first = frames[0];
+      selectedKeyframe = { itemId: first.itemId, key: first.key, id: first.id };
+      if (delta !== 0) markDirty();
+      const index = demo.items.findIndex(item => item.id === first.itemId);
+      void seek(demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0) + first.time + delta, index);
+    },
+    swapSketches: (first, second) => {
+      const from = demo.items.findIndex(item => item.id === first.id);
+      const to = demo.items.findIndex(item => item.id === second.id);
+      if (!demo.editable || from < 0 || to < 0 || from === to) return;
+      [demo.items[from], demo.items[to]] = [demo.items[to], demo.items[from]];
+      sidebarMode = "selection";
+      selectedSketchId = first.id;
+      selectedKeyframe = null;
+      markDirty();
+      void preview(to);
+    },
+    fade: field => demo[field] ?? 0,
+    changeFade: (field, nextDuration) => {
+      if (!demo.editable) return;
+      const invalid = invalidFades.delete(JSON.stringify([null, field]));
+      if ((demo[field] ?? 0) !== nextDuration || invalid) {
+        demo[field] = nextDuration;
+        markDirty();
+      }
+      const label = field === "fadeInDuration" ? "Demo fade in (seconds)" : "Demo fade out (seconds)";
+      const input = panel.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`) ?? sidebar.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      if (input) input.value = String(nextDuration);
+      void seek(currentTime);
+    },
+    resizeSketch: (item, nextDuration, stretch) => {
+      const index = demo.items.findIndex(clip => clip.id === item.id);
+      const current = demo.items[index];
+      if (!demo.editable || !current) return;
+      sidebarMode = "selection";
+      selectedSketchId = current.id;
+      selectedKeyframe = null;
+      if (Math.abs(duration(current) - nextDuration) > 0.000001) {
+        const previousDuration = duration(current);
+        current.duration = Math.max(0.25, nextDuration);
+        if (stretch) for (const frames of Object.values(current.keyframes ?? {})) for (const frame of frames) frame.time *= current.duration / previousDuration;
+        markDirty();
+      }
+      const offset = demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0);
+      void seek(Math.max(offset, Math.min(offset + duration(current), currentTime)), index);
+    },
     selectKeyframe: (item, key, frame) => {
       sidebarMode = "selection";
       selectedSketchId = null;
@@ -289,7 +378,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     try {
       await ensureBuffered();
       if (token === generation) buffer!.activate(Math.max(0, index), time, item ? duration(item) : demo.defaultDuration);
-    } finally { loading = false; }
+    } finally { loading = false; renderSlots(); }
   };
 
   const seek = (time: number, clipIndex?: number): Promise<void> => {
@@ -476,6 +565,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       removeKeyframe.textContent = "Delete keyframe";
       removeKeyframe.disabled = !demo.editable;
       removeKeyframe.onclick = () => {
+        if (timeline.deleteSelection()) return;
         const frames = item.keyframes![selection.key];
         frames.splice(frames.indexOf(frame), 1);
         if (!frames.length) delete item.keyframes![selection.key];
@@ -764,6 +854,21 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     demoSettings.append(heading, fields, defaultLabel, fadeControl("fadeInDuration", null, () => demo), fadeControl("fadeOutDuration", null, () => demo), apply, thumbnail, remove);
     syncDirty();
   };
+  const navigateTimeline = (event: KeyboardEvent) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || timeline.interacting) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor, dialog")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    let next = currentTime;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = totalDuration();
+    else if (event.shiftKey) next += event.key === "ArrowLeft" ? -0.25 : 0.25;
+    else next = (event.key === "ArrowLeft" ? Math.ceil(currentTime * 60 - 0.000001) - 1 : Math.floor(currentTime * 60 + 0.000001) + 1) / 60;
+    void seek(next);
+  };
+  window.addEventListener("keydown", navigateTimeline, { capture: true });
+  window.addEventListener("pagehide", () => window.removeEventListener("keydown", navigateTimeline, { capture: true }), { once: true });
   window.addEventListener("beforeunload", event => { if (dirty) { event.preventDefault(); event.returnValue = ""; } });
   renderSlots();
   settings.click();

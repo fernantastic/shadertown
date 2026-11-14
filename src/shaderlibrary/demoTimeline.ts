@@ -1,15 +1,48 @@
 import type { DemoItem, DemoKeyframe, SketchSummary } from "../online";
 
+interface FrameSelection { itemId: string; key: string; id: string; time: number; }
+
+interface DemoPointer {
+  id: number;
+  kind: "scrub" | "pan" | "clip" | "resize" | "keyframe" | "fade-in" | "fade-out" | "select";
+  startX: number;
+  startY: number;
+  latestX: number;
+  latestY: number;
+  startScroll: number;
+  scale: number;
+  item: DemoItem | null;
+  key: string | null;
+  frame: DemoKeyframe | null;
+  originalValue: number;
+  value: number;
+  target: DemoItem | null;
+  moved: boolean;
+  editable: boolean;
+  fitting: boolean;
+  fittedItemId: string | null;
+  shift: boolean;
+  additive: boolean;
+  startContentX: number;
+  startContentY: number;
+  selection: Set<string>;
+  frames: FrameSelection[];
+}
+
 export class DemoTimeline {
   readonly container = document.createElement("div");
   readonly row = document.createElement("div");
   readonly toolbar = document.createElement("div");
   readonly scroll = document.createElement("div");
   readonly svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  private readonly fadeLabel = document.createElement("div");
   private readonly heading = document.createElement("div");
   private readonly keyframeLabels = document.createElement("div");
-  private readonly toggle = document.createElement("button");
-  private expanded = false;
+  private pointer: DemoPointer | null = null;
+  private dragFrame = 0;
+  private selectedFrames = new Set<string>();
+  private lastPrimary: string | null = null;
+  private hoveredResize: string | null = null;
   private playhead: SVGLineElement | null = null;
   private tip: SVGPathElement | null = null;
   private ruler: SVGGElement | null = null;
@@ -18,7 +51,6 @@ export class DemoTimeline {
   private fittedItemId: string | null = null;
   private currentTime = 0;
   private total = 0;
-  private dragged = false;
   private observer: ResizeObserver;
 
   constructor(private readonly options: {
@@ -28,6 +60,15 @@ export class DemoTimeline {
     selected(): number;
     playing(): boolean;
     selectedKeyframe(): string | null;
+    editable(): boolean;
+    beginEdit(): boolean;
+    moveKeyframes(frames: FrameSelection[], delta: number): void;
+    selectKeyframes(frames: FrameSelection[]): void;
+    removeKeyframes(ids: Set<string>): void;
+    swapSketches(first: DemoItem, second: DemoItem): void;
+    resizeSketch(item: DemoItem, duration: number, stretch: boolean): void;
+    fade(field: "fadeInDuration" | "fadeOutDuration"): number;
+    changeFade(field: "fadeInDuration" | "fadeOutDuration", duration: number): void;
     selectSketch(item: DemoItem, time?: number): void;
     selectKeyframe(item: DemoItem, key: string, frame: DemoKeyframe): void;
     seek(time: number): void;
@@ -39,54 +80,251 @@ export class DemoTimeline {
     this.toolbar.setAttribute("role", "toolbar");
     this.toolbar.setAttribute("aria-label", "Track 1 actions");
     this.heading.className = "tl-track-label";
-    this.toggle.textContent = "\u25b8 Track 1";
-    this.toggle.setAttribute("aria-expanded", "false");
-    this.toggle.setAttribute("aria-label", "Expand uniform keyframes");
-    this.toggle.onclick = () => {
-      this.expanded = !this.expanded;
-      this.toggle.textContent = `${this.expanded ? "\u25be" : "\u25b8"} Track 1`;
-      this.toggle.setAttribute("aria-expanded", String(this.expanded));
-      this.toggle.setAttribute("aria-label", this.expanded ? "Collapse uniform keyframes" : "Expand uniform keyframes");
-      this.render();
-    };
-    this.heading.append(this.toggle);
+    this.heading.textContent = "Track 1";
     this.keyframeLabels.className = "demo-keyframe-labels";
     this.scroll.className = "demo-timeline-scroll";
     this.svg.classList.add("demo-timeline");
     this.svg.setAttribute("aria-label", "Demo timeline");
     this.scroll.append(this.svg);
-    this.row.append(this.heading, this.keyframeLabels);
+    this.fadeLabel.className = "demo-keyframe-label demo-fade-label";
+    this.fadeLabel.textContent = "Fade";
+    this.row.append(this.fadeLabel, this.heading, this.keyframeLabels);
     this.container.append(this.row, this.scroll, this.toolbar);
-    let pointer: { id: number; x: number; scroll: number; scrub: boolean; clipIndex: number | null } | null = null;
-    this.scroll.addEventListener("pointerdown", event => {
-      if (event.button !== 0 || (event.target as Element).closest(".demo-keyframe")) return;
-      this.dragged = false;
-      const clip = (event.target as Element).closest<SVGGElement>("[data-demo-start]");
-      pointer = { clipIndex: clip ? Number(clip.dataset.index) : null, id: event.pointerId, x: event.clientX, scroll: this.scroll.scrollLeft, scrub: event.clientY - this.svg.getBoundingClientRect().top < 28 || (event.target as Element).closest(".demo-keyframes-row") !== null || Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8 };
-      this.scroll.setPointerCapture(event.pointerId);
-      if (pointer.scrub) { event.preventDefault(); this.scrub(event.clientX); }
+    this.scroll.tabIndex = 0;
+    this.scroll.addEventListener("pointerdown", event => this.pointerDown(event));
+    this.scroll.addEventListener("pointermove", event => this.pointerMove(event));
+    this.scroll.addEventListener("pointerup", event => this.pointerUp(event));
+    this.scroll.addEventListener("pointercancel", () => this.cancelPointer());
+    this.scroll.addEventListener("lostpointercapture", () => { if (this.pointer) this.cancelPointer(); });
+    this.scroll.addEventListener("pointerleave", () => {
+      if (!this.pointer && this.hoveredResize) { this.hoveredResize = null; this.render(); }
     });
-    this.scroll.addEventListener("pointermove", event => {
-      if (!pointer || event.pointerId !== pointer.id) return;
-      this.dragged ||= Math.abs(event.clientX - pointer.x) > 3;
-      if (pointer.scrub) this.scrub(event.clientX);
-      else if (this.dragged) this.scroll.scrollLeft = pointer.scroll + pointer.x - event.clientX;
-    });
-    this.scroll.addEventListener("pointerup", event => {
-      if (pointer && !this.dragged && pointer.clipIndex !== null) {
-        const item = this.options.items()[pointer.clipIndex];
-        if (item) this.options.selectSketch(item, (event.clientX - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
-      }
-      pointer = null;
-    });
-    this.scroll.addEventListener("pointercancel", () => { pointer = null; });
+    window.addEventListener("keydown", this.cancelKey);
+    window.addEventListener("keyup", this.modifierKey);
     this.observer = new ResizeObserver(() => this.render());
     this.observer.observe(this.scroll);
+  }
+
+  private readonly modifierKey = (event: KeyboardEvent) => {
+    if (event.key !== "Shift" || !this.pointer) return;
+    this.pointer.shift = event.shiftKey;
+    if (this.pointer.moved) { this.updateDrag(); this.render(); }
+  };
+
+  private readonly cancelKey = (event: KeyboardEvent) => {
+    this.modifierKey(event);
+    if (event.key === "Escape" && this.pointer) { event.preventDefault(); this.cancelPointer(); }
+  };
+
+  private pointerDown(event: PointerEvent): void {
+    if (event.button !== 0 || this.pointer) return;
+    const target = event.target as Element;
+    const marker = target.closest<SVGGElement>(".demo-keyframe");
+    const edge = target.closest<SVGRectElement>(".demo-clip-resize");
+    const fadeHandle = target.closest<SVGRectElement>(".demo-fade-handle");
+    const clip = target.closest<SVGGElement>("[data-demo-start]");
+    const index = Number(marker?.dataset.index ?? edge?.dataset.index ?? fadeHandle?.dataset.index ?? clip?.dataset.index ?? -1);
+    const item = this.options.items()[index] ?? null;
+    const key = marker?.dataset.uniform ?? null;
+    const frame = key && item ? item.keyframes?.[key]?.find(frame => frame.id === marker?.dataset.keyframeId) ?? null : null;
+    const ruler = event.clientY - this.svg.getBoundingClientRect().top < 28;
+    const head = Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8;
+    const kind: DemoPointer["kind"] = fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip && !head ? "clip" : head ? "scrub" : "pan";
+    const editable = (kind === "select" || !!item || !!fadeHandle) && ["keyframe", "resize", "clip", "fade-in", "fade-out", "select"].includes(kind) && this.options.editable() && this.options.beginEdit();
+    const originalValue = kind === "fade-in" ? this.options.fade("fadeInDuration") : kind === "fade-out" ? this.options.fade("fadeOutDuration") : frame?.time ?? (item ? this.options.duration(item) : 0);
+    const previousSelection = new Set(this.selectedFrames);
+    if (frame && !this.selectedFrames.has(frame.id)) {
+      if (!event.ctrlKey && !event.metaKey) this.selectedFrames.clear();
+      this.selectedFrames.add(frame.id);
+    }
+    const bounds = this.svg.getBoundingClientRect();
+    this.pointer = {
+      id: event.pointerId, kind, startX: event.clientX, startY: event.clientY, latestX: event.clientX, latestY: event.clientY,
+      startScroll: this.scroll.scrollLeft, scale: this.pixelsPerSecond, item, key, frame,
+      originalValue,
+      value: originalValue, target: null, moved: false, editable,
+      fitting: this.fitting, fittedItemId: this.fittedItemId,
+      shift: event.shiftKey, additive: event.ctrlKey || event.metaKey, startContentX: event.clientX - bounds.left, startContentY: event.clientY - bounds.top, selection: previousSelection, frames: this.frameSelection(),
+    };
+    this.scroll.focus({ preventScroll: true });
+    this.scroll.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    if (kind === "scrub") this.scrub(event.clientX);
+    if (kind === "resize") { this.hoveredResize = item?.id ?? null; this.render(); }
+  }
+
+  private pointerMove(event: PointerEvent): void {
+    const p = this.pointer;
+    if (!p) {
+      const edge = (event.target as Element).closest<SVGRectElement>(".demo-clip-resize");
+      const id = edge ? this.options.items()[Number(edge.dataset.index)]?.id ?? null : null;
+      if (id !== this.hoveredResize) { this.hoveredResize = id; this.render(); }
+      return;
+    }
+    if (event.pointerId !== p.id) return;
+    p.shift = event.shiftKey;
+    p.latestX = event.clientX;
+    p.latestY = event.clientY;
+    p.moved ||= Math.hypot(event.clientX - p.startX, event.clientY - p.startY) > 3;
+    if (p.kind === "scrub") { this.scrub(event.clientX); return; }
+    if (p.kind === "pan" || (p.kind === "clip" && !p.editable)) {
+      if (p.moved) this.scroll.scrollLeft = p.startScroll + p.startX - event.clientX;
+      return;
+    }
+    if (!p.moved || !p.editable) return;
+    if (p.kind === "resize") { this.fitting = false; this.fittedItemId = null; }
+    this.updateDrag();
+    this.render();
+    this.startAutoPan();
+  }
+
+  private updateDrag(): void {
+    const p = this.pointer;
+    if (!p) return;
+    const delta = (p.latestX - p.startX + this.scroll.scrollLeft - p.startScroll) / p.scale;
+    if (p.kind === "fade-in" || p.kind === "fade-out") {
+      p.value = Math.max(0, Math.min(this.total, Math.round((p.originalValue + delta * (p.kind === "fade-out" ? -1 : 1)) * 60) / 60));
+      return;
+    }
+    if (p.kind === "select") {
+      const box = this.selectionBox(p);
+      this.selectedFrames = p.additive ? new Set(p.selection) : new Set();
+      const bounds = this.svg.getBoundingClientRect();
+      for (const marker of this.svg.querySelectorAll<SVGGElement>(".demo-keyframe")) {
+        const diamond = marker.querySelector(".demo-keyframe-diamond")!.getBoundingClientRect();
+        const x = diamond.left + diamond.width / 2 - bounds.left;
+        const y = diamond.top + diamond.height / 2 - bounds.top;
+        if (x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height) this.selectedFrames.add(marker.dataset.keyframeId!);
+      }
+      return;
+    }
+    if (!p.item) return;
+    if (p.kind === "keyframe") {
+      let next = Math.round((p.originalValue + delta) * 60) / 60;
+      if (p.shift) {
+        const offset = this.options.items().slice(0, this.options.items().findIndex(item => item.id === p.item!.id)).reduce((sum, item) => sum + this.options.duration(item), 0);
+        const cursorTime = (p.latestX - this.svg.getBoundingClientRect().left) / p.scale - offset;
+        const candidates = Object.values(p.item.keyframes ?? {}).flat().filter(frame => !this.selectedFrames.has(frame.id));
+        const nearest = candidates.sort((a, b) => Math.abs(a.time - cursorTime) - Math.abs(b.time - cursorTime))[0];
+        const distance = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-keyframe-hit-width")) / 2;
+        if (nearest && Math.abs(nearest.time - cursorTime) * p.scale <= distance) next = nearest.time;
+      }
+      const minimum = Math.max(...p.frames.map(frame => -frame.time));
+      const maximum = Math.min(...p.frames.map(frame => {
+        const item = this.options.items().find(item => item.id === frame.itemId)!;
+        return Math.max(this.options.duration(item), frame.time) - frame.time;
+      }));
+      p.value = p.originalValue + Math.max(minimum, Math.min(maximum, next - p.originalValue));
+    }
+    if (p.kind === "resize") p.value = Math.max(0.25, Math.round((p.originalValue + delta) * 60) / 60);
+    if (p.kind === "clip") {
+      const x = (p.latestX - this.svg.getBoundingClientRect().left) / p.scale;
+      const y = p.latestY - this.svg.getBoundingClientRect().top;
+      let offset = 0;
+      p.target = null;
+      for (const item of this.options.items()) {
+        if (y >= this.heading.getBoundingClientRect().top - this.svg.getBoundingClientRect().top && y <= this.heading.getBoundingClientRect().bottom - this.svg.getBoundingClientRect().top && x >= offset && x < offset + this.options.duration(item)) { p.target = item.id === p.item.id ? null : item; break; }
+        offset += this.options.duration(item);
+      }
+    }
+  }
+
+  private startAutoPan(): void {
+    if (this.dragFrame) return;
+    const step = () => {
+      this.dragFrame = 0;
+      const p = this.pointer;
+      if (!p?.moved || !p.editable) return;
+      const bounds = this.scroll.getBoundingClientRect();
+      const direction = p.latestX < bounds.left + 24 ? -1 : p.latestX > bounds.right - 24 ? 1 : 0;
+      if (!direction) return;
+      const before = this.scroll.scrollLeft;
+      this.scroll.scrollLeft += direction * 12;
+      if (this.scroll.scrollLeft === before) return;
+      this.updateDrag();
+      this.render();
+      this.dragFrame = requestAnimationFrame(step);
+    };
+    this.dragFrame = requestAnimationFrame(step);
+  }
+
+  private frameSelection(): FrameSelection[] {
+    return this.options.items().flatMap(item => Object.entries(item.keyframes ?? {}).flatMap(([key, frames]) => frames.filter(frame => this.selectedFrames.has(frame.id)).map(frame => ({ itemId: item.id, key, id: frame.id, time: frame.time }))));
+  }
+
+  private selectionBox(p: DemoPointer) {
+    const bounds = this.svg.getBoundingClientRect();
+    const x = p.latestX - bounds.left;
+    const y = p.latestY - bounds.top;
+    return { x: Math.min(p.startContentX, x), y: Math.min(p.startContentY, y), width: Math.abs(x - p.startContentX), height: Math.abs(y - p.startContentY) };
+  }
+
+  deleteSelection(): boolean {
+    if (this.selectedFrames.size < 2) return false;
+    this.options.removeKeyframes(new Set(this.selectedFrames));
+    this.selectedFrames.clear();
+    this.render();
+    return true;
+  }
+
+  private keyframeCollision(p: DemoPointer): boolean {
+    const delta = p.value - p.originalValue;
+    return p.frames.some(moving => {
+      const item = this.options.items().find(item => item.id === moving.itemId);
+      return (item?.keyframes?.[moving.key] ?? []).some(frame => !this.selectedFrames.has(frame.id) && Math.abs(frame.time - moving.time - delta) < 0.0005);
+    });
+  }
+
+  private pointerUp(event: PointerEvent): void {
+    const p = this.pointer;
+    if (!p || p.id !== event.pointerId) return;
+    cancelAnimationFrame(this.dragFrame);
+    this.dragFrame = 0;
+    this.pointer = null;
+    if (this.scroll.hasPointerCapture(event.pointerId)) this.scroll.releasePointerCapture(event.pointerId);
+    this.hoveredResize = null;
+    this.render();
+    if (p.kind === "select") {
+      if (!p.moved) this.selectedFrames = p.additive ? new Set(p.selection) : new Set();
+      this.options.selectKeyframes(this.frameSelection());
+      this.render();
+    } else if (p.kind === "keyframe" && p.item && p.key && p.frame) {
+      if (p.moved && p.editable && !this.keyframeCollision(p)) this.options.moveKeyframes(p.frames, p.value - p.originalValue);
+      else {
+        if (!p.moved && p.additive && p.selection.has(p.frame.id)) this.selectedFrames.delete(p.frame.id);
+        if (this.selectedFrames.size > 1 || !this.selectedFrames.has(p.frame.id)) this.options.selectKeyframes(this.frameSelection());
+        else this.options.selectKeyframe(p.item, p.key, p.frame);
+      }
+    } else if ((p.kind === "fade-in" || p.kind === "fade-out") && p.moved && p.editable) this.options.changeFade(p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", p.value);
+    else if (p.kind === "resize" && p.item && p.moved && p.editable) this.options.resizeSketch(p.item, p.value, p.shift);
+    else if (p.kind === "clip" && p.item && p.moved && p.editable && p.target) this.options.swapSketches(p.item, p.target);
+    else if (!p.moved && p.item) this.options.selectSketch(p.item, (event.clientX - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
+  }
+
+  private cancelPointer(): void {
+    const p = this.pointer;
+    if (!p) return;
+    this.pointer = null;
+    cancelAnimationFrame(this.dragFrame);
+    this.dragFrame = 0;
+    this.selectedFrames = new Set(p.selection);
+    this.fitting = p.fitting;
+    this.fittedItemId = p.fittedItemId;
+    this.hoveredResize = null;
+    if (this.scroll.hasPointerCapture(p.id)) this.scroll.releasePointerCapture(p.id);
+    this.render();
+  }
+
+  private clipDuration(item: DemoItem): number {
+    const p = this.pointer;
+    return p?.kind === "resize" && p.item?.id === item.id && p.moved && p.editable ? p.value : this.options.duration(item);
   }
 
   private scrub(x: number): void {
     this.options.seek((x - this.svg.getBoundingClientRect().left) / this.pixelsPerSecond);
   }
+
+  get interacting(): boolean { return this.pointer !== null; }
 
   fit(): void { this.fitting = true; this.fittedItemId = null; this.scroll.scrollLeft = 0; this.render(); }
   fitSketch(index: number): void {
@@ -97,7 +335,7 @@ export class DemoTimeline {
     this.render();
   }
   zoom(scale: number): void { this.fitting = false; this.fittedItemId = null; this.pixelsPerSecond = scale; this.render(); }
-  destroy(): void { this.observer.disconnect(); }
+  destroy(): void { this.observer.disconnect(); cancelAnimationFrame(this.dragFrame); window.removeEventListener("keydown", this.cancelKey); window.removeEventListener("keyup", this.modifierKey); }
 
   update(time: number): void {
     this.currentTime = Math.max(0, Math.min(this.total, time));
@@ -118,14 +356,25 @@ export class DemoTimeline {
 
   render(): void {
     const items = this.options.items();
-    this.total = items.reduce((sum, item) => sum + this.options.duration(item), 0);
+    const primary = this.options.selectedKeyframe();
+    if (primary !== this.lastPrimary) {
+      if (primary && !this.selectedFrames.has(primary)) this.selectedFrames = new Set([primary]);
+      else if (!primary && this.lastPrimary) this.selectedFrames.clear();
+      this.lastPrimary = primary;
+    }
+    const existing = new Set(items.flatMap(item => Object.values(item.keyframes ?? {}).flat().map(frame => frame.id)));
+    for (const id of this.selectedFrames) if (!existing.has(id)) this.selectedFrames.delete(id);
+    this.total = items.reduce((sum, item) => sum + this.clipDuration(item), 0);
+    const dragging = !!this.pointer?.moved;
+    this.scroll.classList.toggle("demo-dragging", dragging);
+    this.scroll.classList.toggle("demo-editable", this.options.editable());
     const fittedIndex = this.fittedItemId ? items.findIndex(item => item.id === this.fittedItemId) : -1;
     if (this.fittedItemId && fittedIndex < 0) { this.fittedItemId = null; this.fitting = true; }
-    if (fittedIndex >= 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.options.duration(items[fittedIndex]));
-    if (this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.total);
+    if (!this.pointer && fittedIndex >= 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.options.duration(items[fittedIndex]));
+    if (!this.pointer && this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.total);
     const width = Math.max(this.scroll.clientWidth, this.total * this.pixelsPerSecond, 1);
     const keys = [...new Set(items.flatMap(item => Object.entries(item.keyframes ?? {}).filter(([, frames]) => frames.length).map(([key]) => key)))].sort();
-    const rows = this.expanded && keys.length ? keys : [""];
+    const rows = keys.length ? keys : [""];
     this.keyframeLabels.replaceChildren();
     for (const key of rows) {
       const label = document.createElement("div");
@@ -136,7 +385,9 @@ export class DemoTimeline {
     }
     const height = this.heading.getBoundingClientRect().height;
     const rowHeight = this.keyframeLabels.firstElementChild!.getBoundingClientRect().height;
-    const totalHeight = height + rows.length * rowHeight;
+    const clipTop = 30 + rowHeight;
+    const clipBottom = 28 + rowHeight + height;
+    const totalHeight = clipBottom + rows.length * rowHeight;
     this.svg.replaceChildren();
     this.svg.dataset.pixelsPerSecond = String(this.pixelsPerSecond);
     this.svg.setAttribute("width", String(width));
@@ -150,65 +401,111 @@ export class DemoTimeline {
       this.element("line", { x1: x, x2: x, y1: 16, y2: 28, stroke: "var(--border-color)" }, this.ruler);
       this.element("text", { x: x + 4, y: 12, class: "tl-ruler-label", fill: "var(--muted-color)" }, this.ruler).textContent = `${Number(tick.toFixed(2))}s`;
     }
-    this.ruler.addEventListener("keydown", event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      this.options.seek(event.key === "Home" ? 0 : event.key === "End" ? this.total : this.currentTime + (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 1 : 0.1));
-    });
+    const fade = this.element("g", { class: "demo-fade-row" });
+    const fadeWidth = this.total * this.pixelsPerSecond;
+    this.element("rect", { x: 0, y: 28, width: Math.max(0, fadeWidth), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, fade);
+    if (this.options.editable() && fadeWidth > 0) {
+      const handleWidth = Math.min(fadeWidth / 2, parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-fade-handle-width")));
+      for (const field of ["fadeInDuration", "fadeOutDuration"] as const) {
+        const kind = field === "fadeInDuration" ? "fade-in" : "fade-out";
+        const p = this.pointer;
+        const duration = Math.min(this.total, Math.max(0, p?.kind === kind && p.moved && p.editable ? p.value : this.options.fade(field)));
+        const time = field === "fadeInDuration" ? duration : this.total - duration;
+        const center = time * this.pixelsPerSecond;
+        this.element("rect", { x: Math.max(0, Math.min(fadeWidth - handleWidth, center - handleWidth / 2)), y: 28, width: handleWidth, height: rowHeight, class: "demo-fade-handle", "data-fade": field }, fade);
+      }
+    }
     let offset = 0;
     items.forEach((item, index) => {
       const x = offset * this.pixelsPerSecond;
-      const boxWidth = this.options.duration(item) * this.pixelsPerSecond;
+      const clipDuration = this.clipDuration(item);
+      const boxWidth = clipDuration * this.pixelsPerSecond;
+      const p = this.pointer;
+      const source = dragging && p?.kind === "clip" && p.item?.id === item.id;
+      const target = dragging && p?.kind === "clip" && p.target?.id === item.id;
       const summary = item.sketchId ? this.options.sketch(item.sketchId) : null;
       const title = summary?.title ?? (item.sketchId ? "Unavailable sketch" : "Assign sketch");
-      const group = this.element("g", { class: `demo-clip${this.options.selected() === index ? " active" : ""}`, "data-demo-start": offset, "data-index": index, role: "button", tabindex: 0, "aria-label": `Slot ${index + 1}: ${title}, ${this.options.duration(item)} seconds` });
+      const group = this.element("g", { class: `demo-clip${this.options.selected() === index ? " active" : ""}${source ? " drag-source" : ""}${target ? " drop-target" : ""}`, "data-demo-start": offset, "data-index": index, role: "button", tabindex: 0, "aria-label": `Slot ${index + 1}: ${title}, ${this.options.duration(item)} seconds` });
       const defs = this.element("defs", {}, group);
       const clip = this.element("clipPath", { id: `demo-clip-${item.id}` }, defs);
-      this.element("rect", { x, y: 30, width: Math.max(0, boxWidth - 2), height: height - 32 }, clip);
-      this.element("rect", { x, y: 30, width: Math.max(0, boxWidth - 2), height: height - 32, rx: 2, class: "demo-clip-box" }, group);
+      this.element("rect", { x, y: clipTop, width: Math.max(0, boxWidth - 2), height: height - 2 }, clip);
+      this.element("rect", { x, y: clipTop, width: Math.max(0, boxWidth - 2), height: height - 2, rx: 2, class: "demo-clip-box" }, group);
       const inside = this.element("g", { "clip-path": `url(#demo-clip-${item.id})` }, group);
       if (summary) {
-        const image = this.element("image", { href: summary.thumbnailUrl, x: x + 1, y: 31, width: Math.max(0, boxWidth - 4), height: Math.max(0, height - 76), preserveAspectRatio: "xMidYMid slice" }, inside);
+        const image = this.element("image", { href: summary.thumbnailUrl, x: x + 1, y: clipTop + 1, width: Math.max(0, boxWidth - 4), height: Math.max(0, height - 4), preserveAspectRatio: "xMidYMid slice" }, inside);
         image.addEventListener("error", () => image.remove());
       }
-      this.element("text", { x: x + 8, y: height - 28, fill: "var(--text-color)", class: "tl-ruler-label" }, inside).textContent = title;
-      this.element("text", { x: x + 8, y: height - 10, fill: "var(--muted-color)", class: "tl-ruler-label" }, inside).textContent = `${this.options.duration(item)} s`;
+      if (this.options.editable()) {
+        const handleWidth = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-resize-hit-width"));
+        const handle = this.element("rect", { x: x + Math.max(0, boxWidth - handleWidth), y: clipTop, width: Math.min(handleWidth, boxWidth), height: height - 2, class: "demo-clip-resize", "data-index": index }, group);
+        this.element("title", {}, handle).textContent = "Drag to change duration. Existing keyframes are preserved.";
+      }
       group.ondblclick = () => this.options.assign(item);
       group.onkeydown = event => {
         if (event.key === "Enter") this.options.selectSketch(item);
       };
       const keyframes = this.element("g", { class: "demo-clip-keyframes", "data-index": index });
       rows.forEach((key, row) => {
-        const y = height + row * rowHeight;
+        const y = clipBottom + row * rowHeight;
         const lane = this.element("g", { class: "demo-keyframes-row", "data-uniform": key }, keyframes);
         this.element("rect", { x, y, width: Math.max(0, boxWidth - 2), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, lane);
-        const entries = Object.entries(item.keyframes ?? {}).filter(([uniform]) => !key || uniform === key).flatMap(([uniform, frames]) => frames.filter(frame => frame.time <= this.options.duration(item)).map(frame => ({ key: uniform, frame })));
-        const times = [...new Set(entries.map(entry => entry.frame.time))].sort((a, b) => a - b);
-        for (const time of times) {
-          const coincident = entries.filter(entry => entry.frame.time === time);
-          const entry = coincident.find(entry => this.options.selectedKeyframe() === entry.frame.id) ?? coincident[0];
+        const frameTime = (frame: DemoKeyframe) => {
+          if (p?.kind === "resize" && p.item?.id === item.id && p.moved && p.editable && p.shift) return frame.time * p.value / p.originalValue;
+          if (p?.kind === "keyframe" && p.moved && p.editable && p.frames.some(selected => selected.id === frame.id && selected.itemId === item.id)) return frame.time + p.value - p.originalValue;
+          return frame.time;
+        };
+        const entries = Object.entries(item.keyframes ?? {}).filter(([uniform]) => !key || uniform === key).flatMap(([uniform, frames]) => frames.filter(frame => frameTime(frame) <= clipDuration).map(frame => ({ key: uniform, frame })));
+        const times = [...new Set(entries.map(entry => frameTime(entry.frame)))].sort((a, b) => a - b);
+        for (const [timeIndex, time] of times.entries()) {
+          const coincident = entries.filter(entry => frameTime(entry.frame) === time);
+          const entry = coincident.find(entry => p?.kind === "keyframe" && p.frame?.id === entry.frame.id) ?? coincident.find(entry => this.options.selectedKeyframe() === entry.frame.id) ?? coincident[0];
           const frame = entry.frame;
           const markerX = Math.max(x + 6, Math.min(x + boxWidth - 7, x + time * this.pixelsPerSecond));
           const markerY = y + rowHeight / 2;
-          const marker = this.element("path", {
-            d: `M ${markerX} ${markerY - 5} L ${markerX + 5} ${markerY} L ${markerX} ${markerY + 5} L ${markerX - 5} ${markerY} Z`,
-            class: `demo-keyframe${this.options.selectedKeyframe() === frame.id ? " active" : ""}`,
-            "data-keyframe-id": frame.id, "data-uniform": entry.key, "data-time": frame.time,
+          const moving = p?.kind === "keyframe" && this.selectedFrames.has(frame.id) && p.moved;
+          const marker = this.element("g", {
+            class: `demo-keyframe${this.selectedFrames.has(frame.id) || moving ? " active" : ""}${moving && this.keyframeCollision(p!) ? " invalid" : ""}`,
+            "data-keyframe-id": frame.id, "data-uniform": entry.key, "data-time": time, "data-index": index,
             tabindex: 0, role: "button", "aria-label": coincident.length > 1 ? `${coincident.length} uniform keyframes at ${time.toFixed(2)} seconds` : `${entry.key.split(" / ").pop()} keyframe at ${time.toFixed(2)} seconds`,
-            "aria-pressed": String(this.options.selectedKeyframe() === frame.id),
+            "aria-pressed": String(this.selectedFrames.has(frame.id)),
           }, lane);
-          marker.onclick = event => { event.stopPropagation(); this.options.selectKeyframe(item, entry.key, frame); };
+          const hitWidth = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-keyframe-hit-width"));
+          const previousX = timeIndex > 0 ? Math.max(x + 6, Math.min(x + boxWidth - 7, x + times[timeIndex - 1] * this.pixelsPerSecond)) : x;
+          const nextX = timeIndex < times.length - 1 ? Math.max(x + 6, Math.min(x + boxWidth - 7, x + times[timeIndex + 1] * this.pixelsPerSecond)) : x + boxWidth;
+          const left = Math.max(x, markerX - hitWidth / 2, timeIndex > 0 ? (previousX + markerX) / 2 : x);
+          const right = Math.min(x + boxWidth - 2, markerX + hitWidth / 2, timeIndex < times.length - 1 ? (nextX + markerX) / 2 : x + boxWidth);
+          this.element("rect", { x: left, y, width: Math.max(1, right - left), height: rowHeight, class: "demo-keyframe-hit" }, marker);
+          this.element("path", { d: `M ${markerX} ${markerY - 5} L ${markerX + 5} ${markerY} L ${markerX} ${markerY + 5} L ${markerX - 5} ${markerY} Z`, class: "demo-keyframe-diamond" }, marker);
+          marker.onclick = event => { if (event.detail === 0) { event.stopPropagation(); this.options.selectKeyframe(item, entry.key, frame); } };
           marker.onkeydown = event => {
             if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); this.options.selectKeyframe(item, entry.key, frame); }
           };
           this.element("title", {}, marker).textContent = coincident.map(entry => `${entry.key}: ${JSON.stringify(entry.frame.value)} (${entry.frame.interpolation})`).join("\n");
         }
       });
-      offset += this.options.duration(item);
+      offset += clipDuration;
     });
+    const drag = this.pointer;
+    if (drag?.kind === "select" && drag.moved) this.element("rect", { ...this.selectionBox(drag), class: "demo-keyframe-selection" });
+    if (drag?.kind === "clip" && drag.moved && drag.editable && drag.item) {
+      const start = items.slice(0, items.findIndex(item => item.id === drag.item!.id)).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
+      const ghost = this.element("g", { class: "demo-swap-preview" });
+      this.element("rect", { x: Math.max(0, start + drag.latestX - drag.startX + this.scroll.scrollLeft - drag.startScroll), y: clipTop, width: this.options.duration(drag.item) * this.pixelsPerSecond, height: height - 2 }, ghost);
+    }
+    const hovered = items.find(item => item.id === this.hoveredResize);
+    if (hovered) {
+      const style = getComputedStyle(this.container);
+      const hintWidth = Math.min(this.scroll.clientWidth, parseFloat(style.getPropertyValue("--demo-duration-hint-width")));
+      const padding = parseFloat(style.getPropertyValue("--demo-duration-hint-padding"));
+      const edge = items.slice(0, items.indexOf(hovered) + 1).reduce((sum, item) => sum + this.clipDuration(item), 0) * this.pixelsPerSecond;
+      const hintX = Math.max(this.scroll.scrollLeft, Math.min(edge - hintWidth, this.scroll.scrollLeft + this.scroll.clientWidth - hintWidth));
+      const hint = this.element("g", { class: "demo-duration-hint", transform: `translate(${hintX} ${clipBottom - rowHeight})` });
+      this.element("rect", { width: hintWidth, height: rowHeight }, hint);
+      this.element("text", { x: padding, y: rowHeight / 2, "dominant-baseline": "middle", class: "tl-ruler-label" }, hint).textContent = `${this.clipDuration(hovered).toFixed(2)} s`;
+    }
     this.playhead = this.element("line", { x1: 0, x2: 0, y1: 0, y2: totalHeight, class: "demo-playhead" });
     this.tip = this.element("path", { d: "M -5 0 L 5 0 L 0 7 Z", class: "demo-playhead-tip" });
-    if (fittedIndex >= 0) this.scroll.scrollLeft = items.slice(0, fittedIndex).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
+    if (!this.pointer && fittedIndex >= 0) this.scroll.scrollLeft = items.slice(0, fittedIndex).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
     this.update(this.currentTime);
   }
 }

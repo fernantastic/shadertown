@@ -332,7 +332,6 @@ try {
   await scenario("keyframes", async () => {
     const demo = await makeDemo("keyframes", [item(uniformSketch.id), item(uniformSketch.id)]);
     await openDemo(demo);
-    await button("Expand uniform keyframes").click();
     await seek(2);
     await edit("u_amount", "1");
     await expectValue("u_amount", 1);
@@ -372,14 +371,12 @@ try {
     await seek(0.5);
     await waitColor([51, 38, 128]);
     check("Color uniforms interpolate");
-    check("Expanded track shows one row for each animated uniform", await page.locator(".demo-keyframe-label").count() === 3);
+    check("Expanded track shows one row for each animated uniform", await page.locator(".demo-keyframe-label:not(.demo-fade-label)").count() === 3);
     check("Diamonds are below the sketch clip", await page.locator(".demo-keyframe").first().evaluate(marker => marker.getBoundingClientRect().top >= document.querySelector(".demo-clip-box").getBoundingClientRect().bottom));
-    await button("Collapse uniform keyframes").click();
-    check("Collapsed track combines uniform rows", await page.locator(".demo-keyframe-label").count() === 1);
-    await page.locator('.demo-clip-keyframes[data-index="0"] .demo-keyframe[data-time="0"]').click();
+    check("Uniform rows stay expanded", await page.locator(".demo-keyframe-label:not(.demo-fade-label)").count() === 3);
+    await page.locator('.demo-clip-keyframes[data-index="0"] .demo-keyframe[data-time="0"]').first().click();
     await page.getByRole("combobox", { name: "Selected keyframe uniform", exact: true }).selectOption({ label: "u_position.x" });
-    check("Overlapping summary diamonds allow selecting each uniform", (await page.locator(".demo-slot").textContent()).includes("u_position.x"));
-    await button("Expand uniform keyframes").click();
+    check("Coincident keyframes allow selecting each uniform", (await page.locator(".demo-slot").textContent()).includes("u_position.x"));
     await seek(5);
     await expectValue("u_amount", 0);
     await edit("u_amount", "0.4");
@@ -417,7 +414,6 @@ try {
     await seek(2);
     await expectValue("u_amount", 0.8);
     check("Saving and reopening restore keyframes and their evaluated values");
-    await button("Expand uniform keyframes").click();
     await marker("u_amount", 2).click();
     await button("Delete keyframe").click();
     saved = await save(demo);
@@ -440,6 +436,84 @@ try {
     check("Replacing a sketch clears its old keyframes", !saved.items[0].keyframes && Boolean(saved.items[1].keyframes));
     assert.deepEqual((await json(`/api/sketches/${uniformSketch.id}`)).sketch.tweaks, { baseline: {} });
     check("Demo authoring never changes the source sketch");
+  });
+
+  await scenario("timeline-dragging-and-keyboard", async () => {
+    const key = "Uniforms / u_amount";
+    const frames = [{ id: randomUUID(), time: 0, value: 0, interpolation: "linear" }, { id: randomUUID(), time: 3, value: 1, interpolation: "linear" }];
+    const first = { ...item(uniformSketch.id), keyframes: { [key]: frames } };
+    const second = item(blueSketch.id);
+    const demo = await makeDemo("dragging", [first, second]);
+    await openDemo(demo);
+    check("Keyframe rows are always expanded and Track 1 is a label", await page.locator(".demo-keyframe-label:not(.demo-fade-label)").count() === 1 && await button("Track 1").count() === 0);
+    const marker = id => page.locator(`.demo-keyframe[data-keyframe-id="${id}"]`);
+    const scale = () => page.locator(".demo-timeline").evaluate(svg => Number(svg.dataset.pixelsPerSecond));
+    const drag = async (locator, delta, during) => {
+      await locator.scrollIntoViewIfNeeded();
+      const box = await locator.boundingBox();
+      assert.ok(box);
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + delta, y, { steps: 12 });
+      if (during) await during();
+      await page.mouse.up();
+      await settle();
+    };
+    const hit = await marker(frames[1].id).locator(".demo-keyframe-hit").boundingBox();
+    await page.mouse.click(hit.x + hit.width / 2, hit.y + 2);
+    await eventually(time, value => near(value, 3), "Clicking outside diamond selects keyframe");
+    await settle();
+    check("Full keyframe hit area selects its diamond", await marker(frames[1].id).getAttribute("aria-pressed") === "true");
+    await drag(marker(frames[1].id), -await scale(), async () => {
+      check("Keyframe moves visually during drag", near(Number(await marker(frames[1].id).getAttribute("data-time")), 2));
+      await screenshot("keyframe-drag-preview");
+    });
+    let saved = await save(demo);
+    check("Dragged keyframe time persists", saved.items[0].keyframes[key][1].time === 2);
+    await drag(marker(frames[1].id), await scale(), async () => { await page.keyboard.press("Escape"); });
+    check("Escape cancels keyframe drag without dirtying", !await page.locator("#demo-save").isEnabled() && Number(await marker(frames[1].id).getAttribute("data-time")) === 2);
+    const edge = () => page.locator('.demo-clip-resize[data-index="0"]');
+    await edge().hover();
+    check("Duration edge shows hover tooltip", await page.locator(".demo-duration-hint").isVisible());
+    await drag(edge(), -3 * await scale(), async () => {
+      check("Duration preview reflects resized clip", (await page.locator(".demo-duration-hint").textContent()).includes("1.00"));
+      await screenshot("sketch-resize-preview");
+    });
+    saved = await save(demo);
+    check("Shortening retains original out-of-range keyframes", saved.items[0].duration === 1 && saved.items[0].keyframes[key][1].time === 2);
+    await openDemo(demo);
+    check("Shortened clip hides out-of-range diamond", await marker(frames[1].id).count() === 0);
+    await drag(edge(), 3 * await scale());
+    saved = await save(demo);
+    check("Extending restores preserved diamond", saved.items[0].duration === 4 && await marker(frames[1].id).count() === 1);
+    const boxes = await page.locator(".demo-clip-box").all();
+    const a = await boxes[0].boundingBox();
+    const b = await boxes[1].boundingBox();
+    await drag(page.locator(".demo-clip").first(), b.x + b.width / 2 - a.x - a.width / 2, async () => {
+      check("Sketch swap highlights target and ghost", await page.locator(".demo-clip.drop-target").count() === 1 && await page.locator(".demo-swap-preview").count() === 1);
+      await screenshot("sketch-swap-preview");
+    });
+    saved = await save(demo);
+    check("Swap moves entire sketch with its original keyframes", saved.items[0].id === second.id && saved.items[1].id === first.id && saved.items[1].keyframes[key][1].time === 2);
+    await openDemo(demo);
+    await page.locator(".demo-timeline-scroll").focus();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    check("Right arrow advances one frame", near(await time(), 1 / 60, 0.006));
+    await page.keyboard.press("ArrowLeft");
+    check("Left arrow retreats one frame", await time() === 0);
+    await page.keyboard.press("Shift+ArrowRight");
+    check("Shift right advances a quarter second", await time() === 0.25);
+    await page.keyboard.press("Shift+ArrowLeft");
+    check("Shift left retreats a quarter second", await time() === 0);
+    await page.keyboard.press("End");
+    check("End seeks demo end", await time() === 8);
+    await page.keyboard.press("Home");
+    check("Home seeks demo start", await time() === 0);
+    check("Timeline navigation stays clean", !await page.locator("#demo-save").isEnabled());
+    await screenshot("dragging-saved-reloaded");
   });
 
   await scenario("playback-and-buffering", async () => {
@@ -556,7 +630,6 @@ try {
     const keyframes = { [key]: [{ id: randomUUID(), time: 0, value: 0.1, interpolation: "linear" }, { id: randomUUID(), time: 4, value: 0.7, interpolation: "linear" }] };
     const demo = await makeDemo("boundaries", [{ ...item(uniformSketch.id), keyframes }, item(uniformSketch.id)]);
     await openDemo(demo);
-    await button("Expand uniform keyframes").click();
     await page.locator('.demo-clip-keyframes[data-index="0"] .demo-keyframe[data-time="4"]').click();
     await expectValue("u_amount", 0.7);
     check("A clip-end diamond selects that clip rather than the following one", await time() === 4 && await page.locator(".demo-clip.active").getAttribute("data-index") === "0");
@@ -609,7 +682,6 @@ try {
       await button("Zoom All").click();
       const fitted = await measure();
       check(`${viewport.width}px fit restores the whole lane at the left edge`, fitted.left === 0 && fitted.width === fitted.scrollWidth && fitted.clipHeight === baseline.clipHeight);
-      await button("Expand uniform keyframes").click();
       await page.locator('.demo-keyframe[data-time="2"]').click();
       await expectValue("u_amount", 1);
       await settle();
@@ -617,7 +689,6 @@ try {
       check(`${viewport.width}px keyframe controls stay pinned and reachable`, await button("Delete keyframe").isVisible());
       await page.locator(".demo-content").evaluate(element => element.scrollTop = 0);
       await screenshot(`keyframes-${viewport.width}`);
-      await button("Collapse uniform keyframes").click();
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
     const handle = page.locator("#demo-panel-resize-handle");
@@ -647,12 +718,10 @@ try {
     await expectClean("Loaded demo starts clean across save controls and navigation guard");
     await seek(1);
     await selectSketch(0);
-    await button("Expand uniform keyframes").click();
-    await button("Collapse uniform keyframes").click();
     await button("Zoom All").click();
     await page.locator("#demo-panel-resize-handle").focus();
     await page.keyboard.press("ArrowUp");
-    await expectClean("Scrubbing, selection, expansion, zoom and panel sizing do not dirty the demo");
+    await expectClean("Scrubbing, selection, zoom and panel sizing do not dirty the demo");
     const seconds = page.locator(".demo-slot input[type=number]:not([data-demo-fade])");
     await seconds.fill("3");
     await expectDirty("Clip duration edits immediately mark the demo dirty");
@@ -718,7 +787,6 @@ try {
     await expectDirty("Changing a saved keyframe marks the demo dirty");
     await edit("u_amount", "1");
     await expectClean("Restoring a saved keyframe value returns the demo to clean");
-    await button("Expand uniform keyframes").click();
     await page.locator('.demo-keyframe[data-time="0"]').click();
     const interpolation = page.getByRole("combobox", { name: "Keyframe interpolation", exact: true });
     await interpolation.selectOption("hold");

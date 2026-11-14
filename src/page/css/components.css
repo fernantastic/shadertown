@@ -2305,7 +2305,19 @@ button.icon-card:focus-visible {
     display: none;
 }
 
-.demo-clip {
+.demo-timeline-scroll:focus {
+    outline: none;
+}
+
+.demo-fade-handle {
+    fill: var(--demo-fade-handle-color);
+    stroke: var(--panel-color);
+    cursor: ew-resize;
+    pointer-events: all;
+}
+
+.demo-clip,
+.demo-fade-row {
     cursor: pointer;
 }
 
@@ -2426,17 +2438,95 @@ input[type="range"],
     cursor: pointer;
 }
 
+.demo-keyframe-selection {
+    fill: var(--accent-color);
+    fill-opacity: var(--demo-drag-overlay-opacity);
+    stroke: var(--accent-color);
+    pointer-events: none;
+}
+
 .demo-keyframe {
-    fill: var(--text-color);
-    stroke: var(--panel-color);
     cursor: pointer;
 }
 
-.demo-keyframe.active,
-.demo-keyframe:focus,
-.demo-keyframe:hover {
+.demo-keyframe-diamond {
+    fill: var(--text-color);
+    stroke: var(--panel-color);
+    pointer-events: none;
+}
+
+.demo-keyframe-hit {
+    fill: transparent;
+    stroke: none;
+    pointer-events: all;
+}
+
+.demo-keyframe.active .demo-keyframe-diamond,
+.demo-keyframe:focus .demo-keyframe-diamond,
+.demo-keyframe:hover .demo-keyframe-diamond {
     fill: var(--accent-color);
     stroke: var(--text-color);
+}
+
+.demo-keyframe:hover .demo-keyframe-hit,
+.demo-keyframe:focus .demo-keyframe-hit {
+    fill: var(--accent-color);
+    fill-opacity: var(--demo-drag-overlay-opacity);
+}
+
+.demo-keyframe.invalid .demo-keyframe-diamond {
+    fill: var(--error-color);
+}
+
+.demo-editable .demo-keyframe,
+.demo-editable .demo-clip {
+    cursor: grab;
+}
+
+.demo-dragging .demo-keyframe,
+.demo-dragging .demo-clip {
+    cursor: grabbing;
+}
+
+.demo-clip.drag-source {
+    opacity: var(--demo-drag-source-opacity);
+}
+
+.demo-clip.drop-target .demo-clip-box {
+    stroke: var(--accent-color);
+    stroke-width: var(--demo-drop-outline-width);
+}
+
+.demo-swap-preview {
+    fill: var(--accent-color);
+    fill-opacity: var(--demo-drag-overlay-opacity);
+    stroke: var(--accent-color);
+    pointer-events: none;
+}
+
+.demo-clip-resize {
+    fill: transparent;
+    stroke: none;
+    cursor: ew-resize;
+    pointer-events: all;
+}
+
+.demo-clip-resize:hover {
+    fill: var(--accent-color);
+    fill-opacity: var(--demo-drag-overlay-opacity);
+}
+
+.demo-duration-hint {
+    pointer-events: none;
+}
+
+.demo-duration-hint rect {
+    fill: var(--panel-color);
+    stroke: var(--accent-color);
+}
+
+.demo-duration-hint text {
+    fill: var(--text-color);
 }
 
 #demo-panel .demo-timeline-controls {
