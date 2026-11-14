@@ -341,6 +341,7 @@ struct AudioHelper {
     float beatPulse;
     float duration;
     float currentTime;
+    float volumeRaw;
 };
 
 AudioHelper read_audio_data(sampler2D audio_sampler) {
@@ -348,9 +349,9 @@ AudioHelper read_audio_data(sampler2D audio_sampler) {
     vec3 bands = texelFetch(audio_sampler, ivec2(1, 0), 0).gba;
     vec3 state = texelFetch(audio_sampler, ivec2(2, 0), 0).gba;
     vec3 timing = texelFetch(audio_sampler, ivec2(3, 0), 0).gba;
-    vec2 playback = texelFetch(audio_sampler, ivec2(4, 0), 0).gb;
+    vec3 playback = texelFetch(audio_sampler, ivec2(4, 0), 0).gba;
     return AudioHelper(levels.x, levels.y, levels.z, bands.x, bands.y, bands.z,
-        state.x, state.y, state.z, timing.x, timing.y, timing.z, playback.x, playback.y);
+        state.x, state.y, state.z, timing.x, timing.y, timing.z, playback.x, playback.y, playback.z);
 }
 
 float audio_spectrum(sampler2D audio_sampler, float position) {

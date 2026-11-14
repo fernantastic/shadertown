@@ -97,9 +97,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
     const status = controls.status?.() ?? "";
     const buffering = /^(Loading|Buffering)/.test(status);
     const needsInteraction = status === "Tap to enable audio";
-    start.hidden = !nextAudioKey || !(waitingForStart || buffering || needsInteraction);
-    start.disabled = buffering && controls.playing();
-    startText.textContent = buffering || needsInteraction ? status : "Click to start sketch";
+    start.hidden = !nextAudioKey || !(waitingForStart || needsInteraction);
     const duration = controls.duration();
     const time = Math.max(0, controls.time());
     seek.max = String(duration);

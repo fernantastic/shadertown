@@ -674,12 +674,20 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const active = this.enabled && !ended && (offline || !needsAnalysis && this.context?.state === "running" && (this.key === "microphone" ? this.stream?.active : this.audible));
       if (!active) this.sampledTime = null;
       const sampled = offline && (this.sampledTime !== position || this.sampledLoop !== loop);
-      let volume = active ? this.pixels[1] : 0;
-      let peak = active ? this.pixels[3] : 0;
-      let bass = active ? this.pixels[5] : 0;
-      let mids = active ? this.pixels[6] : 0;
-      let treble = active ? this.pixels[7] : 0;
-      let brightness = active ? this.pixels[9] : 0;
+      const gain = this.settings.volume * this.playbackGain;
+      const decibelGain = gain > 0 ? 20 * Math.log10(gain) : -Infinity;
+      const spectrum = (index: number) => {
+        const decibels = this.magnitudes[index] + decibelGain;
+        const min = this.analyser?.minDecibels ?? -100;
+        const max = this.analyser?.maxDecibels ?? -30;
+        return Math.floor(Math.max(0, Math.min(255, 255 * (decibels - min) / (max - min)))) / 255;
+      };
+      let volumeRaw = 0;
+      let peak = 0;
+      let bass = 0;
+      let mids = 0;
+      let treble = 0;
+      let brightness = 0;
       if (active && this.analyser && ((!offline && playing) || sampled)) {
         if (sampled) {
           this.audioWindow!.sample(512.5 / (this.sampleRate ?? 48000), false, this.waveform, this.frequency, this.magnitudes, this.analyser.minDecibels, this.analyser.maxDecibels);
@@ -691,14 +699,15 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.analyser.getFloatTimeDomainData(this.waveform);
           this.sampledTime = null;
         }
+      }
+      if (active) {
         let squares = 0;
-        peak = 0;
         for (const sample of this.waveform) {
           squares += sample * sample;
           peak = Math.max(peak, Math.abs(sample));
         }
-        volume = Math.min(1, Math.sqrt(squares / this.waveform.length));
-        peak = Math.min(1, peak);
+        volumeRaw = Math.min(1, Math.sqrt(squares / this.waveform.length));
+        peak = Math.min(1, peak * gain);
         const counts = [0, 0, 0];
         const bands = [0, 0, 0];
         let weight = 0;
@@ -706,35 +715,35 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
         const rate = this.sampleRate!;
         for (let i = 0; i < 512; i++) {
           const hz = i * rate / 1024;
-          const amplitude = Math.pow(10, this.magnitudes[i] / 20);
+          const amplitude = Math.pow(10, this.magnitudes[i] / 20) * gain;
           weight += amplitude;
           weightedFrequency += amplitude * hz;
           const band = hz >= 20 && hz < 250 ? 0 : hz >= 250 && hz < 4000 ? 1 : hz >= 4000 && hz <= 20000 ? 2 : -1;
           if (band >= 0) {
             counts[band]++;
-            bands[band] += this.frequency[i] / 255;
+            bands[band] += spectrum(i);
           }
         }
         [bass, mids, treble] = bands.map((value, i) => counts[i] ? value / counts[i] : 0);
         brightness = weight > 0 ? Math.min(1, weightedFrequency / weight / (rate / 2)) : 0;
       }
-      if (!active || sampled || (jumped && playing)) this.smoothVolume = volume;
-      else if (playing) this.smoothVolume += (volume - this.smoothVolume) * (1 - Math.exp(-delta / 0.15));
+      if (!active || sampled || (jumped && playing)) this.smoothVolume = volumeRaw;
+      else if (playing) this.smoothVolume += (volumeRaw - this.smoothVolume) * (1 - Math.exp(-delta / 0.15));
       for (let i = 0; i < 512; i++) {
-        this.pixels[i * 4] = active ? this.frequency[i] / 255 : 0;
-        this.pixels[(512 + i) * 4] = active ? Math.max(0, Math.min(1, this.waveform[i * 2] * 0.5 + 0.5)) : 0.5;
+        this.pixels[i * 4] = active ? spectrum(i) : 0;
+        this.pixels[(512 + i) * 4] = active ? Math.max(0, Math.min(1, this.waveform[i * 2] * gain * 0.5 + 0.5)) : 0.5;
       }
       const beatPosition = (position - this.settings.bpm_samples_delay / (this.sampleRate ?? 48000)) * this.settings.bpm / 60;
       const hasBeat = active && beatPosition >= 0;
       const beat = hasBeat ? beatPosition : 0;
       const phase = hasBeat ? beat - Math.floor(beat) : 0;
       const pulse = hasBeat ? Math.exp(-phase * 12) : 0;
-      this.pixels.set([volume, this.smoothVolume, peak], 1);
+      this.pixels.set([volumeRaw * gain, this.smoothVolume * gain, peak], 1);
       this.pixels.set([bass, mids, treble], 5);
       this.pixels.set([brightness, active ? 1 : 0, this.settings.bpm], 9);
       this.pixels.set([beat, phase, pulse], 13);
       const fileDuration = this.key !== "microphone" && duration !== undefined && Number.isFinite(duration) && duration > 0 ? duration : 0;
-      this.pixels.set([fileDuration, fileDuration > 0 ? position : 0], 17);
+      this.pixels.set([fileDuration, fileDuration > 0 ? position : 0, volumeRaw], 17);
       this.lastTime = this.time;
       this.lastUpdate = now;
       return this.pixels;
