@@ -2,6 +2,7 @@ import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSe
 import { sketchFrameSize } from "./utils/sketchFraming";
 import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
+import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
 import { setupTimeControls } from "./timeControls";
 import { audioMuted, audioSettings, setAudioMuted } from "./utils/audioTextures";
@@ -54,6 +55,8 @@ import { makeZip } from "../zip";
 import { createSketchExporter } from "../exportHtml";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
+
+setupRangeTouch(document);
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
  *  Screenshot button to `<experiment-dir>/thumbnail.jpg`.

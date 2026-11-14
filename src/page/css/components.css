@@ -2334,6 +2334,7 @@ button.icon-card:focus-visible {
 
 input[type="range"] {
     appearance: none;
+    touch-action: none;
     height: var(--header-height, var(--viewer-row));
     padding: 0 var(--slider-padding) !important;
     border: 0;
