@@ -232,6 +232,13 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       })();
     }
 
+    async fileAudioBuffer(): Promise<AudioBuffer | null> {
+      if (this.key === "microphone" || this.disposed) return null;
+      await this.start();
+      await this.analysisLoad;
+      return this.disposed ? null : this.decodedAudio;
+    }
+
     async captureAudio(duration: number, signal?: { cancelled: boolean }): Promise<{ buffer: AudioBuffer; loop: boolean; volume: number; restore(): void }> {
       await this.start();
       if (signal?.cancelled) throw new DOMException("Capture cancelled", "AbortError");

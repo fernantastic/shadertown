@@ -1,5 +1,6 @@
 import type { DemoItem, DemoKeyframe, SketchSummary } from "../online";
 import { DEMO_AUDIO_TRACK_COUNT } from "./demoDefaults";
+import { demoWaveformPath, type DemoWaveform } from "./demoWaveform";
 
 interface FrameSelection { itemId: string; key: string; id: string; time: number; }
 
@@ -59,6 +60,8 @@ export class DemoTimeline {
   private total = 0;
   private observer: ResizeObserver;
   private resizeFrame = 0;
+  private waveformFrame = 0;
+  private disposed = false;
 
   constructor(private readonly options: {
     items(): DemoItem[];
@@ -68,6 +71,8 @@ export class DemoTimeline {
     playing(): boolean;
     selectedKeyframe(): string | null;
     audioSource(index: number): string | null;
+    audioWaveform(index: number): DemoWaveform | null;
+    audioLoop(index: number): boolean;
     audioSelected(index: number): boolean;
     selectAudio(index: number): void;
     editable(): boolean;
@@ -120,6 +125,7 @@ export class DemoTimeline {
       this.zoomAt(Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.003), x);
     }, { passive: false });
     this.scroll.addEventListener("pointerdown", event => this.pointerDown(event));
+    this.scroll.addEventListener("scroll", () => this.refreshWaveforms());
     this.scroll.addEventListener("pointermove", event => this.pointerMove(event));
     this.scroll.addEventListener("pointerup", event => this.pointerUp(event));
     this.scroll.addEventListener("pointercancel", () => this.cancelPointer());
@@ -412,7 +418,25 @@ export class DemoTimeline {
     this.render();
   }
   zoom(scale: number): void { this.fitting = false; this.fittedItemId = null; this.pixelsPerSecond = scale; this.render(); }
-  destroy(): void { this.observer.disconnect(); cancelAnimationFrame(this.resizeFrame); cancelAnimationFrame(this.dragFrame); window.removeEventListener("keydown", this.cancelKey); window.removeEventListener("keyup", this.modifierKey); }
+  destroy(): void { this.disposed = true; this.observer.disconnect(); cancelAnimationFrame(this.resizeFrame); cancelAnimationFrame(this.dragFrame); cancelAnimationFrame(this.waveformFrame); window.removeEventListener("keydown", this.cancelKey); window.removeEventListener("keyup", this.modifierKey); }
+
+  refreshWaveforms(): void {
+    if (this.disposed || this.waveformFrame) return;
+    this.waveformFrame = requestAnimationFrame(() => { this.waveformFrame = 0; this.paintWaveforms(); });
+  }
+
+  private paintWaveforms(): void {
+    const left = this.scroll.scrollLeft;
+    const right = Math.min(this.total * this.pixelsPerSecond, left + this.scroll.clientWidth);
+    for (const row of this.svg.querySelectorAll<SVGGElement>(".demo-audio-row")) {
+      const index = Number(row.dataset.audioIndex);
+      const waveform = this.options.audioWaveform(index);
+      const rect = row.querySelector("rect")!;
+      const path = row.querySelector("path")!;
+      const data = waveform ? demoWaveformPath(waveform, left, right, this.pixelsPerSecond, Number(rect.getAttribute("y")), Number(rect.getAttribute("height")), this.options.audioLoop(index)) : "";
+      if (path.getAttribute("d") !== data) path.setAttribute("d", data);
+    }
+  }
 
   update(time: number): void {
     this.currentTime = Math.max(0, Math.min(this.total, time));
@@ -590,6 +614,7 @@ export class DemoTimeline {
     for (let index = 0; index < DEMO_AUDIO_TRACK_COUNT; index++) {
       const audio = this.element("g", { class: `demo-audio-row${this.options.audioSelected(index) ? " active" : ""}`, "data-audio-index": index, role: "button", tabindex: 0, "aria-label": index === 0 ? "Demo audio" : `Demo audio ${index + 1}` });
       this.element("rect", { x: 0, y: audioTop + index * rowHeight, width: Math.max(this.total * this.pixelsPerSecond, 1), height: rowHeight, class: this.options.audioSource(index) ? "demo-audio-clip" : "demo-clip-box" }, audio);
+      this.element("path", { class: "demo-audio-waveform", "aria-hidden": "true" }, audio);
       audio.onkeydown = event => {
         if (event.key === "Enter") { event.preventDefault(); this.options.selectAudio(index); }
       };
@@ -616,5 +641,6 @@ export class DemoTimeline {
     this.tip = this.element("path", { d: "M -5 0 L 5 0 L 0 7 Z", class: "demo-playhead-tip" });
     if (!this.pointer && fittedIndex >= 0) this.scroll.scrollLeft = items.slice(0, fittedIndex).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
     this.update(this.currentTime);
+    this.paintWaveforms();
   }
 }

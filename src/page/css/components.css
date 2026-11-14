@@ -2325,6 +2325,11 @@ button.icon-card:focus-visible {
     cursor: pointer;
 }
 
+.demo-audio-waveform {
+    fill: var(--text-color);
+    pointer-events: none;
+}
+
 .demo-audio-clip {
     fill: var(--accent-color);
     fill-opacity: var(--demo-drag-overlay-opacity);

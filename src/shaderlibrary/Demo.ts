@@ -62,7 +62,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   const draftStore = host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
   const pendingDraft = draftStore?.read();
   let recoveryReady = false;
-  const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`));
+  const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`, () => timeline.refreshWaveforms()));
   let selectedAudio = 0;
   const readAudio = (index = selectedAudio) => index === 0 ? demo.audio ?? null : demo.extraAudio?.[index - 1] ?? null;
   const writeAudio = (settings: ReturnType<typeof audioSettings> | null, index = selectedAudio) => {
@@ -291,6 +291,8 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     playing: () => playing,
     selectedKeyframe: () => selectedKeyframe?.id ?? null,
     audioSource: index => readAudio(index)?.source ?? null,
+    audioWaveform: index => demoAudio[index].waveform,
+    audioLoop: index => readAudio(index)?.loop ?? false,
     audioSelected: index => sidebarMode === "audio" && selectedAudio === index,
     selectAudio: index => {
       selectedAudio = index;

@@ -783,7 +783,7 @@ try {
     await page.getByRole("button", { name: "Unmute audio", exact: true }).click();
     await page.waitForFunction(() => window.demoTestMedia.every(media => media.paused));
     check("Reaching demo end stops all audio");
-    await page.locator(".demo-audio-row").focus();
+    await page.locator(".demo-audio-row").first().focus();
     await page.keyboard.press("Enter");
     selector = page.locator("#code-sketch-view .shared-audio-control");
     await selector.getByRole("button", { name: "Microphone", exact: true }).click();
@@ -797,7 +797,7 @@ try {
     check("Replacing microphone audio releases the stream");
     check("Returning to the saved audio settings clears dirty state", !await page.locator("#demo-save").isEnabled());
     await openDemo(demo);
-    await page.locator(".demo-audio-row").focus();
+    await page.locator(".demo-audio-row").first().focus();
     await page.keyboard.press("Enter");
     check("Reload restores audio settings in the sidebar", await page.locator('[data-audio-setting="bpm"] input').inputValue() === "140" && await page.locator('[data-audio-setting="delay"] input').inputValue() === "800");
     await screenshot("audio-track-sidebar");
@@ -886,14 +886,17 @@ try {
 
   await scenario("video-export-and-audio-mix", async () => {
     const musicUrl = `${base}/export-music-${runId}.wav`, sketchUrl = `${base}/export-sketch-${runId}.wav`;
+    const secondMusicUrl = `${base}/export-music-2-${runId}.wav`, thirdMusicUrl = `${base}/export-music-3-${runId}.wav`;
     await serveTone(musicUrl, 440);
     await serveTone(sketchUrl, 880);
+    await serveTone(secondMusicUrl, 660);
+    await serveTone(thirdMusicUrl, 1100);
     const settings = { source: sketchUrl, volume: 0.3, bpm: 120, bpm_samples_delay: 0, loop: true };
     const sketch = await makeSketch("export sound", "uniform sampler2D u_audio_music; uniform float u_amount; void main() { AudioHelper a = read_audio_data(u_audio_music); fragColor = vec4(u_amount, 0.0, a.isActive * 0.00001, 1.0); }", { baseline: { sketch: { Uniforms: { u_audio_music: settings, u_amount: 1 } } } });
     const first = { ...item(sketch.id, 0.5), fadeInDuration: 0.1, fadeOutDuration: 0.1, keyframes: { "Uniforms / u_amount": [{ id: randomUUID(), time: 0, value: 0, interpolation: "linear" }, { id: randomUUID(), time: 0.5, value: 1, interpolation: "linear" }] } };
     const clips = [first, item(blueSketch.id, 0.5), item(sketch.id, 0.5)];
     const demo = await makeDemo("export", clips);
-    await json(`/api/demos/${demo.id}`, "PATCH", { audio: { ...settings, source: musicUrl }, fadeInDuration: 0.1, fadeOutDuration: 0.1 });
+    await json(`/api/demos/${demo.id}`, "PATCH", { audio: { ...settings, source: musicUrl }, extraAudio: [{ ...settings, source: secondMusicUrl, volume: 0.15 }, { ...settings, source: thirdMusicUrl, volume: 0.12 }], fadeInDuration: 0.1, fadeOutDuration: 0.1 });
     await openDemo(demo);
     await seek(0.2);
     let downloads = 0;
@@ -918,7 +921,7 @@ try {
       const download = await downloadEvent;
       const path = `${output}/demo-export.${format}`;
       await download.saveAs(path);
-      await dialog.getByRole("status").filter({ hasText: "Video exported" }).waitFor();
+      await dialog.waitFor({ state: "detached" });
       const metadata = JSON.parse(run(ffprobe, ["-v", "error", "-count_frames", "-show_streams", "-show_format", "-of", "json", path]).toString());
       await writeFile(`${output}/demo-export-${format}-metadata.json`, JSON.stringify(metadata, null, 2));
       const video = metadata.streams.find(stream => stream.codec_type === "video"), audio = metadata.streams.find(stream => stream.codec_type === "audio");
@@ -938,15 +941,14 @@ try {
         }
         return Math.hypot(real, imaginary) * 2 / count;
       };
-      const measurements = [0.2, 0.7, 1.2].map(time => ({ time, music: amplitude(time, 440), sketch: amplitude(time, 880) }));
+      const measurements = [0.2, 0.7, 1.2].map(time => ({ time, music: amplitude(time, 440), secondMusic: amplitude(time, 660), thirdMusic: amplitude(time, 1100), sketch: amplitude(time, 880) }));
       await writeFile(`${output}/demo-export-${format}-audio.json`, JSON.stringify(measurements, null, 2));
-      check(`${format.toUpperCase()} mixes the soundtrack continuously and sketch audio only during its clips`, measurements.every(value => value.music > 0.02) && measurements[0].sketch > 0.02 && measurements[2].sketch > 0.02 && measurements[1].sketch < 0.005);
+      check(`${format.toUpperCase()} mixes all three soundtracks continuously and sketch audio only during its clips`, measurements.every(value => value.music > 0.02 && value.secondMusic > 0.015 && value.thirdMusic > 0.01) && measurements[0].sketch > 0.02 && measurements[2].sketch > 0.02 && measurements[1].sketch < 0.005);
       check(`${format.toUpperCase()} applies demo fades to exported audio`, amplitude(0, 440) < measurements[0].music * 0.7 && amplitude(1.4, 440) < measurements[2].music * 0.7);
       run(ffmpeg, ["-v", "error", "-y", "-ss", "0.25", "-i", path, "-frames:v", "1", `${output}/demo-export-${format}-early.png`]);
       run(ffmpeg, ["-v", "error", "-y", "-ss", "0.75", "-i", path, "-frames:v", "1", `${output}/demo-export-${format}-middle.png`]);
       check(`${format.toUpperCase()} export restores paused editor time and leaves the demo clean`, await time() === 0.2 && !await page.locator("#demo-save").isEnabled());
       await screenshot(`video-export-${format}`);
-      await dialog.getByRole("button", { name: "Close", exact: true }).click();
     }
     await button("Export Video").click();
     const dialog = page.locator("dialog").filter({ has: page.getByRole("heading", { name: "Export Video", exact: true }) });
