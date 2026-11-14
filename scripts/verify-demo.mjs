@@ -601,7 +601,8 @@ try {
     const area = await page.locator(".demo-timeline-scroll").boundingBox();
     const cursor = area.width * 0.4;
     const before = await page.locator(".demo-timeline-scroll").evaluate((element, cursor) => ({ pps: Number(element.querySelector("svg").dataset.pixelsPerSecond), time: (element.scrollLeft + cursor) / Number(element.querySelector("svg").dataset.pixelsPerSecond) }), cursor);
-    await page.mouse.move(area.x + cursor, area.y + 20);
+    const rulerArea = await page.locator(".demo-ruler-scroll").boundingBox();
+    await page.mouse.move(area.x + cursor, rulerArea.y + 20);
     await page.mouse.wheel(0, -150);
     const after = await page.locator(".demo-timeline-scroll").evaluate((element, cursor) => ({ pps: Number(element.querySelector("svg").dataset.pixelsPerSecond), time: (element.scrollLeft + cursor) / Number(element.querySelector("svg").dataset.pixelsPerSecond) }), cursor);
     check("Wheel zoom increases scale and anchors the time under the cursor", after.pps > before.pps && near(after.time, before.time, 0.01));

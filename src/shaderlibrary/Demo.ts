@@ -7,6 +7,7 @@ import { audioSettings } from "./utils/audioTextures";
 import { createAudioSelector } from "./utils/audioSelector";
 import { demoFade } from "./demoFades";
 import { DemoEditing, demoDraft } from "./demoEditing";
+import { readDemoFile, writeDemoFile } from "./demoFile";
 import { DemoHistory } from "./demoHistory";
 import { DemoDraftStore, chooseDemoDraft } from "./demoDrafts";
 import * as Online from "../online";
@@ -15,7 +16,7 @@ import { DemoTimeline } from "./demoTimeline";
 import { randomUUID } from "../uuid";
 import { closePopupOnBackdrop } from "./popup";
 import { openVideoExport } from "./capture/videoExport";
-import type { CaptureSettings, CaptureAudioTrack } from "./capture/capture";
+import { downloadBlob, type CaptureSettings, type CaptureAudioTrack } from "./capture/capture";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 
 export interface PreparedDemo {
@@ -129,6 +130,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   sidebar.append(demoSettings, selectionDetails);
   let sidebarMode: "demo" | "selection" | "audio" = "demo";
   let sidebarSelectionKey = "";
+  let sidebarItem: Online.DemoItem | null = null;
   let audioSelector: ReturnType<typeof createAudioSelector> | null = null;
   document.getElementById("code-content")!.replaceChildren(sidebar);
   const sidebarSettings = document.getElementById("code-sketch") as HTMLButtonElement;
@@ -180,15 +182,16 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     document.removeEventListener("pointercancel", endHistoryGesture);
     document.removeEventListener("focusin", focusHistoryField);
   }, { once: true });
-  const menuAction = (title: string, action: () => void, hidden = false) => {
+  const menuAction = (title: string, action: () => void, hidden = false, sketchAction?: string) => {
     const button = document.createElement("button");
     button.className = "code-tab";
     button.textContent = title;
+    const icon = sketchAction ? document.getElementById(sketchAction)?.querySelector(".icon-label") : null;
+    if (icon) button.prepend(icon.cloneNode(true));
     button.hidden = hidden;
     button.onclick = () => { closeMore(); action(); };
     return button;
   };
-  const menuSave = menuAction("Save demo", () => save.click(), !demo.editable);
   let navigatingAway = false;
   const navigate = (url: URL | string) => { location.href = String(url); };
   const copy = async (action: "fork" | "save_as") => {
@@ -222,15 +225,58 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       }
     } catch (cause) { list.textContent = cause instanceof Error ? cause.message : String(cause); }
   };
+  const exportJSON = () => {
+    host.flushUniforms();
+    if (invalidDefaultDuration !== null || invalidDurations.size || invalidFades.size) { status.textContent = "Correct invalid values before exporting"; return; }
+    const name = demo.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || "demo";
+    downloadBlob(new Blob([writeDemoFile(demo)], { type: "application/json" }), `${name}.json`);
+  };
+  const importJSON = () => {
+    if (!demo.editable || preparing || loading || saving || exporting || timeline.interacting) return;
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json,application/json";
+    input.hidden = true;
+    input.oncancel = () => input.remove();
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      input.remove();
+      if (!file) return;
+      try {
+        const imported = readDemoFile(await file.text());
+        if (!demo.editable || preparing || loading || saving || exporting || timeline.interacting) throw new Error("Wait for the current operation before importing");
+        host.flushUniforms();
+        syncDirty();
+        stop();
+        const permissions = { visibility: demo.visibility, editableBy: demo.editableBy, sectionId: demo.sectionId, className: demo.className };
+        Object.assign(demo, imported, permissions);
+        if (demo.category && !categories.some(category => category.id === demo.category)) demo.category = "";
+        invalidDefaultDuration = null;
+        invalidDurations.clear();
+        invalidFades.clear();
+        selectedKeyframe = null;
+        sidebarSelectionKey = "";
+        pointerHistoryGroup = null;
+        fieldHistoryGroup = null;
+        timeline.clearSelection(false);
+        host.visuals(demo.render);
+        markDirty();
+        settings.click();
+        document.getElementById("header-editing-name")!.textContent = demo.title;
+        await seek(Math.min(currentTime, totalDuration()));
+      } catch (cause) { report(cause); }
+    };
+    document.body.append(input);
+    input.click();
+  };
   moreMenu.replaceChildren(
-    menuAction("Demo settings", () => settings.click()),
-    menuSave,
-    menuAction("Save As", () => { void copy("save_as"); }),
+    menuAction("Save As", () => { void copy("save_as"); }, false, "code-save-as"),
     menuAction("Fork", () => { void copy("fork"); }),
-    menuAction("Revisions", () => { void showRevisions(); }, !!publicToken),
-    menuAction("pop out", () => { openPlaybackWindow(); }),
-    menuAction("Use current frame as thumbnail", () => sidebar.querySelector<HTMLButtonElement>("[data-demo-action=thumbnail]")?.click(), !demo.editable),
-    menuAction("Delete demo", () => sidebar.querySelector<HTMLButtonElement>("[data-demo-action=delete]")?.click(), !demo.manageable),
+    menuAction("get video", () => exportVideo.click(), false, "code-capture"),
+    menuAction("Export JSON", exportJSON, false, "code-export"),
+    menuAction("Import JSON", importJSON, !demo.editable, "code-save-as"),
+    menuAction("Revisions", () => { void showRevisions(); }, !!publicToken, "code-revisions"),
+    menuAction("pop out", () => { openPlaybackWindow(); }, false, "code-pop-out"),
   );
   const timeDisplay = document.createElement("output");
   timeDisplay.className = "tl-time";
@@ -239,6 +285,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   fit.onclick = () => timeline.fit();
   const fitSketch = document.createElement("button");
   fitSketch.textContent = "Zoom to Sketch";
+  fitSketch.hidden = true;
   fitSketch.onclick = () => timeline.fitSketch(selected);
   const zoom = document.createElement("input");
   zoom.type = "range";
@@ -257,10 +304,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   timelineControls.className = "demo-timeline-controls";
   timelineControls.append(fit, fitSketch, zoom);
   toolbar.append(transport, actions, timelineControls);
+  const fixedHeader = document.createElement("div");
+  fixedHeader.className = "html demo-header";
+  fixedHeader.append(toolbar);
   const content = document.createElement("div");
   content.className = "html demo-content";
-  content.append(toolbar);
-  panel.append(content, slots, status);
+  panel.append(fixedHeader, content, slots, status);
   const resizeHandle = document.createElement("div");
   resizeHandle.id = "demo-panel-resize-handle";
   resizeHandle.setAttribute("role", "separator");
@@ -269,7 +318,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   resizeHandle.tabIndex = 0;
   document.getElementById("app-content")!.append(resizeHandle, panel);
   let selected = -1;
-  let selectedSketchId: string | null = null;
   let selectedKeyframe: { itemId: string; key: string; id: string } | null = null;
   let generation = 0;
   let playing = false;
@@ -291,6 +339,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     playing: () => playing,
     selectedKeyframe: () => selectedKeyframe?.id ?? null,
     audioSource: index => readAudio(index)?.source ?? null,
+    addSketch: () => add.click(),
     audioWaveform: index => demoAudio[index].waveform,
     audioLoop: index => readAudio(index)?.loop ?? false,
     audioSelected: index => sidebarMode === "audio" && selectedAudio === index,
@@ -299,6 +348,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       sidebarMode = "audio";
       stop();
       renderSlots();
+    },
+    addAudio: index => {
+      selectedAudio = index;
+      sidebarMode = "audio";
+      if (!readAudio()) { writeAudio(audioSettings(null)); markDirty(); }
+      else { stop(); renderSlots(); }
     },
     editable: () => demo.editable && !preparing && !loading && !exporting,
     beginEdit: () => {
@@ -309,7 +364,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     },
     selectKeyframes: frames => {
       sidebarMode = "selection";
-      selectedSketchId = null;
       const first = frames[0];
       selectedKeyframe = first ? { itemId: first.itemId, key: first.key, id: first.id } : null;
       renderSlots();
@@ -350,7 +404,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         edit.channel!.sort((a, b) => a.time - b.time);
       }
       sidebarMode = "selection";
-      selectedSketchId = null;
       const first = frames[0];
       selectedKeyframe = { itemId: first.itemId, key: first.key, id: ids[0] };
       if (delta !== 0 || clone) markDirty();
@@ -364,7 +417,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (!demo.editable || from < 0 || to < 0 || from === to) return;
       [demo.items[from], demo.items[to]] = [demo.items[to], demo.items[from]];
       sidebarMode = "selection";
-      selectedSketchId = first.id;
       selectedKeyframe = null;
       markDirty();
       void preview(to);
@@ -374,7 +426,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (!demo.editable) return;
       const owner = item ?? demo;
       const invalid = invalidFades.delete(JSON.stringify([item?.id ?? null, field]));
-      if (item) { sidebarMode = "selection"; selectedSketchId = item.id; selectedKeyframe = null; }
+      if (item) { sidebarMode = "selection"; selectedKeyframe = null; }
       if ((owner[field] ?? 0) !== nextDuration || invalid) {
         owner[field] = nextDuration;
         markDirty();
@@ -391,7 +443,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       const current = demo.items[index];
       if (!demo.editable || !current) return;
       sidebarMode = "selection";
-      selectedSketchId = current.id;
       selectedKeyframe = null;
       if (Math.abs(duration(current) - nextDuration) > 0.000001) {
         const previousDuration = duration(current);
@@ -404,14 +455,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     },
     selectKeyframe: (item, key, frame) => {
       sidebarMode = "selection";
-      selectedSketchId = null;
       selectedKeyframe = { itemId: item.id, key, id: frame.id };
       const index = demo.items.indexOf(item);
       void seek(demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0) + frame.time, index);
     },
     selectSketch: (item, time) => {
       sidebarMode = "selection";
-      selectedSketchId = item.id;
       selectedKeyframe = null;
       const index = demo.items.indexOf(item);
       if (time === undefined) void preview(index);
@@ -421,6 +470,10 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     assign: item => { if (demo.editable && !playing && !preparing) pick(item); },
   });
   content.append(timeline.container);
+  fixedHeader.append(timeline.header);
+  panel.addEventListener("wheel", event => {
+    if (event.ctrlKey) timeline.zoomWheel(event);
+  }, { capture: true, passive: false });
   const updateTime = (time: number) => {
     currentTime = Math.max(0, Math.min(totalDuration(), time));
     timeline.update(currentTime);
@@ -442,8 +495,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     }
     save.disabled = saving || !dirty || !demo.editable;
     save.classList.toggle("dirty", dirty);
-    menuSave.disabled = save.disabled;
-    menuSave.classList.toggle("dirty", dirty);
     if (settingsApply) { settingsApply.disabled = save.disabled; settingsApply.classList.toggle("dirty", dirty); }
   };
   const markDirty = () => { stop(); syncDirty(); renderSlots(); };
@@ -551,7 +602,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         loadedSketches.set(sketch.id, sketch);
         if (item.sketchId !== sketch.id) { delete item.keyframes; selectedKeyframe = null; }
         sidebarMode = "selection";
-        selectedSketchId = item.id;
         item.sketchId = sketch.id;
         names.set(sketch.id, sketch.title);
         sketchSummaries.set(sketch.id, sketch);
@@ -574,26 +624,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     demo.items.push(item);
     selected = demo.items.length - 1;
     sidebarMode = "selection";
-    selectedSketchId = item.id;
     selectedKeyframe = null;
     markDirty();
     renderSlots();
     pick(item);
   };
   if (demo.editable) timeline.toolbar.append(add);
-  for (let index = 0; index < DEMO_AUDIO_TRACK_COUNT; index++) {
-    const addAudio = document.createElement("button");
-    addAudio.className = "demo-add";
-    addAudio.textContent = "+ Add audio";
-    addAudio.setAttribute("aria-label", index === 0 ? "+ Add audio" : `+ Add audio ${index + 1}`);
-    addAudio.onclick = () => {
-      selectedAudio = index;
-      sidebarMode = "audio";
-      if (!readAudio()) { writeAudio(audioSettings(null)); markDirty(); }
-      else { stop(); renderSlots(); }
-    };
-    if (demo.editable) timeline.audioToolbars[index].append(addAudio);
-  }
 
   function syncSidebar() {
     if (sidebarMode === "audio") {
@@ -615,6 +651,9 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         disabled: !demo.editable,
         inlineSettings: true,
         expanded: true,
+        collapsible: false,
+        allowMicrophone: false,
+        advancedBeatSettings: true,
       });
       audioSelector = selector;
       const remove = document.createElement("button");
@@ -624,23 +663,33 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       selectionDetails.replaceChildren(heading, selector.element, remove);
       return;
     }
-    const item = demo.items.find(item => item.id === (selectedKeyframe?.itemId ?? selectedSketchId));
+    const item = demo.items[selected];
     if (!item) sidebarMode = "demo";
     const showSelection = sidebarMode === "selection" && !!item;
     demoSettings.hidden = showSelection;
     selectionDetails.hidden = !showSelection;
     const headingLabel = document.getElementById("code-sketch-label")!;
-    headingLabel.textContent = showSelection ? selectedKeyframe ? "keyframe" : "sketch" : "demo settings";
+    headingLabel.textContent = showSelection ? selectedKeyframe?.itemId === item?.id ? "keyframe" : "sketch" : "demo settings";
     if (!showSelection || !item) return;
     const index = demo.items.indexOf(item);
     const source = item.sketchId ? sketchSummaries.get(item.sketchId) : null;
     const title = item.sketchId ? source?.title ?? names.get(item.sketchId) ?? "Unavailable sketch" : "Empty sketch slot";
-    const selection = selectedKeyframe;
+    const selection = selectedKeyframe?.itemId === item.id ? selectedKeyframe : null;
     const frame = selection ? item.keyframes?.[selection.key]?.find(frame => frame.id === selection.id) : null;
     const available = !publicToken && !!item.sketchId && (!loadedSketches.has(item.sketchId) || loadedSketches.get(item.sketchId) !== null);
-    const signature = JSON.stringify([item.id, index, item.sketchId, title, source?.shortId, available, duration(item), item.fadeInDuration, item.fadeOutDuration, selection?.key, frame]);
-    if (signature === sidebarSelectionKey) return;
+    const signature = JSON.stringify([item.id, index, item.sketchId, title, source?.shortId, source?.thumbnailUrl, available, selection?.key, frame]);
+    if (signature === sidebarSelectionKey && sidebarItem === item) {
+      for (const input of selectionDetails.querySelectorAll<HTMLInputElement>("input[data-demo-duration], input[data-demo-fade]")) {
+        input.disabled = !demo.editable || playing || !!preparing;
+        if (input === document.activeElement) continue;
+        const field = input.dataset.demoFade as "fadeInDuration" | "fadeOutDuration" | undefined;
+        input.value = field ? invalidFades.get(JSON.stringify([item.id, field])) ?? String(item[field] ?? 0) : invalidDurations.get(item.id) ?? (item.duration === null ? "" : String(item.duration));
+        if (!field) input.placeholder = String(demo.defaultDuration);
+      }
+      return;
+    }
     sidebarSelectionKey = signature;
+    sidebarItem = item;
     selectionDetails.replaceChildren();
     selectionDetails.classList.toggle("demo-sketch-selected", !frame);
     const details = document.createElement("div");
@@ -660,7 +709,17 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       row.append(label, text);
       return row;
     };
-    details.append(heading, description);
+    if (frame) details.append(heading);
+    if (!frame && source?.thumbnailUrl) {
+      const thumbnail = document.createElement("img");
+      thumbnail.className = "code-sketch-thumbnail demo-sketch-thumbnail";
+      thumbnail.src = source.thumbnailUrl;
+      thumbnail.alt = title;
+      thumbnail.loading = "lazy";
+      thumbnail.onerror = () => thumbnail.remove();
+      details.append(thumbnail);
+    }
+    if (frame) details.append(description);
     if (frame && selection) {
       details.append(
         info("uniform", selection.key),
@@ -669,11 +728,29 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         info("interpolation", frame.interpolation),
       );
     } else {
-      details.append(
-        info("duration", `${duration(item)} s`),
-        info("fade in", `${item.fadeInDuration ?? 0} s`),
-        info("fade out", `${item.fadeOutDuration ?? 0} s`),
-      );
+      const label = document.createElement("label");
+      label.className = "code-sketch-row";
+      const seconds = document.createElement("input");
+      seconds.className = "code-sketch-input";
+      seconds.type = "number";
+      seconds.min = "0.25";
+      seconds.step = "any";
+      seconds.dataset.demoDuration = "true";
+      seconds.setAttribute("aria-label", "Sketch duration (seconds)");
+      seconds.placeholder = String(demo.defaultDuration);
+      seconds.value = invalidDurations.get(item.id) ?? (item.duration === null ? "" : String(item.duration));
+      seconds.disabled = !demo.editable || playing || !!preparing;
+      seconds.oninput = () => {
+        if (!seconds.validity.valid || (seconds.value !== "" && (!Number.isFinite(seconds.valueAsNumber) || seconds.valueAsNumber < 0.25))) invalidDurations.set(item.id, seconds.value);
+        else { invalidDurations.delete(item.id); item.duration = seconds.value === "" ? null : seconds.valueAsNumber; }
+        stop();
+        syncDirty();
+        timeline.render();
+        updateTime(currentTime);
+      };
+      seconds.onchange = () => { if (invalidDurations.has(item.id)) seconds.reportValidity(); };
+      label.append("Duration (s) ", seconds);
+      details.append(label, fadeControl("fadeInDuration", item.id, () => item), fadeControl("fadeOutDuration", item.id, () => item));
     }
     const edit = document.createElement("button");
     edit.type = "button";
@@ -686,9 +763,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     else {
       const action = document.createElement("div");
       action.className = "demo-edit-sketch";
-      const note = document.createElement("p");
-      note.textContent = "Refresh this page to see any changes.";
-      action.append(edit, note);
+      action.append(edit);
       selectionDetails.append(action);
     }
   }
@@ -699,7 +774,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     add.disabled = playing || !!preparing;
     fitSketch.disabled = !demo.items.length;
     exportVideo.disabled = !demo.items.length || !!preparing || loading || exporting;
-    const item = demo.items.find(item => item.id === (selectedKeyframe?.itemId ?? selectedSketchId));
+    const item = selectedKeyframe ? demo.items.find(item => item.id === selectedKeyframe.itemId) : demo.items[selected];
     if (!item) return;
     const index = demo.items.indexOf(item);
     const slot = document.createElement("div");
@@ -759,35 +834,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       button.textContent = "Replace Sketch";
       button.title = item.sketchId ? names.get(item.sketchId) ?? "Unavailable sketch" : "Empty slot";
       button.onclick = () => demo.editable && !playing ? pick(item) : void preview(index);
-      const seconds = document.createElement("input");
-      seconds.type = "number";
-      seconds.min = "0.25";
-      seconds.step = "any";
-      seconds.placeholder = String(demo.defaultDuration);
-      seconds.value = invalidDurations.get(item.id) ?? (item.duration === null ? "" : String(item.duration));
-      seconds.setAttribute("aria-label", `Slot ${index + 1} duration in seconds; empty uses demo default`);
-      seconds.disabled = !demo.editable || playing || !!preparing;
-      seconds.oninput = () => {
-        if (!seconds.validity.valid || (seconds.value !== "" && (!Number.isFinite(seconds.valueAsNumber) || seconds.valueAsNumber < 0.25))) invalidDurations.set(item.id, seconds.value);
-        else {
-          invalidDurations.delete(item.id);
-          item.duration = seconds.value === "" ? null : seconds.valueAsNumber;
-        }
-        stop();
-        syncDirty();
-        timeline.render();
-        updateTime(currentTime);
-      };
-      seconds.onchange = () => { if (invalidDurations.has(item.id)) seconds.reportValidity(); };
-      const durationLabel = document.createElement("label");
-      durationLabel.append("Duration ", seconds);
-      slot.append(durationLabel, fadeControl("fadeInDuration", item.id, () => item), fadeControl("fadeOutDuration", item.id, () => item), button);
+      slot.append(button);
       if (demo.editable) {
         const remove = document.createElement("button");
         remove.textContent = "Remove";
         remove.onclick = () => {
           demo.items.splice(index, 1);
-          selectedSketchId = null;
           markDirty();
           void preview(Math.min(index, demo.items.length - 1));
         };
@@ -835,7 +887,8 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       updateTime(currentTime);
     };
     input.onchange = () => { if (invalidFades.has(key)) input.reportValidity(); };
-    if (itemId === null) { label.className = "code-sketch-row"; input.className = "code-sketch-input"; }
+    label.className = "code-sketch-row";
+    input.className = "code-sketch-input";
     label.append(`${name} (s) `, input);
     return label;
   }
@@ -901,7 +954,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (!demo.editable || !demo.items[index] || loading || preparing || exporting || !edits.length) return;
       selected = index;
       sidebarMode = "selection";
-      selectedSketchId = null;
       const item = demo.items[selected];
       const offset = demo.items.slice(0, selected).reduce((sum, clip) => sum + duration(clip), 0);
       const time = Math.round(Math.max(0, Math.min(duration(item), currentTime - offset)) * 1000) / 1000;
@@ -954,12 +1006,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (invalidDefaultDuration !== null) { settings.click(); defaultDurationInput?.reportValidity(); return; }
       if (invalidDurations.size) {
         status.textContent = "Correct the invalid clip duration before saving";
-        slots.querySelector<HTMLInputElement>("input[type=number]")?.reportValidity();
+        sidebar.querySelector<HTMLInputElement>("input[data-demo-duration]:invalid")?.reportValidity();
         return;
       }
       if (invalidFades.size) {
         status.textContent = "Correct the invalid fade duration before saving";
-        panel.querySelector<HTMLInputElement>("input[data-demo-fade]:invalid")?.reportValidity();
+        (panel.querySelector<HTMLInputElement>("input[data-demo-fade]:invalid") ?? sidebar.querySelector<HTMLInputElement>("input[data-demo-fade]:invalid"))?.reportValidity();
         return;
       }
       const submitted = demoDraft(demo);
@@ -1122,7 +1174,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       fieldHistoryGroup = null;
       selectedKeyframe = null;
       sidebarSelectionKey = "";
-      if (!demo.items.some(item => item.id === selectedSketchId)) selectedSketchId = null;
       timeline.clearSelection(false);
       if (sidebarMode === "demo") settings.click();
       syncDirty();
@@ -1173,7 +1224,62 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     syncDirty();
     if (dirty && !navigatingAway) { event.preventDefault(); event.returnValue = ""; }
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { host.flushUniforms(); syncDirty(); } });
+  let sourcesReady = false;
+  let refreshDisposed = false;
+  let refreshingSources = false;
+  let refreshTimer = 0;
+  const sourceSignature = (source: Online.SketchPackage | null | undefined) => source ? JSON.stringify([source.revisionId, source.shader, source.tweaks, source.title, source.thumbnailUrl]) : "";
+  const refreshSources = async () => {
+    refreshTimer = 0;
+    if (refreshDisposed || document.hidden || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
+    if (!sourcesReady || refreshingSources || saving || exporting || preparing || loading || timeline.interacting || document.querySelector("dialog[open]")) {
+      refreshTimer = window.setTimeout(() => { void refreshSources().catch(report); }, 500);
+      return;
+    }
+    refreshingSources = true;
+    try {
+      const ids = [...new Set(demo.items.flatMap(item => item.sketchId ? [item.sketchId] : []))];
+      const previous = new Map(ids.map(id => [id, loadedSketches.get(id)]));
+      const results = await Promise.allSettled(ids.map(id => Online.loadSketch(id, undefined, { cache: "no-store" })));
+      if (refreshDisposed || document.hidden) return;
+      if (saving || exporting || preparing || loading || timeline.interacting || document.querySelector("dialog[open]")) { requestSourceRefresh(); return; }
+      const changes: Array<[string, Online.SketchPackage | null]> = [];
+      results.forEach((result, index) => {
+        const id = ids[index];
+        if (!demo.items.some(item => item.sketchId === id) || loadedSketches.get(id) !== previous.get(id)) return;
+        if (result.status === "rejected" && !(result.reason instanceof Error && result.reason.message === "Sketch not found")) return;
+        const source = result.status === "fulfilled" ? result.value : null;
+        if (sourceSignature(source) !== sourceSignature(previous.get(id))) changes.push([id, source]);
+      });
+      if (!changes.length) return;
+      host.flushUniforms();
+      stop();
+      for (const [id, source] of changes) {
+        loadedSketches.set(id, source);
+        if (source) { names.set(id, source.title); sketchSummaries.set(id, source); }
+        else { names.delete(id); sketchSummaries.delete(id); }
+      }
+      sidebarSelectionKey = "";
+      await seek(currentTime, selected >= 0 && selected < demo.items.length ? selected : undefined);
+    } finally { refreshingSources = false; }
+  };
+  const requestSourceRefresh = () => {
+    if (refreshDisposed || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
+    window.clearTimeout(refreshTimer);
+    refreshTimer = window.setTimeout(() => { void refreshSources().catch(report); }, 150);
+  };
+  const onDemoVisibility = () => {
+    if (document.hidden) { host.flushUniforms(); syncDirty(); }
+    else requestSourceRefresh();
+  };
+  window.addEventListener("focus", requestSourceRefresh);
+  document.addEventListener("visibilitychange", onDemoVisibility);
+  window.addEventListener("pagehide", () => {
+    refreshDisposed = true;
+    window.clearTimeout(refreshTimer);
+    window.removeEventListener("focus", requestSourceRefresh);
+    document.removeEventListener("visibilitychange", onDemoVisibility);
+  }, { once: true });
   let recovered = false;
   if (pendingDraft && draftStore) {
     const snapshot = pendingDraft.snapshot;
@@ -1196,6 +1302,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   renderSlots();
   settings.click();
   await preview(demo.items.length ? 0 : -1);
+  sourcesReady = true;
   if (new URLSearchParams(location.search).has("kiosk")) await togglePlaying();
   if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }

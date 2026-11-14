@@ -13,6 +13,7 @@ export class DemoAudio {
   constructor(readonly uniformName: string, private readonly waveformChanged: () => void = () => {}) {}
 
   sync(settings: AudioSettings | null, time: number, playing: boolean, fade: number): void {
+    if (settings?.source === "microphone") settings = null;
     this.time = time;
     const refresh = getTextureUrlRefresh(this.uniformName);
     if ((this.source?.key ?? null) !== (settings?.source || null) || refresh !== this.refresh) {

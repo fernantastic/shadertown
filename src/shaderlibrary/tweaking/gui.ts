@@ -1,4 +1,5 @@
 import { debugToolsEnabled } from "../Debug";
+import { demoKeyframeKeys } from "../demoUniforms";
 import { KEY_CODES, keyConstant } from "../Interaction";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import type { Target } from "../thirdparty/tweaks/tweaks/gui";
@@ -246,8 +247,9 @@ export function renderPanel(tweaks: Tweaking): void {
 
   GUI.BeginScrollSection("tweaks_scroll");
   if (showValues) {
-    renderRandomControls(tweaks);
-    const uniformNamespace = (tweaks.valuesGroup?.nameSpace ?? {}) as Record<string, any>;
+    const group = visibleValuesGroup(tweaks);
+    renderRandomControls(tweaks, group);
+    const uniformNamespace = (group?.nameSpace ?? {}) as Record<string, any>;
     const hasUniforms = Object.values(uniformNamespace).some((prop) => prop?.used !== false);
     if (!hasUniforms) {
       GUI.Label(debugTools ? "No uniforms in this shader. Add a uniform in the code." : "No uniforms in this shader.");
@@ -255,7 +257,7 @@ export function renderPanel(tweaks: Tweaking): void {
         document.getElementById("code-editor-button")?.click();
       }
     } else {
-      renderFolders(tweaks.valuesGroup, tweaks.valueFolders);
+      renderFolders(group, group === tweaks.valuesGroup ? tweaks.valueFolders : tweaks.valueFolders.filter(folder => group.hasKeys(folder)));
     }
   }
   if (showPasses) renderFolders(tweaks.passesGroup, tweaks.passFolders);
@@ -989,15 +991,30 @@ export function renderPresetsGroup(tweaks: Tweaking): void {
   rememberSelection(tweaks);
 }
 
-function renderRandomControls(tweaks: Tweaking): void {
-  const hasUniforms = Object.values((tweaks.valuesGroup?.nameSpace ?? {}) as Record<string, any>)
+const demoValueGroups = new WeakMap<TweakGroup, { supported: ReadonlySet<string> | undefined; visible: TweakGroup }>();
+
+function visibleValuesGroup(tweaks: Tweaking): TweakGroup {
+  const group = tweaks.valuesGroup;
+  if (!document.body.classList.contains("demo-editor")) return group;
+  const supported = demoKeyframeKeys(group);
+  const cached = demoValueGroups.get(group);
+  if (cached && cached.supported === supported) return cached.visible;
+  const visible = Object.create(group) as TweakGroup;
+  visible.keys = group.keys.filter(key => supported?.has(key));
+  visible.nameSpace = Object.fromEntries(visible.keys.map(key => [key, group.nameSpace[key]]));
+  demoValueGroups.set(group, { supported, visible });
+  return visible;
+}
+
+function renderRandomControls(tweaks: Tweaking, group = tweaks.valuesGroup): void {
+  const hasUniforms = Object.values((group?.nameSpace ?? {}) as Record<string, any>)
     .some((prop) => prop?.used !== false);
   GUI.BeginGroup("random_bar_values", "div.row");
   if (GUI.ButtonInput(hasUniforms ? "<{restart}>Randomize::width_2" : "<{restart}>Randomize::width_2[disabled]") && hasUniforms) {
-    randomizeGroup(tweaks.valuesGroup, tweaks.lockedKeys);
+    randomizeGroup(group, tweaks.lockedKeys);
   }
   if (GUI.ButtonInput(hasUniforms ? "<{stagger}>Mutate::width_2" : "<{stagger}>Mutate::width_2[disabled]") && hasUniforms) {
-    mutateGroup(tweaks.valuesGroup, tweaks.lockedKeys);
+    mutateGroup(group, tweaks.lockedKeys);
   }
   if (GUI.ButtonInput(`<{lock}>::${tweaks.lockMode ? ".lock-on" : ""}.lock-mode-btn.width_1`)) {
     tweaks.lockMode = !tweaks.lockMode;

@@ -2319,6 +2319,10 @@ body.online-readonly #code-save-sketch {
     min-height: 0;
 }
 
+#demo-panel .demo-header {
+    flex: none;
+}
+
 #demo-panel .code-header-row {
     justify-content: flex-start;
     flex: none;
@@ -2343,11 +2347,25 @@ body.online-readonly #code-save-sketch {
     padding-left: var(--control-margin);
 }
 
-.demo-timeline-body {
+.demo-timeline-body,
+.demo-timeline-header {
     display: grid;
     grid-template-columns: var(--demo-track-label-width) minmax(0, 1fr) max-content;
     flex: none;
     min-width: 0;
+}
+
+.demo-timeline-header {
+    grid-template-columns: var(--demo-track-label-width) minmax(0, 1fr) var(--demo-track-actions-width);
+    overflow: hidden;
+    scrollbar-gutter: stable;
+}
+
+.demo-ruler-scroll {
+    min-width: 0;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
 }
 
 .demo-track-actions {
@@ -2358,7 +2376,18 @@ body.online-readonly #code-save-sketch {
 .demo-audio-toolbar {
     display: flex;
     align-items: center;
-    height: var(--demo-keyframe-row-height);
+    height: var(--demo-audio-row-height);
+}
+
+.demo-keyframe-label.demo-audio-label {
+    height: var(--demo-audio-row-height);
+}
+
+.demo-audio-add-content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
 }
 
 .shared-audio-control,
@@ -2430,6 +2459,11 @@ body.demo-editor #code-sketch-view {
     text-align: center;
 }
 
+.demo-sketch-thumbnail {
+    width: 100%;
+    height: var(--demo-sketch-thumbnail-height);
+}
+
 .demo-edit-sketch > p {
     position: absolute;
     top: 100%;
@@ -2444,7 +2478,7 @@ body.demo-editor #code-sketch-view {
 
 #demo-panel .demo-track-toolbar {
     display: flex;
-    margin-top: calc(var(--demo-ruler-height) + var(--demo-keyframe-row-height));
+    margin-top: var(--demo-keyframe-row-height);
     height: calc(var(--demo-track-height) - var(--demo-ruler-height));
     align-items: center;
 }
@@ -2452,6 +2486,18 @@ body.demo-editor #code-sketch-view {
 #demo-panel .demo-add {
     flex: none;
     height: var(--header-height);
+}
+
+#demo-panel .demo-track-toolbar .demo-add {
+    height: 100%;
+    margin-block: 0;
+}
+
+#demo-panel .demo-add-sketch-end-button {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    white-space: normal;
 }
 
 #demo-panel .demo-status {
@@ -2473,7 +2519,8 @@ body.demo-editor #code-sketch-view {
     user-select: none;
 }
 
-.demo-timeline {
+.demo-timeline,
+.demo-ruler {
     display: block;
     overflow: hidden;
 }
@@ -2501,8 +2548,7 @@ body.demo-editor #code-sketch-view {
 }
 
 #demo-panel .demo-fade-label {
-    padding-top: var(--demo-ruler-height);
-    height: calc(var(--demo-ruler-height) + var(--demo-keyframe-row-height));
+    height: var(--demo-keyframe-row-height);
     flex: none;
 }
 
@@ -2544,6 +2590,10 @@ body.demo-editor #code-sketch-view {
 
 body.demo-editor #timeline-panel,
 body.demo-editor #timeline-panel-resize-handle {
+    display: none;
+}
+
+body.demo-editor:not(.kiosk) #timecontrols-panel {
     display: none;
 }
 

@@ -185,10 +185,14 @@ main.docs-page {
 :root {
     --demo-height: 240px;
     --demo-track-label-width: 80px;
+    --demo-track-actions-width: 0px;
     --demo-track-height: 140px;
+    --demo-add-sketch-width: 88px;
     --demo-edit-sketch-scale: 2;
+    --demo-sketch-thumbnail-height: 120px;
     --demo-ruler-height: 28px;
     --demo-keyframe-row-height: var(--header-height);
+    --demo-audio-row-height: calc(var(--demo-keyframe-row-height) * 2);
     --demo-selection-height: var(--header-height);
     --demo-duration-width: 6rem;
     --demo-keyframe-hit-width: 24px;

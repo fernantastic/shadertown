@@ -32,6 +32,7 @@
  */
 
 import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
+import { demoKeyframeKeys } from "../demoUniforms";
 import { isRuntimeKey } from "./experiment";
 import { SnapshotTimeline } from "./timeline/SnapshotTimeline";
 import { allKeys } from "../utils/textures";
@@ -108,8 +109,10 @@ function forEachTargetable(
   fn: (prop: any, key: string) => boolean,
 ): number {
   const ns = group.nameSpace as NS;
+  const supported = demoKeyframeKeys(group);
   let changed = 0;
   for (const key in ns) {
+    if (supported && !supported.has(key)) continue;
     if (!isTargetable(ns, key, locked)) continue;
     if (!fn(ns[key], key)) continue;
     SnapshotTimeline.markUserEdit(key);

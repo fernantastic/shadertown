@@ -3196,7 +3196,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       const handle = document.getElementById("code-panel-resize-handle");
       panel?.classList.add("visible");
       handle?.classList.add("visible");
-      if (panel && handle) setupCodePanelResize(panel, handle);
+      if (panel && handle) {
+        panel.after(handle);
+        setupCodePanelResize(panel, handle);
+      }
     } else await setupCodePanel(
       {
           intellisenseEnabled,
@@ -3925,9 +3928,35 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               nextIndices.push(entryIndex);
               progress(index + 1, sources.length);
             }
-            indices.splice(0, indices.length, ...nextIndices);
+            const added = entries.length !== initialCount;
+            const used = new Set(nextIndices);
+            const remap = new Map<number, number>();
+            const retained = entries.filter((_, index) => {
+              if (!used.has(index)) return false;
+              remap.set(index, remap.size);
+              return true;
+            });
+            if (active >= 0 && !used.has(active)) {
+              cancelAnimationFrame(rafId);
+              rafId = 0;
+              setPreview(null);
+              activeExperiment = null;
+              activeExperimentId = null;
+              discardRuntimeSketch();
+              shaderCanvas = retained[0]?.canvas ?? freshCanvas();
+            }
+            active = remap.get(active) ?? -1;
+            for (const [index, entry] of entries.entries()) if (!used.has(index)) {
+              entry.canvas.pauseUrlMedia();
+              entry.experiment.destroy();
+              entry.canvas.dispose();
+            }
+            entries.splice(0, entries.length, ...retained);
+            byId.clear();
+            entries.forEach((entry, index) => byId.set(`${entry.source.id}:${entry.source.revisionId}`, index));
+            indices.splice(0, indices.length, ...nextIndices.map(index => remap.get(index)!));
             activeSlot = -1;
-            if (entries.length !== initialCount) rafId = 0;
+            if (added) rafId = 0;
           } catch (cause) {
             cancelAnimationFrame(rafId);
             for (const entry of entries.splice(initialCount)) {

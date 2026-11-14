@@ -7,6 +7,7 @@ export function createAudioSettingsFields(
   change: (settings: AudioSettings) => void,
   normalize = audioSettings,
   sampleRate = audioSampleRate,
+  advancedBeatSettings = false,
 ): HTMLElement {
     const settings = document.createElement("div");
     settings.className = "popup-settings";
@@ -103,6 +104,13 @@ export function createAudioSettingsFields(
       bpm.value = String(read().bpm);
       delay.value = String(read().bpm_samples_delay);
     });
+    if (advancedBeatSettings) {
+      const advanced = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Advanced";
+      advanced.append(summary, settings.querySelector('[data-audio-setting="bpm"]')!, settings.querySelector('[data-audio-setting="delay"]')!, seconds);
+      settings.append(advanced);
+    }
     return settings;
 }
 

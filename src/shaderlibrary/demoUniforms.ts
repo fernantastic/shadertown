@@ -2,6 +2,12 @@ import type { DemoItem, DemoKeyframe, DemoUniformValue } from "../online";
 import type { TweakGroup } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { UniformParser } from "./UniformParser";
 
+const keyframeKeys = new WeakMap<TweakGroup, ReadonlySet<string>>();
+
+export function demoKeyframeKeys(group: TweakGroup): ReadonlySet<string> | undefined {
+  return keyframeKeys.get(group) ?? keyframeKeys.get(Object.getPrototypeOf(group));
+}
+
 export function sampleDemoUniform(frames: DemoKeyframe[], time: number): DemoUniformValue | undefined {
   if (!frames.length) return undefined;
   const exact = frames.find(frame => Math.abs(frame.time - time) < 0.0005);
@@ -50,6 +56,7 @@ export class DemoUniforms {
         if (/^(int|ivec|uint|uvec)/.test(meta.type)) this.integers.add(key);
       }
     }
+    keyframeKeys.set(group, new Set(this.baseline.keys()));
   }
 
   private supported(value: unknown): value is DemoUniformValue {

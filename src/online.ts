@@ -166,9 +166,9 @@ export async function deleteRoom(roomId: string): Promise<void> {
   await responseJson(await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "DELETE" }));
 }
 
-export async function loadSketch(id: string, revisionId?: string): Promise<SketchPackage> {
+export async function loadSketch(id: string, revisionId?: string, options?: RequestInit): Promise<SketchPackage> {
   const query = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : "";
-  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}${query}`);
+  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}${query}`, options);
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
 }
 

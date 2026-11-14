@@ -34,6 +34,10 @@ interface DemoPointer {
 
 export class DemoTimeline {
   readonly container = document.createElement("div");
+  readonly header = document.createElement("div");
+  private readonly rulerScroll = document.createElement("div");
+  private readonly rulerSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  private readonly actions = document.createElement("div");
   readonly row = document.createElement("div");
   readonly toolbar = document.createElement("div");
   readonly audioToolbar = document.createElement("div");
@@ -53,6 +57,7 @@ export class DemoTimeline {
   private playhead: SVGLineElement | null = null;
   private tip: SVGPathElement | null = null;
   private ruler: SVGGElement | null = null;
+  private rulerPlayhead: SVGLineElement | null = null;
   private pixelsPerSecond = 48;
   private fitting = true;
   private fittedItemId: string | null = null;
@@ -75,6 +80,8 @@ export class DemoTimeline {
     audioLoop(index: number): boolean;
     audioSelected(index: number): boolean;
     selectAudio(index: number): void;
+    addAudio(index: number): void;
+    addSketch(): void;
     editable(): boolean;
     beginEdit(): boolean;
     moveKeyframes(frames: FrameSelection[], delta: number, clone: boolean): string[];
@@ -90,6 +97,11 @@ export class DemoTimeline {
     assign(item: DemoItem): void;
   }) {
     this.container.className = "demo-timeline-body";
+    this.header.className = "demo-timeline-header";
+    this.rulerScroll.className = "demo-ruler-scroll";
+    this.rulerSvg.classList.add("demo-ruler");
+    this.rulerScroll.append(this.rulerSvg);
+    this.header.append(document.createElement("div"), this.rulerScroll, document.createElement("div"));
     this.row.className = "demo-track-row";
     this.toolbar.className = "demo-track-toolbar";
     this.toolbar.setAttribute("role", "toolbar");
@@ -110,22 +122,15 @@ export class DemoTimeline {
       this.audioLabel.append(label);
       this.audioToolbars[index].className = "demo-audio-toolbar";
     }
-    const actions = document.createElement("div");
-    actions.className = "demo-track-actions";
-    actions.append(this.toolbar, this.keyframeActions, ...this.audioToolbars);
+    this.actions.className = "demo-track-actions";
+    this.actions.append(this.toolbar, this.keyframeActions, ...this.audioToolbars);
     this.row.append(this.fadeLabel, this.heading, this.keyframeLabels, this.audioLabel);
-    this.container.append(this.row, this.scroll, actions);
+    this.container.append(this.row, this.scroll, this.actions);
     this.scroll.tabIndex = 0;
-    this.container.addEventListener("wheel", event => {
-      if (this.pointer || this.total <= 0 || event.deltaY === 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.scroll.clientHeight : 1);
-      const x = Math.max(0, Math.min(this.scroll.clientWidth, event.clientX - this.scroll.getBoundingClientRect().left));
-      this.zoomAt(Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.003), x);
-    }, { passive: false });
+    this.rulerScroll.addEventListener("wheel", event => this.zoomWheel(event), { passive: false });
+    this.rulerScroll.addEventListener("pointerdown", event => this.pointerDown(event));
     this.scroll.addEventListener("pointerdown", event => this.pointerDown(event));
-    this.scroll.addEventListener("scroll", () => this.refreshWaveforms());
+    this.scroll.addEventListener("scroll", () => { this.rulerScroll.scrollLeft = this.scroll.scrollLeft; this.refreshWaveforms(); });
     this.scroll.addEventListener("pointermove", event => this.pointerMove(event));
     this.scroll.addEventListener("pointerup", event => this.pointerUp(event));
     this.scroll.addEventListener("pointercancel", () => this.cancelPointer());
@@ -158,6 +163,7 @@ export class DemoTimeline {
   private pointerDown(event: PointerEvent): void {
     if (event.button !== 0 || this.pointer) return;
     const target = event.target as Element;
+    if (target.closest(".demo-audio-add-button, .demo-add-sketch-end-button")) return;
     const audioRow = target.closest<SVGGElement>(".demo-audio-row");
     if (audioRow) {
       event.preventDefault();
@@ -173,7 +179,7 @@ export class DemoTimeline {
     const item = this.options.items()[index] ?? null;
     const key = marker?.dataset.uniform ?? null;
     const frame = key && item ? item.keyframes?.[key]?.find(frame => frame.id === marker?.dataset.keyframeId) ?? null : null;
-    const ruler = event.clientY - this.svg.getBoundingClientRect().top < 28;
+    const ruler = !!target.closest(".demo-timeline-ruler");
     const head = Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8;
     const kind: DemoPointer["kind"] = fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip && !head ? "clip" : head ? "scrub" : "pan";
     const editable = (kind === "select" || !!item || !!fadeHandle) && ["keyframe", "resize", "clip", "fade-in", "fade-out", "select"].includes(kind) && this.options.editable() && this.options.beginEdit();
@@ -326,6 +332,15 @@ export class DemoTimeline {
     this.render();
   }
 
+  zoomWheel(event: WheelEvent): void {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.pointer || this.total <= 0 || event.deltaY === 0) return;
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.scroll.clientHeight : 1);
+    const x = Math.max(0, Math.min(this.scroll.clientWidth, event.clientX - this.scroll.getBoundingClientRect().left));
+    this.zoomAt(Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.003), x);
+  }
+
   zoomAt(factor: number, x = this.scroll.clientWidth / 2): void {
     const time = (this.scroll.scrollLeft + x) / this.pixelsPerSecond;
     this.zoom(Math.max(0.1, Math.min(10000, this.pixelsPerSecond * factor)));
@@ -343,6 +358,7 @@ export class DemoTimeline {
   private pointerUp(event: PointerEvent): void {
     const p = this.pointer;
     if (!p || p.id !== event.pointerId) return;
+    if (p.kind === "scrub") { p.shift = event.shiftKey; this.scrub(event.clientX); }
     cancelAnimationFrame(this.dragFrame);
     this.dragFrame = 0;
     this.pointer = null;
@@ -433,6 +449,13 @@ export class DemoTimeline {
       const waveform = this.options.audioWaveform(index);
       const rect = row.querySelector("rect")!;
       const path = row.querySelector("path")!;
+      const add = row.querySelector("foreignObject");
+      if (add) {
+        const start = Math.max(left, Number(rect.getAttribute("x")));
+        const end = Math.min(left + this.scroll.clientWidth, Number(rect.getAttribute("x")) + Number(rect.getAttribute("width")));
+        add.setAttribute("x", String(start));
+        add.setAttribute("width", String(Math.max(0, end - start)));
+      }
       const data = waveform ? demoWaveformPath(waveform, left, right, this.pixelsPerSecond, Number(rect.getAttribute("y")), Number(rect.getAttribute("height")), this.options.audioLoop(index)) : "";
       if (path.getAttribute("d") !== data) path.setAttribute("d", data);
     }
@@ -443,9 +466,12 @@ export class DemoTimeline {
     const x = this.currentTime * this.pixelsPerSecond;
     this.playhead?.setAttribute("x1", String(x));
     this.playhead?.setAttribute("x2", String(x));
+    this.rulerPlayhead?.setAttribute("x1", String(x));
+    this.rulerPlayhead?.setAttribute("x2", String(x));
     this.tip?.setAttribute("transform", `translate(${x} 0)`);
     this.ruler?.setAttribute("aria-valuenow", this.currentTime.toFixed(2));
     if (this.options.playing() && (x < this.scroll.scrollLeft || x > this.scroll.scrollLeft + this.scroll.clientWidth)) this.scroll.scrollLeft = Math.max(0, x - this.scroll.clientWidth / 3);
+    this.rulerScroll.scrollLeft = this.scroll.scrollLeft;
   }
 
   private element<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string, string | number>, parent: SVGElement = this.svg): SVGElementTagNameMap[K] {
@@ -485,12 +511,13 @@ export class DemoTimeline {
     this.scroll.classList.toggle("demo-dragging", dragging);
     this.scroll.classList.toggle("demo-editable", this.options.editable());
     const fittedIndex = this.fittedItemId ? items.findIndex(item => item.id === this.fittedItemId) : -1;
+    const addWidth = this.options.editable() ? parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-add-sketch-width")) : 0;
     if (this.fittedItemId && fittedIndex < 0) { this.fittedItemId = null; this.fitting = true; }
     if (!this.pointer && fittedIndex >= 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.options.duration(items[fittedIndex]));
-    if (!this.pointer && this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.total);
-    const width = Math.max(this.scroll.clientWidth, this.total * this.pixelsPerSecond, 1);
-    const keys = [...new Set(items.flatMap(item => Object.entries(item.keyframes ?? {}).filter(([, frames]) => frames.length).map(([key]) => key)))].sort();
-    const rows = keys.length ? keys : [""];
+    if (!this.pointer && this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - addWidth - 1) / this.total);
+    const width = Math.max(this.scroll.clientWidth, this.total * this.pixelsPerSecond + addWidth, 1);
+    const clipRows = items.map(item => Object.entries(item.keyframes ?? {}).filter(([, frames]) => frames.length).map(([key]) => key).sort());
+    const rowCount = Math.max(0, ...clipRows.map(rows => rows.length));
     this.keyframeLabels.replaceChildren();
     this.keyframeActions.replaceChildren();
     const sketchFadeLabel = document.createElement("div");
@@ -500,11 +527,9 @@ export class DemoTimeline {
     const sketchFadeActions = document.createElement("div");
     sketchFadeActions.className = "demo-keyframe-label";
     this.keyframeActions.append(sketchFadeActions);
-    for (const key of rows) {
+    for (let row = 0; row < rowCount; row++) {
       const label = document.createElement("div");
       label.className = "demo-keyframe-label";
-      label.textContent = key ? key.split(" / ").pop() ?? key : "Keyframes";
-      label.title = key || "All uniform keyframes";
       this.keyframeLabels.append(label);
       const spacer = document.createElement("div");
       spacer.className = "demo-keyframe-label";
@@ -512,15 +537,20 @@ export class DemoTimeline {
     }
     const height = this.heading.getBoundingClientRect().height;
     const rowHeight = this.keyframeLabels.firstElementChild!.getBoundingClientRect().height;
-    const clipTop = 30 + rowHeight;
-    const clipBottom = 28 + rowHeight + height;
-    const audioTop = clipBottom + (rows.length + 1) * rowHeight;
-    const totalHeight = audioTop + DEMO_AUDIO_TRACK_COUNT * rowHeight;
+    const clipTop = 2 + rowHeight;
+    const clipBottom = rowHeight + height;
+    const audioTop = clipBottom + (rowCount + 1) * rowHeight;
+    const audioHeight = this.audioLabel.firstElementChild!.getBoundingClientRect().height;
+    const totalHeight = audioTop + DEMO_AUDIO_TRACK_COUNT * audioHeight;
     this.svg.replaceChildren();
+    this.rulerSvg.replaceChildren();
+    this.header.style.setProperty("--demo-track-actions-width", `${this.actions.getBoundingClientRect().width}px`);
     this.svg.dataset.pixelsPerSecond = String(this.pixelsPerSecond);
     this.svg.setAttribute("width", String(width));
     this.svg.setAttribute("height", String(totalHeight));
-    this.ruler = this.element("g", { role: "slider", tabindex: 0, "aria-label": "Scrub demo", "aria-valuemin": 0, "aria-valuemax": this.total, "aria-valuenow": this.currentTime });
+    this.rulerSvg.setAttribute("width", String(width));
+    this.rulerSvg.setAttribute("height", "28");
+    this.ruler = this.element("g", { class: "demo-timeline-ruler", role: "slider", tabindex: 0, "aria-label": "Scrub demo", "aria-valuemin": 0, "aria-valuemax": this.total, "aria-valuenow": this.currentTime }, this.rulerSvg);
     this.element("rect", { x: 0, y: 0, width, height: 28, fill: "var(--panel-color)" }, this.ruler);
     const step = Math.pow(10, Math.floor(Math.log10(Math.max(0.1, 70 / this.pixelsPerSecond))));
     const interval = step * (70 / this.pixelsPerSecond / step > 5 ? 10 : 70 / this.pixelsPerSecond / step > 2 ? 5 : 2);
@@ -531,8 +561,8 @@ export class DemoTimeline {
     }
     const fade = this.element("g", { class: "demo-fade-row" });
     const fadeWidth = this.total * this.pixelsPerSecond;
-    this.element("rect", { x: 0, y: 28, width: Math.max(0, fadeWidth), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, fade);
-    this.fadeHandles(fade, 0, 28, fadeWidth, rowHeight, this.total);
+    this.element("rect", { x: 0, y: 0, width: Math.max(0, fadeWidth), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, fade);
+    this.fadeHandles(fade, 0, 0, fadeWidth, rowHeight, this.total);
     let offset = 0;
     items.forEach((item, index) => {
       const x = offset * this.pixelsPerSecond;
@@ -566,16 +596,19 @@ export class DemoTimeline {
       this.element("rect", { x, y: clipBottom, width: Math.max(0, boxWidth - 2), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, sketchFade);
       this.fadeHandles(sketchFade, x, clipBottom, boxWidth, rowHeight, clipDuration, index);
       const keyframes = this.element("g", { class: "demo-clip-keyframes", "data-index": index });
-      rows.forEach((key, row) => {
+      const labelClip = this.element("clipPath", { id: `demo-keyframe-labels-${item.id}` }, defs);
+      this.element("rect", { x, y: clipBottom + rowHeight, width: Math.max(0, boxWidth - 2), height: clipRows[index].length * rowHeight }, labelClip);
+      clipRows[index].forEach((key, row) => {
         const y = clipBottom + (row + 1) * rowHeight;
         const lane = this.element("g", { class: "demo-keyframes-row", "data-uniform": key }, keyframes);
         this.element("rect", { x, y, width: Math.max(0, boxWidth - 2), height: rowHeight, fill: "var(--panel-color)", stroke: "var(--border-color)" }, lane);
+        this.element("text", { x: x + boxWidth / 2, y: y + rowHeight / 2, "text-anchor": "middle", "dominant-baseline": "middle", "clip-path": `url(#demo-keyframe-labels-${item.id})`, class: "demo-uniform-label tl-ruler-label" }, lane).textContent = key.split(" / ").pop() ?? key;
         const frameTime = (frame: DemoKeyframe) => {
           if (p?.kind === "resize" && p.item?.id === item.id && p.moved && p.editable && p.shift) return frame.time * p.value / p.originalValue;
           if (p?.kind === "keyframe" && p.moved && p.editable && p.frames.some(selected => selected.id === frame.id && selected.itemId === item.id)) return frame.time + p.value - p.originalValue;
           return frame.time;
         };
-        const entries = Object.entries(item.keyframes ?? {}).filter(([uniform]) => !key || uniform === key).flatMap(([uniform, frames]) => frames.filter(frame => frameTime(frame) <= clipDuration).map(frame => ({ key: uniform, frame })));
+        const entries = Object.entries(item.keyframes ?? {}).filter(([uniform]) => uniform === key).flatMap(([uniform, frames]) => frames.filter(frame => frameTime(frame) <= clipDuration).map(frame => ({ key: uniform, frame })));
         const times = [...new Set(entries.map(entry => frameTime(entry.frame)))].sort((a, b) => a - b);
         for (const [timeIndex, time] of times.entries()) {
           const coincident = entries.filter(entry => frameTime(entry.frame) === time);
@@ -611,10 +644,36 @@ export class DemoTimeline {
       });
       offset += clipDuration;
     });
+    if (addWidth > 0) {
+      const end = this.element("foreignObject", { x: this.total * this.pixelsPerSecond, y: clipTop, width: addWidth, height: height - 2 });
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "demo-add demo-add-sketch-end-button";
+      button.textContent = "+ Add sketch";
+      button.setAttribute("aria-label", "+ Add sketch at end");
+      button.disabled = this.options.playing();
+      button.onclick = event => { event.stopPropagation(); this.options.addSketch(); };
+      button.onkeydown = event => event.stopPropagation();
+      end.append(button);
+    }
     for (let index = 0; index < DEMO_AUDIO_TRACK_COUNT; index++) {
       const audio = this.element("g", { class: `demo-audio-row${this.options.audioSelected(index) ? " active" : ""}`, "data-audio-index": index, role: "button", tabindex: 0, "aria-label": index === 0 ? "Demo audio" : `Demo audio ${index + 1}` });
-      this.element("rect", { x: 0, y: audioTop + index * rowHeight, width: Math.max(this.total * this.pixelsPerSecond, 1), height: rowHeight, class: this.options.audioSource(index) ? "demo-audio-clip" : "demo-clip-box" }, audio);
+      this.element("rect", { x: 0, y: audioTop + index * audioHeight, width: Math.max(this.total * this.pixelsPerSecond, this.scroll.clientWidth, 1), height: audioHeight, class: this.options.audioSource(index) ? "demo-audio-clip" : "demo-clip-box" }, audio);
       this.element("path", { class: "demo-audio-waveform", "aria-hidden": "true" }, audio);
+      if (!this.options.audioSource(index) && this.options.editable()) {
+        const add = this.element("foreignObject", { x: 0, y: audioTop + index * audioHeight, width: this.scroll.clientWidth, height: audioHeight }, audio);
+        const content = document.createElement("div");
+        content.className = "demo-audio-add-content";
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "demo-add demo-audio-add-button";
+        button.textContent = "+ Add audio";
+        button.setAttribute("aria-label", index === 0 ? "+ Add audio" : `+ Add audio ${index + 1}`);
+        button.onclick = event => { event.stopPropagation(); this.options.addAudio(index); };
+        button.onkeydown = event => event.stopPropagation();
+        content.append(button);
+        add.append(content);
+      }
       audio.onkeydown = event => {
         if (event.key === "Enter") { event.preventDefault(); this.options.selectAudio(index); }
       };
@@ -638,7 +697,8 @@ export class DemoTimeline {
       this.element("text", { x: padding, y: rowHeight / 2, "dominant-baseline": "middle", class: "tl-ruler-label" }, hint).textContent = `${this.clipDuration(hovered).toFixed(2)} s`;
     }
     this.playhead = this.element("line", { x1: 0, x2: 0, y1: 0, y2: totalHeight, class: "demo-playhead" });
-    this.tip = this.element("path", { d: "M -5 0 L 5 0 L 0 7 Z", class: "demo-playhead-tip" });
+    this.rulerPlayhead = this.element("line", { x1: 0, x2: 0, y1: 14, y2: 28, class: "demo-playhead" }, this.rulerSvg);
+    this.tip = this.element("path", { d: "M -5 0 L 5 0 L 0 7 Z", class: "demo-playhead-tip" }, this.rulerSvg);
     if (!this.pointer && fittedIndex >= 0) this.scroll.scrollLeft = items.slice(0, fittedIndex).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
     this.update(this.currentTime);
     this.paintWaveforms();

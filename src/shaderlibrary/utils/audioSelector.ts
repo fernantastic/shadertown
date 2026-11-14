@@ -9,6 +9,9 @@ interface AudioSelectorOptions {
   disabled?: boolean;
   inlineSettings?: boolean;
   expanded?: boolean;
+  collapsible?: boolean;
+  allowMicrophone?: boolean;
+  advancedBeatSettings?: boolean;
   label?: string;
 }
 
@@ -16,7 +19,8 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   let options = initial;
   let open = initial.expanded ?? false;
   let source = options.read().source;
-  let tab = source === "microphone" ? "microphone" : source ? "url" : "library";
+  const sourceTab = (source: string) => source === "microphone" ? options.allowMicrophone === false ? "library" : "microphone" : source ? "url" : "library";
+  let tab = sourceTab(source);
   const element = document.createElement("div");
   element.className = "texture_picker audio_picker shared-audio-control";
   const button = (text: string, action: () => void) => {
@@ -27,10 +31,11 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     control.onclick = action;
     return control;
   };
-  const commit = (value: AudioSettings) => { options.change(value); update(); };
+  const commit = (value: AudioSettings) => { if (value.source === "microphone" && options.allowMicrophone === false) return; options.change(value); update(); };
   const name = document.createElement("span");
   name.className = "texture_name";
-  const menu = button("☰", () => { open = !open; update(); });
+  const toggleSource = () => { if (options.collapsible === false) return; open = !open; update(); };
+  const menu = button("☰", toggleSource);
   menu.setAttribute("aria-label", "Choose audio source");
   const settings = button("⚙", () => openAudioSettingsPopup(options.uniformName, () => options.read(), commit));
   settings.setAttribute("aria-label", "Audio settings");
@@ -40,7 +45,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   waveform.dataset.textureSelectorUniform = options.uniformName;
   waveform.setAttribute("role", "img");
   waveform.setAttribute("aria-label", "Audio waveform");
-  const preview = button("", () => { open = !open; update(); });
+  const preview = initial.collapsible === false ? document.createElement("div") : button("", toggleSource);
   preview.className = "texture_preview";
   preview.append(waveform);
   const actions = document.createElement("div");
@@ -62,6 +67,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   const tabs = document.createElement("div");
   tabs.className = "row texture_source_header";
   for (const [key, caption] of [["library", "Library"], ["microphone", "Microphone"], ["url", "URL"]]) {
+    if (key === "microphone" && initial.allowMicrophone === false) continue;
     const control = button(caption, () => {
       tab = key;
       if (key === "microphone") commit({ ...options.read(), source: key });
@@ -101,20 +107,24 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   const microphone = button("Ask for microphone", () => activateAudioSource(options.uniformName));
   const status = document.createElement("div");
   status.className = "texture_source_prompt";
-  browser.append(tabs, library, urlArea, microphone, status);
+  browser.append(tabs, library, urlArea);
+  if (initial.allowMicrophone !== false) browser.append(microphone);
+  browser.append(status);
   element.append(value, browser);
-  if (initial.inlineSettings) element.append(createAudioSettingsFields(initial.uniformName, () => options.read(), commit));
+  if (initial.inlineSettings) element.append(createAudioSettingsFields(initial.uniformName, () => options.read(), commit, undefined, undefined, initial.advancedBeatSettings));
   function update(next = options) {
     options = next;
     const current = audioSettings(options.read());
     label.textContent = options.label ?? options.uniformName;
     if (current.source !== source) {
       source = current.source;
-      tab = source === "microphone" ? "microphone" : source ? "url" : "library";
+      tab = sourceTab(source);
       url.value = source === "microphone" ? "" : source;
     } else if (!url.value && source !== "microphone") url.value = source;
     name.textContent = source === "microphone" ? "Microphone" : source.split("/").pop()?.split("?")[0] || "audio";
-    browser.hidden = !open;
+    browser.hidden = options.collapsible !== false && !open;
+    menu.hidden = options.collapsible === false;
+    actions.hidden = options.collapsible === false && !!options.inlineSettings;
     library.hidden = tab !== "library";
     urlArea.hidden = tab !== "url";
     microphone.hidden = tab !== "microphone";

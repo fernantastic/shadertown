@@ -92,7 +92,7 @@ try {
       const firstRequests = analysisRequests, decodes = await page.evaluate(() => window.waveformDecodes);
       await page.screenshot({ path: `${output}/${engine}-tracks.png` });
       const lane = page.locator(".demo-timeline-scroll");
-      const bounds = await lane.boundingBox(); await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 10); await page.mouse.wheel(0, -600);
+      const bounds = await page.locator(".demo-ruler-scroll").boundingBox(); await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 10); await page.mouse.wheel(0, -600);
       await page.waitForFunction(() => document.querySelector(".demo-timeline-scroll").scrollWidth > document.querySelector(".demo-timeline-scroll").clientWidth * 1.1);
       await lane.evaluate(element => { element.scrollLeft = 6 * Number(element.querySelector("svg").dataset.pixelsPerSecond); });
       await page.waitForFunction(() => !document.querySelector('.demo-audio-row[data-audio-index="1"] path').getAttribute("d"));

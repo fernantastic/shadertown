@@ -2330,6 +2330,11 @@ button.icon-card:focus-visible {
     pointer-events: none;
 }
 
+.demo-uniform-label {
+    fill: var(--muted-color);
+    pointer-events: none;
+}
+
 .demo-audio-clip {
     fill: var(--accent-color);
     fill-opacity: var(--demo-drag-overlay-opacity);
