@@ -152,7 +152,8 @@ export class AudioReader {
   }
 
   window(time: number, loop: boolean, signal?: AbortSignal): Promise<AudioBuffer> {
-    return this.read((Math.floor(time * this.sampleRate) - 512) / this.sampleRate, 1024, loop, this.sampleRate, signal);
+    const start = (Math.floor(time * this.sampleRate) - 512) / this.sampleRate;
+    return this.read(start, 1024, loop && start >= 0, this.sampleRate, signal);
   }
 
   dispose(): void {

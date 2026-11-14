@@ -54,7 +54,8 @@ class Decoder {
     if (!track) throw new Error("The file has no audio track.");
     this.channels = await track.getNumberOfChannels();
     this.rate = await track.getSampleRate();
-    this.duration = await track.computeDuration();
+    const duration = await track.getDurationFromMetadata();
+    this.duration = duration !== null && Number.isFinite(duration) && duration > 0 ? duration : await track.computeDuration();
     if (this.channels < 1 || this.channels > 32 || !Number.isFinite(this.duration) || this.duration <= 0) throw new Error("Unsupported audio metadata.");
     if (!await track.canDecode()) throw new Error("This browser cannot incrementally decode this audio format.");
     this.blockFrames = Math.max(1, Math.min(Math.round(this.rate / 2), Math.floor(1024 * 1024 / (this.channels * 4))));
