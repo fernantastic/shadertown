@@ -367,6 +367,15 @@ export class DemoTimeline {
     this.startAutoPan();
   }
 
+  keyframeAtTime(index: number, key: string, time: number): string | undefined {
+    const point = new DOMPoint(time * this.pixelsPerSecond, 0).matrixTransform(this.svg.getScreenCTM()!);
+    for (const marker of this.svg.querySelectorAll<SVGGElement>(".demo-keyframe")) {
+      if (Number(marker.dataset.index) !== index || marker.dataset.uniform !== key) continue;
+      const hit = marker.querySelector(".demo-keyframe-hit")?.getBoundingClientRect();
+      if (hit && point.x >= hit.left && point.x <= hit.right) return marker.dataset.keyframeId;
+    }
+  }
+
   private keyframeAt(event: PointerEvent): SVGGElement | null {
     for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
       const marker = element.closest<SVGGElement>(".demo-keyframe");

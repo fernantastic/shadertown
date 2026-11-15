@@ -1,4 +1,5 @@
 import { DemoAudio } from "./demoAudio";
+import { GUI } from "./thirdparty/tweaks/tweaks/gui";
 import { demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
 import { createVisualSettings } from "./visualSettings";
@@ -44,6 +45,7 @@ export interface DemoPlayback {
   setPlaying(playing: boolean): void;
   recordUniforms(index: number, edits: DemoUniformEdit[], autoAdd?: boolean): void;
   keyframeActive(index: number, key: string): boolean;
+  keyframeTime(index: number, key: string): number | undefined;
   toggleKeyframe(index: number, edit: DemoUniformEdit): void;
   item(index: number): Online.DemoItem | undefined;
 }
@@ -650,7 +652,11 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     sidebarSave.classList.toggle("dirty", dirty);
     if (settingsApply) { settingsApply.disabled = save.disabled; settingsApply.classList.toggle("dirty", dirty); }
   };
-  const markDirty = () => { stop(); syncDirty(); renderSlots(); };
+  const currentKeyframe = (index: number, key: string) => {
+    const id = timeline.keyframeAtTime(index, key, currentTime);
+    return demo.items[index]?.keyframes?.[key]?.find(frame => frame.id === id);
+  };
+  const markDirty = () => { stop(); syncDirty(); renderSlots(); GUI.requestRender(); };
   const report = (cause: unknown) => { buffering.hidden = true; status.textContent = cause instanceof Error ? cause.message : String(cause); };
   const stop = () => {
     generation++;
@@ -1467,10 +1473,8 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     seek: time => { if (!viewerMode) selectSketchAtTime(time); void seek(time); },
     setPlaying: active => { if (active !== playing || preparing) void togglePlaying(); },
     item: index => timeline.previewItem(demo.items[index]),
-    keyframeActive: (index, key) => {
-      const offset = demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0);
-      return !!demo.items[index]?.keyframes?.[key]?.some(frame => Math.abs(frame.time - (currentTime - offset)) < 0.0005);
-    },
+    keyframeActive: (index, key) => !!currentKeyframe(index, key),
+    keyframeTime: (index, key) => currentKeyframe(index, key)?.time,
     toggleKeyframe: (index, edit) => {
       if (!demo.editable || loading || preparing || exporting || !demo.items[index]) return;
       stop();
@@ -1479,7 +1483,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       const time = Math.round(Math.max(0, Math.min(duration(item), currentTime - offset)) * 1000) / 1000;
       item.keyframes ??= {};
       const frames = item.keyframes[edit.key] ??= [];
-      const existing = frames.findIndex(frame => Math.abs(frame.time - time) < 0.0005);
+      const existing = frames.findIndex(frame => frame.id === currentKeyframe(index, edit.key)?.id);
       if (existing >= 0) {
         frames.splice(existing, 1);
         if (!frames.length) {
@@ -1504,7 +1508,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       for (const edit of edits) {
         if (autoAdd) {
           const frames = (item.keyframes ??= {})[edit.key] ??= [];
-          const frame = frames.find(frame => Math.abs(frame.time - time) < 0.0005);
+          const frame = currentKeyframe(index, edit.key);
           if (frame) frame.value = structuredClone(edit.value);
           else frames.push({ id: randomUUID(), time, value: structuredClone(edit.value), interpolation: DEMO_DEFAULT_INTERPOLATION });
           frames.sort((a, b) => a.time - b.time);

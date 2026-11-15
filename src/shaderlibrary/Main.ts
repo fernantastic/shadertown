@@ -4045,7 +4045,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               editable: () => demo.editable && !capturing,
               active: key => demoPlayback?.keyframeActive(activeSlot, key) ?? false,
               animated: key => !!demoPlayback?.item(activeSlot)?.keyframes?.[key]?.length,
-              pending: key => entry.uniforms.pending(demoPlayback?.item(activeSlot), preview?.time ?? shaderCanvas.time, key),
+              pending: key => entry.uniforms.pending(demoPlayback?.item(activeSlot), demoPlayback?.keyframeTime(activeSlot, key) ?? preview?.time ?? shaderCanvas.time, key),
               edited: key => entry.uniforms.edited(key),
               add: key => {
                 poll();

@@ -362,27 +362,33 @@ function renderDemoKeyframes(tweaks: Tweaking): void {
       button.onclick = event => {
         event.preventDefault();
         event.stopPropagation();
-        demoUniformControls.get(tweaks.valuesGroup)?.toggle(row.dataset.tweakKey!);
+        const current = demoUniformControls.get(tweaks.valuesGroup);
+        const uniform = row.dataset.tweakKey!;
+        if (current?.editable()) {
+          if (current.active(uniform) && !current.pending(uniform)) current.toggle(uniform);
+          else current.add(uniform);
+        }
+        GUI.requestRender();
       };
       label.prepend(button);
     }
     const active = controls.active(key);
     button.classList.toggle("active", active);
     button.disabled = !controls.editable();
-    button.title = active ? "Remove Keyframe" : "Add Keyframe";
+    button.title = active ? controls.pending(key) ? "Set Keyframe" : "Delete Keyframe" : "Add Keyframe";
     button.setAttribute("aria-label", button.title);
     button.setAttribute("aria-pressed", String(active));
     let reminder = label.querySelector<HTMLButtonElement>(".demo-keyframe-reminder");
-    const pending = controls.editable() && !controls.autoAdd && controls.pending(key);
+    const changed = controls.pending(key);
+    const pending = controls.editable() && !controls.autoAdd && changed;
     const hovered = button.matches(":hover, :focus-visible") || reminder?.matches(":hover, :focus-visible") || (reminder?.matches(":popover-open") && label.matches(":hover"));
-    const visible = controls.editable() && (pending || !!hovered);
+    const visible = controls.editable() && (active || pending || !!hovered);
     if (visible && !reminder) {
       reminder = document.createElement("button");
       reminder.type = "button";
       reminder.className = "demo-keyframe-reminder html";
       reminder.popover = "manual";
       const caption = document.createElement("span");
-      caption.textContent = "+ Add keyframe";
       reminder.append(caption);
       reminder.onpointerenter = () => GUI.requestRender();
       reminder.onpointerleave = () => GUI.requestRender();
@@ -394,9 +400,20 @@ function renderDemoKeyframes(tweaks: Tweaking): void {
         event.stopPropagation();
         const current = demoUniformControls.get(tweaks.valuesGroup);
         const uniform = row.dataset.tweakKey!;
-        if (current?.editable()) current.add(uniform);
+        if (current?.editable()) {
+          if (current.active(uniform) && !current.pending(uniform)) current.toggle(uniform);
+          else current.add(uniform);
+        }
+        reminder?.hidePopover();
+        GUI.requestRender();
       };
       label.append(reminder);
+    }
+    if (reminder) {
+      const removing = active && !changed && !!hovered;
+      reminder.classList.toggle("demo-keyframe-current", active && !changed);
+      reminder.classList.toggle("demo-keyframe-delete", removing);
+      reminder.querySelector("span")!.textContent = removing ? "− Del Keyframe" : active ? changed ? "+ Set Keyframe" : "Keyframe" : "+ Add Keyframe";
     }
     if (reminder && visible !== reminder.matches(":popover-open")) {
       if (visible) reminder.showPopover();

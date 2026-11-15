@@ -96,7 +96,14 @@ export class DemoUniforms {
   }
 
   pending(item: DemoItem | undefined, time: number, key: string): boolean {
-    return this.userEdited.has(key) && !!item?.keyframes?.[key]?.length && JSON.stringify(this.group.nameSpace[key]?.value) !== JSON.stringify(this.valueAt(item, time, key));
+    const frames = item?.keyframes?.[key] ?? [];
+    const onKeyframe = frames.some(frame => Math.abs(frame.time - time) < 0.0005);
+    const equal = (a: unknown, b: unknown): boolean => {
+      if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
+      if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((value, index) => equal(value, b[index]));
+      return a === b;
+    };
+    return (this.userEdited.has(key) || onKeyframe) && !!frames.length && !equal(this.group.nameSpace[key]?.value, this.valueAt(item, time, key));
   }
 
   edited(key: string): void {

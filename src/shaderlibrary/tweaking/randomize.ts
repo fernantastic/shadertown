@@ -32,7 +32,8 @@
  */
 
 import type { TweakGroup } from "../thirdparty/tweaks/tweaks/tweaks";
-import { demoKeyframeKeys } from "../demoUniforms";
+import { demoKeyframeKeys, demoUniformControls } from "../demoUniforms";
+import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import { isRuntimeKey } from "./experiment";
 import { SnapshotTimeline } from "./timeline/SnapshotTimeline";
 import { allKeys } from "../utils/textures";
@@ -115,10 +116,14 @@ function forEachTargetable(
     if (supported && !supported.has(key)) continue;
     if (!isTargetable(ns, key, locked)) continue;
     if (!fn(ns[key], key)) continue;
+    demoUniformControls.get(group)?.edited(key);
     SnapshotTimeline.markUserEdit(key);
     changed++;
   }
-  if (changed) group.dirty = true;
+  if (changed) {
+    group.dirty = true;
+    GUI.requestRender();
+  }
   return changed;
 }
 

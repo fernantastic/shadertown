@@ -2715,7 +2715,7 @@ body.demo-editor #dev-panel .tweak_keyframe .icon-label {
 }
 
 body.demo-editor #dev-panel .tweak_keyframe.active {
-    color: var(--accent-color) !important;
+    color: var(--bright-color) !important;
 }
 
 body.demo-editor #dev-panel .tweak_keyframe:not(.active) .icon-label {
@@ -2758,6 +2758,16 @@ body.demo-editor #dev-panel .demo-keyframe-reminder::before {
     background: var(--panel-color);
     clip-path: inherit;
     pointer-events: none;
+}
+
+body.demo-editor #dev-panel .demo-keyframe-reminder.demo-keyframe-current {
+    color: var(--bright-color) !important;
+    background: var(--bright-color) !important;
+}
+
+body.demo-editor #dev-panel .demo-keyframe-reminder.demo-keyframe-delete {
+    color: var(--error-color) !important;
+    background: var(--error-color) !important;
 }
 
 body.demo-editor #dev-panel .demo-keyframe-reminder > span {
