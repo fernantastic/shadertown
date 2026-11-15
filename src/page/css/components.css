@@ -185,23 +185,23 @@
     border: var(--gui-contour-width) dashed currentColor;
 }
 
-#dev-panel .gui_root .texture_url_area:has(.texture_recent_list) {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_url_area:has(.texture_recent_list) {
     height: auto;
     min-height: 3lh;
 }
 
-#dev-panel .gui_root .texture_recent_list {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_list {
     height: 5lh;
     overflow-y: auto;
 }
 
-#dev-panel .gui_root .texture_recent_row {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_row {
     flex: 0 0 1lh;
     min-height: 1lh;
     gap: var(--gui-gap-x);
 }
 
-#dev-panel .gui_root .texture_recent_choice {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_choice {
     flex: 1 1 0;
     display: flex;
     align-items: center;
@@ -210,25 +210,25 @@
     gap: var(--gui-gap-x);
 }
 
-#dev-panel .gui_root .texture_recent_choice > span {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_choice > span {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-#dev-panel .gui_root .texture_recent_choice > img {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_choice > img {
     flex: 0 0 2lh;
     width: 2lh;
     height: 1lh;
     object-fit: contain;
 }
 
-#dev-panel .gui_root .texture_recent_row > .ui_button:last-child {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_row > .ui_button:last-child {
     flex: 0 0 1lh;
 }
 
-#dev-panel .gui_root .texture_recent_empty {
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_empty {
     text-align: center;
 }
 
@@ -2309,9 +2309,13 @@ button.icon-card:focus-visible {
     outline: none;
 }
 
-.demo-edit-sketch > button {
+.demo-edit-sketch > button:first-child {
     transform: scale(var(--demo-edit-sketch-scale));
     margin: var(--header-height);
+}
+
+.demo-sketch-selected .demo-edit-sketch > button:first-child {
+    transform: scale(calc(var(--demo-edit-sketch-scale) * var(--demo-edit-sketch-size-factor)));
 }
 
 .demo-fade-handle {
@@ -2321,7 +2325,7 @@ button.icon-card:focus-visible {
     pointer-events: all;
 }
 
-.demo-audio-row {
+.demo-audio-row[role="button"] {
     cursor: pointer;
 }
 
@@ -2331,18 +2335,25 @@ button.icon-card:focus-visible {
 }
 
 .demo-uniform-label {
-    fill: var(--muted-color);
+    fill: var(--demo-uniform-label-color);
+    opacity: var(--demo-uniform-label-opacity);
     pointer-events: none;
 }
 
 .demo-audio-clip {
-    fill: var(--accent-color);
-    fill-opacity: var(--demo-drag-overlay-opacity);
+    fill: var(--panel-color);
     stroke: var(--border-color);
 }
 
-.demo-audio-row.active rect,
-.demo-audio-row:hover rect {
+.shared-audio-control .audio-source-status {
+    text-align: center;
+}
+
+.shared-audio-control .audio-source-status.loaded {
+    color: var(--success-color);
+}
+
+.demo-audio-row[role="button"]:hover .demo-audio-clip {
     stroke: var(--accent-color);
 }
 
@@ -2361,12 +2372,52 @@ button.icon-card:focus-visible {
     stroke: var(--accent-color);
 }
 
+.demo-selected-clip-overlay {
+    fill: var(--demo-selected-color);
+    fill-opacity: var(--demo-selected-fill-opacity);
+    stroke: var(--demo-selected-color);
+    stroke-width: var(--demo-selected-outline-width);
+    pointer-events: none;
+}
+
+.demo-clip-keyframes.active > .demo-keyframes-row > rect {
+    fill: var(--demo-selected-keyframe-background);
+}
+
 .demo-playhead,
 .demo-playhead-tip {
     pointer-events: none;
     stroke: var(--accent-color);
     fill: var(--accent-color);
     stroke-width: 2;
+}
+
+.demo-playhead-hit {
+    stroke: transparent;
+    stroke-width: var(--demo-playhead-hit-width);
+    pointer-events: stroke;
+    cursor: ew-resize;
+}
+
+.demo-space-pan,
+.demo-space-pan * {
+    cursor: grab !important;
+}
+
+.demo-space-dragging,
+.demo-space-dragging * {
+    cursor: grabbing !important;
+}
+
+.demo-end-line {
+    stroke: var(--bright-color);
+    stroke-width: var(--demo-end-line-width);
+    pointer-events: none;
+}
+
+.demo-playhead-tip {
+    pointer-events: all;
+    cursor: ew-resize;
 }
 
 #dev-panel .gui_root .audio_picker .texture_actions > .ui_button {
@@ -2534,14 +2585,16 @@ input[type="range"],
     pointer-events: none;
 }
 
-.demo-clip-resize {
+.demo-clip-resize,
+.demo-audio-resize {
     fill: transparent;
     stroke: none;
     cursor: ew-resize;
     pointer-events: all;
 }
 
-.demo-clip-resize:hover {
+.demo-clip-resize:hover,
+.demo-audio-resize:hover {
     fill: var(--accent-color);
     fill-opacity: var(--demo-drag-overlay-opacity);
 }

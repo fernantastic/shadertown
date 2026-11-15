@@ -1,6 +1,9 @@
-import { activateAudioSource, audioSettings, audioSourceStatus, type AudioSettings } from "./audioTextures";
+import { activateAudioSource, audioSettings, audioSourceStatus, audioSourceLoaded, type AudioSettings } from "./audioTextures";
 import { createAudioSettingsFields, openAudioSettingsPopup } from "./audioSettingsPopup";
 import { getTextureUrlFailure, requestTextureUrlRefresh, setTextureUrlFailure } from "./textures";
+import { createRecentUrls } from "./recentUrls";
+
+const recentAudioUrls = createRecentUrls("restofus:recent-audio-urls");
 
 interface AudioSelectorOptions {
   uniformName: string;
@@ -13,13 +16,18 @@ interface AudioSelectorOptions {
   allowMicrophone?: boolean;
   advancedBeatSettings?: boolean;
   label?: string;
+  hideSummary?: boolean;
+  sourceHeading?: string;
+  showSourceStatus?: boolean;
+  defaultSource?: "library" | "url";
 }
 
 export function createAudioSelector(initial: AudioSelectorOptions) {
   let options = initial;
   let open = initial.expanded ?? false;
   let source = options.read().source;
-  const sourceTab = (source: string) => source === "microphone" ? options.allowMicrophone === false ? "library" : "microphone" : source ? "url" : "library";
+  let recentOpen = false;
+  const sourceTab = (source: string) => source === "microphone" && options.allowMicrophone !== false ? "microphone" : "url";
   let tab = sourceTab(source);
   const element = document.createElement("div");
   element.className = "texture_picker audio_picker shared-audio-control";
@@ -67,11 +75,11 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   const tabs = document.createElement("div");
   tabs.className = "row texture_source_header";
   for (const [key, caption] of [["library", "Library"], ["microphone", "Microphone"], ["url", "URL"]]) {
+    if (key === "library") continue;
     if (key === "microphone" && initial.allowMicrophone === false) continue;
     const control = button(caption, () => {
       tab = key;
       if (key === "microphone") commit({ ...options.read(), source: key });
-      else if (key === "library") commit({ ...options.read(), source: "" });
       update();
       if (key === "url") { url.focus(); url.select(); }
     });
@@ -93,24 +101,50 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     if (!/^(https?:|data:|blob:)/i.test(next)) { setTextureUrlFailure(options.uniformName, next); update(); return; }
     if (refresh) requestTextureUrlRefresh(options.uniformName);
     setTextureUrlFailure(options.uniformName);
+    recentAudioUrls.remember(next);
     commit({ ...options.read(), source: next });
   };
   url.onkeydown = event => {
     if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); commitUrl(); }
   };
   url.onchange = () => commitUrl();
-  urlControls.append(url, button("refresh", () => commitUrl(true)));
-  urlArea.append(urlControls);
+  const recent = button("recent", () => { recentOpen = !recentOpen; update(); });
+  const recentList = document.createElement("div");
+  recentList.className = "col texture_recent_list";
+  urlControls.append(url, button("load", () => commitUrl(true)), recent);
+  urlArea.append(urlControls, recentList);
   const library = document.createElement("div");
   library.className = "texture_source_prompt";
   library.textContent = "No audio files in the library yet.";
   const microphone = button("Ask for microphone", () => activateAudioSource(options.uniformName));
   const status = document.createElement("div");
   status.className = "texture_source_prompt";
+  if (initial.sourceHeading) {
+    const sourceHeading = document.createElement("h3");
+    sourceHeading.textContent = initial.sourceHeading;
+    browser.append(sourceHeading);
+  }
   browser.append(tabs, library, urlArea);
   if (initial.allowMicrophone !== false) browser.append(microphone);
   browser.append(status);
-  element.append(value, browser);
+  const sourceIndicator = document.createElement("p");
+  sourceIndicator.className = "audio-source-status";
+  sourceIndicator.setAttribute("role", "status");
+  let indicatorTimer = 0;
+  const updateIndicator = () => {
+    if (!options.showSourceStatus) return;
+    const source = options.read().source;
+    const failed = !!getTextureUrlFailure(options.uniformName);
+    const loaded = !!source && audioSourceLoaded(options.uniformName) && !failed;
+    sourceIndicator.textContent = !source ? "Set an audio URL" : loaded ? "Audio loaded" : failed ? "The audio source could not be loaded." : "Loading audio...";
+    sourceIndicator.classList.toggle("loaded", loaded);
+    if (source && !loaded && !failed && !indicatorTimer) {
+      indicatorTimer = window.setTimeout(() => { indicatorTimer = 0; if (element.isConnected) updateIndicator(); }, 200);
+    }
+  };
+  if (initial.showSourceStatus) element.append(sourceIndicator);
+  if (!initial.hideSummary) element.append(value);
+  element.append(browser);
   if (initial.inlineSettings) element.append(createAudioSettingsFields(initial.uniformName, () => options.read(), commit, undefined, undefined, initial.advancedBeatSettings));
   function update(next = options) {
     options = next;
@@ -119,7 +153,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     if (current.source !== source) {
       source = current.source;
       tab = sourceTab(source);
-      url.value = source === "microphone" ? "" : source;
+      if (source && source !== "microphone") url.value = source;
     } else if (!url.value && source !== "microphone") url.value = source;
     name.textContent = source === "microphone" ? "Microphone" : source.split("/").pop()?.split("?")[0] || "audio";
     browser.hidden = options.collapsible !== false && !open;
@@ -130,6 +164,32 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     microphone.hidden = tab !== "microphone";
     settings.hidden = !!options.inlineSettings;
     status.textContent = getTextureUrlFailure(options.uniformName) ? "The audio source could not be loaded." : audioSourceStatus(options.uniformName);
+    updateIndicator();
+    recent.setAttribute("aria-pressed", String(recentOpen));
+    recentList.hidden = !recentOpen;
+    recentList.replaceChildren();
+    if (recentOpen) {
+      if (!recentAudioUrls.get().length) {
+        const empty = document.createElement("div");
+        empty.className = "texture_recent_empty";
+        empty.textContent = "No recent URLs";
+        recentList.append(empty);
+      }
+      for (const savedUrl of recentAudioUrls.get()) {
+        const row = document.createElement("div");
+        row.className = "row texture_recent_row";
+        const choice = button("", () => { url.value = savedUrl; recentOpen = false; commitUrl(source === savedUrl); });
+        choice.classList.add("texture_recent_choice");
+        choice.title = savedUrl;
+        const caption = document.createElement("span");
+        caption.textContent = savedUrl.split("/").pop()?.split(/[?#]/)[0] || savedUrl;
+        choice.append(caption);
+        const remove = button("×", () => { recentAudioUrls.forget(savedUrl); update(); });
+        remove.setAttribute("aria-label", `Forget ${savedUrl}`);
+        row.append(choice, remove);
+        recentList.append(row);
+      }
+    }
     for (const control of element.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")) control.disabled = !!options.disabled;
     const loop = element.querySelector<HTMLInputElement>('[data-audio-setting="loop"] input');
     if (loop) loop.disabled = !!options.disabled || current.source === "microphone";

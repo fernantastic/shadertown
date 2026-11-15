@@ -197,6 +197,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     if (track === null) continue;
     if (!track || typeof track !== "object" || Array.isArray(track)) return fail("Invalid demo audio");
     const settings = track as Record<string, unknown>;
+    if ([settings.startTime, settings.fadeInDuration, settings.fadeOutDuration].some(value => value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) || (settings.duration !== undefined && settings.duration !== null && (typeof settings.duration !== "number" || !Number.isFinite(settings.duration) || settings.duration < 0.25)) || (settings.fadeInOut !== undefined && typeof settings.fadeInOut !== "boolean")) return fail("Invalid demo audio clip settings");
     if (typeof settings.source !== "string" || settings.source.length > 4096 || typeof settings.loop !== "boolean" || typeof settings.volume !== "number" || !Number.isFinite(settings.volume) || settings.volume < 0 || settings.volume > 1 || typeof settings.bpm !== "number" || !Number.isFinite(settings.bpm) || settings.bpm < 1 || settings.bpm > 1000 || typeof settings.bpm_samples_delay !== "number" || !Number.isSafeInteger(settings.bpm_samples_delay) || settings.bpm_samples_delay < 0) return fail("Invalid demo audio settings");
   }
   if (typeof duration !== "number" || !Number.isFinite(duration) || duration < 0.25) return fail("Invalid default duration");

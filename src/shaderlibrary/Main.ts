@@ -3120,7 +3120,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   audio = new Audio();
   syncTimeControls = setupTimeControls({
     audioKey: () => {
-      if (demoPlayback) return null;
+      if (demoPlayback) return document.body.classList.contains("demo-viewer") ? `demo:${location.pathname}` : null;
       const group = activeExperiment?.tweakGroup;
       if (!group) return null;
       const assigned = activeExperiment?.uniformParser?.textures.some(texture =>

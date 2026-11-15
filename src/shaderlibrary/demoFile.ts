@@ -25,6 +25,7 @@ export function readDemoFile(text: string): DemoDraft {
   for (const track of audio) {
     if (track === null) continue;
     require(object(track) && string(track.source, 4096) && number(track.volume, 0, 1) && number(track.bpm, 1, 1000) && Number.isSafeInteger(track.bpm_samples_delay) && track.bpm_samples_delay >= 0 && typeof track.loop === "boolean", "Invalid demo audio settings");
+    require(number(track.startTime ?? 0, 0) && (track.duration === undefined || track.duration === null || number(track.duration, 0.25)) && number(track.fadeInDuration ?? 0, 0) && number(track.fadeOutDuration ?? 0, 0) && (track.fadeInOut === undefined || typeof track.fadeInOut === "boolean"), "Invalid demo audio clip settings");
   }
   require(Array.isArray(draft.items) && draft.items.length <= 10000, "Invalid demo clips");
   const ids = new Set<string>();

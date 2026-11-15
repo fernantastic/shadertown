@@ -56,14 +56,14 @@ function peakBetween(waveform: DemoWaveform, start: number, end: number): number
   return peak;
 }
 
-export function demoWaveformPath(waveform: DemoWaveform, left: number, right: number, pixelsPerSecond: number, y: number, height: number, loop: boolean): string {
+export function demoWaveformPath(waveform: DemoWaveform, left: number, right: number, pixelsPerSecond: number, y: number, height: number, loop: boolean, offset = 0): string {
   if (waveform.duration <= 0 || pixelsPerSecond <= 0) return "";
-  const end = loop ? right : Math.min(right, waveform.duration * pixelsPerSecond);
+  const end = loop ? right : Math.min(right, (offset + waveform.duration) * pixelsPerSecond);
   const middle = y + height / 2;
   const paths: string[] = [];
-  for (let x = Math.max(0, Math.floor(left / 2) * 2); x < end; x += 2) {
-    const startTime = x / pixelsPerSecond;
-    const endTime = Math.min(x + 2, end) / pixelsPerSecond;
+  for (let x = Math.max(offset * pixelsPerSecond, Math.floor(left / 2) * 2); x < end; x += 2) {
+    const startTime = x / pixelsPerSecond - offset;
+    const endTime = Math.min(x + 2, end) / pixelsPerSecond - offset;
     let peak: number;
     if (!loop) peak = peakBetween(waveform, startTime, endTime);
     else if (endTime - startTime >= waveform.duration) peak = waveform.levels[waveform.levels.length - 1][0];

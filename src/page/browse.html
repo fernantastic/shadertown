@@ -17,11 +17,16 @@
       <button type="button" data-list="class"><span class="icon-label" data-icon="animal fish hatchery"></span>Class Showcase</button>
       <button type="button" data-list="professor"><span class="icon-label" data-icon="animal bird waterfowl"></span>Teacher's Shaders</button>
       <button type="button" data-list="rooms"><span class="icon-label" data-icon="building barn alt"></span>Party Shaders</button>
-      <button type="button" data-list="demos" hidden>Demos</button>
+      <span data-demo-navigation hidden aria-hidden="true">·</span>
+      <button type="button" data-list="demos" data-demo-navigation hidden><span class="icon-label" data-icon="symbol heart love like save"></span>My Demos</button>
+      <button type="button" data-list="demos-class" data-demo-navigation hidden><span class="icon-label" data-icon="animal fish hatchery"></span>Demos: Class Showcase</button>
+      <button type="button" data-list="demos-professor" data-demo-navigation hidden><span class="icon-label" data-icon="animal bird waterfowl"></span>Teacher's Demos</button>
     </div>
 
     <div id="library-descriptions">
-      <h4 data-list-description="demos" hidden>Sketch sequences grouped by section.</h4>
+      <h4 data-list-description="demos" hidden>Demos you created or own.</h4>
+      <h4 data-list-description="demos-class" hidden>Demos shared with the class.</h4>
+      <h4 data-list-description="demos-professor" hidden>Demos shared by the teacher or TA.</h4>
         <h4 data-list-description="recent">Recently viewed shaders.</h4>
       <h4 data-list-description="my">Shaders you created or own.</h4>
       <h4 data-list-description="class" hidden>Shaders shared with the class.</h4>

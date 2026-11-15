@@ -130,6 +130,7 @@ export function createSketchMetadataSettings(
     }
     root.appendChild(notice);
   }
+  if (metadata.kind === "demo") heading("Info");
   text("name", "title");
   text("note", "note", true);
   heading("Permissions");
@@ -299,6 +300,22 @@ export function createSketchMetadataSettings(
         next = next.nextElementSibling;
         current.remove();
       }
+    }
+  }
+  if (metadata.kind === "demo") {
+    const headings = [...root.querySelectorAll<HTMLHeadingElement>("h3")];
+    const permissions = headings.find(heading => heading.textContent === "Permissions");
+    const share = headings.find(heading => heading.textContent === "Share");
+    const organization = headings.find(heading => heading.textContent === "Organization");
+    if (permissions && share && organization) {
+      const section = document.createDocumentFragment();
+      let current: Element | null = permissions;
+      while (current && current !== share) {
+        const next: Element | null = current.nextElementSibling;
+        section.append(current);
+        current = next;
+      }
+      root.insertBefore(section, organization);
     }
   }
   return root;

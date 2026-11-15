@@ -42,6 +42,10 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     return sources.get(uniformName)?.status ?? "";
   }
 
+  function audioSourceLoaded(uniformName: string): boolean {
+    return sources.get(uniformName)?.loaded ?? false;
+  }
+
   const resumeAudioSources = () => {
     for (const source of allSources) source.resumeFromInteraction();
   };
@@ -116,6 +120,10 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
     get sampleRate(): number | null {
       return this.context?.sampleRate ?? null;
+    }
+
+    get loaded(): boolean {
+      return !this.disposed && (this.key === "microphone" ? !!this.stream?.active : (this.media?.readyState ?? 0) >= 2);
     }
 
     get status(): string {
@@ -437,9 +445,9 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       this.release();
     }
   }
-  return { AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate };
+  return { AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate };
 }
 
 const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure);
-export const { AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSampleRate } = runtime;
+export const { AudioTextureSource, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate } = runtime;
 export type AudioTextureSource = InstanceType<typeof runtime.AudioTextureSource>;

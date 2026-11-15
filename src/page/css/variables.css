@@ -112,6 +112,7 @@ main.docs-page {
     --bright-color: #f7f7f2;
     --dark-color: #181818;
     --error-color: #ff8d8d;
+    --success-color: #7acb83;
     --browse-side-color: pink;
     --error-background: rgba(255, 141, 141, 0.2);
 
@@ -186,9 +187,10 @@ main.docs-page {
     --demo-height: 240px;
     --demo-track-label-width: 80px;
     --demo-track-actions-width: 0px;
-    --demo-track-height: 140px;
+    --demo-track-height: 117.6px;
     --demo-add-sketch-width: 88px;
     --demo-edit-sketch-scale: 2;
+    --demo-edit-sketch-size-factor: 0.6;
     --demo-sketch-thumbnail-height: 120px;
     --demo-ruler-height: 28px;
     --demo-keyframe-row-height: var(--header-height);
@@ -196,8 +198,18 @@ main.docs-page {
     --demo-selection-height: var(--header-height);
     --demo-duration-width: 6rem;
     --demo-keyframe-hit-width: 24px;
+    --demo-uniform-label-color: #fff;
+    --demo-uniform-label-opacity: 0.4;
+    --demo-empty-stripe-size: 8px;
+    --demo-empty-stripe-opacity: 0.35;
+    --demo-selected-color: #ff8c00;
+    --demo-selected-fill-opacity: 0.2;
+    --demo-selected-keyframe-background: color-mix(in srgb, var(--demo-selected-color) 10%, var(--panel-color));
+    --demo-selected-outline-width: 4px;
     --demo-clip-resize-hit-width: 10px;
     --demo-playhead-snap-distance: 10px;
+    --demo-playhead-hit-width: 12px;
+    --demo-end-line-width: 3px;
     --demo-fade-handle-width: 24px;
     --demo-fade-handle-color: #fff;
     --demo-duration-hint-width: 128px;

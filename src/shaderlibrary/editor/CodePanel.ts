@@ -1811,11 +1811,11 @@ export async function setupCodePanel(
     length.type = "number";
     length.min = "0.1";
     length.step = "any";
-    length.value = String(settings.length);
+    length.value = settings.length.toFixed(3);
     length.disabled = isStill || (autoLength && !!fromTimelines);
     length.addEventListener("change", () => {
       settings.length = Math.max(0.1, parseFloat(length.value) || 3);
-      length.value = String(settings.length);
+      length.value = settings.length.toFixed(3);
       autoLength = false;
       apply();
     });
@@ -1859,7 +1859,7 @@ export async function setupCodePanel(
       const autoRow = row("from timelines", auto);
       autoRow.classList.add("code-capture-timeline-row");
       autoRow.title = fromTimelines
-        ? `Longest active timeline: ${fromTimelines.toFixed(2)}s`
+        ? `Longest active timeline: ${fromTimelines.toFixed(3)}s`
         : "No active timeline to take a length from";
     }
 
@@ -2035,7 +2035,7 @@ export async function setupCodePanel(
     previewRow.appendChild(playBtn);
 
     const timeLabel = () =>
-      `${previewTime.toFixed(2)} / ${settings.length.toFixed(2)}s`;
+      `${previewTime.toFixed(3)} / ${settings.length.toFixed(3)}s`;
     const readout = document.createElement("span");
     readout.className = "code-sketch-meta";
     readout.textContent = timeLabel();
@@ -2044,7 +2044,7 @@ export async function setupCodePanel(
     scrub.className = "code-sketch-weight code-capture-scrub";
     scrub.type = "range";
     scrub.min = "0";
-    scrub.max = String(settings.length);
+    scrub.max = settings.length.toFixed(3);
     // A thousand steps across the clip whatever its length, so the scrub has
     // the same feel at 1s as at 30s.
     scrub.step = String(settings.length / 1000);
@@ -2302,10 +2302,10 @@ export async function setupCodePanel(
     const renderRoot = sketchEl;
     const state = host.renderSettings();
     const playback = host.playbackSettings();
-    durationInput.value = String(playback.duration);
+    durationInput.value = playback.duration.toFixed(3);
     fadeEnabled.checked = playback.fadeInOut;
-    fadeInInput.value = String(playback.fadeInDuration);
-    fadeOutInput.value = String(playback.fadeOutDuration);
+    fadeInInput.value = playback.fadeInDuration.toFixed(3);
+    fadeOutInput.value = playback.fadeOutDuration.toFixed(3);
     fadeInRow.hidden = !playback.fadeInOut;
     fadeOutRow.hidden = !playback.fadeInOut;
     const playbackChanged = (settings: Partial<SketchPlaybackSettings>) => {
@@ -2316,6 +2316,7 @@ export async function setupCodePanel(
     durationInput.oninput = () => { if (durationInput.value !== "" && Number.isFinite(durationInput.valueAsNumber)) playbackChanged({ duration: durationInput.valueAsNumber }); };
     fadeInInput.oninput = () => { if (fadeInInput.value !== "" && Number.isFinite(fadeInInput.valueAsNumber)) playbackChanged({ fadeInDuration: fadeInInput.valueAsNumber }); };
     fadeOutInput.oninput = () => { if (fadeOutInput.value !== "" && Number.isFinite(fadeOutInput.valueAsNumber)) playbackChanged({ fadeOutDuration: fadeOutInput.valueAsNumber }); };
+    for (const input of [durationInput, fadeInInput, fadeOutInput]) input.onblur = () => { if (input.value !== "" && Number.isFinite(input.valueAsNumber)) input.value = input.valueAsNumber.toFixed(3); };
     fadeEnabled.onchange = () => {
       playbackChanged({ fadeInOut: fadeEnabled.checked });
       fadeInRow.hidden = !fadeEnabled.checked;

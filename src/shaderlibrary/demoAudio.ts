@@ -1,4 +1,6 @@
-import { AudioTextureSource, type AudioSettings } from "./utils/audioTextures";
+import { AudioTextureSource } from "./utils/audioTextures";
+import { demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
+import { demoFade } from "./demoFades";
 import { getTextureUrlRefresh } from "./utils/textures";
 import { loadDemoWaveform, type DemoWaveform } from "./demoWaveform";
 
@@ -8,13 +10,17 @@ export class DemoAudio {
   private time = 0;
   private started = false;
   private waveformSource: AudioTextureSource | null = null;
+  private settings: DemoAudioSettings | null = null;
   waveform: DemoWaveform | null = null;
 
   constructor(readonly uniformName: string, private readonly waveformChanged: () => void = () => {}) {}
 
-  sync(settings: AudioSettings | null, time: number, playing: boolean, fade: number): void {
+  sync(settings: DemoAudioSettings | null, time: number, playing: boolean, fade: number, total: number): void {
     if (settings?.source === "microphone") settings = null;
-    this.time = time;
+    this.settings = settings;
+    const range = demoAudioRange(settings, total);
+    const localTime = Math.max(0, time - range.start);
+    this.time = localTime;
     const refresh = getTextureUrlRefresh(this.uniformName);
     if ((this.source?.key ?? null) !== (settings?.source || null) || refresh !== this.refresh) {
       this.source?.dispose();
@@ -27,8 +33,8 @@ export class DemoAudio {
     }
     if (!this.source || !settings) return;
     this.source.settings = settings;
-    this.source.setPlaybackGain(fade);
-    this.source.update(time, playing);
+    this.source.setPlaybackGain(fade * (settings.fadeInOut ? demoFade(localTime, range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1));
+    this.source.update(localTime, playing && time >= range.start && time < range.end);
     if (!this.started && (settings.source !== "microphone" || playing)) {
       this.started = true;
       void this.source.start();
@@ -47,7 +53,12 @@ export class DemoAudio {
   pause(): void { this.source?.update(this.time, false); }
   async capture(duration: number, signal: { cancelled: boolean }) {
     this.pause();
-    return this.source ? [await this.source.captureAudio(duration, signal)] : [];
+    if (!this.source || !this.settings) return [];
+    const settings = this.settings;
+    const range = demoAudioRange(settings, duration);
+    if (range.duration <= 0) return [];
+    const source = await this.source.captureAudio(range.duration, signal);
+    return [{ ...source, start: range.start, duration: range.duration, fade: (time: number) => settings.fadeInOut ? demoFade(time, range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1 }];
   }
   dispose(): void { this.source?.dispose(); this.source = null; this.waveform = null; this.waveformSource = null; }
 }

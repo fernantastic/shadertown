@@ -77,12 +77,12 @@ void main() { gl_Position = vec4(a_position, 0.0, 1.0); }`;
   requestAnimationFrame(draw);
 }
 
-async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => void): Promise<void> {
+async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoRecord, onSaved: () => void, kind: "sketch" | "demo" = "sketch"): Promise<void> {
   const [user, sections, categories, classes] = await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
   const dialog = document.createElement("dialog");
   dialog.className = "popup sketch-settings-popup";
   const heading = document.createElement("h2");
-  heading.textContent = "Sketch settings";
+  heading.textContent = kind === "demo" ? "Demo settings" : "Sketch settings";
   const form = document.createElement("form");
   const content = document.createElement("div");
   content.className = "popup-content";
@@ -90,7 +90,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
   preview.className = "popup-preview";
   const thumbnail = document.createElement("img");
   thumbnail.src = sketch.thumbnailUrl;
-  thumbnail.alt = "Sketch thumbnail";
+  thumbnail.alt = kind === "demo" ? "Demo thumbnail" : "Sketch thumbnail";
   const previewName = document.createElement("strong");
   previewName.textContent = sketch.title;
   preview.append(thumbnail, previewName);
@@ -108,7 +108,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
   revert.textContent = "REVERT SETTINGS";
   const exportShader = document.createElement("button");
   exportShader.type = "button";
-  exportShader.hidden = !sketch.owned && user?.role !== "admin";
+  exportShader.hidden = kind === "demo" || (!sketch.owned && user?.role !== "admin");
   const exportIcon = document.createElement("span");
   exportIcon.className = "icon-label";
   exportIcon.dataset.icon = "symbol download enter emergency";
@@ -122,7 +122,7 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
   const removeIcon = document.createElement("span");
   removeIcon.className = "icon-label";
   removeIcon.dataset.icon = "symbol cross delete remove multiply";
-  remove.append(removeIcon, "DELETE SHADER");
+  remove.append(removeIcon, kind === "demo" ? "DELETE DEMO" : "DELETE SHADER");
   const close = document.createElement("button");
   close.type = "button";
   close.textContent = "CLOSE";
@@ -148,6 +148,9 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
     settingsActions.append(save, revert);
     settings.replaceChildren(createSketchMetadataSettings({
       ...sketch,
+      kind,
+      purpose: "purpose" in sketch ? sketch.purpose : null,
+      publicLink: sketch.publicLink ?? null,
       id: sketch.id,
       editable: sketch.editable,
       historical: false,
@@ -161,14 +164,14 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
       sync();
     }, undefined, {
       create: async () => {
-        const link = await Online.createPublicLink(sketch.id);
+        const link = await Online.createPublicLink(sketch.id, kind);
         sketch.publicLink = link;
         sketch.hasPublicLink = true;
         onSaved();
         return link;
       },
       revoke: async () => {
-        await Online.revokePublicLink(sketch.id);
+        await Online.revokePublicLink(sketch.id, kind);
         sketch.publicLink = null;
         sketch.hasPublicLink = false;
         onSaved();
@@ -183,10 +186,16 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
   });
   save.addEventListener("click", async () => {
     save.disabled = true;
-    const updated = await Online.updateSketch(sketch.id, changes);
-    Object.assign(sketch, updated);
-    onSaved();
-    dialog.close();
+    try {
+      const updated = kind === "demo" ? await Online.updateDemo(sketch.id, changes, "editVersion" in sketch ? sketch.editVersion : undefined) : await Online.updateSketch(sketch.id, changes);
+      Object.assign(sketch, updated);
+      onSaved();
+      dialog.close();
+    } catch (cause) {
+      exportStatus.hidden = false;
+      exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
+      sync();
+    }
   });
   exportShader.addEventListener("click", async () => {
     if (!sketch.owned && user?.role !== "admin") return;
@@ -221,7 +230,8 @@ async function openSketchSettings(sketch: Online.SketchSummary, onSaved: () => v
     if (!window.confirm(`Delete “${sketch.title}”? This cannot be undone.`)) return;
     remove.disabled = true;
     try {
-      await Online.deleteSketch(sketch.id);
+      if (kind === "demo") await Online.deleteDemo(sketch.id);
+      else await Online.deleteSketch(sketch.id);
       onSaved();
       dialog.close();
     } catch {
@@ -483,7 +493,10 @@ let showDemoFeature = false;
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
 type BrowseFilter = "all" | "group" | "assignments";
-type BrowseList = Online.SketchList | "recent" | "demos";
+type BrowseList = Online.SketchList | "recent" | "demos" | "demos-class" | "demos-professor";
+type BrowseEntry = Online.SketchSummary & { demo?: Online.DemoRecord };
+const isDemoList = (list: string) => list === "demos" || list === "demos-class" || list === "demos-professor";
+const layoutList = (list: BrowseList) => list === "demos" ? "my" : list === "demos-class" ? "class" : list === "demos-professor" ? "professor" : list;
 
 function assignmentNumber(value: string): number | null {
   const match = value.match(/(?:^|[^a-z0-9])(?:assignment|week|wk|w|hw)[\s_:#-]*0*(\d{1,2})(?!\d)/i);
@@ -504,7 +517,9 @@ function isInClassSketch(sketch: Online.SketchSummary): boolean {
 }
 
 async function render(list: BrowseList, push = true): Promise<void> {
-  if (list === "demos" && !showDemoFeature) list = "my";
+  if (isDemoList(list) && !showDemoFeature) list = "my";
+  const layout = layoutList(list);
+  const demosOnly = isDemoList(list);
   const requestId = ++browseRequest;
   const title = document.getElementById("library-title")!;
   const status = document.getElementById("library-status")!;
@@ -516,7 +531,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
     professor: "Teacher Shaders",
     rooms: "Party Shaders",
   };
-  const browseLabels = { ...labels, recent: "Recent", demos: "Demos" };
+  const browseLabels = { ...labels, recent: "Recent", demos: "My Demos", "demos-class": "Demos: Class Showcase", "demos-professor": "Teacher's Demos" };
   if (push) {
     const params = new URLSearchParams(window.location.search);
     params.set("list", list);
@@ -528,10 +543,10 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
-  if (libraryFilter) libraryFilter.hidden = list !== "my" && list !== "class";
-  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = list === "class";
-  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = list !== "class";
-  if (exportAllButton) exportAllButton.hidden = list !== "my" || new URLSearchParams(location.search).has("picker");
+  if (libraryFilter) libraryFilter.hidden = layout !== "my" && layout !== "class";
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = layout === "class";
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = layout !== "class";
+  if (exportAllButton) exportAllButton.hidden = demosOnly || layout !== "my" || new URLSearchParams(location.search).has("picker");
   status.textContent = "Loading…";
   container.replaceChildren();
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
@@ -544,29 +559,15 @@ async function render(list: BrowseList, push = true): Promise<void> {
     description.hidden = description.dataset.listDescription !== list;
   });
   try {
-    if (list === "demos") {
-      const demos = await Online.listDemos();
-      if (requestId !== browseRequest) return;
-      const groups = new Map<string, Online.DemoRecord[]>();
-      for (const demo of demos) {
-        const name = demo.owned ? "My Demos" : demo.sectionName || "No section";
-        const items = groups.get(name) ?? [];
-        items.push(demo);
-        groups.set(name, items);
-      }
-      for (const [name, items] of [...groups].sort(([a], [b]) => a === "My Demos" ? -1 : b === "My Demos" ? 1 : a.localeCompare(b))) {
-        const heading = document.createElement("h3");
-        heading.className = "library-category-heading";
-        heading.textContent = name;
-        container.append(heading);
-        for (const demo of items) container.append(card(demo.title, [demo.ownerName, demo.sectionName].filter(Boolean).join(" ? "), demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, "", undefined, undefined, demo.owned, false, false, false, demo.note, demo.owned));
-      }
-      status.textContent = demos.length ? "" : "No demos yet.";
-      return;
+    let sketches: BrowseEntry[];
+    if (demosOnly) {
+      const demos = (await Online.listDemos()).filter(demo => layout === "my" ? demo.owned : layout === "class" ? demo.visibility === "class" : demo.visibility === "professor");
+      sketches = demos.map(demo => ({ ...demo, demo, purpose: null, isDraft: false, sourceSketchId: null, sourceSketchTitle: null, sourceSketchType: null, savedRevisionId: "", publicLink: demo.publicLink ?? null, hasPublicLink: demo.hasPublicLink ?? false, room: null }));
+    } else {
+      sketches = new URLSearchParams(location.search).has("picker") && layout === "class"
+        ? await Online.listSelectableSketches()
+        : await Online.listSketches(list === "recent" ? "my" : list as Online.SketchList);
     }
-    const sketches = new URLSearchParams(location.search).has("picker") && list === "class"
-      ? await Online.listSelectableSketches()
-      : await Online.listSketches(list === "recent" ? "my" : list);
     const categories = list === "rooms" ? [] : await Online.categories();
     const categoryOrder = categories.map((category) => category.id);
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
@@ -575,13 +576,13 @@ async function render(list: BrowseList, push = true): Promise<void> {
     if (list === "rooms") {
       const own = sketches.filter((sketch) => sketch.owned);
       const teacher = sketches.filter((sketch) => !sketch.owned && sketch.visibility === "professor");
-      const appendPartyGroup = (headingText: string, items: Online.SketchSummary[]) => {
+      const appendPartyGroup = (headingText: string, items: BrowseEntry[]) => {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
         heading.textContent = headingText;
         container.appendChild(heading);
         for (const sketch of items) {
-          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/sketch/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned));
+          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned));
         }
       };
       if (teacher.length) appendPartyGroup("Class Party shaders", teacher);
@@ -589,17 +590,17 @@ async function render(list: BrowseList, push = true): Promise<void> {
       status.textContent = sketches.length ? "" : "No collaborative shaders yet.";
       return;
     }
-    const addGroupedCard = (sketch: Online.SketchSummary, smaller = false) => card(
+    const addGroupedCard = (sketch: BrowseEntry, smaller = false) => card(
       sketch.title,
       [sketch.ownerName, sketch.sectionName, smaller ? "" : relativeTime(sketch.savedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
-      `/sketch/${encodeURIComponent(sketch.shortId ?? sketch.id)}`,
+      `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`,
       new Date(sketch.savedAt).toLocaleString(),
       smaller ? undefined : sketch,
-      !smaller && list === "my" && sketch.manageable && !new URLSearchParams(location.search).has("picker") ? () => void openSketchSettings(sketch, () => void render("my")) : undefined,
-      list !== "my" && sketch.owned,
-      list === "my" && sketch.owned && sketch.hasPublicLink,
-      list === "my" && sketch.owned && sketch.visibility === "class",
+      !smaller && layout === "my" && sketch.manageable && !new URLSearchParams(location.search).has("picker") ? () => void openSketchSettings(sketch.demo ?? sketch, () => void render(list), sketch.demo ? "demo" : "sketch") : undefined,
+      layout !== "my" && sketch.owned,
+      layout === "my" && sketch.owned && sketch.hasPublicLink,
+      layout === "my" && sketch.owned && sketch.visibility === "class",
       smaller,
       sketch.note,
       sketch.owned,
@@ -612,17 +613,18 @@ async function render(list: BrowseList, push = true): Promise<void> {
       status.textContent = container.childElementCount ? "" : "No recent shaders yet.";
       return;
     }
-    const savedSketches = list === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
+    const savedSketches = layout === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
     if (filter === "all") {
       savedSketches.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
-      status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+      status.textContent = container.childElementCount ? "" : demosOnly ? "No demos here yet." : "No sketches here yet.";
       return;
     }
     if (filter === "assignments") {
-      const uncategorized: Online.SketchSummary[] = [];
-      const assignmentGroups = new Map<string, { assignment: number; section: string; items: Online.SketchSummary[] }>();
+      const uncategorized: BrowseEntry[] = [];
+      const assignmentGroups = new Map<string, { assignment: number; section: string; items: BrowseEntry[] }>();
       const unresolved = savedSketches.filter((sketch) => sketchAssignmentNumber(sketch) === null && !isInClassSketch(sketch));
       const sourceAssignments = new Map(await Promise.all(unresolved.map(async (sketch) => {
+        if (demosOnly) return [sketch.id, null] as const;
         try {
           const pack = await Online.loadSketch(sketch.id);
           return [sketch.id, assignmentNumber(pack.shader)] as const;
@@ -643,7 +645,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         group.items.push(sketch);
         assignmentGroups.set(key, group);
       }
-      const appendAssignmentGroup = (headingText: string, items: Online.SketchSummary[]) => {
+      const appendAssignmentGroup = (headingText: string, items: BrowseEntry[]) => {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
         heading.textContent = headingText;
@@ -654,13 +656,13 @@ async function render(list: BrowseList, push = true): Promise<void> {
       [...assignmentGroups.values()]
         .sort((a, b) => b.assignment - a.assignment || a.section.localeCompare(b.section))
         .forEach((group) => appendAssignmentGroup(`Assignment ${group.assignment} · ${group.section}`, group.items));
-      status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+      status.textContent = container.childElementCount ? "" : demosOnly ? "No demos here yet." : "No sketches here yet.";
       return;
     }
-    const forkGroups = new Map<string, { title: string; id: string; type: Online.SketchSummary["sourceSketchType"]; items: Online.SketchSummary[] }>();
-    const groups = new Map<string, Online.SketchSummary[]>();
+    const forkGroups = new Map<string, { title: string; id: string; type: Online.SketchSummary["sourceSketchType"]; items: BrowseEntry[] }>();
+    const groups = new Map<string, BrowseEntry[]>();
     for (const sketch of savedSketches) {
-      if (list === "class" && sketch.sourceSketchId && sketch.sourceSketchTitle) {
+      if (layout === "class" && sketch.sourceSketchId && sketch.sourceSketchTitle) {
         const key = `${sketch.sourceSketchType}:${sketch.sourceSketchId}`;
         if (!forkGroups.has(key)) forkGroups.set(key, {
           title: sketch.sourceSketchTitle,
@@ -676,8 +678,8 @@ async function render(list: BrowseList, push = true): Promise<void> {
       groups.get(category)!.push(sketch);
     }
     for (const items of groups.values()) items.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-    const appendCategoryGroup = (category: string, items: Online.SketchSummary[]) => {
-      if (category || list === "my" || list === "class") {
+    const appendCategoryGroup = (category: string, items: BrowseEntry[]) => {
+      if (category || layout === "my" || layout === "class") {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
         heading.textContent = category ? categoryNames.get(category) ?? category : "";
@@ -685,11 +687,11 @@ async function render(list: BrowseList, push = true): Promise<void> {
       }
       items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
     };
-    if (list === "class" && groups.has("")) {
+    if (layout === "class" && groups.has("")) {
       appendCategoryGroup("", groups.get("")!);
       groups.delete("");
     }
-    if (list === "class") {
+    if (layout === "class") {
       for (const group of [...forkGroups.values()].sort((a, b) => a.title.localeCompare(b.title))) {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
@@ -708,7 +710,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       const bi = categoryOrder.indexOf(b);
       return (ai < 0 ? categoryOrder.length : ai) - (bi < 0 ? categoryOrder.length : bi) || a.localeCompare(b);
     }).forEach(([category, items]) => appendCategoryGroup(category, items));
-    status.textContent = container.childElementCount ? "" : "No sketches here yet.";
+    status.textContent = container.childElementCount ? "" : demosOnly ? "No demos here yet." : "No sketches here yet.";
   } catch (cause) {
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }
@@ -716,11 +718,11 @@ async function render(list: BrowseList, push = true): Promise<void> {
 
 function selectedList(): BrowseList {
   const value = new URLSearchParams(window.location.search).get("list");
-  if (value === "demos" && !showDemoFeature) return "my";
-  if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms" || value === "demos") return value;
+  if (value && isDemoList(value) && !showDemoFeature) return "my";
+  if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms" || value === "demos" || value === "demos-class" || value === "demos-professor") return value;
   const stored = localStorage.getItem(browseListStorageKey);
-  if (stored === "demos" && !showDemoFeature) return "my";
-  return stored === "recent" || stored === "my" || stored === "class" || stored === "professor" || stored === "rooms" || stored === "demos" ? stored : "my";
+  if (stored && isDemoList(stored) && !showDemoFeature) return "my";
+  return stored === "recent" || stored === "my" || stored === "class" || stored === "professor" || stored === "rooms" || stored === "demos" || stored === "demos-class" || stored === "demos-professor" ? stored : "my";
 }
 
 function filterStorageKey(list: BrowseList): string {
@@ -728,11 +730,12 @@ function filterStorageKey(list: BrowseList): string {
 }
 
 function selectedFilter(list: BrowseList): BrowseFilter {
-  if (list === "professor") return "group";
+  const layout = layoutList(list);
+  if (layout === "professor") return "group";
   const value = localStorage.getItem(filterStorageKey(list));
-  if (list === "class" && value === "group") return "all";
-  if (value === "assignments" && list !== "class") return list === "my" ? "all" : "group";
-  return value === "all" || value === "group" || value === "assignments" ? value : list === "my" || list === "class" ? "all" : "group";
+  if (layout === "class" && value === "group") return "all";
+  if (value === "assignments" && layout !== "class") return layout === "my" ? "all" : "group";
+  return value === "all" || value === "group" || value === "assignments" ? value : layout === "my" || layout === "class" ? "all" : "group";
 }
 
 export async function initBrowse(): Promise<void> {
@@ -751,7 +754,7 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-library")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
   const picker = new URLSearchParams(window.location.search).get("picker");
-  document.querySelector<HTMLButtonElement>('#library-tabs [data-list="demos"]')!.hidden = !showDemoFeature || !!picker;
+  for (const element of document.querySelectorAll<HTMLElement>("#library-tabs [data-demo-navigation]")) element.hidden = !showDemoFeature || !!picker;
   if (picker && window.parent !== window) {
     document.getElementById("browse-create-actions")!.hidden = true;
     for (const id of ["header-new", "header-admin", "header-library"]) document.getElementById(id)!.hidden = true;

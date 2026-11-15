@@ -58,6 +58,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
     controls.seek(time);
   });
   window.addEventListener("keydown", event => {
+    if (document.body.classList.contains("demo-editor") && !document.body.classList.contains("demo-viewer") && !document.body.classList.contains("kiosk") && document.querySelector(".demo-timeline-body")?.getClientRects().length) return;
     if (event.code !== "Space" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || (!panel.getClientRects().length && !document.getElementById("demo-panel"))) return;
     const target = event.target;
     if (target instanceof Element) {
@@ -76,6 +77,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
   };
   const format = (time: number) => `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
   return () => {
+    startText.textContent = document.body.classList.contains("demo-editor") ? "Click to start demo" : "Click to start sketch";
     const nextAudioKey = controls.audioKey?.() ?? null;
     const audioChanged = nextAudioKey !== audioKey;
     audioKey = nextAudioKey;

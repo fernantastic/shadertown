@@ -20,7 +20,8 @@ export function bindVisualSettings(controls: VisualControls, state: VisualSettin
   controls.resolution.value = String(state.fixedResolution ?? 512);
   for (const control of Object.values(controls)) control.disabled = !editable;
   controls.downsample.disabled ||= !controls.custom.checked;
-  controls.resolution.closest("label")!.hidden = !controls.fixed.checked;
+  const resolutionRow = controls.resolution.closest("label");
+  if (resolutionRow) resolutionRow.hidden = !controls.fixed.checked;
   controls.aspect.onchange = () => change({ aspect: controls.aspect.value ? Number(controls.aspect.value) : null });
   controls.custom.onchange = () => change({ downsample: controls.custom.checked ? Number(controls.downsample.value) : null });
   controls.downsample.oninput = () => change({ downsample: Number(controls.downsample.value) });
@@ -28,7 +29,7 @@ export function bindVisualSettings(controls: VisualControls, state: VisualSettin
   controls.resolution.onchange = () => change({ fixedResolution: Number(controls.resolution.value) });
 }
 
-export function createVisualSettings(state: VisualSettings, change: (settings: Partial<VisualSettings>) => void, editable: boolean): HTMLElement {
+export function createVisualSettings(state: VisualSettings, change: (settings: Partial<VisualSettings>) => void, editable: boolean, options: { hideFixedResolution?: boolean } = {}): HTMLElement {
   const root = document.createElement("div");
   const row = (text: string, control: HTMLElement) => {
     const label = document.createElement("label");
@@ -54,8 +55,10 @@ export function createVisualSettings(state: VisualSettings, change: (settings: P
   row("Aspect Ratio", aspect);
   row("Custom Resolution", custom);
   row("Resolution scale", downsample);
-  row("Fixed resolution?", fixed);
-  row("Fixed resolution", resolution);
+  if (!options.hideFixedResolution) {
+    row("Fixed resolution?", fixed);
+    row("Fixed resolution", resolution);
+  }
   const controls = { aspect, custom, downsample, fixed, resolution };
   bindVisualSettings(controls, state, changeState, editable);
   function changeState(settings: Partial<VisualSettings>) {

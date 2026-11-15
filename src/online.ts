@@ -414,7 +414,7 @@ export interface DemoItem {
 }
 
 export interface DemoRecord {
-  extraAudio?: Array<import("./shaderlibrary/utils/audioTextures").AudioSettings | null>;
+  extraAudio?: Array<import("./shaderlibrary/demoAudioClip").DemoAudioSettings | null>;
   render?: import("./shaderlibrary/visualSettings").VisualSettings | null;
   historical?: boolean;
   revisionId?: string;
@@ -424,7 +424,7 @@ export interface DemoRecord {
   editVersion?: number;
   publicLink?: string | null;
   hasPublicLink?: boolean;
-  audio?: import("./shaderlibrary/utils/audioTextures").AudioSettings | null;
+  audio?: import("./shaderlibrary/demoAudioClip").DemoAudioSettings | null;
   fadeInDuration?: number;
   fadeOutDuration?: number;
   id: string;

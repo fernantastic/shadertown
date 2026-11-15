@@ -2319,7 +2319,8 @@ body.online-readonly #code-save-sketch {
     min-height: 0;
 }
 
-#demo-panel .demo-header {
+#demo-panel .demo-header,
+#demo-panel .demo-footer {
     flex: none;
 }
 
@@ -2371,6 +2372,10 @@ body.online-readonly #code-save-sketch {
 .demo-track-actions {
     display: flex;
     flex-direction: column;
+}
+
+.demo-track-actions[hidden] {
+    display: none;
 }
 
 .demo-audio-toolbar {
@@ -2446,7 +2451,7 @@ body.demo-editor #code-sketch-view {
 
 .demo-selection-details.demo-sketch-selected:not([hidden]) {
     display: grid;
-    grid-template-rows: 1fr auto 1fr;
+    grid-template-rows: auto minmax(min-content, 1fr);
 }
 
 .demo-edit-sketch {
@@ -2465,10 +2470,25 @@ body.demo-editor #code-sketch-view {
 }
 
 .demo-edit-sketch > p {
-    position: absolute;
-    top: 100%;
     width: 100%;
-    margin-top: var(--header-height);
+}
+
+.demo-edit-sketch > .demo-clip-settings {
+    align-self: stretch;
+    text-align: left;
+}
+
+.demo-edit-sketch > hr {
+    align-self: stretch;
+}
+
+body.demo-editor #code-sketch-view hr {
+    margin-block: var(--header-height);
+}
+
+.demo-keyframe-delete {
+    display: block;
+    margin-inline: auto;
 }
 
 #demo-panel .demo-track-row {
@@ -2478,7 +2498,7 @@ body.demo-editor #code-sketch-view {
 
 #demo-panel .demo-track-toolbar {
     display: flex;
-    margin-top: var(--demo-keyframe-row-height);
+    margin-top: 0;
     height: calc(var(--demo-track-height) - var(--demo-ruler-height));
     align-items: center;
 }
@@ -2513,10 +2533,20 @@ body.demo-editor #code-sketch-view {
 
 .demo-timeline-scroll {
     min-width: 0;
-    overflow-x: auto;
+    overflow-x: hidden;
     overflow-y: hidden;
     touch-action: none;
     user-select: none;
+}
+
+.demo-horizontal-scroll {
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.demo-horizontal-scroll > svg {
+    display: block;
 }
 
 .demo-timeline,
@@ -2548,6 +2578,7 @@ body.demo-editor #code-sketch-view {
 }
 
 #demo-panel .demo-fade-label {
+    display: none;
     height: var(--demo-keyframe-row-height);
     flex: none;
 }
@@ -2593,7 +2624,15 @@ body.demo-editor #timeline-panel-resize-handle {
     display: none;
 }
 
-body.demo-editor:not(.kiosk) #timecontrols-panel {
+body.demo-editor:not(.demo-viewer):not(.kiosk) #timecontrols-panel {
+    display: none;
+}
+
+body.demo-viewer #demo-panel,
+body.demo-viewer #demo-panel-resize-handle,
+body.demo-viewer #dev-panel,
+body.demo-viewer #dev-panel-resize-handle,
+body.demo-viewer #code-header {
     display: none;
 }
 
@@ -2602,6 +2641,10 @@ body.demo-editor #code-panel-resize-handle {
 }
 
 body.kiosk #demo-panel-resize-handle {
+    display: none;
+}
+
+body.kiosk #kiosk-fullscreen {
     display: none;
 }
 

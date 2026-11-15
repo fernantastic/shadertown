@@ -1,3 +1,4 @@
+import { createRecentUrls } from "./recentUrls";
 import shaderlibraryManifest from "../assets/shaderlibrary-assets.json";
 import localManifest from "../../projects/restofus/assets/local-assets.json";
 import noWebcamUrl from "../assets/nowebcam.jpg?url";
@@ -24,28 +25,10 @@ export const allKeys: string[] = [DEFAULT_TEXTURE_KEY];
 const previewOverrides = new Map<string, string>();
 const textureUrlFailures = new Map<string, string>();
 const textureUrlRefreshes = new Map<string, number>();
-const recentTextureUrlsStorageKey = "restofus:recent-texture-urls";
-const recentTextureUrlsLimit = 25;
-let recentTextureUrls: string[] = [];
-try {
-  const stored = JSON.parse(localStorage.getItem(recentTextureUrlsStorageKey) ?? "[]");
-  if (Array.isArray(stored)) recentTextureUrls = stored.filter((url): url is string => typeof url === "string" && /^https?:\/\//i.test(url)).slice(0, recentTextureUrlsLimit);
-} catch { }
-
-export function getRecentTextureUrls(): readonly string[] {
-  return recentTextureUrls;
-}
-
-export function rememberRecentTextureUrl(url: string): void {
-  if (!/^https?:\/\//i.test(url)) return;
-  recentTextureUrls = [url, ...recentTextureUrls.filter((recent) => recent !== url)].slice(0, recentTextureUrlsLimit);
-  try { localStorage.setItem(recentTextureUrlsStorageKey, JSON.stringify(recentTextureUrls)); } catch { }
-}
-
-export function forgetRecentTextureUrl(url: string): void {
-  recentTextureUrls = recentTextureUrls.filter((recent) => recent !== url);
-  try { localStorage.setItem(recentTextureUrlsStorageKey, JSON.stringify(recentTextureUrls)); } catch { }
-}
+const recentTextureUrls = createRecentUrls("restofus:recent-texture-urls");
+export const getRecentTextureUrls = recentTextureUrls.get;
+export const rememberRecentTextureUrl = recentTextureUrls.remember;
+export const forgetRecentTextureUrl = recentTextureUrls.forget;
 const assetPreviewUrls = new Map<string, string>();
 const storedCategoryByKey = new Map<string, string>();
 let depotTexturesLoaded = false;
