@@ -95,9 +95,15 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   url.type = "url";
   url.setAttribute("aria-label", "Audio URL");
   url.onclick = () => url.select();
+  url.oninput = () => url.setCustomValidity("");
   const commitUrl = (refresh = false) => {
     const next = url.value.trim();
-    if (!next) return;
+    if (!next) {
+      url.setCustomValidity("Enter an audio URL.");
+      url.reportValidity();
+      return;
+    }
+    url.setCustomValidity("");
     if (!/^(https?:|data:|blob:)/i.test(next)) { setTextureUrlFailure(options.uniformName, next); update(); return; }
     if (refresh) requestTextureUrlRefresh(options.uniformName);
     setTextureUrlFailure(options.uniformName);

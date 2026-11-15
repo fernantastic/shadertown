@@ -4,9 +4,8 @@ import { DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION
 import { createVisualSettings } from "./visualSettings";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow } from "./revisionView";
-import { audioSettings, audioSourceLoaded } from "./utils/audioTextures";
+import { audioSettings } from "./utils/audioTextures";
 import { createAudioSelector } from "./utils/audioSelector";
-import { getTextureUrlFailure } from "./utils/textures";
 import { demoFade } from "./demoFades";
 import { DemoEditing, demoDraft } from "./demoEditing";
 import { readDemoFile, writeDemoFile } from "./demoFile";
@@ -125,17 +124,21 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   restartIcon.className = "timecontrols-restart-icon";
   restartIcon.setAttribute("aria-hidden", "true");
   restart.append(restartIcon);
-  restart.onclick = () => { void seek(0); };
+  restart.onclick = () => { clearDemoSelection(); void seek(0); };
   const save = document.createElement("button");
   save.id = "demo-save";
   save.className = "code-sketch-save";
-  save.textContent = "Save demo";
+  save.textContent = "Save";
   save.disabled = true;
   save.hidden = !demo.editable;
   const settings = document.createElement("button");
-  settings.textContent = "Demo settings";
+  const settingsIcon = document.createElement("span");
+  settingsIcon.className = "icon-label";
+  settingsIcon.dataset.icon = "symbol gear settings preferences";
+  settings.append(settingsIcon, "Demo settings");
   const exportVideo = document.createElement("button");
   exportVideo.textContent = "Export Video";
+  exportVideo.hidden = true;
   const sidebar = document.createElement("div");
   sidebar.id = "code-sketch-view";
   const demoSettings = document.createElement("div");
@@ -333,7 +336,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   transport.append(restart, play);
   const actions = document.createElement("div");
   actions.className = "demo-actions";
-  actions.append(timeDisplay, settings, save, exportVideo);
+  actions.append(timeDisplay, save, settings, exportVideo);
   const timelineControls = document.createElement("div");
   timelineControls.className = "demo-timeline-controls";
   timelineControls.append(fit, fitSketch, zoom);
@@ -377,12 +380,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     selectedKeyframe: () => selectedKeyframe?.id ?? null,
     audioSource: index => readAudio(index)?.source ?? null,
     audioClip: index => readAudio(index) !== null,
-    audioRange: index => demoAudioRange(readAudio(index), totalDuration()),
-    resizeAudio: (index, start, duration) => {
+    audioRange: (index, total) => demoAudioRange(readAudio(index), total),
+    resizeAudio: (index, start, duration, sourceOffset) => {
       const settings = readAudio(index);
       if (!settings || !demo.editable) return;
       openAudioClip(index);
-      writeAudio({ ...settings, startTime: start, duration }, index);
+      writeAudio({ ...settings, startTime: start, duration: duration === null ? settings.duration : duration, sourceOffset: sourceOffset ?? settings.sourceOffset }, index);
       markDirty();
     },
     addSketch: () => add.click(),
@@ -430,7 +433,13 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         const time = selection.time + delta;
         return { item, channel, frame, time, selection };
       });
-      if (edits.some(edit => !edit.frame || !edit.channel || edit.time < 0 || edit.channel.some(frame => (clone || !movingIds.has(frame.id)) && Math.abs(frame.time - edit.time) < 0.0005))) return [];
+      if (edits.some(edit => !edit.frame || !edit.channel || edit.time < 0)) return [];
+      const replaced = new Set(edits.flatMap(edit => edit.channel!.filter(frame => (clone || !movingIds.has(frame.id)) && Math.abs(frame.time - edit.time) < 0.0005).map(frame => frame.id)));
+      for (const channel of new Set(edits.map(edit => edit.channel!))) {
+        for (let index = channel.length - 1; index >= 0; index--) {
+          if (replaced.has(channel[index].id)) channel.splice(index, 1);
+        }
+      }
       const ids: string[] = [];
       for (const edit of edits) {
         if (clone) {
@@ -741,6 +750,27 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     pick(item, true);
   };
 
+  function clipDurationControl(name: string, read: () => number, change: (value: number) => void) {
+    const label = document.createElement("label");
+    label.className = "code-sketch-row";
+    const input = document.createElement("input");
+    input.className = "code-sketch-input";
+    input.type = "number";
+    input.min = "0.25";
+    input.step = "any";
+    input.required = true;
+    input.value = read().toFixed(3);
+    input.disabled = !demo.editable || playing || !!preparing;
+    input.setAttribute("aria-label", `${name} duration (seconds)`);
+    input.onchange = () => {
+      if (!demo.editable || playing || preparing || !input.reportValidity() || !Number.isFinite(input.valueAsNumber)) return;
+      stop();
+      change(input.valueAsNumber);
+    };
+    input.onblur = () => { input.value = read().toFixed(3); };
+    label.append("Duration (s) ", input);
+    return label;
+  }
   function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void, adding = false) {
     const heading = document.createElement("h2");
     heading.textContent = "Audio Clip";
@@ -758,7 +788,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       advancedBeatSettings: true,
       hideSummary: true,
       sourceHeading: adding ? undefined : "Source",
-      showSourceStatus: true,
+      showSourceStatus: !adding,
       defaultSource: "url",
     });
 
@@ -807,7 +837,13 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       label.append(field === "fadeInDuration" ? "Fade In (s) " : "Fade Out (s) ", input);
       fadeFields.append(label);
     }
-    advanced.append(fadeToggle, fadeFields);
+    const audioDuration = clipDurationControl("Audio", () => demoAudioRange(read(), totalDuration()).duration, value => {
+      const settings = read();
+      if (!settings) return;
+      write({ ...settings, duration: value });
+      changed();
+    });
+    advanced.append(audioDuration, fadeToggle, fadeFields);
     const remove = document.createElement("button");
     remove.textContent = "Remove";
     remove.hidden = !demo.editable || !read();
@@ -825,30 +861,51 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const close = document.createElement("button");
     close.textContent = "Close";
     close.onclick = () => dialog.close();
-    let draft: DemoAudioSettings | null = { ...audioSettings(null), fadeInOut: true, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
-    const audio = new DemoAudio(`demo_audio_picker_${randomUUID()}`);
-    const valid = () => !!draft?.source && audioSourceLoaded(audio.uniformName) && !getTextureUrlFailure(audio.uniformName) && !dialog.querySelector("input:invalid");
-    const controls = audioClipControls(audio.uniformName, () => draft, settings => { draft = settings; }, () => {
-      audio.sync(draft, 0, false, 1, totalDuration());
-      controls.action.disabled = !valid();
-    }, true);
+    let draft: DemoAudioSettings | null = { ...audioSettings(null), duration: null, fadeInOut: true, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
+    let validation: AbortController | null = null;
+    const sourceStatus = document.createElement("p");
+    sourceStatus.className = "audio-source-status";
+    sourceStatus.setAttribute("role", "status");
+    sourceStatus.textContent = "Set an audio URL";
+    const validate = async () => {
+      validation?.abort();
+      const source = draft?.source;
+      if (!source || !dialog.open) return;
+      const controller = new AbortController();
+      validation = controller;
+      sourceStatus.textContent = "Validating...";
+      controls.action.disabled = true;
+      try {
+        const url = new URL(source, location.href);
+        const target = /^https?:$/.test(url.protocol) && url.origin !== location.origin ? `/api/texture-source?url=${encodeURIComponent(source)}` : source;
+        let response: Response | undefined;
+        try { response = await fetch(source, { method: "HEAD", signal: controller.signal }); } catch {}
+        if ((!response || !response.ok) && target !== source && !controller.signal.aborted) response = await fetch(target, { method: "HEAD", signal: controller.signal });
+        if (!response?.ok) throw new Error("The audio URL could not be reached.");
+        const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+        if (type && !type.startsWith("audio/") && !["application/octet-stream", "video/mp4", "application/ogg"].includes(type)) throw new Error("The URL does not point to audio.");
+        if (controller.signal.aborted || !dialog.open || !demo.editable || readAudio(index) || draft?.source !== source) return;
+        writeAudio(draft, index);
+        markDirty();
+        dialog.close();
+        openAudioClip(index);
+      } catch (cause) {
+        if (!controller.signal.aborted) sourceStatus.textContent = cause instanceof Error ? cause.message : String(cause);
+      } finally {
+        if (validation === controller) controls.action.disabled = false;
+      }
+    };
+    const controls = audioClipControls(`demo_audio_picker_${randomUUID()}`, () => draft, settings => { draft = settings; }, () => { void validate(); }, true);
+    controls.selector.element.querySelectorAll<HTMLElement>(".texture_source_prompt").forEach(element => { element.hidden = true; });
     controls.action.textContent = "Add Audio";
     controls.action.disabled = true;
-    controls.action.onclick = () => {
-      if (!dialog.open || !demo.editable || readAudio(index) || !valid()) return;
-      writeAudio(draft, index);
-      markDirty();
-      dialog.close();
-      openAudioClip(index);
-    };
+    controls.action.onclick = () => { void validate(); };
     const header = document.createElement("div");
     header.className = "popup-header";
     header.append(close);
-    const sourceStatus = controls.selector.element.querySelector(".audio-source-status")!;
     dialog.append(header, ...controls.element);
     dialog.insertBefore(sourceStatus, controls.action);
-    const refresh = window.setInterval(() => { controls.action.disabled = !valid(); }, 200);
-    dialog.addEventListener("close", () => { window.clearInterval(refresh); audio.dispose(); dialog.remove(); }, { once: true });
+    dialog.addEventListener("close", () => { validation?.abort(); dialog.remove(); }, { once: true });
     document.body.append(dialog);
     closePopupOnBackdrop(dialog);
     dialog.showModal();
@@ -1006,7 +1063,13 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       renderFadeFields();
       const clipSettings = document.createElement("div");
       clipSettings.className = "demo-clip-settings";
-      clipSettings.append(settingsHeading, fadeToggle, fadeFields);
+      const sketchDuration = clipDurationControl("Sketch", () => duration(item), value => {
+        item.duration = value;
+        markDirty();
+        void previewTime();
+      });
+      sketchDuration.querySelector("input")!.dataset.demoDuration = item.id;
+      clipSettings.append(settingsHeading, sketchDuration, fadeToggle, fadeFields);
       action.append(edit, note, reload, clipSettings, document.createElement("hr"), sketchActions(item));
       selectionDetails.append(action);
     }

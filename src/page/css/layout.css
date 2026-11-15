@@ -2345,7 +2345,8 @@ body.online-readonly #code-save-sketch {
 }
 
 #demo-panel .demo-timeline-controls {
-    padding-left: var(--control-margin);
+    margin-left: var(--control-margin);
+    padding-left: var(--page-padding);
 }
 
 .demo-timeline-body,

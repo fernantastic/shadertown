@@ -6,7 +6,7 @@ interface FrameSelection { itemId: string; key: string; id: string; time: number
 
 interface DemoPointer {
   id: number;
-  kind: "scrub" | "pan" | "clip" | "resize" | "keyframe" | "fade-in" | "fade-out" | "select" | "audio-start" | "audio-end";
+  kind: "scrub" | "pan" | "clip" | "resize" | "keyframe" | "fade-in" | "fade-out" | "select" | "audio-start" | "audio-end" | "audio-move";
   startX: number;
   startY: number;
   latestX: number;
@@ -33,6 +33,7 @@ interface DemoPointer {
   selectSketchOnScrub: boolean;
   audioIndex: number | null;
   audioStart: number;
+  audioSourceOffset: number;
   audioEnd: number;
   spacePan: boolean;
 }
@@ -74,6 +75,7 @@ export class DemoTimeline {
   private total = 0;
   private touches = new Map<number, { x: number; y: number }>();
   private pinching = false;
+  private gestureScale: number | null = null;
   private touchScrollTop = 0;
   private spaceDown = false;
   private spaceStarted = 0;
@@ -83,6 +85,7 @@ export class DemoTimeline {
   private resizeFrame = 0;
   private waveformFrame = 0;
   private disposed = false;
+  private readonly releasePointer = (event: PointerEvent) => this.pointerUp(event);
 
   constructor(private readonly options: {
     items(): DemoItem[];
@@ -94,8 +97,8 @@ export class DemoTimeline {
     selectedKeyframe(): string | null;
     audioSource(index: number): string | null;
     audioClip(index: number): boolean;
-    audioRange(index: number): { start: number; end: number; duration: number };
-    resizeAudio(index: number, start: number, duration: number): void;
+    audioRange(index: number, total: number): { start: number; end: number; duration: number; sourceOffset?: number };
+    resizeAudio(index: number, start: number, duration: number | null, sourceOffset?: number): void;
     audioWaveform(index: number): DemoWaveform | null;
     audioLoop(index: number): boolean;
     audioSelected(index: number): boolean;
@@ -159,6 +162,22 @@ export class DemoTimeline {
     this.rulerScroll.addEventListener("wheel", event => this.navigateWheel(event, true), { passive: false });
     this.scroll.addEventListener("wheel", event => this.navigateWheel(event), { passive: false });
     for (const surface of [this.scroll, this.rulerScroll]) {
+      surface.addEventListener("gesturestart", event => {
+        event.preventDefault();
+        this.gestureScale = 1;
+      }, { passive: false });
+      surface.addEventListener("gesturechange", event => {
+        event.preventDefault();
+        const gesture = event as Event & { scale: number; clientX: number };
+        if (this.pointer || this.gestureScale === null || !Number.isFinite(gesture.scale) || gesture.scale <= 0) return;
+        const x = Math.max(0, Math.min(this.scroll.clientWidth, gesture.clientX - this.scroll.getBoundingClientRect().left));
+        this.zoomAt(gesture.scale / this.gestureScale, x);
+        this.gestureScale = gesture.scale;
+      }, { passive: false });
+      surface.addEventListener("gestureend", event => {
+        event.preventDefault();
+        this.gestureScale = null;
+      }, { passive: false });
       surface.addEventListener("pointerdown", event => {
         if (event.pointerType !== "touch") return;
         if ((event.target as Element).closest("button, input, select, textarea")) return;
@@ -196,9 +215,13 @@ export class DemoTimeline {
     this.scroll.addEventListener("pointerdown", event => this.pointerDown(event));
     this.scroll.addEventListener("scroll", () => { this.rulerScroll.scrollLeft = this.scroll.scrollLeft; this.horizontalScroll.scrollLeft = this.scroll.scrollLeft; this.refreshWaveforms(); });
     this.scroll.addEventListener("pointermove", event => this.pointerMove(event));
-    this.scroll.addEventListener("pointerup", event => this.pointerUp(event));
+    window.addEventListener("pointerup", this.releasePointer, true);
     this.scroll.addEventListener("pointercancel", () => this.cancelPointer());
-    this.scroll.addEventListener("lostpointercapture", () => { if (this.pointer) this.cancelPointer(); });
+    this.scroll.addEventListener("lostpointercapture", event => {
+      const p = this.pointer;
+      if (!p || p.id !== event.pointerId) return;
+      this.pointerUp(new PointerEvent("pointerup", { pointerId: p.id, clientX: p.latestX, clientY: p.latestY }));
+    });
     this.scroll.addEventListener("pointerleave", () => {
       if (!this.pointer && this.hoveredResize) { this.hoveredResize = null; this.render(); }
     });
@@ -264,12 +287,11 @@ export class DemoTimeline {
     const audioEdge = target.closest<SVGRectElement>(".demo-audio-resize");
     const audioRow = target.closest<SVGGElement>(".demo-audio-row");
     const audioIndex = audioRow ? Number(audioRow.dataset.audioIndex) : null;
-    const audioRange = audioIndex !== null ? this.options.audioRange(audioIndex) : { start: 0, end: 0, duration: 0 };
+    const audioRange = audioIndex !== null ? this.options.audioRange(audioIndex, this.total) : { start: 0, end: 0, duration: 0, sourceOffset: 0 };
     if (!this.spaceDown && audioRow && this.options.audioClip(Number(audioRow.dataset.audioIndex))) {
       event.preventDefault();
       this.scroll.focus({ preventScroll: true });
       this.options.selectAudio(Number(audioRow.dataset.audioIndex));
-      if (!audioEdge && event.pointerType !== "touch") return;
     }
     const marker = target.closest<SVGGElement>(".demo-keyframe");
     const edge = target.closest<SVGRectElement>(".demo-clip-resize");
@@ -283,9 +305,9 @@ export class DemoTimeline {
     const frame = key && item ? item.keyframes?.[key]?.find(frame => frame.id === marker?.dataset.keyframeId) ?? null : null;
     const ruler = !!target.closest(".demo-timeline-ruler, .demo-playhead-hit, .demo-playhead-tip");
     const head = Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8;
-    const kind: DemoPointer["kind"] = this.spaceDown ? "pan" : audioEdge ? (audioEdge.dataset.edge === "start" ? "audio-start" : "audio-end") : fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip ? "clip" : head ? "scrub" : "pan";
-    const editable = (kind === "select" || !!item || !!fadeHandle || !!audioEdge) && ["keyframe", "resize", "clip", "fade-in", "fade-out", "select", "audio-start", "audio-end"].includes(kind) && this.options.editable() && this.options.beginEdit();
-    const originalValue = audioEdge ? (kind === "audio-start" ? audioRange.start : audioRange.end) : kind === "fade-in" ? this.options.fade("fadeInDuration", item) : kind === "fade-out" ? this.options.fade("fadeOutDuration", item) : frame?.time ?? (item ? this.options.duration(item) : 0);
+    const kind: DemoPointer["kind"] = this.spaceDown ? "pan" : audioEdge ? (audioEdge.dataset.edge === "start" ? "audio-start" : "audio-end") : audioRow && audioIndex !== null && this.options.audioClip(audioIndex) ? "audio-move" : fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip ? "clip" : head ? "scrub" : "pan";
+    const editable = (kind === "select" || kind === "audio-move" || !!item || !!fadeHandle || !!audioEdge) && ["keyframe", "resize", "clip", "fade-in", "fade-out", "select", "audio-start", "audio-end", "audio-move"].includes(kind) && this.options.editable() && this.options.beginEdit();
+    const originalValue = kind === "audio-move" ? audioRange.start : audioEdge ? (kind === "audio-start" ? audioRange.start : audioRange.end) : kind === "fade-in" ? this.options.fade("fadeInDuration", item) : kind === "fade-out" ? this.options.fade("fadeOutDuration", item) : frame?.time ?? (item ? this.options.duration(item) : 0);
     const previousSelection = new Set(this.selectedFrames);
     if (frame && !this.selectedFrames.has(frame.id)) {
       if (!event.ctrlKey && !event.metaKey) this.selectedFrames.clear();
@@ -295,7 +317,7 @@ export class DemoTimeline {
     this.pointer = {
       id: event.pointerId, kind, startX: event.clientX, startY: event.clientY, latestX: event.clientX, latestY: event.clientY,
       startScroll: this.scroll.scrollLeft, scale: this.pixelsPerSecond, item, key, frame,
-      originalValue, audioIndex, audioStart: audioRange.start, audioEnd: audioRange.end, spacePan: this.spaceDown,
+      originalValue, audioIndex, audioSourceOffset: audioRange.sourceOffset ?? 0, audioStart: audioRange.start, audioEnd: audioRange.end, spacePan: this.spaceDown,
       selectSketchOnScrub: kind === "scrub",
       value: originalValue, target: null, moved: false, editable,
       fitting: this.fitting, fittedItemId: this.fittedItemId,
@@ -346,9 +368,13 @@ export class DemoTimeline {
     const p = this.pointer;
     if (!p) return;
     const delta = (p.latestX - p.startX + this.scroll.scrollLeft - p.startScroll) / p.scale;
+    if (p.kind === "audio-move") {
+      p.value = Math.max(0, Math.min(Math.max(0, this.total - 0.25), Math.round((p.originalValue + delta) * 1000) / 1000));
+      return;
+    }
     if (p.kind === "audio-start" || p.kind === "audio-end") {
       const time = Math.round((p.originalValue + delta) * 1000) / 1000;
-      p.value = p.kind === "audio-start" ? Math.max(0, Math.min(p.audioEnd - 0.25, time)) : Math.max(p.audioStart + 0.25, Math.min(this.total, time));
+      p.value = p.kind === "audio-start" ? Math.max(Math.max(0, p.audioStart - p.audioSourceOffset), Math.min(p.audioEnd - 0.25, time)) : Math.max(p.audioStart + 0.25, Math.min(this.total, time));
       return;
     }
     if (p.kind === "fade-in" || p.kind === "fade-out") {
@@ -469,7 +495,7 @@ export class DemoTimeline {
   zoomWheel(event: WheelEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    if (this.pointer || this.total <= 0 || event.deltaY === 0) return;
+    if (this.pointer || this.gestureScale !== null || this.total <= 0 || event.deltaY === 0) return;
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.scroll.clientHeight : 1);
     const x = Math.max(0, Math.min(this.scroll.clientWidth, event.clientX - this.scroll.getBoundingClientRect().left));
     this.zoomAt(Math.exp(-Math.max(-200, Math.min(200, delta)) * 0.003), x);
@@ -479,6 +505,10 @@ export class DemoTimeline {
     const time = (this.scroll.scrollLeft + x) / this.pixelsPerSecond;
     this.zoom(Math.max(0.1, Math.min(10000, this.pixelsPerSecond * factor)));
     this.scroll.scrollLeft = Math.max(0, time * this.pixelsPerSecond - x);
+    this.rulerScroll.scrollLeft = this.scroll.scrollLeft;
+    this.horizontalScroll.scrollLeft = this.scroll.scrollLeft;
+    this.refreshWaveforms();
+    this.container.dispatchEvent(new Event("demo-view-change"));
   }
 
   zoomToPlayhead(scale: number): void {
@@ -488,14 +518,6 @@ export class DemoTimeline {
     this.scroll.scrollLeft = Math.max(0, this.currentTime * this.pixelsPerSecond - anchor);
     this.rulerScroll.scrollLeft = this.scroll.scrollLeft;
     this.horizontalScroll.scrollLeft = this.scroll.scrollLeft;
-  }
-
-  private keyframeCollision(p: DemoPointer): boolean {
-    const delta = p.value - p.originalValue;
-    return p.frames.some(moving => {
-      const item = this.options.items().find(item => item.id === moving.itemId);
-      return (item?.keyframes?.[moving.key] ?? []).some(frame => (p.clone || !this.selectedFrames.has(frame.id)) && Math.abs(frame.time - moving.time - delta) < 0.0005);
-    });
   }
 
   private pointerUp(event: PointerEvent): void {
@@ -526,18 +548,18 @@ export class DemoTimeline {
       }
       this.lastLaneClick = { itemId: p.item.id, key: p.key, x: event.clientX, y: event.clientY, at: now };
     }
-    if ((p.kind === "audio-start" || p.kind === "audio-end") && p.audioIndex !== null) {
+    if ((p.kind === "audio-start" || p.kind === "audio-end" || p.kind === "audio-move") && p.audioIndex !== null) {
       if (p.moved && p.editable) {
-        const start = p.kind === "audio-start" ? p.value : p.audioStart;
-        const end = p.kind === "audio-end" ? p.value : p.audioEnd;
-        this.options.resizeAudio(p.audioIndex, start, end - start);
+        const start = p.kind === "audio-start" || p.kind === "audio-move" ? p.value : p.audioStart;
+        const end = p.kind === "audio-move" ? start + p.audioEnd - p.audioStart : p.kind === "audio-end" ? p.value : p.audioEnd;
+        this.options.resizeAudio(p.audioIndex, start, p.kind === "audio-move" ? null : end - start, p.kind === "audio-start" ? Math.max(0, p.audioSourceOffset + start - p.audioStart) : p.audioSourceOffset);
       }
     } else if (p.kind === "select") {
       if (!p.moved) this.selectedFrames = p.additive ? new Set(p.selection) : new Set();
       this.options.selectKeyframes(this.frameSelection());
       this.render();
     } else if (p.kind === "keyframe" && p.item && p.key && p.frame) {
-      if (p.moved && p.editable && !this.keyframeCollision(p)) {
+      if (p.moved && p.editable) {
         const ids = this.options.moveKeyframes(p.frames, p.value - p.originalValue, p.clone);
         if (ids.length) this.selectedFrames = new Set(ids);
         this.render();
@@ -568,12 +590,12 @@ export class DemoTimeline {
   }
 
   private audioRange(index: number) {
-    const range = this.options.audioRange(index);
+    const range = this.options.audioRange(index, this.total);
     const p = this.pointer;
     if (p?.audioIndex !== index || !p.moved || !p.editable) return range;
-    const start = p.kind === "audio-start" ? p.value : range.start;
-    const end = p.kind === "audio-end" ? p.value : range.end;
-    return { start, end, duration: Math.max(0, end - start) };
+    const start = p.kind === "audio-start" || p.kind === "audio-move" ? p.value : range.start;
+    const end = p.kind === "audio-move" ? Math.min(this.total, start + p.audioEnd - p.audioStart) : p.kind === "audio-end" ? p.value : range.end;
+    return { start, end, duration: Math.max(0, end - start), sourceOffset: p.kind === "audio-start" ? Math.max(0, p.audioSourceOffset + start - p.audioStart) : range.sourceOffset ?? 0 };
   }
 
   private clipDuration(item: DemoItem): number {
@@ -627,7 +649,7 @@ export class DemoTimeline {
     this.render();
   }
   zoom(scale: number): void { this.fitting = false; this.fittedItemId = null; this.pixelsPerSecond = scale; this.render(); }
-  destroy(): void { this.disposed = true; this.observer.disconnect(); cancelAnimationFrame(this.resizeFrame); cancelAnimationFrame(this.dragFrame); cancelAnimationFrame(this.waveformFrame); window.removeEventListener("keydown", this.cancelKey, true); window.removeEventListener("keyup", this.modifierKey, true); window.removeEventListener("blur", this.resetSpacePan); }
+  destroy(): void { window.removeEventListener("pointerup", this.releasePointer, true); this.disposed = true; this.observer.disconnect(); cancelAnimationFrame(this.resizeFrame); cancelAnimationFrame(this.dragFrame); cancelAnimationFrame(this.waveformFrame); window.removeEventListener("keydown", this.cancelKey, true); window.removeEventListener("keyup", this.modifierKey, true); window.removeEventListener("blur", this.resetSpacePan); }
 
   refreshWaveforms(): void {
     if (this.disposed || this.waveformFrame) return;
@@ -650,7 +672,7 @@ export class DemoTimeline {
         add.setAttribute("width", String(Math.max(0, end - start)));
       }
       const range = this.audioRange(index);
-      const data = waveform ? demoWaveformPath(waveform, Math.max(left, range.start * this.pixelsPerSecond), Math.min(right, range.end * this.pixelsPerSecond), this.pixelsPerSecond, Number(rect.getAttribute("y")), Number(rect.getAttribute("height")), this.options.audioLoop(index), range.start) : "";
+      const data = waveform ? demoWaveformPath(waveform, Math.max(left, range.start * this.pixelsPerSecond), Math.min(right, range.end * this.pixelsPerSecond), this.pixelsPerSecond, Number(rect.getAttribute("y")), Number(rect.getAttribute("height")), this.options.audioLoop(index), range.start - (range.sourceOffset ?? 0)) : "";
       if (path.getAttribute("d") !== data) path.setAttribute("d", data);
     }
   }
@@ -817,7 +839,7 @@ export class DemoTimeline {
           const markerY = y + rowHeight / 2;
           const moving = p?.kind === "keyframe" && this.selectedFrames.has(frame.id) && p.moved;
           const marker = this.element("g", {
-            class: `demo-keyframe${this.selectedFrames.has(frame.id) || moving ? " active" : ""}${moving && this.keyframeCollision(p!) ? " invalid" : ""}`,
+            class: `demo-keyframe${this.selectedFrames.has(frame.id) || moving ? " active" : ""}`,
             "data-keyframe-id": frame.id, "data-uniform": entry.key, "data-time": time, "data-index": index,
             tabindex: 0, role: "button", "aria-label": coincident.length > 1 ? `${coincident.length} uniform keyframes at ${time.toFixed(3)} seconds` : `${entry.key.split(" / ").pop()} keyframe at ${time.toFixed(3)} seconds`,
             "aria-pressed": String(this.selectedFrames.has(frame.id)),

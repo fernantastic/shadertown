@@ -2644,3 +2644,15 @@ body.demo-editor.is-fullscreen #timecontrols-panel {
     --button-accent-border: var(--demo-label-background);
     --button-accent-color: var(--surface-color);
 }
+
+body.demo-editor #canvas-parent.letterboxed canvas {
+    background: repeating-linear-gradient(135deg, var(--page-background) 0 var(--demo-empty-stripe-size), var(--panel-color) var(--demo-empty-stripe-size) calc(var(--demo-empty-stripe-size) * 2));
+}
+
+.demo-editable .demo-audio-row[role="button"] .demo-audio-clip {
+    cursor: grab;
+}
+
+.demo-dragging .demo-audio-row[role="button"] .demo-audio-clip {
+    cursor: grabbing;
+}

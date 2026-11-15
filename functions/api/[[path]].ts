@@ -547,7 +547,7 @@ async function proxyTextureSource(request: Request): Promise<Response> {
   if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
   let upstream: Response | undefined;
   for (let redirects = 0; redirects <= 4; redirects++) {
-    upstream = await fetch(sourceUrl, { redirect: "manual", headers: { Accept: "image/*, video/*" }, signal: AbortSignal.timeout(30000) });
+    upstream = await fetch(sourceUrl, { method: request.method, redirect: "manual", headers: { Accept: "image/*, video/*, audio/*" }, signal: AbortSignal.timeout(30000) });
     if (upstream.status < 300 || upstream.status >= 400) break;
     const location = upstream.headers.get("location");
     if (!location) break;
@@ -556,6 +556,7 @@ async function proxyTextureSource(request: Request): Promise<Response> {
   }
   if (!upstream || upstream.status >= 300 && upstream.status < 400) return error("Source has too many redirects", 422);
   if (!upstream.ok) return error(`Source returned ${upstream.status}`, 422);
+  if (request.method === "HEAD") return new Response(null, { headers: { "Content-Type": upstream.headers.get("content-type") ?? "application/octet-stream" } });
   let type = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
   const length = Number(upstream.headers.get("content-length") ?? 0);
   if (length > 20 * 1024 * 1024) return error("Source media exceeds the 20 MB limit", 413);
@@ -1582,7 +1583,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     });
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
-    if (request.method === "GET" && parts.join("/") === "texture-source") return proxyTextureSource(request);
+    if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request);
     if (request.method === "GET" && parts.join("/") === "auth/me") return json({ user: publicUser(user) });
     if (request.method === "PATCH" && parts.join("/") === "auth/profile") return updateProfile(request, env, user);
     if (request.method === "GET" && parts.join("/") === "sections") {

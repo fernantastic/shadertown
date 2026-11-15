@@ -21,7 +21,8 @@ export class DemoAudio {
     this.settings = settings;
     const range = demoAudioRange(settings, total);
     const localTime = Math.max(0, time - range.start);
-    this.time = localTime;
+    const sourceTime = localTime + range.sourceOffset;
+    this.time = sourceTime;
     const refresh = getTextureUrlRefresh(this.uniformName);
     if ((this.source?.key ?? null) !== (settings?.source || null) || refresh !== this.refresh) {
       this.source?.dispose();
@@ -35,8 +36,8 @@ export class DemoAudio {
     if (!this.source || !settings) { this.transport.pause(); return; }
     this.source.settings = settings;
     this.source.setPlaybackGain(fade * (settings.fadeInOut ? demoFade(localTime, range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1));
-    this.source.update(localTime, playing && time >= range.start && time < range.end);
-    this.transport.tick(localTime, playing && time >= range.start && time < range.end, Math.max(0.25, range.duration), true);
+    this.source.update(sourceTime, playing && time >= range.start && time < range.end);
+    this.transport.tick(sourceTime, playing && time >= range.start && time < range.end, Math.max(0.25, range.sourceOffset + range.duration), true);
     if (!this.started && (settings.source !== "microphone" || playing)) {
       this.started = true;
       void this.source.start();
@@ -63,7 +64,7 @@ export class DemoAudio {
     const range = demoAudioRange(settings, duration);
     if (range.duration <= 0) return [];
     const source = await this.source.captureAudio(range.duration, signal);
-    return [{ ...source, start: range.start, duration: range.duration, fade: (time: number) => settings.fadeInOut ? demoFade(time, range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1 }];
+    return [{ ...source, read: (time: number, frames: number) => source.read(time + range.sourceOffset, frames), start: range.start, duration: range.duration, fade: (time: number) => settings.fadeInOut ? demoFade(time, range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1 }];
   }
   dispose(): void { this.source?.dispose(); this.transport.dispose(); this.source = null; this.waveform = null; this.waveformSource = null; }
 }
