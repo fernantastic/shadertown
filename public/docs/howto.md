@@ -9,7 +9,7 @@
 
 ## Do an assignment
 
-- Browse Shaders
+- Browse 
 - [Teacher's Shaders](/browse?list=professor)
 - Find the assignment and open it
 - Click “fork this shader”
@@ -32,7 +32,7 @@
 
 ## Edit a shader with a classmate
 
-- Browse Shaders
+- Browse 
 - Go to [Party Shaders](/browse?list=rooms)
 - Open the party shader assigned to your account
 - Send the other student the address in your browser (no need to make a public link)
