@@ -554,7 +554,7 @@ export async function setupCodePanel(
 
   const moreMenu = document.getElementById("code-more-menu");
   document.addEventListener("click", (event) => {
-    if (moreMenu && !(event.target as Node).parentElement?.closest("#code-more-menu, #code-more")) {
+    if (moreMenu && !(event.target as Element).closest("#code-more-menu, #code-more")) {
       moreMenu.hidden = true;
     }
   });

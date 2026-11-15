@@ -1593,12 +1593,21 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       renderSlots();
       if (wasUnsaved) settings.click();
       let thumbnailFailed = false;
+      const restoreTime = currentTime;
+      const restoreIndex = selected;
+      const resumePlaying = playing;
       try {
+        const first = demo.items[0];
+        const thumbnailTime = Math.min(Math.max(0, (first ? duration(first) : totalDuration()) - 1 / 60), Math.max(demo.fadeInDuration ?? 0, first?.fadeInDuration ?? 0));
+        await seek(thumbnailTime, first ? 0 : undefined);
         const blob = await host.thumbnail();
         if (!blob) throw new Error("Could not generate demo thumbnail");
         await Online.uploadDemoThumbnail(demo.id, blob);
       } catch {
         thumbnailFailed = true;
+      } finally {
+        await seek(restoreTime, restoreIndex >= 0 && restoreIndex < demo.items.length ? restoreIndex : undefined);
+        if (resumePlaying) await togglePlaying();
       }
       status.textContent = dirty ? "Saved; newer changes are unsaved" : "Demo saved";
       if (thumbnailFailed) status.textContent += "; thumbnail could not be updated";
@@ -1650,16 +1659,12 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     thumbnail.dataset.demoAction = "thumbnail";
     thumbnail.hidden = !demo.editable || unsaved;
     thumbnail.onclick = async () => {
-      const restoreTime = currentTime;
-      const restoreIndex = selected;
       thumbnail.disabled = true;
       try {
-        await seek(totalDuration() * 0.25);
         const blob = await host.thumbnail();
         if (blob) { await Online.uploadDemoThumbnail(demo.id, blob); status.textContent = "Demo thumbnail saved"; }
       } catch (cause) { report(cause); }
       finally {
-        await seek(restoreTime, restoreIndex >= 0 && restoreIndex < demo.items.length ? restoreIndex : undefined);
         thumbnail.disabled = false;
       }
     };

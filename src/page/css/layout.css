@@ -2686,6 +2686,7 @@ body.demo-viewer #dev-panel-resize-handle {
 
 body.demo-editor #code-panel-resize-handle {
     position: absolute;
+    left: 0;
 }
 
 body.kiosk #demo-panel-resize-handle {
