@@ -3811,7 +3811,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     ? experiments.find((def) => def.id === initialExpId)
     : undefined;
   const demoMatch = window.location.pathname.match(/^\/demo\/([^/]+)\/?$/);
-  if (demoMatch) {
+  if (demoMatch || window.location.pathname === "/new-demo") {
     document.body.classList.add("demo-editor");
     const { initDemo } = await import("./Demo");
     const packageForDemo = (source: Online.SketchPackage | null, demo: Online.DemoRecord): Online.SketchPackage => {
@@ -3849,7 +3849,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       applySketchAspect(demoRenderSettings?.aspect ?? null);
       shaderCanvas.resize();
     };
-    await initDemo(decodeURIComponent(demoMatch[1]), {
+    await initDemo(demoMatch ? decodeURIComponent(demoMatch[1]) : null, {
       draftsEnabled: demoDraftsEnabled,
       playback: controls => { demoPlayback = controls; },
       flushUniforms: () => { pollDemoUniforms?.(); },

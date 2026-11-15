@@ -1,6 +1,6 @@
 import { DemoAudio } from "./demoAudio";
 import { demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
-import { DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
+import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
 import { createVisualSettings } from "./visualSettings";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow } from "./revisionView";
@@ -53,21 +53,35 @@ interface DemoHost {
   visuals(settings: Online.DemoRecord["render"]): void;
 }
 
-export async function initDemo(id: string, host: DemoHost): Promise<void> {
-  const publicToken = new URLSearchParams(window.location.search).get("public");
+export async function initDemo(id: string | null, host: DemoHost): Promise<void> {
+  const publicToken = id === null ? null : new URLSearchParams(window.location.search).get("public");
   const revisionId = new URLSearchParams(window.location.search).get("revision");
   const buffering = document.createElement("p");
   buffering.className = "demo-buffering";
   buffering.textContent = "Buffering... 0%";
   buffering.setAttribute("role", "status");
   document.getElementById("canvas-parent")!.append(buffering);
-  let demo = await Online.loadDemo(id, publicToken, revisionId).catch(cause => { buffering.remove(); throw cause; });
-  try {
-    const key = "shaderlibrary-recent-demos";
-    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    const recent = Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string" && value !== demo.id) : [];
-    localStorage.setItem(key, JSON.stringify([demo.id, ...recent].slice(0, 50)));
-  } catch {}
+  let unsaved = id === null;
+  const newUser = unsaved ? await Online.me() : null;
+  if (unsaved && !newUser) { location.href = "/login?return=%2Fnew-demo"; return; }
+  let demo: Online.DemoRecord = id === null ? {
+    id: "new-demo", title: "Untitled Demo", note: "", category: "",
+    visibility: "private", editableBy: "only_me", className: newUser!.className,
+    sectionId: newUser!.sectionId, sectionName: newUser!.sectionName, ownerName: newUser!.displayName,
+    owned: true, editable: true, manageable: true, defaultDuration: DEMO_DEFAULT_DURATION,
+    fadeInDuration: DEMO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_DEFAULT_FADE_OUT,
+    render: { aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null },
+    items: [], createdAt: "", updatedAt: "", savedAt: "", thumbnailUrl: "",
+  } : await Online.loadDemo(id, publicToken, revisionId).catch(cause => { buffering.remove(); throw cause; });
+  const rememberDemo = () => {
+    try {
+      const key = "shaderlibrary-recent-demos";
+      const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+      const recent = Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string" && value !== demo.id) : [];
+      localStorage.setItem(key, JSON.stringify([demo.id, ...recent].slice(0, 50)));
+    } catch {}
+  };
+  if (!unsaved) rememberDemo();
   const viewerMode = !demo.owned && !new URLSearchParams(location.search).has("kiosk");
   document.body.classList.toggle("demo-viewer", viewerMode);
   if (demo.shortId) {
@@ -76,7 +90,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     history.replaceState(history.state, "", url);
   }
   const [user, sections, categories, classes] = publicToken ? [await Online.me().catch(() => null), [], [], []] as const : await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
-  const draftStore = host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
+  let draftStore = host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
   const pendingDraft = draftStore?.read();
   let recoveryReady = false;
   const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`, () => timeline.refreshWaveforms()));
@@ -307,15 +321,16 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     document.body.append(input);
     input.click();
   };
-  moreMenu.replaceChildren(
-    menuAction("Save As", () => { void copy("save_as"); }, !demo.owned, "code-save-as"),
-    menuAction("Fork", () => { void copy("fork"); }),
+  const renderMoreMenu = () => moreMenu.replaceChildren(
+    menuAction("Save As", () => { void copy("save_as"); }, !demo.owned || unsaved, "code-save-as"),
+    menuAction("Fork", () => { void copy("fork"); }, unsaved),
     menuAction("get video", () => exportVideo.click(), false, "code-capture"),
-    menuAction("Revisions", () => { void showRevisions(); }, !demo.owned || !!publicToken, "code-revisions"),
+    menuAction("Revisions", () => { void showRevisions(); }, !demo.owned || !!publicToken || unsaved, "code-revisions"),
     menuAction("pop out", () => { openPlaybackWindow(); }, false, "code-pop-out"),
     menuAction("Export JSON", exportJSON, !demo.owned, "code-export"),
     menuAction("Import JSON", importJSON, !demo.owned || !demo.editable, "code-save-as"),
   );
+  renderMoreMenu();
   const timeDisplay = document.createElement("output");
   timeDisplay.className = "tl-time";
   const fit = document.createElement("button");
@@ -556,7 +571,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   timelineFooter.className = "html demo-footer";
   timelineFooter.append(timeline.footer);
   content.after(timelineFooter);
-  const viewStorageKey = `restofus:demo-view:${user?.username ?? "public"}:${demo.id}`;
+  let viewStorageKey = `restofus:demo-view:${user?.username ?? "public"}:${demo.id}`;
   let viewReady = false;
   let restoredTimeline: ReturnType<typeof timeline.viewState> | null = null;
   let viewSaveTimer = 0;
@@ -593,7 +608,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (id !== null && !demo.items.some(item => item.id === id)) invalidFades.delete(key);
     }
     if (!restoringHistory) demoHistory.record(historySnapshot(), pointerHistoryGroup ?? fieldHistoryGroup);
-    dirty = editing.dirty(demo) || invalidDefaultDuration !== null || invalidDurations.size > 0 || invalidFades.size > 0;
+    dirty = unsaved || editing.dirty(demo) || invalidDefaultDuration !== null || invalidDurations.size > 0 || invalidFades.size > 0;
     if (recoveryReady && draftStore && demo.editable) {
       if (!dirty) draftStore.clear();
       else if (!draftStore.write(historySnapshot(), demo.editVersion ?? 0)) status.textContent = "Local recovery storage is unavailable. Save your demo before leaving this page.";
@@ -733,6 +748,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         names.set(sketch.id, sketch.title);
         sketchSummaries.set(sketch.id, sketch);
         markDirty();
+        if (adding) timeline.fitIfOverflow();
         dialog.close();
         const index = demo.items.indexOf(item);
         const start = demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0);
@@ -1350,7 +1366,28 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         return;
       }
       const submitted = demoDraft(demo);
-      const updated = await Online.updateDemo(demo.id, submitted, demo.editVersion ?? 0);
+      const wasUnsaved = unsaved;
+      const updated = unsaved ? await Online.createDemo(submitted) : await Online.updateDemo(demo.id, submitted, demo.editVersion ?? 0);
+      if (wasUnsaved) {
+        draftStore?.clear();
+        unsaved = false;
+        demo.id = updated.id;
+        demo.shortId = updated.shortId;
+        demo.createdAt = updated.createdAt;
+        demo.updatedAt = updated.updatedAt;
+        demo.savedAt = updated.savedAt;
+        demo.thumbnailUrl = updated.thumbnailUrl;
+        draftStore = host.draftsEnabled && user ? new DemoDraftStore(user.username, updated.id) : null;
+        const url = new URL(location.href);
+        url.pathname = `/demo/${encodeURIComponent(updated.shortId ?? updated.id)}`;
+        url.searchParams.delete("public");
+        url.searchParams.delete("revision");
+        history.replaceState(history.state, "", url);
+        rememberDemo();
+        try { localStorage.removeItem(viewStorageKey); } catch {}
+        viewStorageKey = `restofus:demo-view:${user?.username ?? "public"}:${updated.id}`;
+        renderMoreMenu();
+      }
       demo.editVersion = updated.editVersion ?? demo.editVersion;
       editing.accept(submitted, updated);
       const unchanged = editing.matches(demo, submitted) && invalidDefaultDuration === null && !invalidDurations.size && !invalidFades.size;
@@ -1358,6 +1395,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       syncDirty();
       document.getElementById("header-editing-name")!.textContent = demo.title;
       renderSlots();
+      if (wasUnsaved) settings.click();
       status.textContent = dirty ? "Saved; newer changes are unsaved" : "Demo saved";
     } catch (cause) {
       report(cause);
@@ -1376,7 +1414,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const heading = document.createElement("h2");
     heading.textContent = "Demo settings";
     const changes: SketchMetadataChanges = {};
-    const fields = createSketchMetadataSettings({ ...demo, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("fork"); }, {
+    const fields = createSketchMetadataSettings({ ...demo, id: unsaved ? null : demo.id, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("fork"); }, {
       create: async () => {
         const link = await Online.createPublicLink(demo.id, "demo");
         demo.publicLink = link;
@@ -1397,7 +1435,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const thumbnail = document.createElement("button");
     thumbnail.textContent = "Regenerate thumbnail";
     thumbnail.dataset.demoAction = "thumbnail";
-    thumbnail.hidden = !demo.editable;
+    thumbnail.hidden = !demo.editable || unsaved;
     thumbnail.onclick = async () => {
       const restoreTime = currentTime;
       const restoreIndex = selected;
@@ -1416,7 +1454,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const remove = document.createElement("button");
     remove.textContent = "Delete demo";
     remove.dataset.demoAction = "delete";
-    remove.hidden = !demo.manageable;
+    remove.hidden = !demo.manageable || unsaved;
     remove.onclick = async () => {
       if (!confirm(`Delete ${demo.title}?`)) return;
       try { await Online.deleteDemo(demo.id); dirty = false; location.href = "/browse?list=demos"; } catch (cause) { report(cause); }
@@ -1604,7 +1642,25 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     }
     if (command) return;
     if (["Delete", "Backspace"].includes(event.key)) {
-      event.preventDefault(); event.stopPropagation(); timeline.deleteSelection(); return;
+      if (!demo.editable || playing || preparing || loading || exporting) return;
+      event.preventDefault(); event.stopPropagation();
+      if (timeline.deleteSelection()) return;
+      if (sidebarMode === "audio" && readAudio(selectedAudio)) {
+        stop();
+        writeAudio(null);
+        sidebarSelectionKey = "";
+        clearDemoSelection();
+        markDirty();
+        void seek(currentTime);
+      } else if (!selectionCleared && sidebarMode === "selection" && selectedClipId && !selectedKeyframe) {
+        const index = demo.items.findIndex(item => item.id === selectedClipId);
+        if (index < 0) return;
+        demo.items.splice(index, 1);
+        clearDemoSelection();
+        markDirty();
+        void preview(Math.min(index, demo.items.length - 1));
+      }
+      return;
     }
     if (event.key === "Escape") { timeline.clearSelection(); return; }
     if (["+", "=", "-", "_"].includes(event.key)) {

@@ -462,9 +462,9 @@ export async function loadDemoSketch(token: string, id: string): Promise<SketchP
   return (await responseJson<{ sketch: SketchPackage }>(await fetch(`/api/public-demos/${encodeURIComponent(token)}/sketches/${encodeURIComponent(id)}`))).sketch;
 }
 
-export async function createDemo(): Promise<DemoRecord> {
+export async function createDemo(input: Partial<import("./shaderlibrary/demoEditing").DemoDraft> = {}): Promise<DemoRecord> {
   return (await responseJson<{ demo: DemoRecord }>(await fetch("/api/demos", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Untitled Demo" }),
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Untitled Demo", ...input }),
   }))).demo;
 }
 

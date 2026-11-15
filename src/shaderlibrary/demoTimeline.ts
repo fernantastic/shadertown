@@ -283,7 +283,7 @@ export class DemoTimeline {
   private pointerDown(event: PointerEvent): void {
     if (event.button !== 0 || this.pointer || this.pinching) return;
     const target = event.target as Element;
-    if (target.closest(".demo-audio-add-button, .demo-add-sketch-end-button")) return;
+    if (target.closest(".demo-add")) return;
     const audioEdge = target.closest<SVGRectElement>(".demo-audio-resize");
     const audioRow = target.closest<SVGGElement>(".demo-audio-row");
     const audioIndex = audioRow ? Number(audioRow.dataset.audioIndex) : null;
@@ -641,6 +641,11 @@ export class DemoTimeline {
   }
 
   fit(): void { this.fitting = true; this.fittedItemId = null; this.scroll.scrollLeft = 0; this.render(); }
+  fitIfOverflow(): void {
+    const total = Math.max(DEMO_MIN_DURATION, this.options.items().reduce((sum, item) => sum + this.options.duration(item), 0));
+    const addWidth = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-add-sketch-width"));
+    if (total * this.pixelsPerSecond > (this.scroll.clientWidth - addWidth - 1) * 0.97) this.fit();
+  }
   fitSketch(index: number): void {
     const item = this.options.items()[index];
     if (!item) return;
@@ -719,7 +724,7 @@ export class DemoTimeline {
     const addWidth = this.options.editable() ? parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-add-sketch-width")) : 0;
     if (this.fittedItemId && fittedIndex < 0) { this.fittedItemId = null; this.fitting = true; }
     if (!this.pointer && fittedIndex >= 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.options.duration(items[fittedIndex]));
-    if (!this.pointer && this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - addWidth - 1) / this.total);
+    if (!this.pointer && this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - addWidth - 1) * 0.97 / this.total);
     if (this.total > 0) this.pixelsPerSecond = Math.max(this.pixelsPerSecond, this.scroll.clientWidth / (this.total * 1.5));
     const width = Math.max(this.scroll.clientWidth, this.total * this.pixelsPerSecond + addWidth, 1);
     const clipRows = items.map(item => Object.entries(item.keyframes ?? {}).filter(([, frames]) => frames.length).map(([key]) => key).sort());
@@ -753,8 +758,8 @@ export class DemoTimeline {
     const backgroundDefs = this.element("defs", {});
     const stripeSize = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-empty-stripe-size"));
     const pattern = this.element("pattern", { id: "demo-empty-track-pattern", patternUnits: "userSpaceOnUse", width: stripeSize, height: stripeSize, patternTransform: "rotate(45)" }, backgroundDefs);
-    this.element("rect", { width: stripeSize, height: stripeSize, fill: "var(--panel-color)" }, pattern);
-    this.element("line", { x1: 0, y1: 0, x2: 0, y2: stripeSize, stroke: "var(--border-color)", opacity: "var(--demo-empty-stripe-opacity)" }, pattern);
+    this.element("rect", { width: stripeSize, height: stripeSize, fill: "var(--demo-empty-stripe-background)" }, pattern);
+    this.element("line", { x1: 0, y1: 0, x2: 0, y2: stripeSize, stroke: "var(--demo-empty-stripe-color)", opacity: "var(--demo-empty-stripe-opacity)" }, pattern);
     const selectedInset = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-selected-outline-width")) / 2;
     const selectionOverlay = (x: number, y: number, width: number, height: number, parent: SVGElement) => this.element("rect", { x: x + selectedInset, y: y + selectedInset, width: Math.max(0, width - selectedInset * 2), height: Math.max(0, height - selectedInset * 2), class: "demo-selected-clip-overlay" }, parent);
     this.element("rect", { x: 0, y: 0, width, height: totalHeight, fill: "var(--panel-color)", "pointer-events": "none" });
@@ -865,6 +870,20 @@ export class DemoTimeline {
       }
       offset += clipDuration;
     });
+    if (!items.length && this.options.editable()) {
+      const empty = this.element("foreignObject", { x: 0, y: clipTop, width: demoEnd, height: height - 2 });
+      const content = document.createElement("div");
+      content.className = "demo-track-add-content";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "demo-add";
+      button.textContent = "+ Add sketch";
+      button.disabled = this.options.playing();
+      button.onclick = event => { event.stopPropagation(); this.options.addSketch(); };
+      button.onkeydown = event => event.stopPropagation();
+      content.append(button);
+      empty.append(content);
+    }
     if (addWidth > 0) {
       const end = this.element("foreignObject", { x: this.total * this.pixelsPerSecond, y: clipTop, width: addWidth, height: height - 2 });
       const button = document.createElement("button");
@@ -890,7 +909,7 @@ export class DemoTimeline {
       if (!this.options.audioSource(index) && (assigned || this.options.editable())) {
         const add = this.element("foreignObject", { x: 0, y: audioTop + index * audioHeight, width: this.scroll.clientWidth, height: audioHeight }, audio);
         const content = document.createElement("div");
-        content.className = "demo-audio-add-content";
+        content.className = "demo-track-add-content";
         const button = document.createElement(assigned ? "span" : "button");
         if (button instanceof HTMLButtonElement) {
           button.type = "button";

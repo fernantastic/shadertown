@@ -98,17 +98,19 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     const rows = await env.DB.prepare(`${demoQuery} WHERE ${where} ORDER BY d.updated_at DESC`).bind(...(user.role === "admin" ? [] : [user.id, user.sectionId])).all<DemoRow>();
     return Response.json({ demos: rows.results.map(row => summary(row, user)) });
   }
-  if (!parts.length && request.method === "POST") {
-    const body = await request.json<Record<string, unknown>>();
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const create = env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, created_at, updated_at, default_duration, fade_in_duration, fade_out_duration, render_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, user.id, user.sectionId, user.className, String(body.title ?? "Untitled Demo").trim().slice(0, 120) || "Untitled Demo", now, now, DEMO_DEFAULT_DURATION, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT, JSON.stringify({ aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null }));
-    await env.DB.batch([create, revisionStatement(env, id, 0, "create", user.id)]);
-    const row = await env.DB.prepare(`${demoQuery} WHERE d.id = ?`).bind(id).first<DemoRow>();
-    return Response.json({ demo: summary(row!, user) }, { status: 201 });
-  }
-  const row = await env.DB.prepare(`${demoQuery} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
+  const creating = !parts.length && request.method === "POST";
+  const creationBody = creating ? await request.json<Record<string, unknown>>() : null;
+  const now = new Date().toISOString();
+  const row: DemoRow | null = creating ? {
+    id: crypto.randomUUID(), short_id: "", owner_id: user.id, section_id: user.sectionId,
+    section_name: user.sectionName, owner_name: user.displayName, class: user.className,
+    title: "Untitled Demo", note: "", category: "", visibility: "private", editable_by: "only_me",
+    default_duration: DEMO_DEFAULT_DURATION, fade_in_duration: DEMO_DEFAULT_FADE_IN,
+    fade_out_duration: DEMO_DEFAULT_FADE_OUT, items_json: "[]", audio_json: null,
+    extra_audio_json: "[null,null]", public_slug: null, edit_version: 0,
+    render_json: JSON.stringify({ aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null }),
+    source_demo_id: null, source_revision_id: null, created_at: now, updated_at: now,
+  } : await env.DB.prepare(`${demoQuery} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
   if (!row) return fail("Demo not found", 404);
   if (parts.length === 2 && parts[1] === "revisions") {
     if (request.method !== "GET") return fail("Method not allowed", 405);
@@ -156,7 +158,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
       return Response.json({ ok: true });
     }
   }
-  if (parts.length !== 1) return fail("Not found", 404);
+  if (!creating && parts.length !== 1) return fail("Not found", 404);
   if (request.method === "GET") {
     const revisionId = new URL(request.url).searchParams.get("revision");
     if (!revisionId) return Response.json({ demo: summary(row, user) });
@@ -169,9 +171,9 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     await env.DB.prepare("DELETE FROM demos WHERE id = ?").bind(row.id).run();
     return Response.json({ ok: true });
   }
-  if (request.method !== "PATCH") return fail("Method not allowed", 405);
+  if (!creating && request.method !== "PATCH") return fail("Method not allowed", 405);
   if (row.owner_id !== user.id && row.editable_by !== "everyone") return fail("Forbidden", 403);
-  const body = await request.json<Record<string, unknown>>();
+  const body = creationBody ?? await request.json<Record<string, unknown>>();
   if (body.restoreRevisionId) {
     const revision = await env.DB.prepare("SELECT data_json FROM demo_revisions WHERE id = ? AND demo_id = ?").bind(body.restoreRevisionId, row.id).first<{ data_json: string }>();
     if (!revision) return fail("Revision not found", 404);
@@ -248,8 +250,15 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return fail("Category not found");
   const statement = env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ?, audio_json = ?, render_json = ?, extra_audio_json = ?, edit_version = edit_version + 1 WHERE id = ? AND edit_version = ?")
     .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
-  const [result] = await env.DB.batch([statement, revisionStatement(env, row.id, (row.edit_version ?? 0) + 1, initialAction ?? (body.restoreRevisionId ? "restore" : "save"), user.id)]);
+  const statements = [
+    statement,
+    revisionStatement(env, row.id, (row.edit_version ?? 0) + 1, creating ? "create" : initialAction ?? (body.restoreRevisionId ? "restore" : "save"), user.id),
+  ];
+  if (creating) statements.unshift(env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, created_at, updated_at, default_duration, fade_in_duration, fade_out_duration, render_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(row.id, user.id, user.sectionId, user.className, row.title, now, now, DEMO_DEFAULT_DURATION, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT, row.render_json));
+  const results = await env.DB.batch(statements);
+  const result = results[creating ? 1 : 0];
   if (!result.meta.changes) return fail("This demo changed while saving. Your changes are still unsaved. Reload to review the saved version.", 409);
   const updated = await env.DB.prepare(`${demoQuery} WHERE d.id = ?`).bind(row.id).first<DemoRow>();
-  return Response.json({ demo: summary(updated!, user) });
+  return Response.json({ demo: summary(updated!, user) }, { status: creating ? 201 : 200 });
 }

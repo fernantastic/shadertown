@@ -2389,7 +2389,7 @@ body.online-readonly #code-save-sketch {
     height: var(--demo-audio-row-height);
 }
 
-.demo-audio-add-content {
+.demo-track-add-content {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2509,6 +2509,10 @@ body.demo-editor #code-sketch-view hr,
 #demo-panel .demo-add {
     flex: none;
     height: var(--header-height);
+}
+
+#demo-panel .demo-track-add-content .demo-add {
+    height: auto;
 }
 
 #demo-panel .demo-track-toolbar .demo-add {

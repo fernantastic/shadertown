@@ -202,6 +202,8 @@ main.docs-page {
     --demo-uniform-label-opacity: 0.4;
     --demo-empty-stripe-size: 8px;
     --demo-empty-stripe-opacity: 0.35;
+    --demo-empty-stripe-background: color-mix(in srgb, var(--panel-color) 94%, #58a6ff);
+    --demo-empty-stripe-color: color-mix(in srgb, var(--border-color) 85%, #58a6ff);
     --demo-selected-color: #ff8c00;
     --demo-selected-fill-opacity: 0.2;
     --demo-selected-keyframe-background: color-mix(in srgb, var(--demo-selected-color) 10%, var(--panel-color));
@@ -210,6 +212,7 @@ main.docs-page {
     --demo-playhead-snap-distance: 10px;
     --demo-playhead-hit-width: 12px;
     --demo-end-line-width: 3px;
+    --demo-end-line-opacity: 0.4;
     --demo-fade-handle-width: 24px;
     --demo-fade-handle-color: #fff;
     --demo-duration-hint-width: 128px;

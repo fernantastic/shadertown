@@ -2412,6 +2412,7 @@ button.icon-card:focus-visible {
 .demo-end-line {
     stroke: var(--bright-color);
     stroke-width: var(--demo-end-line-width);
+    opacity: var(--demo-end-line-opacity);
     pointer-events: none;
 }
 
@@ -2655,4 +2656,8 @@ body.demo-editor #canvas-parent.letterboxed canvas {
 
 .demo-dragging .demo-audio-row[role="button"] .demo-audio-clip {
     cursor: grabbing;
+}
+
+#demo-panel .demo-track-add-content .demo-add {
+    padding: calc(var(--font-size-small) / 2) calc(var(--font-size-main) / 2);
 }

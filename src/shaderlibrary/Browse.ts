@@ -893,14 +893,8 @@ export async function initBrowse(): Promise<void> {
     }, true);
   }
   document.getElementById("browse-new-demo")!.hidden = !showDemoFeature || !!picker;
-  document.getElementById("browse-new-demo")!.addEventListener("click", async () => {
-    if (!showDemoFeature) return;
-    try {
-      const demo = await Online.createDemo();
-      window.location.href = `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`;
-    } catch (cause) {
-      window.alert(cause instanceof Error ? cause.message : String(cause));
-    }
+  document.getElementById("browse-new-demo")!.addEventListener("click", () => {
+    if (showDemoFeature) window.location.href = "/new-demo";
   });
   initBrowseSides();
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
