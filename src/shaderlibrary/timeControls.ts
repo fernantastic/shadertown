@@ -33,7 +33,6 @@ export function setupTimeControls(controls: TimeControls): () => void {
   window.addEventListener("pointermove", showControls);
   window.addEventListener("pagehide", () => window.removeEventListener("pointermove", showControls), { once: true });
   let dragging = false;
-  let resumeAfterSeek = false;
   let audioKey: string | null = null;
   let waitingForStart = false;
   const start = document.createElement("button");
@@ -58,14 +57,11 @@ export function setupTimeControls(controls: TimeControls): () => void {
   };
   seek.addEventListener("pointerdown", () => {
     dragging = true;
-    resumeAfterSeek = controls.playing();
     pauseForSeek();
   });
   const finishSeek = () => {
     if (!dragging) return;
     dragging = false;
-    if (resumeAfterSeek && !controls.playing()) controls.togglePlaying();
-    resumeAfterSeek = false;
   };
   window.addEventListener("pointerup", finishSeek);
   window.addEventListener("pointercancel", finishSeek);
@@ -112,7 +108,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
     const status = controls.status?.() ?? "";
     const buffering = /^(Loading|Buffering)/.test(status);
     const needsInteraction = status === "Tap to enable audio";
-    start.hidden = !nextAudioKey || !(waitingForStart || needsInteraction);
+    start.hidden = !(needsInteraction || nextAudioKey && waitingForStart);
     const duration = controls.duration();
     const time = Math.max(0, controls.time());
     seek.max = String(duration);

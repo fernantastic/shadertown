@@ -276,6 +276,7 @@ function card(
   demo = false,
   author = "",
   editDemo = false,
+  demoAspect = 16 / 9,
 ): HTMLElement {
   const card = document.createElement("div");
   card.className = smaller ? "library-card library-card-smaller" : "library-card";
@@ -284,6 +285,7 @@ function card(
     card.dataset.demoTitle = title;
     card.dataset.demoAuthor = author;
     card.dataset.demoEditor = String(editDemo);
+    card.dataset.demoAspect = String(demoAspect);
   }
   if (owned) card.classList.add("library-card-owned");
   if (thumbnail) {
@@ -387,7 +389,7 @@ function card(
     play.onclick = event => {
       event.preventDefault();
       event.stopPropagation();
-      openDemoPlayback(href, title, author);
+      openDemoPlayback(href, title, author, demoAspect);
     };
     const playRow = document.createElement("div");
     playRow.className = "library-card-actions";
@@ -398,7 +400,7 @@ function card(
   return card;
 }
 
-function openDemoPlayback(href: string, title: string, author: string): void {
+function openDemoPlayback(href: string, title: string, author: string, aspect = 16 / 9): void {
   const dialog = document.createElement("dialog");
   dialog.className = "popup demo-playback-popup";
   const close = document.createElement("button");
@@ -420,12 +422,30 @@ function openDemoPlayback(href: string, title: string, author: string): void {
   const url = new URL(href, location.href);
   url.searchParams.set("kiosk", "");
   frame.src = url.toString();
+  const fit = () => {
+    if (!dialog.open) return;
+    const style = getComputedStyle(dialog);
+    const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+    const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth) + header.getBoundingClientRect().height + parseFloat(style.rowGap);
+    const controls = frame.contentDocument?.getElementById("timecontrols-panel")?.getBoundingClientRect().height ?? 0;
+    const width = Math.max(horizontal + 1, Math.min(window.innerWidth * 0.95, parseFloat(style.maxWidth), Math.max(1, window.innerHeight * 0.95 - vertical - controls) * aspect + horizontal));
+    dialog.style.setProperty("--demo-playback-width", `${width}px`);
+    dialog.style.setProperty("--demo-playback-height", `${(width - horizontal) / aspect + vertical + controls}px`);
+  };
+  const observer = new ResizeObserver(fit);
+  observer.observe(header);
+  window.addEventListener("resize", fit);
   frame.addEventListener("load", () => {
+    const controls = frame.contentDocument?.getElementById("timecontrols-panel");
+    if (controls) observer.observe(controls);
+    fit();
     frame.contentWindow?.addEventListener("keydown", event => {
       if (event.key === "Escape" && !frame.contentDocument?.fullscreenElement) dialog.close();
     });
   });
   dialog.addEventListener("close", () => {
+    observer.disconnect();
+    window.removeEventListener("resize", fit);
     frame.remove();
     dialog.remove();
   }, { once: true });
@@ -433,6 +453,7 @@ function openDemoPlayback(href: string, title: string, author: string): void {
   document.body.append(dialog);
   closePopupOnBackdrop(dialog);
   dialog.showModal();
+  fit();
 }
 
 function relativeTime(value: string): string {
@@ -685,6 +706,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       !!sketch.demo,
       sketch.ownerName,
       list === "demos",
+      sketch.demo?.render?.aspect ?? 16 / 9,
     );
     if (list === "recent") {
       const recentCards = document.createElement("div");
@@ -699,7 +721,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         demoCards.className = "library-recent";
         container.append(label, demoCards);
         for (const demo of recentDemos) {
-          demoCards.appendChild(card(demo.title, demo.ownerName, demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined, undefined, demo.owned, false, false, true, demo.note, demo.owned, true, demo.ownerName));
+          demoCards.appendChild(card(demo.title, demo.ownerName, demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined, undefined, demo.owned, false, false, true, demo.note, demo.owned, true, demo.ownerName, false, demo.render?.aspect ?? 16 / 9));
         }
       }
       status.textContent = container.childElementCount ? "" : "No recent shaders yet.";
@@ -838,7 +860,7 @@ export async function initBrowse(): Promise<void> {
     const card = link.closest<HTMLElement>(".library-card-demo")!;
     if (card.dataset.demoEditor === "true") return;
     event.preventDefault();
-    openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "");
+    openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9);
   });
   const user = await requireUser();
   try {

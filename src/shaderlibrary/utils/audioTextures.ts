@@ -439,6 +439,10 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       return this.context?.sampleRate ?? null;
     }
 
+    get playbackReady(): boolean {
+      return this.loaded && this.context?.state === "running";
+    }
+
     get loaded(): boolean {
       return this.ready && !this.failed && (this.key !== "microphone" || !!this.stream?.active);
     }

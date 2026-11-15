@@ -2772,9 +2772,10 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
 .demo-playback-popup {
     display: flex;
     flex-direction: column;
-    width: min(var(--demo-playback-popup-width), 90vw);
-    height: 80vh;
-    max-height: 90vh;
+    width: var(--demo-playback-width, 95vw);
+    max-width: var(--demo-playback-popup-width);
+    height: var(--demo-playback-height, 95vh);
+    max-height: 95vh;
     gap: var(--page-padding);
 }
 

@@ -3153,7 +3153,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     time: () => demoPlayback?.time() ?? shaderCanvas.time,
     duration: () => demoPlayback?.duration() ?? preview?.length ?? shaderCanvas.playbackSettings.duration,
     playing: playbackPlaying,
-    status: () => shaderCanvas.audioPlaybackStatus,
+    status: () => demoPlayback?.status() || shaderCanvas.audioPlaybackStatus,
     seek: seekPlayback,
     togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
     fullscreen: isFullscreen,

@@ -10,6 +10,8 @@ export class DemoAudio {
   private time = 0;
   private started = false;
   private waveformSource: AudioTextureSource | null = null;
+  private preparedSource: AudioTextureSource | null = null;
+  private preparedOffset = -1;
   private settings: DemoAudioSettings | null = null;
   private transport = new AudioTransport();
   waveform: DemoWaveform | null = null;
@@ -53,6 +55,42 @@ export class DemoAudio {
         this.waveform = waveform;
         this.waveformChanged();
       });
+    }
+  }
+
+  get needsInteraction(): boolean {
+    return !!this.source?.loaded && !this.source.playbackReady;
+  }
+
+  get ready(): boolean {
+    return !this.source || this.source.loaded && this.preparedSource === this.source && this.preparedOffset === (this.settings?.sourceOffset ?? 0);
+  }
+
+  async prepare(signal: AbortSignal, progress: (fraction: number) => void): Promise<void> {
+    signal.throwIfAborted();
+    const source = this.source;
+    if (!source) { progress(1); return; }
+    if (this.ready) { progress(1); return; }
+    let onAbort = () => {};
+    const cancelled = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      progress(0);
+      await Promise.race([source.start(), cancelled]);
+      signal.throwIfAborted();
+      if (!source.loaded) throw new Error(source.status || "Could not prepare demo audio");
+      progress(0.5);
+      const offset = this.settings?.sourceOffset ?? 0;
+      const chunks = await Promise.race([source.preparePlayback(Math.max(offset, this.time), 0.5, signal), cancelled]);
+      signal.throwIfAborted();
+      if (chunks === null || this.source !== source) throw new Error("Could not prepare demo audio");
+      this.preparedSource = source;
+      this.preparedOffset = offset;
+      progress(1);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
     }
   }
 

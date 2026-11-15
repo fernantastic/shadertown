@@ -31,6 +31,7 @@ export interface PreparedDemo {
 }
 
 export interface DemoPlayback {
+  status(): string;
   time(): number;
   duration(): number;
   fade(index?: number, localTime?: number): number;
@@ -619,7 +620,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const knownSources = demo.items.length
       ? demo.items.map(item => item.sketchId ? loadedSketches.get(item.sketchId) : null)
       : [null];
-    if (buffer && knownSources.every(source => source !== undefined && buffer!.has(source))) {
+    if (buffer && knownSources.every(source => source !== undefined && buffer!.has(source)) && demoAudio.every(audio => audio.ready)) {
       await buffer.update(knownSources as Array<Online.SketchPackage | null>, demo, () => {}, new AbortController().signal);
       return;
     }
@@ -645,7 +646,13 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (!sources.length) sources.push(null);
       for (const source of sources) if (source) { names.set(source.id, source.title); sketchSummaries.set(source.id, source); }
       abort.signal.throwIfAborted();
-      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; updateProgress(0.2 + 0.8 * (total > 0 ? loaded / total : 0)); }, abort.signal, buffer);
+      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; updateProgress(0.2 + 0.65 * (total > 0 ? loaded / total : 0)); }, abort.signal, buffer);
+      abort.signal.throwIfAborted();
+      const audioProgress = demoAudio.map(() => 0);
+      await Promise.all(demoAudio.map((audio, index) => audio.prepare(abort.signal, fraction => {
+        audioProgress[index] = fraction;
+        updateProgress(0.85 + 0.15 * audioProgress.reduce((sum, value) => sum + value, 0) / audioProgress.length);
+      })));
       abort.signal.throwIfAborted();
       status.textContent = "Buffered";
     } finally {
@@ -746,7 +753,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   add.textContent = "+ Add sketch";
   add.onclick = () => {
     if (!demo.editable || playing || preparing || exporting) return;
-    const item = { id: randomUUID(), sketchId: null, duration: null, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
+    const item = { id: randomUUID(), sketchId: null, duration: demo.defaultDuration, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
     pick(item, true);
   };
 
@@ -1222,6 +1229,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     try {
       await ensureBuffered();
       if (token !== generation) return;
+      if (demoAudio.some(audio => audio.needsInteraction)) return;
       buffer!.reset();
       playing = true;
       updatePlay(true);
@@ -1261,6 +1269,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   canvas?.addEventListener("click", toggleCanvasPlayback);
   window.addEventListener("pagehide", () => canvas?.removeEventListener("click", toggleCanvasPlayback), { once: true });
   host.playback({
+    status: () => preparing ? status.textContent ?? "" : demoAudio.some(audio => audio.needsInteraction) ? "Tap to enable audio" : "",
     time: () => currentTime,
     duration: totalDuration,
     fade: (index = selected, localTime) => {
