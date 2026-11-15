@@ -166,8 +166,8 @@ export interface CodePanelHost {
   setSketchAspect(ratio: number | null): void;
   playbackSettings(): SketchPlaybackSettings;
   setPlaybackSettings(settings: Partial<SketchPlaybackSettings>): void;
-  renderSettings(): { mainDownsample: number; downsampleOverridden: boolean; fixedResolution: number | null; twoPass: boolean; frameFeedback: boolean };
-  setRenderSettings(settings: { mainDownsample?: number | null; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean }): void;
+  renderSettings(): { maxResolution: number | null; mainDownsample: number; downsampleOverridden: boolean; fixedResolution: number | null; twoPass: boolean; frameFeedback: boolean };
+  setRenderSettings(settings: { maxResolution?: number | null; mainDownsample?: number | null; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean }): void;
   renderResolution(): { width: number; height: number } | null;
   /** Capture: render size, mirror window and recording. */
   capture: {
@@ -524,6 +524,7 @@ export async function setupCodePanel(
   const editorEl = document.getElementById("code-editor");
   const sketchEl = document.getElementById("code-sketch-view");
   const captureEl = document.getElementById("code-capture-view");
+  const maxResolution = sketchEl?.querySelector<HTMLSelectElement>("#code-max-resolution");
   const mainDownsample = sketchEl?.querySelector<HTMLInputElement>("#code-main-downsample");
   const downsampleEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-downsample-enabled");
   const fixedResolutionEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-fixed-resolution-enabled");
@@ -545,7 +546,7 @@ export async function setupCodePanel(
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !durationInput || !fadeEnabled || !fadeInInput || !fadeOutInput || !fadeInRow || !fadeOutRow || !downsampleWarning || !downsampleResolution || !twoPassEnabled || !frameFeedbackEnabled) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !maxResolution || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !durationInput || !fadeEnabled || !fadeInInput || !fadeOutInput || !fadeInRow || !fadeOutRow || !downsampleWarning || !downsampleResolution || !twoPassEnabled || !frameFeedbackEnabled) {
     return null;
   }
   const renderSettings = [...sketchEl.children];
@@ -2306,6 +2307,7 @@ export async function setupCodePanel(
     fadeEnabled.checked = playback.fadeInOut;
     fadeInInput.value = playback.fadeInDuration.toFixed(3);
     fadeOutInput.value = playback.fadeOutDuration.toFixed(3);
+    fadeInRow.parentElement!.hidden = !playback.fadeInOut;
     fadeInRow.hidden = !playback.fadeInOut;
     fadeOutRow.hidden = !playback.fadeInOut;
     const playbackChanged = (settings: Partial<SketchPlaybackSettings>) => {
@@ -2319,8 +2321,16 @@ export async function setupCodePanel(
     for (const input of [durationInput, fadeInInput, fadeOutInput]) input.onblur = () => { if (input.value !== "" && Number.isFinite(input.valueAsNumber)) input.value = input.valueAsNumber.toFixed(3); };
     fadeEnabled.onchange = () => {
       playbackChanged({ fadeInOut: fadeEnabled.checked });
+      fadeInRow.parentElement!.hidden = !fadeEnabled.checked;
       fadeInRow.hidden = !fadeEnabled.checked;
       fadeOutRow.hidden = !fadeEnabled.checked;
+    };
+    maxResolution.value = state.maxResolution === null ? "" : String(state.maxResolution);
+    maxResolution.onchange = () => {
+      host.setRenderSettings({ maxResolution: maxResolution.value ? Number(maxResolution.value) : null });
+      renderSettingsDirty = true;
+      renderSketchView();
+      syncSketchActions();
     };
     mainDownsample.value = String(state.mainDownsample);
     downsampleEnabled.checked = state.downsampleOverridden;

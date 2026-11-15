@@ -1,3 +1,9 @@
+span[data-icon="pencil"] {
+    background-color: currentColor;
+    mask: url("/icons/pencil.svg") center / contain no-repeat;
+    -webkit-mask: url("/icons/pencil.svg") center / contain no-repeat;
+}
+
 span[data-icon="animal bear"] {
     background-color: currentColor;
     mask: url("/icons/public-domain-icons/dist/animal%20bear.svg") center / contain no-repeat;
@@ -2031,4 +2037,10 @@ span[data-icon="transport vespa"] {
     height: 50%;
     background: currentColor;
     clip-path: polygon(25% 0, 100% 50%, 25% 100%);
+}
+
+span[data-icon="keyframe"] {
+    background-color: currentColor;
+    mask: url("/icons/keyframe.svg") center / contain no-repeat;
+    -webkit-mask: url("/icons/keyframe.svg") center / contain no-repeat;
 }

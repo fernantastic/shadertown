@@ -3492,6 +3492,7 @@ function renderTweakGroup(tweakGroup, folderFilter) {
     if (constructor && constructor(prop, labelKey)) changed = true;
     const rowWidget = currFrameWidgets[currentFrameCursor];
     if (rowWidget) {
+      rowWidget.$root.dataset.tweakKey = keys[i];
       const isUnsaved = !isPropEq(prop.value, prop.saved) && !prop.isRuntime;
       const isModified = prop.saved !== prop.default;
       // tweakState bits: 1 = unsaved, 2 = modified, 4 = revert button created,

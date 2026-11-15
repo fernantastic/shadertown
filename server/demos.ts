@@ -212,6 +212,14 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   for (const item of items) {
     if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id || item.id.length > 128 || ids.has(item.id) || (item.sketchId !== null && (typeof item.sketchId !== "string" || !item.sketchId || item.sketchId.length > 128)) || (item.duration !== null && (typeof item.duration !== "number" || !Number.isFinite(item.duration) || item.duration < 0.25))) return fail("Invalid demo item");
     if ([item.fadeInDuration, item.fadeOutDuration].some(value => value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0))) return fail("Invalid sketch fade duration");
+    if (item.downsample != null && (typeof item.downsample !== "number" || !Number.isFinite(item.downsample) || item.downsample < 0.1 || item.downsample > 1)) return fail("Invalid clip quality");
+    if (item.uniforms !== undefined) {
+      if (!item.uniforms || typeof item.uniforms !== "object" || Array.isArray(item.uniforms) || Object.keys(item.uniforms).length > 512) return fail("Invalid demo uniforms");
+      for (const [key, value] of Object.entries(item.uniforms)) {
+        if (!key || key.length > 512 || ["__proto__", "constructor", "prototype"].includes(key)) return fail("Invalid demo uniform key");
+        if (!(typeof value === "boolean" || (typeof value === "string" && value.length <= 4096) || (typeof value === "number" && Number.isFinite(value)) || (Array.isArray(value) && value.length > 0 && value.length <= 16 && value.every(v => typeof v === "number" && Number.isFinite(v))))) return fail("Invalid demo uniform value");
+      }
+    }
     if (item.keyframes !== undefined) {
       if (!item.keyframes || typeof item.keyframes !== "object" || Array.isArray(item.keyframes) || Object.keys(item.keyframes).length > 512) return fail("Invalid demo keyframes");
       for (const [key, frames] of Object.entries(item.keyframes)) {
@@ -249,7 +257,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   const category = String(body.category ?? row.category).trim().slice(0, 120);
   if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return fail("Category not found");
   const statement = env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ?, audio_json = ?, render_json = ?, extra_audio_json = ?, edit_version = edit_version + 1 WHERE id = ? AND edit_version = ?")
-    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
+    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ ...(item.downsample != null ? { downsample: item.downsample } : {}), id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.uniforms ? { uniforms: item.uniforms } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
   const statements = [
     statement,
     revisionStatement(env, row.id, (row.edit_version ?? 0) + 1, creating ? "create" : initialAction ?? (body.restoreRevisionId ? "restore" : "save"), user.id),

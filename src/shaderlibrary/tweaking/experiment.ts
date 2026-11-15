@@ -131,6 +131,7 @@ export async function configureUniformGroup(
     tweaks.sketchTwoPass = file?.baseline?.twoPass ?? false;
     tweaks.sketchFrameFeedback = file?.baseline?.frameFeedback ?? false;
     canvas.fixedPassResolution = file?.baseline?.fixedResolution ?? null;
+    canvas.maxResolution = file?.baseline?.maxResolution === null ? null : file?.baseline?.maxResolution ?? 1920;
     // Same "fresh launch only" reasoning as the timelines above: a recompile
     // re-runs this, and re-reading the file would drop locks toggled since.
     // Both sets, so a sketch opens clean rather than showing the locks it was

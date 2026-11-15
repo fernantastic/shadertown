@@ -172,6 +172,7 @@ export function tweaksFilePayload(
       twoPass: tweaks.sketchTwoPass || undefined,
       frameFeedback: tweaks.sketchFrameFeedback || undefined,
       fixedResolution: tweaks.canvas.fixedPassResolution,
+      maxResolution: tweaks.canvas.maxResolution,
       // Omitted entirely when nothing is locked, so the common case leaves no
       // trace in the file (same rule as `timelines` above).
       locked: tweaks.lockedKeys.size

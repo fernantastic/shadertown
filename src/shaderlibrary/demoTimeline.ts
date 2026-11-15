@@ -282,7 +282,7 @@ export class DemoTimeline {
 
   private pointerDown(event: PointerEvent): void {
     if (event.button !== 0 || this.pointer || this.pinching) return;
-    const target = event.target as Element;
+    const target = this.keyframeAt(event) ?? event.target as Element;
     if (target.closest(".demo-add")) return;
     const audioEdge = target.closest<SVGRectElement>(".demo-audio-resize");
     const audioRow = target.closest<SVGGElement>(".demo-audio-row");
@@ -335,6 +335,7 @@ export class DemoTimeline {
   private pointerMove(event: PointerEvent): void {
     const p = this.pointer;
     if (!p) {
+      this.container.classList.toggle("demo-keyframe-hover", !!this.keyframeAt(event));
       const edge = (event.target as Element).closest<SVGRectElement>(".demo-clip-resize");
       const id = edge ? this.options.items()[Number(edge.dataset.index)]?.id ?? null : null;
       if (id !== this.hoveredResize) { this.hoveredResize = id; this.render(); }
@@ -362,6 +363,14 @@ export class DemoTimeline {
     this.updateDrag();
     this.render();
     this.startAutoPan();
+  }
+
+  private keyframeAt(event: PointerEvent): SVGGElement | null {
+    for (const element of document.elementsFromPoint(event.clientX, event.clientY)) {
+      const marker = element.closest<SVGGElement>(".demo-keyframe");
+      if (marker && this.svg.contains(marker)) return marker;
+    }
+    return null;
   }
 
   private updateDrag(): void {
@@ -410,6 +419,8 @@ export class DemoTimeline {
         return Math.max(this.options.duration(item), frame.time) - frame.time;
       }));
       p.value = p.originalValue + Math.max(minimum, Math.min(maximum, next - p.originalValue));
+      const offset = this.options.items().slice(0, this.options.items().indexOf(p.item)).reduce((sum, item) => sum + this.options.duration(item), 0);
+      this.options.seek(offset + p.value);
     }
     if (p.kind === "resize") p.value = Math.max(0.25, Math.round((p.originalValue + delta) * 60) / 60);
     if (p.kind === "clip") {
@@ -587,6 +598,7 @@ export class DemoTimeline {
     this.hoveredResize = null;
     if (this.scroll.hasPointerCapture(p.id)) this.scroll.releasePointerCapture(p.id);
     this.render();
+    if (p.kind === "keyframe" && p.moved && p.editable) this.options.seek(this.currentTime);
   }
 
   private audioRange(index: number) {
@@ -618,10 +630,47 @@ export class DemoTimeline {
       const pixels = Math.abs(edge - time) * this.pixelsPerSecond;
       if (pixels <= distance) { closest = edge; distance = pixels; }
     }
+    let offset = 0;
+    for (const item of this.options.items()) {
+      const duration = this.options.duration(item);
+      for (const frames of Object.values(item.keyframes ?? {})) {
+        for (const frame of frames) {
+          if (frame.time < 0 || frame.time > duration) continue;
+          const position = offset + frame.time;
+          const pixels = Math.abs(position - time) * this.pixelsPerSecond;
+          if (pixels <= distance) { closest = position; distance = pixels; }
+        }
+      }
+      offset += duration;
+    }
     return closest;
   }
 
   get interacting(): boolean { return this.pointer !== null; }
+
+  get draggingKeyframes(): boolean { return this.pointer?.kind === "keyframe" && this.pointer.moved; }
+
+  previewItem(item: DemoItem | undefined): DemoItem | undefined {
+    const p = this.pointer;
+    if (!item || p?.kind !== "keyframe" || !p.moved || !p.editable || !item.keyframes) return item;
+    const selected = p.frames.filter(frame => frame.itemId === item.id);
+    if (!selected.length) return item;
+    const delta = p.value - p.originalValue;
+    const keyframes = { ...item.keyframes };
+    for (const key of new Set(selected.map(frame => frame.key))) {
+      const frames = item.keyframes[key] ?? [];
+      const selection = selected.filter(frame => frame.key === key);
+      const moved = selection.flatMap(frame => {
+        const source = frames.find(candidate => candidate.id === frame.id);
+        return source ? [{ ...source, time: frame.time + delta }] : [];
+      });
+      keyframes[key] = [
+        ...frames.filter(frame => (p.clone || !selection.some(selected => selected.id === frame.id)) && !moved.some(target => Math.abs(target.time - frame.time) < 0.0005)),
+        ...moved,
+      ].sort((a, b) => a.time - b.time);
+    }
+    return { ...item, keyframes };
+  }
 
   viewState() {
     return { scale: this.pixelsPerSecond, fitting: this.fitting, fittedItemId: this.fittedItemId, scrollLeft: this.scroll.scrollLeft, scrollTop: this.container.parentElement?.scrollTop ?? 0, keyframes: [...this.selectedFrames] };
@@ -957,6 +1006,7 @@ export class DemoTimeline {
     this.element("line", { x1: demoEnd, x2: demoEnd, y1: 0, y2: 28, class: "demo-end-line" }, this.rulerSvg);
     this.playhead = this.element("line", { x1: 0, x2: 0, y1: 0, y2: totalHeight, class: "demo-playhead" });
     this.playheadHit = this.element("line", { x1: 0, x2: 0, y1: 0, y2: totalHeight, class: "demo-playhead-hit" });
+    for (const marker of this.svg.querySelectorAll(".demo-keyframe")) this.svg.append(marker);
     this.rulerPlayhead = this.element("line", { x1: 0, x2: 0, y1: 14, y2: 28, class: "demo-playhead" }, this.rulerSvg);
     this.tip = this.element("path", { d: "M -5 0 L 5 0 L 0 7 Z", class: "demo-playhead-tip" }, this.rulerSvg);
     if (!this.pointer && fittedIndex >= 0) this.scroll.scrollLeft = items.slice(0, fittedIndex).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;

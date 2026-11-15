@@ -33,6 +33,14 @@ export function readDemoFile(text: string): DemoDraft {
     require(object(item) && string(item.id, 128, false) && !ids.has(item.id) && (item.sketchId === null || string(item.sketchId, 128, false)) && (item.duration === null || number(item.duration, 0.25)), "Invalid demo clip");
     ids.add(item.id);
     require(number(item.fadeInDuration ?? 0, 0) && number(item.fadeOutDuration ?? 0, 0), "Invalid sketch fades");
+    require(item.downsample == null || number(item.downsample, 0.1, 1), "Invalid clip quality");
+    if (item.uniforms !== undefined) {
+      require(object(item.uniforms) && Object.keys(item.uniforms).length <= 512, "Invalid demo uniforms");
+      for (const [key, value] of Object.entries(item.uniforms)) {
+        require(string(key, 512, false) && !["__proto__", "constructor", "prototype"].includes(key), "Invalid demo uniform key");
+        require(typeof value === "boolean" || string(value, 4096) || (typeof value === "number" && Number.isFinite(value)) || (Array.isArray(value) && value.length > 0 && value.length <= 16 && value.every(v => typeof v === "number" && Number.isFinite(v))), "Invalid demo uniform value");
+      }
+    }
     if (item.keyframes === undefined) continue;
     require(object(item.keyframes) && Object.keys(item.keyframes).length <= 512, "Invalid demo keyframes");
     for (const [key, frames] of Object.entries(item.keyframes)) {

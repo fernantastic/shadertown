@@ -164,12 +164,6 @@ export interface PassSetting {
    * textureLod() blurs of the pass, at the cost of regenerating mips each frame.
    */
   mipmaps?: boolean;
-  /**
-   * Main-pipeline passes (main / mainData / second) only: when true (the
-   * default) the pass's height is capped at 950 device pixels (aspect
-   * preserved) to bound texture memory on high-DPI displays. Toggle off to
-   * render at the full base×downsample resolution.
-   */
   capResolution?: boolean;
 }
 
@@ -450,6 +444,7 @@ export class ShaderCanvas {
   public fps = 0;
   public simulateTilt = false;
   public fixedPassResolution: number | null = null;
+  public maxResolution: number | null = 1920;
 
   /**
    * Per-pass render settings. Each pass has an `enabled` toggle (skip
@@ -637,20 +632,25 @@ export class ShaderCanvas {
     // its drawing-buffer (canvas.width/height) is already the device-pixel size —
     // use it directly. Matches resize()'s clientWidth===0 fallback; otherwise the
     // pass FBOs would collapse to 1px and render blank thumbnails.
-    return {
-      width: Math.max(
+    return this.limitResolution(
+      Math.max(
         1,
         this.canvas.clientWidth
           ? Math.floor(this.canvas.clientWidth * dpr)
           : this.canvas.width,
       ),
-      height: Math.max(
+      Math.max(
         1,
         this.canvas.clientHeight
           ? Math.floor(this.canvas.clientHeight * dpr)
           : this.canvas.height,
       ),
-    };
+    );
+  }
+
+  private limitResolution(width: number, height: number): { width: number; height: number } {
+    const scale = this.captureFullRes || this.maxResolution === null ? 1 : Math.min(1, this.maxResolution / Math.max(width, height));
+    return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
   }
 
   /** Absolute device-pixel size for a given pass (base × its downsample). */
@@ -669,21 +669,7 @@ export class ShaderCanvas {
       height = Math.max(1, Math.floor(width / aspectRatio));
     }
 
-    // Cap main-pipeline pass texture height (aspect preserved) to prevent
-    // excessive memory usage on high-DPI displays. Per-pass toggle, default on.
-    const canCap =
-      !this.captureFullRes &&
-      (key === "main" || key === "mainData" || key === "second") &&
-      this.fixedPassResolution === null;
-    if (
-      canCap &&
-      (this.passSettings[key].capResolution ?? true) &&
-      height > 950
-    ) {
-      const aspectRatio = width / height;
-      height = 950;
-      width = Math.max(1, Math.floor(height * aspectRatio));
-    }
+    if (!this.captureFullRes) return this.limitResolution(width, height);
 
     return { width, height };
   }
@@ -3373,8 +3359,7 @@ void main() {
     }
 
     const dpr = window.devicePixelRatio || 1;
-    const width = Math.floor(clientWidth * dpr);
-    const height = Math.floor(clientHeight * dpr);
+    const { width, height } = this.limitResolution(Math.floor(clientWidth * dpr), Math.floor(clientHeight * dpr));
 
     if (this.canvas.width === width && this.canvas.height === height) {
       return;

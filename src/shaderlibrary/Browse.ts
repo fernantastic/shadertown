@@ -319,7 +319,8 @@ function card(
   name.className = "library-card-title";
   const nameLink = document.createElement("a");
   nameLink.href = href;
-  name.textContent = title.length > 24 ? `${title.slice(0, 24)}...` : title;
+  const titleLimit = demo ? 48 : 24;
+  name.textContent = title.length > titleLimit ? `${title.slice(0, titleLimit)}...` : title;
   nameLink.appendChild(name);
   const meta = document.createElement("small");
   meta.className = "library-card-meta";
@@ -389,10 +390,25 @@ function card(
     play.onclick = event => {
       event.preventDefault();
       event.stopPropagation();
-      openDemoPlayback(href, title, author, demoAspect);
+      openDemoPlayback(href, title, author, demoAspect, owned);
     };
     const playRow = document.createElement("div");
     playRow.className = "library-card-actions";
+    if (owned) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "button-dark";
+      const editIcon = document.createElement("span");
+      editIcon.className = "icon-label";
+      editIcon.dataset.icon = "pencil";
+      edit.append(editIcon, "Edit Demo");
+      edit.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        window.location.href = href;
+      };
+      playRow.append(edit);
+    }
     playRow.append(play);
     copy.insertBefore(playRow, copy.querySelector(".library-card-actions"));
   }
@@ -400,7 +416,7 @@ function card(
   return card;
 }
 
-function openDemoPlayback(href: string, title: string, author: string, aspect = 16 / 9): void {
+function openDemoPlayback(href: string, title: string, author: string, aspect = 16 / 9, owned = false): void {
   const dialog = document.createElement("dialog");
   dialog.className = "popup demo-playback-popup";
   const close = document.createElement("button");
@@ -410,6 +426,17 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   heading.textContent = `${title} by ${author}`;
   const headerActions = document.createElement("div");
   headerActions.className = "popup-header-actions";
+  if (owned) {
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "button-dark";
+    const icon = document.createElement("span");
+    icon.className = "icon-label";
+    icon.dataset.icon = "pencil";
+    edit.append(icon, "Edit Demo");
+    edit.onclick = () => { window.location.href = href; };
+    headerActions.append(edit);
+  }
   headerActions.append(close);
   const header = document.createElement("div");
   header.className = "popup-header";
@@ -860,7 +887,7 @@ export async function initBrowse(): Promise<void> {
     const card = link.closest<HTMLElement>(".library-card-demo")!;
     if (card.dataset.demoEditor === "true") return;
     event.preventDefault();
-    openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9);
+    openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9, card.classList.contains("library-card-owned"));
   });
   const user = await requireUser();
   try {

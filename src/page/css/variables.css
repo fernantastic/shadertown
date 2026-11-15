@@ -198,6 +198,8 @@ main.docs-page {
     --demo-selection-height: var(--header-height);
     --demo-duration-width: 6rem;
     --demo-keyframe-hit-width: 24px;
+    --demo-keyframe-reminder-color: #ffd54a;
+    --demo-keyframe-reminder-tip: 0.7em;
     --demo-uniform-label-color: #fff;
     --demo-uniform-label-opacity: 0.4;
     --demo-empty-stripe-size: 8px;

@@ -1,5 +1,5 @@
 import { debugToolsEnabled } from "../Debug";
-import { demoKeyframeKeys } from "../demoUniforms";
+import { demoKeyframeKeys, demoUniformControls } from "../demoUniforms";
 import { KEY_CODES, keyConstant } from "../Interaction";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import type { Target } from "../thirdparty/tweaks/tweaks/gui";
@@ -141,6 +141,7 @@ function trySelectInTimeline(key: string): void {
 function onUserEdit(target: any, _key: string): void {
   const nsKey = propToKey.get(target);
   if (!nsKey) return;
+  if (currentTweaks && document.body.classList.contains("demo-editor")) demoUniformControls.get(currentTweaks.valuesGroup)?.edited(nsKey);
   SnapshotTimeline.markUserEdit(nsKey);
   trySelectInTimeline(nsKey);
 }
@@ -272,7 +273,10 @@ export function renderPanel(tweaks: Tweaking): void {
   }
   GUI.TweaksStatusBar(tweaks.valuesGroup);
   GUI.EndScrollSection();
-  if (showValues) renderTimelineRowExtras(tweaks);
+  if (showValues) {
+    renderTimelineRowExtras(tweaks);
+    renderDemoKeyframes(tweaks);
+  }
   if (showPasses) decoratePassResolutions(tweaks);
 
   if (debugTools) renderWatched(tweaks);
@@ -328,6 +332,80 @@ function reconcileWatchToggles(tweaks: Tweaking): void {
     else tweaks.watchedKeys.delete(key);
     saveWatched(tweaks);
   }
+}
+
+function renderDemoKeyframes(tweaks: Tweaking): void {
+  if (!document.body.classList.contains("demo-editor")) return;
+  const controls = demoUniformControls.get(tweaks.valuesGroup);
+  if (!controls) return;
+  const supported = demoKeyframeKeys(tweaks.valuesGroup);
+  for (const row of document.querySelectorAll<HTMLElement>("#dev-panel [data-tweak-key]")) {
+    const key = row.dataset.tweakKey!;
+    if (!supported?.has(key)) continue;
+    row.classList.toggle("demo-keyframed", controls.animated(key));
+    const label = row.querySelector<HTMLElement>(":scope > .label");
+    if (!label) continue;
+    let button = label.querySelector<HTMLButtonElement>(".tweak_keyframe");
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "tweak_keyframe html";
+      const icon = document.createElement("span");
+      icon.className = "icon-label";
+      icon.dataset.icon = "keyframe";
+      button.append(icon);
+      button.onpointerenter = () => GUI.requestRender();
+      button.onfocus = () => GUI.requestRender();
+      button.onblur = () => GUI.requestRender();
+      label.onpointerleave = () => GUI.requestRender();
+      button.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
+      button.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        demoUniformControls.get(tweaks.valuesGroup)?.toggle(row.dataset.tweakKey!);
+      };
+      label.prepend(button);
+    }
+    const active = controls.active(key);
+    button.classList.toggle("active", active);
+    button.disabled = !controls.editable();
+    button.title = active ? "Remove Keyframe" : "Add Keyframe";
+    button.setAttribute("aria-label", button.title);
+    button.setAttribute("aria-pressed", String(active));
+    let reminder = label.querySelector<HTMLButtonElement>(".demo-keyframe-reminder");
+    const pending = controls.editable() && !controls.autoAdd && controls.pending(key);
+    const hovered = button.matches(":hover, :focus-visible") || reminder?.matches(":hover, :focus-visible") || (reminder?.matches(":popover-open") && label.matches(":hover"));
+    const visible = controls.editable() && (pending || !!hovered);
+    if (visible && !reminder) {
+      reminder = document.createElement("button");
+      reminder.type = "button";
+      reminder.className = "demo-keyframe-reminder html";
+      reminder.popover = "manual";
+      const caption = document.createElement("span");
+      caption.textContent = "+ Add keyframe";
+      reminder.append(caption);
+      reminder.onpointerenter = () => GUI.requestRender();
+      reminder.onpointerleave = () => GUI.requestRender();
+      reminder.onfocus = () => GUI.requestRender();
+      reminder.onblur = () => GUI.requestRender();
+      reminder.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
+      reminder.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const current = demoUniformControls.get(tweaks.valuesGroup);
+        const uniform = row.dataset.tweakKey!;
+        if (current?.editable()) current.add(uniform);
+      };
+      label.append(reminder);
+    }
+    if (reminder && visible !== reminder.matches(":popover-open")) {
+      if (visible) reminder.showPopover();
+      else reminder.hidePopover();
+    }
+  }
+  GUI.BeginGroup("demo_auto_keyframes", "div.demo-auto-keyframes[hidden]");
+  GUI.Checkbox(controls, "autoAdd::Auto add keyframes");
+  GUI.EndGroup();
 }
 
 function renderFolders(group: TweakGroup, folders: string[]): void {

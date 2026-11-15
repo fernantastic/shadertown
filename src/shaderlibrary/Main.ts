@@ -1,4 +1,4 @@
-import { DemoUniforms } from "./demoUniforms";
+import { DemoUniforms, demoUniformControls } from "./demoUniforms";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow, revisionActionLabel } from "./revisionView";
 import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
@@ -2880,7 +2880,7 @@ function loop(): void {
   // Push the tweak group (uniforms + passes + plugged-in sources) to the shader
   // every frame. Centralised here so sketches don't each wire it.
   activeExperiment?.applyTweaks(playbackDelta);
-  applyDownsample(shaderCanvas, demoRenderSettings?.downsample ?? tweaks?.sketchDownsample);
+  applyDownsample(shaderCanvas, demoPlayback?.downsample() ?? demoRenderSettings?.downsample ?? tweaks?.sketchDownsample);
   shaderCanvas.render();
   syncTimeControls();
   graphPanel?.update();
@@ -3048,7 +3048,7 @@ function applyDownsample(c: ShaderCanvas, sketch: number | null | undefined): vo
 }
 
 window.addEventListener(DOWNSAMPLE_CHANGED, () => {
-  if (shaderCanvas) applyDownsample(shaderCanvas, tweaks?.sketchDownsample);
+  if (shaderCanvas) applyDownsample(shaderCanvas, demoPlayback?.downsample() ?? demoRenderSettings?.downsample ?? tweaks?.sketchDownsample);
   codePanel?.refresh();
 });
 
@@ -3449,6 +3449,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             syncTimeControls();
           },
           renderSettings: () => ({
+            maxResolution: shaderCanvas.maxResolution,
             mainDownsample: tweaks?.sketchDownsample ?? readUserSettings().downsampleOverride ?? (window.matchMedia("(max-width: 700px)").matches ? 0.5 : SHADER_PIXEL_SCALE),
             downsampleOverridden: tweaks?.sketchDownsample != null,
             fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
@@ -3469,6 +3470,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               tweaks.sketchDownsample = settings.mainDownsample;
               applyDownsample(shaderCanvas, tweaks.sketchDownsample);
             }
+            if (settings.maxResolution !== undefined) shaderCanvas.maxResolution = settings.maxResolution;
             if (settings.fixedResolution !== undefined) shaderCanvas.fixedPassResolution = settings.fixedResolution;
             if (settings.twoPass !== undefined && settings.twoPass !== tweaks.sketchTwoPass) {
               tweaks.sketchTwoPass = settings.twoPass;
@@ -3503,6 +3505,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               render: {
                 mainDownsample: tweaks.sketchDownsample,
                 fixedResolution: shaderCanvas?.fixedPassResolution ?? null,
+                maxResolution: shaderCanvas.maxResolution,
                 twoPass: tweaks.sketchTwoPass,
                 frameFeedback: tweaks.sketchFrameFeedback,
               },
@@ -3515,6 +3518,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 render: {
                   mainDownsample: runtimeSketch.loadedTweaks.baseline.downsample ?? null,
                   fixedResolution: runtimeSketch.loadedTweaks.baseline.fixedResolution ?? null,
+                  maxResolution: runtimeSketch.loadedTweaks.baseline.maxResolution === null ? null : runtimeSketch.loadedTweaks.baseline.maxResolution ?? 1920,
                   twoPass: runtimeSketch.loadedTweaks.baseline.twoPass ?? false,
                   frameFeedback: runtimeSketch.loadedTweaks.baseline.frameFeedback ?? false,
                 },
@@ -3525,12 +3529,13 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               aspect: number | null;
               playback?: SketchPlaybackSettings;
               timelines: typeof tweaks.dataTimelines;
-              render?: { mainDownsample?: number; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean };
+              render?: { maxResolution?: number | null; mainDownsample?: number; fixedResolution?: number | null; twoPass?: boolean; frameFeedback?: boolean };
             };
             tweaks.sketchAspect = snap.aspect;
             tweaks.playbackSettings = normalizeSketchPlayback(snap.playback);
             shaderCanvas.playbackSettings = tweaks.playbackSettings;
             syncTimeControls();
+            shaderCanvas.maxResolution = snap.render?.maxResolution === null ? null : snap.render?.maxResolution ?? 1920;
             tweaks.sketchDownsample = snap.render?.mainDownsample ?? null;
             tweaks.sketchTwoPass = snap.render?.twoPass ?? false;
             tweaks.sketchFrameFeedback = snap.render?.frameFeedback ?? false;
@@ -3596,7 +3601,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             tweaks.dataTimelines = (savedTweaks.baseline.timelines ?? []).slice();
             tweaks.sketchAspect = savedTweaks.baseline.aspect ?? null;
             tweaks.sketchDownsample = savedTweaks.baseline.downsample ?? null;
-            if (shaderCanvas) shaderCanvas.fixedPassResolution = savedTweaks.baseline.fixedResolution ?? null;
+            if (shaderCanvas) {
+              shaderCanvas.fixedPassResolution = savedTweaks.baseline.fixedResolution ?? null;
+              shaderCanvas.maxResolution = savedTweaks.baseline.maxResolution === null ? null : savedTweaks.baseline.maxResolution ?? 1920;
+            }
             tweaks.lockedKeys = new Set(savedTweaks.baseline.locked ?? []);
             tweaks.savedLockedKeys = new Set(tweaks.lockedKeys);
             await tweaks.loadTweaksFile(current.id);
@@ -3720,7 +3728,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   );
   document.addEventListener("fullscreenchange", onFullscreenChange);
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyS" && !document.body.classList.contains("demo-editor")) {
       e.preventDefault();
       e.stopPropagation();
       const saveButton = document.getElementById(editingDemo ? "demo-save" : "code-save-sketch") as HTMLButtonElement | null;
@@ -3844,7 +3852,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     let releaseDemoBuffer: (() => void) | null = null;
     const applyDemoVisuals = () => {
       if (capturing) return;
-      applyDownsample(shaderCanvas, demoRenderSettings?.downsample ?? tweaks.sketchDownsample);
+      applyDownsample(shaderCanvas, demoPlayback?.downsample() ?? demoRenderSettings?.downsample ?? tweaks.sketchDownsample);
       shaderCanvas.fixedPassResolution = demoRenderSettings?.fixedResolution ?? null;
       applySketchAspect(demoRenderSettings?.aspect ?? null);
       shaderCanvas.resize();
@@ -3877,8 +3885,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           if (!entry || activeSlot < 0) return false;
           const edits = entry.uniforms.edits();
           if (!edits.length) return false;
-          if (demo.editable) demoPlayback?.recordUniforms(activeSlot, edits);
-          entry.uniforms.apply(demoPlayback?.item(activeSlot) ?? demo.items[activeSlot], preview?.time ?? shaderCanvas.time);
+          if (demo.editable) demoPlayback?.recordUniforms(activeSlot, edits, demoUniformControls.get(entry.state.valuesGroup)?.autoAdd);
           return demo.editable;
         };
         pollDemoUniforms = poll;
@@ -4001,7 +4008,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           }
         };
         const activate = (index: number, time: number, duration: number, playing = false) => {
-          if (disposed || (!capturing && poll())) return;
+          if (disposed) return;
+          if (!capturing) poll();
           const entryIndex = indices[index];
           const entry = entries[entryIndex];
           if (!entry) return;
@@ -4028,8 +4036,29 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             document.body.classList.add("online-sketch", "online-readonly");
             lastTime = performance.now() / 1000;
           }
+          if (!demoUniformControls.has(entry.state.valuesGroup)) {
+            demoUniformControls.set(entry.state.valuesGroup, {
+              autoAdd: false,
+              editable: () => demo.editable && !capturing,
+              active: key => demoPlayback?.keyframeActive(activeSlot, key) ?? false,
+              animated: key => !!demoPlayback?.item(activeSlot)?.keyframes?.[key]?.length,
+              pending: key => entry.uniforms.pending(demoPlayback?.item(activeSlot), preview?.time ?? shaderCanvas.time, key),
+              edited: key => entry.uniforms.edited(key),
+              add: key => {
+                poll();
+                const prop = entry.state.valuesGroup.nameSpace[key];
+                if (prop) demoPlayback?.recordUniforms(activeSlot, [{ key, value: structuredClone(prop.value) as Online.DemoUniformValue, baseline: structuredClone(prop.value) as Online.DemoUniformValue }], true);
+              },
+              toggle: key => {
+                poll();
+                const prop = entry.state.valuesGroup.nameSpace[key];
+                if (prop) demoPlayback?.toggleKeyframe(activeSlot, { key, value: structuredClone(prop.value) as Online.DemoUniformValue, baseline: structuredClone(prop.value) as Online.DemoUniformValue });
+              },
+            });
+          }
           const slotChanged = activeSlot !== index;
           if (slotChanged) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
+          applyDownsample(shaderCanvas, demoPlayback?.item(index)?.downsample ?? demoRenderSettings?.downsample ?? entry.state.sketchDownsample);
           shaderCanvas.time = time;
           shaderCanvas.playbackFadeOverride = demoPlayback?.fade(index, time) ?? null;
           if (playing !== mediaPlaying || playing && slotChanged) {
@@ -4121,6 +4150,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                   shaderCanvas.time = localTime;
                   shaderCanvas.audioPlaying = false;
                   activeExperiment?.update(localTime, 1 / settings.fps);
+                  applyDownsample(shaderCanvas, item.downsample ?? demoRenderSettings?.downsample ?? entry.state.sketchDownsample);
                   entry.uniforms.apply(item, localTime);
                   activeExperiment?.applyTweaks(1 / settings.fps);
                   shaderCanvas.playbackFadeOverride = demoFade(seconds, settings.length, demo.fadeInDuration, demo.fadeOutDuration) * demoFade(localTime, duration, item.fadeInDuration, item.fadeOutDuration);

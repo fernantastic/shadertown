@@ -2399,6 +2399,10 @@ button.icon-card:focus-visible {
     cursor: ew-resize;
 }
 
+.demo-keyframe-hover .demo-playhead-hit {
+    pointer-events: none;
+}
+
 .demo-space-pan,
 .demo-space-pan * {
     cursor: grab !important;
@@ -2660,4 +2664,97 @@ body.demo-editor #canvas-parent.letterboxed canvas {
 
 #demo-panel .demo-track-add-content .demo-add {
     padding: calc(var(--font-size-small) / 2) calc(var(--font-size-main) / 2);
+}
+
+body.demo-editor #dev-panel .tweak_revert {
+    display: none;
+}
+
+body.demo-editor #dev-panel .row.has_unsaved {
+    --gui-color-fg: var(--gui-fg);
+}
+
+body.demo-editor #dev-panel .row.demo-keyframed {
+    --gui-color-fg: var(--gui-color-6);
+}
+
+body.demo-editor #dev-panel .demo-auto-keyframes[hidden] {
+    display: none;
+}
+
+body.demo-editor #dev-panel .tweak_keyframe {
+    position: absolute;
+    right: 0;
+    top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1lh;
+    height: 1lh;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    color: var(--text-color);
+    background: transparent;
+    pointer-events: auto;
+}
+
+body.demo-editor #dev-panel .tweak_keyframe .icon-label {
+    margin: 0;
+}
+
+body.demo-editor #dev-panel .tweak_keyframe.active {
+    color: var(--accent-color) !important;
+}
+
+body.demo-editor #dev-panel .tweak_keyframe:not(.active) .icon-label {
+    opacity: var(--demo-end-line-opacity);
+}
+
+body.demo-editor #dev-panel .row[data-tweak-key] {
+    anchor-scope: --demo-uniform-label;
+}
+
+body.demo-editor #dev-panel .row[data-tweak-key] > .label {
+    anchor-name: --demo-uniform-label;
+}
+
+body.demo-editor #dev-panel .demo-keyframe-reminder {
+    position: fixed;
+    position-anchor: --demo-uniform-label;
+    position-area: left;
+    position-visibility: anchors-visible;
+    inset: auto;
+    margin: 0;
+    padding: var(--control-padding);
+    padding-right: calc(var(--demo-keyframe-reminder-tip) * 2);
+    border: 0;
+    border-radius: var(--radius);
+    color: var(--demo-keyframe-reminder-color) !important;
+    background: var(--demo-keyframe-reminder-color) !important;
+    clip-path: polygon(0 0, calc(100% - var(--demo-keyframe-reminder-tip)) 0, 100% 50%, calc(100% - var(--demo-keyframe-reminder-tip)) 100%, 0 100%);
+    font-family: var(--font-main);
+    font-size: var(--font-size-small);
+    white-space: nowrap;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+body.demo-editor #dev-panel .demo-keyframe-reminder::before {
+    content: "";
+    position: absolute;
+    inset: var(--gui-contour-width);
+    background: var(--panel-color);
+    clip-path: inherit;
+    pointer-events: none;
+}
+
+body.demo-editor #dev-panel .demo-keyframe-reminder > span {
+    position: relative;
+    z-index: 1;
+}
+
+body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
+    display: none;
 }

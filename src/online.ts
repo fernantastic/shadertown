@@ -405,6 +405,8 @@ export interface DemoKeyframe {
 }
 
 export interface DemoItem {
+  downsample?: number | null;
+  uniforms?: Record<string, DemoUniformValue>;
   fadeInDuration?: number;
   fadeOutDuration?: number;
   keyframes?: Record<string, DemoKeyframe[]>;

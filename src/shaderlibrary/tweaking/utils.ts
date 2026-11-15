@@ -50,6 +50,7 @@ export type SketchBaseline = {
   twoPass?: boolean;
   frameFeedback?: boolean;
   fixedResolution?: number | null;
+  maxResolution?: number | null;
   sketch?: Record<string, any>;
   passes?: Record<string, any>;
   /**

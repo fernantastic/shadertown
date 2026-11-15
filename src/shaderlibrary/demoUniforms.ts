@@ -2,6 +2,19 @@ import type { DemoItem, DemoKeyframe, DemoUniformValue } from "../online";
 import type { TweakGroup } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { UniformParser } from "./UniformParser";
 
+export interface DemoUniformControls {
+  autoAdd: boolean;
+  editable(): boolean;
+  active(key: string): boolean;
+  animated(key: string): boolean;
+  pending(key: string): boolean;
+  edited(key: string): void;
+  toggle(key: string): void;
+  add(key: string): void;
+}
+
+export const demoUniformControls = new WeakMap<TweakGroup, DemoUniformControls>();
+
 const keyframeKeys = new WeakMap<TweakGroup, ReadonlySet<string>>();
 
 export function demoKeyframeKeys(group: TweakGroup): ReadonlySet<string> | undefined {
@@ -42,6 +55,7 @@ export class DemoUniforms {
   private readonly baseline = new Map<string, DemoUniformValue>();
   private readonly last = new Map<string, DemoUniformValue>();
   private readonly integers = new Set<string>();
+  private readonly userEdited = new Set<string>();
 
   constructor(private readonly group: TweakGroup, parser: UniformParser) {
     for (const meta of parser.metas) {
@@ -75,10 +89,24 @@ export class DemoUniforms {
     return edits;
   }
 
+  private valueAt(item: DemoItem | undefined, time: number, key: string): DemoUniformValue | undefined {
+    let value = sampleDemoUniform(item?.keyframes?.[key] ?? [], time) ?? structuredClone(item?.uniforms?.[key] ?? this.baseline.get(key));
+    if (this.integers.has(key)) value = Array.isArray(value) ? value.map(Math.round) : typeof value === "number" ? Math.round(value) : value;
+    return value;
+  }
+
+  pending(item: DemoItem | undefined, time: number, key: string): boolean {
+    return this.userEdited.has(key) && !!item?.keyframes?.[key]?.length && JSON.stringify(this.group.nameSpace[key]?.value) !== JSON.stringify(this.valueAt(item, time, key));
+  }
+
+  edited(key: string): void {
+    if (this.baseline.has(key)) this.userEdited.add(key);
+  }
+
   apply(item: DemoItem | undefined, time: number): void {
-    for (const [key, baseline] of this.baseline) {
-      let value = sampleDemoUniform(item?.keyframes?.[key] ?? [], time) ?? structuredClone(baseline);
-      if (this.integers.has(key)) value = Array.isArray(value) ? value.map(Math.round) : typeof value === "number" ? Math.round(value) : value;
+    this.userEdited.clear();
+    for (const key of this.baseline.keys()) {
+      const value = this.valueAt(item, time, key)!;
       this.group.nameSpace[key].value = structuredClone(value);
       this.last.set(key, structuredClone(value));
     }
