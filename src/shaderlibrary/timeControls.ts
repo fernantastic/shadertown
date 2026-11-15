@@ -24,6 +24,14 @@ export function setupTimeControls(controls: TimeControls): () => void {
   const mute = button("mute");
   const seek = panel.querySelector<HTMLInputElement>("#timecontrols-seek")!;
   const output = panel.querySelector<HTMLOutputElement>("#timecontrols-time")!;
+  let lastPointerMovement = performance.now();
+  let wasFullscreen = false;
+  const showControls = () => {
+    lastPointerMovement = performance.now();
+    panel.classList.remove("timecontrols-idle");
+  };
+  window.addEventListener("pointermove", showControls);
+  window.addEventListener("pagehide", () => window.removeEventListener("pointermove", showControls), { once: true });
   let dragging = false;
   let resumeAfterSeek = false;
   let audioKey: string | null = null;
@@ -86,6 +94,10 @@ export function setupTimeControls(controls: TimeControls): () => void {
   };
   const format = (time: number) => `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, "0")}`;
   return () => {
+    const fullscreenActive = controls.fullscreen();
+    if (fullscreenActive !== wasFullscreen) showControls();
+    wasFullscreen = fullscreenActive;
+    panel.classList.toggle("timecontrols-idle", fullscreenActive && document.body.classList.contains("demo-editor") && performance.now() - lastPointerMovement >= 2000);
     startText.textContent = document.body.classList.contains("demo-editor") ? "Click to start demo" : "Click to start sketch";
     const nextAudioKey = controls.audioKey?.() ?? null;
     const audioChanged = nextAudioKey !== audioKey;

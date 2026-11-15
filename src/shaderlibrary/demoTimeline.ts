@@ -1,5 +1,5 @@
 import type { DemoItem, DemoKeyframe, SketchSummary } from "../online";
-import { DEMO_AUDIO_TRACK_COUNT } from "./demoDefaults";
+import { DEMO_AUDIO_TRACK_COUNT, DEMO_MIN_DURATION } from "./demoDefaults";
 import { demoWaveformPath, type DemoWaveform } from "./demoWaveform";
 
 interface FrameSelection { itemId: string; key: string; id: string; time: number; }
@@ -688,7 +688,7 @@ export class DemoTimeline {
     }
     const existing = new Set(items.flatMap(item => Object.values(item.keyframes ?? {}).flat().map(frame => frame.id)));
     for (const id of this.selectedFrames) if (!existing.has(id)) this.selectedFrames.delete(id);
-    this.total = items.reduce((sum, item) => sum + this.clipDuration(item), 0);
+    this.total = Math.max(DEMO_MIN_DURATION, items.reduce((sum, item) => sum + this.clipDuration(item), 0));
     const dragging = !!this.pointer?.moved;
     this.scroll.classList.toggle("demo-dragging", dragging);
     this.scroll.classList.toggle("demo-editable", this.options.editable());

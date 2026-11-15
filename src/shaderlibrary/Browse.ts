@@ -273,9 +273,11 @@ function card(
   smaller = false,
   note = "",
   owned = false,
+  demo = false,
 ): HTMLElement {
   const card = document.createElement("div");
   card.className = smaller ? "library-card library-card-smaller" : "library-card";
+  if (demo) card.classList.add("library-card-demo");
   if (owned) card.classList.add("library-card-owned");
   if (thumbnail) {
     const imageLink = document.createElement("a");
@@ -294,6 +296,12 @@ function card(
     const badge = document.createElement("span");
     badge.className = `library-card-public${index === 1 ? " library-card-shared-below" : ""}`;
     badge.textContent = label as string;
+    card.appendChild(badge);
+  }
+  if (demo) {
+    const badge = document.createElement("span");
+    badge.className = "library-card-public library-card-demo-label";
+    badge.textContent = "DEMO";
     card.appendChild(badge);
   }
   const copy = document.createElement("span");
@@ -325,7 +333,7 @@ function card(
   copy.append(nameLink, meta, fork);
   if (!smaller) {
     const noteEl = document.createElement("span");
-    noteEl.className = "library-card-note";
+    noteEl.className = demo ? "library-card-note library-card-demo" : "library-card-note";
     noteEl.textContent = note;
     copy.appendChild(noteEl);
   }
@@ -560,6 +568,14 @@ async function render(list: BrowseList, push = true): Promise<void> {
   });
   try {
     let sketches: BrowseEntry[];
+    let recentDemoIds: string[] = [];
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem("shaderlibrary-recent-demos") ?? "[]");
+      if (Array.isArray(stored)) recentDemoIds = stored.filter((value): value is string => typeof value === "string");
+    } catch {}
+    const recentDemos = list === "recent" && showDemoFeature && !new URLSearchParams(location.search).has("picker")
+      ? (await Online.listDemos()).filter(demo => recentDemoIds.includes(demo.id)).sort((a, b) => recentDemoIds.indexOf(a.id) - recentDemoIds.indexOf(b.id)).slice(0, 10)
+      : [];
     if (demosOnly) {
       const demos = (await Online.listDemos()).filter(demo => layout === "my" ? demo.owned : layout === "class" ? demo.visibility === "class" : demo.visibility === "professor");
       sketches = demos.map(demo => ({ ...demo, demo, purpose: null, isDraft: false, sourceSketchId: null, sourceSketchTitle: null, sourceSketchType: null, savedRevisionId: "", publicLink: demo.publicLink ?? null, hasPublicLink: demo.hasPublicLink ?? false, room: null }));
@@ -582,7 +598,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         heading.textContent = headingText;
         container.appendChild(heading);
         for (const sketch of items) {
-          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned));
+          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned, !!sketch.demo));
         }
       };
       if (teacher.length) appendPartyGroup("Class Party shaders", teacher);
@@ -604,12 +620,24 @@ async function render(list: BrowseList, push = true): Promise<void> {
       smaller,
       sketch.note,
       sketch.owned,
+      !!sketch.demo,
     );
     if (list === "recent") {
       const recentCards = document.createElement("div");
       recentCards.className = "library-recent";
       container.appendChild(recentCards);
       sketches.slice(0, 10).forEach((sketch) => recentCards.appendChild(addGroupedCard(sketch, true)));
+      if (recentDemos.length) {
+        const label = document.createElement("p");
+        label.className = "library-category-heading";
+        label.textContent = "Recently viewed demos";
+        const demoCards = document.createElement("div");
+        demoCards.className = "library-recent";
+        container.append(label, demoCards);
+        for (const demo of recentDemos) {
+          demoCards.appendChild(card(demo.title, demo.ownerName, demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined, undefined, demo.owned, false, false, true, demo.note, demo.owned, true));
+        }
+      }
       status.textContent = container.childElementCount ? "" : "No recent shaders yet.";
       return;
     }

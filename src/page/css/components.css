@@ -2616,3 +2616,20 @@ input[type="range"],
 #demo-panel .demo-timeline-controls {
     border-left: 1px solid var(--border-color);
 }
+
+.library-card-demo-label {
+    color: var(--surface-color);
+    background: var(--demo-label-background);
+}
+
+body.demo-editor.is-fullscreen #timecontrols-panel {
+    background: var(--panel-color);
+}
+
+.library-card.library-card-demo {
+    border: 1px solid var(--demo-label-background);
+}
+
+.library-card.library-card-demo.library-card-owned {
+    border-color: var(--accent-color);
+}

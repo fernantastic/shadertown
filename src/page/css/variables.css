@@ -231,3 +231,7 @@ main.docs-page {
     --playback-start-icon-size: 30cqh;
     --playback-start-font-size: calc(var(--font-size-main, 1rem) * 2);
 }
+
+:root {
+    --demo-label-background: #fff;
+}

@@ -1,11 +1,12 @@
 import { DemoAudio } from "./demoAudio";
 import { demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
-import { DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
+import { DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
 import { createVisualSettings } from "./visualSettings";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow } from "./revisionView";
-import { audioSettings } from "./utils/audioTextures";
+import { audioSettings, audioSourceLoaded } from "./utils/audioTextures";
 import { createAudioSelector } from "./utils/audioSelector";
+import { getTextureUrlFailure } from "./utils/textures";
 import { demoFade } from "./demoFades";
 import { DemoEditing, demoDraft } from "./demoEditing";
 import { readDemoFile, writeDemoFile } from "./demoFile";
@@ -56,7 +57,13 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   const publicToken = new URLSearchParams(window.location.search).get("public");
   const revisionId = new URLSearchParams(window.location.search).get("revision");
   let demo = await Online.loadDemo(id, publicToken, revisionId);
-  let viewerMode = !demo.owned && !new URLSearchParams(location.search).has("edit") && !new URLSearchParams(location.search).has("kiosk");
+  try {
+    const key = "shaderlibrary-recent-demos";
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const recent = Array.isArray(stored) ? stored.filter((value): value is string => typeof value === "string" && value !== demo.id) : [];
+    localStorage.setItem(key, JSON.stringify([demo.id, ...recent].slice(0, 50)));
+  } catch {}
+  const viewerMode = !demo.owned && !new URLSearchParams(location.search).has("kiosk");
   document.body.classList.toggle("demo-viewer", viewerMode);
   if (demo.shortId) {
     const url = new URL(window.location.href);
@@ -138,25 +145,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   const overviewAuthor = document.createElement("p");
   overviewAuthor.textContent = demo.ownerName;
   overviewDetails.append(overviewTitle, overviewNote, overviewAuthor);
-  const overviewActions = document.createElement("div");
-  overviewActions.className = "demo-edit-sketch";
-  const editDemo = document.createElement("button");
-  editDemo.type = "button";
-  editDemo.textContent = "Edit demo";
-  editDemo.onclick = () => {
-    stop();
-    viewerMode = false;
-    viewReady = true;
-    document.body.classList.remove("demo-viewer");
-    const url = new URL(location.href);
-    url.searchParams.set("edit", "1");
-    history.replaceState(history.state, "", url);
-    sidebarMode = "intro";
-    renderSlots();
-    host.resize();
-  };
-  overviewActions.append(editDemo);
-  demoOverview.append(overviewDetails, overviewActions);
+  demoOverview.append(overviewDetails);
   const demoIntro = document.createElement("div");
   const selectionDetails = document.createElement("div");
   selectionDetails.className = "demo-selection-details";
@@ -183,7 +172,8 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   sidebarSave.hidden = !demo.editable;
   sidebarSave.disabled = true;
   sidebarSave.onclick = () => save.click();
-  settingsRow.replaceChildren(more, sidebarSettings, sidebarSave);
+  if (demo.owned) settingsRow.replaceChildren(more, sidebarSettings, sidebarSave);
+  else settingsRow.replaceChildren(more);
   settingsRow.hidden = false;
   more.setAttribute("aria-haspopup", "menu");
   more.setAttribute("aria-expanded", "false");
@@ -310,13 +300,13 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     input.click();
   };
   moreMenu.replaceChildren(
-    menuAction("Save As", () => { void copy("save_as"); }, false, "code-save-as"),
+    menuAction("Save As", () => { void copy("save_as"); }, !demo.owned, "code-save-as"),
     menuAction("Fork", () => { void copy("fork"); }),
     menuAction("get video", () => exportVideo.click(), false, "code-capture"),
-    menuAction("Revisions", () => { void showRevisions(); }, !!publicToken, "code-revisions"),
+    menuAction("Revisions", () => { void showRevisions(); }, !demo.owned || !!publicToken, "code-revisions"),
     menuAction("pop out", () => { openPlaybackWindow(); }, false, "code-pop-out"),
-    menuAction("Export JSON", exportJSON, false, "code-export"),
-    menuAction("Import JSON", importJSON, !demo.editable, "code-save-as"),
+    menuAction("Export JSON", exportJSON, !demo.owned, "code-export"),
+    menuAction("Import JSON", importJSON, !demo.owned || !demo.editable, "code-save-as"),
   );
   const timeDisplay = document.createElement("output");
   timeDisplay.className = "tl-time";
@@ -372,7 +362,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   let currentTime = 0;
   let playbackFrame = 0;
   let seekQueue = Promise.resolve();
-  const totalDuration = () => demo.items.reduce((sum, item) => sum + duration(item), 0);
+  const totalDuration = () => Math.max(DEMO_MIN_DURATION, demo.items.reduce((sum, item) => sum + duration(item), 0));
   const timeline = new DemoTimeline({
     items: () => demo.items,
     duration: item => duration(item),
@@ -396,7 +386,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     audioLoop: index => readAudio(index)?.loop ?? false,
     audioSelected: index => sidebarMode === "audio" && selectedAudio === index,
     selectAudio: index => openAudioClip(index),
-    addAudio: index => openAudioClip(index, true),
+    addAudio: index => addAudioClip(index),
     editable: () => demo.editable && !preparing && !loading && !exporting,
     beginEdit: () => {
       if (!demo.editable || preparing || loading || exporting) return false;
@@ -737,16 +727,119 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     pick(item, true);
   };
 
-  function openAudioClip(index: number, addMissing = false) {
-    if (loading || preparing || exporting || (!readAudio(index) && (!addMissing || !demo.editable))) return;
+  function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void) {
+    const heading = document.createElement("h2");
+    heading.textContent = "Audio Clip";
+    const selector = createAudioSelector({
+      uniformName,
+      label: "Audio",
+      read: () => audioSettings(read()),
+      change: settings => { if (!demo.editable) return; write({ ...read(), ...settings }); changed(); },
+      disabled: !demo.editable,
+      inlineSettings: true,
+      expanded: true,
+      collapsible: false,
+      allowMicrophone: false,
+      advancedBeatSettings: true,
+      hideSummary: true,
+      sourceHeading: "Source",
+      showSourceStatus: true,
+      defaultSource: "url",
+    });
+
+    const audioSettingsHeading = document.createElement("h3");
+    audioSettingsHeading.textContent = "Settings";
+    selector.element.querySelector(".popup-settings")!.prepend(audioSettingsHeading);
+    const advanced = selector.element.querySelector("details")!;
+    const fadeToggle = document.createElement("label");
+    fadeToggle.className = "code-sketch-row";
+    const fadeEnabled = document.createElement("input");
+    fadeEnabled.type = "checkbox";
+    fadeEnabled.checked = read()?.fadeInOut === true;
+    fadeEnabled.disabled = !demo.editable;
+    fadeToggle.append("Fade in and out", fadeEnabled);
+    const fadeFields = document.createElement("div");
+    fadeFields.hidden = !fadeEnabled.checked;
+    fadeEnabled.onchange = () => {
+      const settings = read();
+      if (!settings || !demo.editable) return;
+      write({ ...settings, fadeInOut: fadeEnabled.checked, fadeInDuration: settings.fadeInDuration ?? DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: settings.fadeOutDuration ?? DEMO_SKETCH_DEFAULT_FADE });
+      fadeFields.hidden = !fadeEnabled.checked;
+      changed();
+    };
+    for (const field of ["fadeInDuration", "fadeOutDuration"] as const) {
+      const label = document.createElement("label");
+      label.className = "code-sketch-row";
+      const input = document.createElement("input");
+      input.className = "code-sketch-input";
+      input.type = "number";
+      input.min = "0";
+      input.step = "any";
+      input.required = true;
+      input.disabled = !demo.editable;
+      input.value = (read()?.[field] ?? DEMO_SKETCH_DEFAULT_FADE).toFixed(3);
+      input.setAttribute("aria-label", `Audio ${field === "fadeInDuration" ? "fade in" : "fade out"} (seconds)`);
+      input.oninput = () => {
+        const settings = read();
+        if (!settings || !demo.editable || !input.validity.valid || !Number.isFinite(input.valueAsNumber)) return;
+        write({ ...settings, [field]: input.valueAsNumber });
+        changed();
+      };
+      input.onblur = () => { input.value = (read()?.[field] ?? DEMO_SKETCH_DEFAULT_FADE).toFixed(3); };
+      label.append(field === "fadeInDuration" ? "Fade In (s) " : "Fade Out (s) ", input);
+      fadeFields.append(label);
+    }
+    advanced.append(fadeToggle, fadeFields);
+    const remove = document.createElement("button");
+    remove.textContent = "Remove";
+    remove.hidden = !demo.editable || !read();
+    remove.onclick = () => { write(null); sidebarSelectionKey = ""; changed(); };
+    const separator = document.createElement("hr");
+    separator.hidden = remove.hidden;
+    return { element: [heading, selector.element, separator, remove], selector, action: remove };
+
+  }
+  function addAudioClip(index: number) {
+    if (!demo.editable || loading || preparing || exporting || readAudio(index)) return;
+    stop();
+    const dialog = document.createElement("dialog");
+    dialog.className = "popup demo-audio-picker";
+    const close = document.createElement("button");
+    close.textContent = "Close";
+    close.onclick = () => dialog.close();
+    let draft: DemoAudioSettings | null = { ...audioSettings(null), fadeInOut: true, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
+    const audio = new DemoAudio(`demo_audio_picker_${randomUUID()}`);
+    const valid = () => !!draft?.source && audioSourceLoaded(audio.uniformName) && !getTextureUrlFailure(audio.uniformName) && !dialog.querySelector("input:invalid");
+    const controls = audioClipControls(audio.uniformName, () => draft, settings => { draft = settings; }, () => {
+      audio.sync(draft, 0, false, 1, totalDuration());
+      controls.action.disabled = !valid();
+    });
+    controls.action.textContent = "Add Audio";
+    controls.action.disabled = true;
+    controls.action.onclick = () => {
+      if (!dialog.open || !demo.editable || readAudio(index) || !valid()) return;
+      writeAudio(draft, index);
+      markDirty();
+      dialog.close();
+      openAudioClip(index);
+    };
+    dialog.append(close, ...controls.element);
+    const refresh = window.setInterval(() => { controls.action.disabled = !valid(); }, 200);
+    dialog.addEventListener("close", () => { window.clearInterval(refresh); audio.dispose(); dialog.remove(); }, { once: true });
+    document.body.append(dialog);
+    closePopupOnBackdrop(dialog);
+    dialog.showModal();
+  }
+  function openAudioClip(index: number) {
+    if (loading || preparing || exporting || !readAudio(index)) return;
     selectionCleared = false;
     selectedClipId = null;
     selectedKeyframe = null;
     timeline.clearSelection(false);
     selectedAudio = index;
     sidebarMode = "audio";
-    if (!readAudio(index)) { writeAudio({ ...audioSettings(null), fadeInOut: true, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE }, index); markDirty(); }
-    else { stop(); renderSlots(); }
+    stop();
+    renderSlots();
   }
   function syncSidebar() {
     demoOverview.hidden = !viewerMode;
@@ -771,75 +864,9 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       const signature = `audio:${index}:${readAudio(index)?.source ?? ""}:${readAudio(index) !== null}`;
       if (sidebarSelectionKey === signature) { audioSelector?.update(); return; }
       sidebarSelectionKey = signature;
-      const heading = document.createElement("h2");
-      heading.textContent = "Audio Clip";
-      const selector = createAudioSelector({
-        uniformName: demoAudio[index].uniformName,
-        label: "Audio",
-        read: () => audioSettings(readAudio(index)),
-        change: settings => { if (!demo.editable) return; writeAudio({ ...readAudio(index), ...settings }, index); markDirty(); },
-        disabled: !demo.editable,
-        inlineSettings: true,
-        expanded: true,
-        collapsible: false,
-        allowMicrophone: false,
-        advancedBeatSettings: true,
-        hideSummary: true,
-        sourceHeading: "Source",
-        showSourceStatus: true,
-        defaultSource: "url",
-      });
-      audioSelector = selector;
-      const audioSettingsHeading = document.createElement("h3");
-      audioSettingsHeading.textContent = "Settings";
-      selector.element.querySelector(".popup-settings")!.prepend(audioSettingsHeading);
-      const advanced = selector.element.querySelector("details")!;
-      const fadeToggle = document.createElement("label");
-      fadeToggle.className = "code-sketch-row";
-      const fadeEnabled = document.createElement("input");
-      fadeEnabled.type = "checkbox";
-      fadeEnabled.checked = readAudio(index)?.fadeInOut === true;
-      fadeEnabled.disabled = !demo.editable;
-      fadeToggle.append("Fade in and out", fadeEnabled);
-      const fadeFields = document.createElement("div");
-      fadeFields.hidden = !fadeEnabled.checked;
-      fadeEnabled.onchange = () => {
-        const settings = readAudio(index);
-        if (!settings || !demo.editable) return;
-        writeAudio({ ...settings, fadeInOut: fadeEnabled.checked, fadeInDuration: settings.fadeInDuration ?? DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: settings.fadeOutDuration ?? DEMO_SKETCH_DEFAULT_FADE }, index);
-        fadeFields.hidden = !fadeEnabled.checked;
-        markDirty();
-      };
-      for (const field of ["fadeInDuration", "fadeOutDuration"] as const) {
-        const label = document.createElement("label");
-        label.className = "code-sketch-row";
-        const input = document.createElement("input");
-        input.className = "code-sketch-input";
-        input.type = "number";
-        input.min = "0";
-        input.step = "any";
-        input.required = true;
-        input.disabled = !demo.editable;
-        input.value = (readAudio(index)?.[field] ?? DEMO_SKETCH_DEFAULT_FADE).toFixed(3);
-        input.setAttribute("aria-label", `Audio ${field === "fadeInDuration" ? "fade in" : "fade out"} (seconds)`);
-        input.oninput = () => {
-          const settings = readAudio(index);
-          if (!settings || !demo.editable || !input.validity.valid || !Number.isFinite(input.valueAsNumber)) return;
-          writeAudio({ ...settings, [field]: input.valueAsNumber }, index);
-          markDirty();
-        };
-        input.onblur = () => { input.value = (readAudio(index)?.[field] ?? DEMO_SKETCH_DEFAULT_FADE).toFixed(3); };
-        label.append(field === "fadeInDuration" ? "Fade In (s) " : "Fade Out (s) ", input);
-        fadeFields.append(label);
-      }
-      advanced.append(fadeToggle, fadeFields);
-      const remove = document.createElement("button");
-      remove.textContent = "Remove";
-      remove.hidden = !demo.editable || !readAudio(index);
-      remove.onclick = () => { writeAudio(null, index); sidebarSelectionKey = ""; markDirty(); };
-      const separator = document.createElement("hr");
-      separator.hidden = remove.hidden;
-      selectionDetails.replaceChildren(heading, selector.element, separator, remove);
+      const controls = audioClipControls(demoAudio[index].uniformName, () => readAudio(index), settings => writeAudio(settings, index), markDirty);
+      audioSelector = controls.selector;
+      selectionDetails.replaceChildren(...controls.element);
       return;
     }
     const item = demo.items.find(item => item.id === (selectedKeyframe?.itemId ?? selectedClipId));
@@ -1143,6 +1170,10 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   };
 
   play.onclick = () => { void togglePlaying(); };
+  const canvas = document.getElementById("canvas");
+  const toggleCanvasPlayback = () => { void togglePlaying(); };
+  canvas?.addEventListener("click", toggleCanvasPlayback);
+  window.addEventListener("pagehide", () => canvas?.removeEventListener("click", toggleCanvasPlayback), { once: true });
   host.playback({
     time: () => currentTime,
     duration: totalDuration,

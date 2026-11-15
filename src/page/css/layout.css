@@ -2624,15 +2624,14 @@ body.demo-editor #timeline-panel-resize-handle {
     display: none;
 }
 
-body.demo-editor:not(.demo-viewer):not(.kiosk) #timecontrols-panel {
+body.demo-editor:not(.demo-viewer):not(.kiosk):not(.is-fullscreen) #timecontrols-panel {
     display: none;
 }
 
 body.demo-viewer #demo-panel,
 body.demo-viewer #demo-panel-resize-handle,
 body.demo-viewer #dev-panel,
-body.demo-viewer #dev-panel-resize-handle,
-body.demo-viewer #code-header {
+body.demo-viewer #dev-panel-resize-handle {
     display: none;
 }
 
@@ -2698,4 +2697,71 @@ body.kiosk #kiosk-fullscreen {
     width: 100vw;
     height: 100vh;
     object-fit: contain;
+}
+
+#library-sketches:has(> .library-card-demo) {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--texture-library-card-width) * 1.6)), 1fr));
+}
+
+.library-card.library-card-demo {
+    height: auto;
+    align-self: start;
+    grid-template-rows: auto auto;
+}
+
+.library-card.library-card-demo .library-card-copy {
+    height: auto;
+    gap: var(--control-margin);
+}
+
+.library-card.library-card-demo .library-card-note:empty {
+    display: none;
+}
+
+.library-card.library-card-demo img,
+.library-card.library-card-demo .library-card-placeholder {
+    height: auto;
+    aspect-ratio: 16 / 9;
+}
+
+.library-card-demo-label {
+    left: 0;
+    right: auto;
+}
+
+.demo-audio-picker {
+    width: var(--code-width);
+    max-width: 90vw;
+    max-height: 90vh;
+    overflow-y: auto;
+}
+
+.browse-picker .page-shell > .header,
+.browse-picker #browse-side-left,
+.browse-picker #browse-side-right {
+    display: none;
+}
+
+.browse-picker #browse-page #library-panel {
+    margin: 0;
+}
+
+body.demo-editor.is-fullscreen #viewport-column {
+    width: 100%;
+    height: 100%;
+}
+
+body.demo-editor.is-fullscreen #timecontrols-panel {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 100;
+}
+
+body.demo-editor.is-fullscreen #timecontrols-panel.timecontrols-idle {
+    visibility: hidden;
+}
+
+body.demo-editor.is-fullscreen #timeline-panel-resize-handle,
+body.demo-editor.is-fullscreen #code-panel-resize-handle {
+    display: none;
 }

@@ -28,6 +28,7 @@ class ShaderLibrary extends HTMLElement {
     // Build the entire DOM structure. Actual app initialization is deferred
     // to init() — the caller (e.g. src/main.ts) decides when to start it.
     const browsing = window.location.pathname === "/browse" || window.location.pathname === "/";
+    document.documentElement.classList.toggle("browse-picker", browsing && new URLSearchParams(window.location.search).has("picker") && window.parent !== window);
     const administering = window.location.pathname === "/admin";
     const showingIcons = window.location.pathname === "/icons";
     const showingLibrary = window.location.pathname === "/library" || window.location.pathname === "/library-2";

@@ -2558,7 +2558,7 @@ function isFullscreen(): boolean {
 
 /** Hand the browser's own chrome back to the page, where that is possible. */
 async function toggleFullscreen(): Promise<void> {
-  const el = canvasEl as WebkitFullscreenElement;
+  const el = (document.body.classList.contains("demo-editor") ? document.getElementById("viewport-column") ?? canvasEl : canvasEl) as WebkitFullscreenElement;
   const doc = document as WebkitFullscreenDocument;
   try {
     if (isFullscreen()) {
@@ -4149,7 +4149,16 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       pause: () => shaderCanvas.pauseUrlMedia(),
       thumbnail: () => new Promise(resolve => {
         shaderCanvas.render();
-        ctx.canvasEl.toBlob(resolve, "image/jpeg", 0.85);
+        const thumbnail = document.createElement("canvas");
+        thumbnail.width = 480;
+        thumbnail.height = 270;
+        const context = thumbnail.getContext("2d");
+        if (!context) { resolve(null); return; }
+        const source = ctx.canvasEl;
+        const height = Math.min(source.height, source.width * 9 / 16);
+        const width = height * 16 / 9;
+        context.drawImage(source, (source.width - width) / 2, (source.height - height) / 2, width, height, 0, 0, thumbnail.width, thumbnail.height);
+        thumbnail.toBlob(resolve, "image/jpeg", 0.85);
       }),
     }).catch(cause => {
       document.getElementById("app-row")!.hidden = true;
