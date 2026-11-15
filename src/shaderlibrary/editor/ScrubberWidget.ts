@@ -953,13 +953,11 @@ export class ScrubberWidget {
 
     this.previewGeneration++;
     this.applyEdits("scrubber.promote", [
-      { range: model.getFullModelRange(), text: result.source },
+      { range: model.getFullModelRange(), text: setUniformRange(result.source, result.name, this.min, this.max) },
     ]);
 
     this.mode = "promoted";
     this.uniformName = result.name;
-    this.min = result.min;
-    this.max = result.max;
 
     // The declaration added a line, so the anchor moved down one.
     if (t.kind === "scalar") {

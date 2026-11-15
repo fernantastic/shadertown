@@ -8,6 +8,7 @@ export function openVideoExport(options: {
 }): void {
   const settings = loadSettings(options.id, { ...DEFAULT_SETTINGS, crop: "contain", overrideAspect: true });
   settings.length = options.length;
+  settings.fullRes = true;
   if (settings.videoFormat === "gif") settings.videoFormat = "mp4";
   settings.overrideAspect = true;
   const dialog = document.createElement("dialog");

@@ -2595,6 +2595,12 @@ input[type="range"],
     pointer-events: none;
 }
 
+.demo-clip-insertion {
+    stroke: var(--accent-color);
+    stroke-width: var(--demo-drop-outline-width);
+    pointer-events: none;
+}
+
 .demo-clip-resize,
 .demo-audio-resize {
     fill: transparent;

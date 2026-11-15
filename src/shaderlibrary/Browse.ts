@@ -635,6 +635,8 @@ function isInClassSketch(sketch: Online.SketchSummary): boolean {
 }
 
 async function render(list: BrowseList, push = true): Promise<void> {
+  const picker = new URLSearchParams(location.search).has("picker");
+  if (picker && list !== "my" && list !== "class" && list !== "professor") list = "class";
   if (isDemoList(list) && !showDemoFeature) list = "my";
   const layout = layoutList(list);
   const demosOnly = isDemoList(list);
@@ -690,8 +692,8 @@ async function render(list: BrowseList, push = true): Promise<void> {
       const demos = (await Online.listDemos()).filter(demo => layout === "my" ? demo.owned : layout === "class" ? demo.visibility === "class" : demo.visibility === "professor");
       sketches = demos.map(demo => ({ ...demo, demo, purpose: null, isDraft: false, sourceSketchId: null, sourceSketchTitle: null, sourceSketchType: null, savedRevisionId: "", publicLink: demo.publicLink ?? null, hasPublicLink: demo.hasPublicLink ?? false, room: null }));
     } else {
-      sketches = new URLSearchParams(location.search).has("picker") && layout === "class"
-        ? await Online.listSelectableSketches()
+      sketches = picker && (list === "my" || list === "class" || list === "professor")
+        ? await Online.listSelectableSketches(list)
         : await Online.listSketches(list === "recent" ? "my" : list as Online.SketchList);
     }
     const categories = list === "rooms" ? [] : await Online.categories();
@@ -908,7 +910,7 @@ export async function initBrowse(): Promise<void> {
   if (picker && window.parent !== window) {
     document.getElementById("browse-create-actions")!.hidden = true;
     for (const id of ["header-new", "header-admin", "header-library"]) document.getElementById(id)!.hidden = true;
-    document.querySelector<HTMLButtonElement>('#library-tabs [data-list="class"]')!.textContent = "All sketches";
+    for (const list of ["rooms", "recent"]) document.querySelector<HTMLButtonElement>(`#library-tabs [data-list="${list}"]`)!.hidden = true;
     document.querySelector<HTMLButtonElement>('[data-list="demos"]')!.hidden = true;
     document.addEventListener("click", event => {
       const link = (event.target as Element).closest<HTMLAnchorElement>("#library-sketches a");

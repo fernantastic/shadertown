@@ -19,7 +19,7 @@ export function demoDraft(demo: DemoDraft): DemoDraft {
     fadeOutDuration: demo.fadeOutDuration ?? 0,
     items: demo.items.map(item => {
       const keyframes = Object.fromEntries(Object.entries(item.keyframes ?? {}).filter(([, frames]) => frames.length).sort(([a], [b]) => a.localeCompare(b)).map(([key, frames]) => [key, [...frames].sort((a, b) => a.time - b.time).map(frame => ({ id: frame.id, time: frame.time, value: frame.value, interpolation: frame.interpolation }))]));
-      return { ...(item.downsample != null ? { downsample: item.downsample } : {}), ...(item.uniforms && Object.keys(item.uniforms).length ? { uniforms: structuredClone(item.uniforms) } : {}), id: item.id, sketchId: item.sketchId, duration: item.duration, ...((item.fadeInDuration ?? 0) > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...((item.fadeOutDuration ?? 0) > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(Object.keys(keyframes).length ? { keyframes } : {}) };
+      return { ...(item.downsample != null ? { downsample: item.downsample, ...(item.maxResolution !== undefined ? { maxResolution: item.maxResolution } : {}) } : {}), ...(item.uniforms && Object.keys(item.uniforms).length ? { uniforms: structuredClone(item.uniforms) } : {}), id: item.id, sketchId: item.sketchId, duration: item.duration, ...((item.fadeInDuration ?? 0) > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...((item.fadeOutDuration ?? 0) > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(Object.keys(keyframes).length ? { keyframes } : {}) };
     }),
   });
 }

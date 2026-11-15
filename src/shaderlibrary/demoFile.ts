@@ -34,6 +34,7 @@ export function readDemoFile(text: string): DemoDraft {
     ids.add(item.id);
     require(number(item.fadeInDuration ?? 0, 0) && number(item.fadeOutDuration ?? 0, 0), "Invalid sketch fades");
     require(item.downsample == null || number(item.downsample, 0.1, 1), "Invalid clip quality");
+    require(item.maxResolution === undefined || [null, 600, 1024, 1280, 1920, 2160].includes(item.maxResolution), "Invalid clip maximum resolution");
     if (item.uniforms !== undefined) {
       require(object(item.uniforms) && Object.keys(item.uniforms).length <= 512, "Invalid demo uniforms");
       for (const [key, value] of Object.entries(item.uniforms)) {

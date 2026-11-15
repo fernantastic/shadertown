@@ -1,4 +1,5 @@
 import { proxyAudioSource } from "../../server/audioSource";
+import { demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
 import { createPublicLink as createSharedPublicLink, revokePublicLink as revokeSharedPublicLink } from "../../server/publicLinks";
 import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
@@ -918,8 +919,19 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
     where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
     args = [];
   } else if (list === "available") {
-    where = "1 = 1";
-    args = [];
+    const scope = new URL(request.url).searchParams.get("scope");
+    if (scope !== null && !["my", "class", "professor"].includes(scope)) return error("Unknown sketch list");
+    where = demoSketchWhere;
+    args = [user.id, user.id];
+    if (scope === "my") {
+      where += " AND k.owner_id = ?";
+      args.push(user.id);
+    } else if (scope === "class") {
+      where += " AND k.visibility = 'class' AND k.editable_by != 'everyone' AND k.section_id = ?";
+      args.push(user.sectionId);
+    } else if (scope === "professor") {
+      where += " AND k.visibility = 'professor' AND k.editable_by != 'everyone'";
+    }
   } else if (list === "all") {
     if (user.role !== "admin") return error("Forbidden", 403);
     where = "1 = 1";

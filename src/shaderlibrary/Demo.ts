@@ -21,6 +21,7 @@ import { closePopupOnBackdrop } from "./popup";
 import { openVideoExport } from "./capture/videoExport";
 import { downloadBlob, type CaptureSettings, type CaptureAudioTrack } from "./capture/capture";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
+import type { TweaksFile } from "./tweaking/utils";
 
 export interface PreparedDemo {
   update(sources: Array<Online.SketchPackage | null>, demo: Online.DemoRecord, progress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<void>;
@@ -36,6 +37,7 @@ export interface DemoPlayback {
   time(): number;
   duration(): number;
   downsample(): number | null;
+  maxResolution(): number | null | undefined;
   fade(index?: number, localTime?: number): number;
   playing(): boolean;
   seek(time: number): void;
@@ -504,6 +506,18 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       markDirty();
       void preview(to);
     },
+    moveSketch: (item, boundary) => {
+      host.flushUniforms();
+      const from = demo.items.findIndex(clip => clip.id === item.id);
+      if (!demo.editable || from < 0 || boundary < 0 || boundary > demo.items.length) return;
+      const to = boundary > from ? boundary - 1 : boundary;
+      if (from === to) return;
+      demo.items.splice(from, 1);
+      demo.items.splice(to, 0, item);
+      selectClip(item);
+      markDirty();
+      void preview(to);
+    },
     fade: (field, item) => (item ?? demo)[field] ?? 0,
     changeFade: (field, nextDuration, item) => {
       if (!demo.editable) return;
@@ -743,7 +757,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const frame = document.createElement("iframe");
     const picker = randomUUID();
     frame.title = "Select a sketch";
-    frame.src = `/browse?list=my&picker=${encodeURIComponent(picker)}`;
+    frame.src = `/browse?list=class&picker=${encodeURIComponent(picker)}`;
     close.onclick = () => dialog.close();
     const header = document.createElement("div");
     header.className = "popup-header";
@@ -772,7 +786,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         const start = demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0);
         const afterFade = Math.min(item.fadeInDuration ?? 0, Math.max(0, duration(item) - 1 / 60));
         if (adding) await seek(start + afterFade, index);
-        else await preview(index);
+        else await seek(currentTime);
       } catch (cause) { report(cause); }
       finally { choosing = false; }
     };
@@ -1188,10 +1202,27 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       quality.disabled = qualityEnabled.disabled;
       quality.setAttribute("aria-label", "Quality");
       qualityRow.append("Quality", quality);
+      const maxResolutionRow = document.createElement("label");
+      maxResolutionRow.className = "code-sketch-row";
+      maxResolutionRow.hidden = !qualityEnabled.checked;
+      const maxResolution = document.createElement("select");
+      maxResolution.className = "code-sketch-input";
+      maxResolution.disabled = qualityEnabled.disabled;
+      maxResolution.setAttribute("aria-label", "Max resolution");
+      for (const value of [600, 1024, 1280, 1920, 2160]) maxResolution.add(new Option(`${value}px`, String(value)));
+      maxResolution.add(new Option("Unlimited", ""));
+      const sketchBaseline = (item.sketchId ? loadedSketches.get(item.sketchId)?.tweaks as TweaksFile | undefined : undefined)?.baseline;
+      const inheritedMaxResolution = sketchBaseline?.maxResolution === null ? null : sketchBaseline?.maxResolution ?? 1920;
+      const selectedMaxResolution = item.maxResolution === undefined ? inheritedMaxResolution : item.maxResolution;
+      maxResolution.value = selectedMaxResolution === null ? "" : String(selectedMaxResolution);
+      maxResolutionRow.append("Max resolution", maxResolution);
       qualityEnabled.onchange = () => {
         if (!demo.editable) return;
         item.downsample = qualityEnabled.checked ? Number(quality.value) : null;
+        if (qualityEnabled.checked) item.maxResolution = maxResolution.value ? Number(maxResolution.value) : null;
+        else delete item.maxResolution;
         qualityRow.hidden = !qualityEnabled.checked;
+        maxResolutionRow.hidden = !qualityEnabled.checked;
         markDirty();
         void previewTime();
       };
@@ -1201,7 +1232,13 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         markDirty();
         void previewTime();
       };
-      clipSettings.append(settingsHeading, sketchDuration, fadeToggle, fadeFields, qualityToggle, qualityRow);
+      maxResolution.onchange = () => {
+        if (!demo.editable || !qualityEnabled.checked) return;
+        item.maxResolution = maxResolution.value ? Number(maxResolution.value) : null;
+        markDirty();
+        void previewTime();
+      };
+      clipSettings.append(settingsHeading, sketchDuration, fadeToggle, fadeFields, qualityToggle, maxResolutionRow, qualityRow);
       action.append(edit, note, reload, clipSettings, document.createElement("hr"), sketchActions(item));
       selectionDetails.append(action);
     }
@@ -1240,6 +1277,25 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     replace.textContent = timelineLabels ? "Replace Sketch" : "Replace";
     replace.disabled = !demo.editable || playing || !!preparing;
     replace.onclick = () => { if (demo.editable && !playing && !preparing) pick(item); };
+    const duplicate = document.createElement("button");
+    duplicate.textContent = "Duplicate";
+    duplicate.disabled = replace.disabled || demo.items.length >= 10000;
+    duplicate.onclick = () => {
+      if (!demo.editable || playing || preparing) return;
+      host.flushUniforms();
+      const current = demo.items.indexOf(item);
+      if (current < 0 || demo.items.length >= 10000) return;
+      const copy = structuredClone(item);
+      copy.id = randomUUID();
+      for (const frames of Object.values(copy.keyframes ?? {})) for (const frame of frames) frame.id = randomUUID();
+      demo.items.splice(current + 1, 0, copy);
+      selectClip(copy);
+      markDirty();
+      timeline.fitIfOverflow();
+      const start = demo.items.slice(0, current + 1).reduce((sum, clip) => sum + duration(clip), 0);
+      const afterFade = Math.min(copy.fadeInDuration ?? 0, Math.max(0, duration(copy) - 1 / 60));
+      void seek(start + afterFade, current + 1);
+    };
     const move = (offset: number) => {
       const current = demo.items.indexOf(item);
       const next = current + offset;
@@ -1268,7 +1324,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       markDirty();
       void preview(Math.min(current, demo.items.length - 1));
     };
-    row.append(replace, earlier, later, remove);
+    row.append(replace, duplicate, earlier, later, remove);
     return row;
   }
   function renderSlots() {
@@ -1398,6 +1454,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     time: () => currentTime,
     duration: totalDuration,
     downsample: () => demo.items[selected]?.downsample ?? null,
+    maxResolution: () => demo.items[selected]?.downsample != null ? demo.items[selected]?.maxResolution : undefined,
     fade: (index = selected, localTime) => {
       if (!viewerMode && !exporting && (timeline.draggingKeyframes || uniformPointer !== null)) return 1;
       const item = demo.items[index];

@@ -167,7 +167,7 @@ export function createSketchMetadataSettings(
       changes.editableBy = value as SketchMetadata["editableBy"];
       editableByWarning.hidden = value !== "everyone";
     });
-    editableByWarning.textContent = `Anyone who can open this ${metadata.kind === "demo" ? "demo" : "shader"} can edit it.`;
+    editableByWarning.textContent = "Anyone who can open this shader can edit it.";
     editableByWarning.hidden = editableBy.value !== "everyone";
     row("", editableByWarning);
   }

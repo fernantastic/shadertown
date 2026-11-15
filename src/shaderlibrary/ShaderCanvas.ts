@@ -620,10 +620,10 @@ export class ShaderCanvas {
     // passes take its dimensions rather than the full output's.
     if (this.captureSize) {
       const v = this.captureViewport;
-      return {
-        width: Math.max(1, Math.round(v ? v.w : this.captureSize.width)),
-        height: Math.max(1, Math.round(v ? v.h : this.captureSize.height)),
-      };
+      return this.limitResolution(
+        Math.max(1, Math.round(v ? v.w : this.captureSize.width)),
+        Math.max(1, Math.round(v ? v.h : this.captureSize.height)),
+      );
     }
 
     const dpr = window.devicePixelRatio || 1;

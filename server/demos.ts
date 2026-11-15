@@ -1,6 +1,7 @@
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { createPublicLink, revokePublicLink } from "./publicLinks";
 import { sharePath } from "../src/publicLinks";
+import { allowedDemoSketches } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
 interface DemoRow {
@@ -79,6 +80,7 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
+  if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) return fail();
   if (parts.length === 3) return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`);
   if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();
@@ -94,7 +96,7 @@ function revisionStatement(env: Env, id: string, version: number, action: string
 export async function handleDemos(request: Request, env: Env, user: AppUser, parts: string[], initialAction?: "fork" | "save_as"): Promise<Response> {
   const fail = (error: string, status = 400) => Response.json({ error }, { status });
   if (!parts.length && request.method === "GET") {
-    const where = user.role === "admin" ? "1 = 1" : "d.owner_id = ? OR (d.editable_by != 'everyone' AND (d.visibility = 'professor' OR (d.visibility = 'class' AND d.section_id = ?)))";
+    const where = user.role === "admin" ? "1 = 1" : "d.owner_id = ? OR d.visibility = 'professor' OR (d.visibility = 'class' AND d.section_id = ?)";
     const rows = await env.DB.prepare(`${demoQuery} WHERE ${where} ORDER BY d.updated_at DESC`).bind(...(user.role === "admin" ? [] : [user.id, user.sectionId])).all<DemoRow>();
     return Response.json({ demos: rows.results.map(row => summary(row, user)) });
   }
@@ -140,7 +142,12 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   }
   if (parts.length === 2 && parts[1] === "public-link") {
     if (row.owner_id !== user.id && user.role !== "admin") return fail("Forbidden", 403);
-    if (request.method === "POST") return Response.json({ publicLink: await createPublicLink(env.DB, "demo", row.id, row.short_id) });
+    if (request.method === "POST") {
+      const sketchIds = [...new Set((JSON.parse(row.items_json) as Array<{ sketchId: string | null }>).flatMap(item => item.sketchId ? [item.sketchId] : []))];
+      const allowed = await allowedDemoSketches(env.DB, row.owner_id, sketchIds);
+      if (sketchIds.some(id => !allowed.has(id))) return fail("This demo contains shaders that its owner is not allowed to use. Replace them before sharing.", 403);
+      return Response.json({ publicLink: await createPublicLink(env.DB, "demo", row.id, row.short_id) });
+    }
     if (request.method === "DELETE") { await revokePublicLink(env.DB, "demo", row.id); return Response.json({ ok: true }); }
     return fail("Method not allowed", 405);
   }
@@ -179,7 +186,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     if (!revision) return fail("Revision not found", 404);
     Object.assign(body, { extraAudio: [null, null] }, JSON.parse(revision.data_json));
   }
-  if (body.baseVersion !== undefined && body.baseVersion !== (row.edit_version ?? 0)) return fail("This demo changed in another tab or by another user. Your changes are still unsaved. Reload to review the saved version before trying again.", 409);
+  if (!creating && (!Number.isSafeInteger(body.baseVersion) || body.baseVersion !== (row.edit_version ?? 0))) return fail("This demo changed or this tab is running an older version of the app. Your changes are still unsaved. Reload to review the saved version before trying again.", 409);
   if (row.owner_id !== user.id && user.role !== "admin" && [
     ["visibility", row.visibility], ["editableBy", row.editable_by], ["sectionId", row.section_id], ["className", row.class],
   ].some(([key, value]) => body[key as string] !== undefined && body[key as string] !== value)) return fail("Only the owner or an admin can change demo permissions", 403);
@@ -213,6 +220,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id || item.id.length > 128 || ids.has(item.id) || (item.sketchId !== null && (typeof item.sketchId !== "string" || !item.sketchId || item.sketchId.length > 128)) || (item.duration !== null && (typeof item.duration !== "number" || !Number.isFinite(item.duration) || item.duration < 0.25))) return fail("Invalid demo item");
     if ([item.fadeInDuration, item.fadeOutDuration].some(value => value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0))) return fail("Invalid sketch fade duration");
     if (item.downsample != null && (typeof item.downsample !== "number" || !Number.isFinite(item.downsample) || item.downsample < 0.1 || item.downsample > 1)) return fail("Invalid clip quality");
+    if (item.maxResolution !== undefined && ![null, 600, 1024, 1280, 1920, 2160].includes(item.maxResolution)) return fail("Invalid clip maximum resolution");
     if (item.uniforms !== undefined) {
       if (!item.uniforms || typeof item.uniforms !== "object" || Array.isArray(item.uniforms) || Object.keys(item.uniforms).length > 512) return fail("Invalid demo uniforms");
       for (const [key, value] of Object.entries(item.uniforms)) {
@@ -237,6 +245,11 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     }
     ids.add(item.id);
   }
+  const sketchIds = [...new Set(items.flatMap(item => item.sketchId ? [item.sketchId as string] : []))];
+  for (const userId of new Set([user.id, row.owner_id])) {
+    const allowed = await allowedDemoSketches(env.DB, userId, sketchIds);
+    if (sketchIds.some(id => !allowed.has(id))) return fail("Demos can only use your own shaders, Teacher's Shaders, or Class Showcase shaders from the same section as both you and the demo owner.", 403);
+  }
   const visibility = body.visibility ?? row.visibility;
   const editableBy = body.editableBy ?? row.editable_by;
   if (!["private", "class", "professor"].includes(String(visibility)) || !["only_me", "everyone"].includes(String(editableBy))) return fail("Invalid permissions");
@@ -257,7 +270,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   const category = String(body.category ?? row.category).trim().slice(0, 120);
   if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return fail("Category not found");
   const statement = env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ?, audio_json = ?, render_json = ?, extra_audio_json = ?, edit_version = edit_version + 1 WHERE id = ? AND edit_version = ?")
-    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ ...(item.downsample != null ? { downsample: item.downsample } : {}), id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.uniforms ? { uniforms: item.uniforms } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
+    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ ...(item.downsample != null ? { downsample: item.downsample, ...(item.maxResolution !== undefined ? { maxResolution: item.maxResolution } : {}) } : {}), id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.uniforms ? { uniforms: item.uniforms } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
   const statements = [
     statement,
     revisionStatement(env, row.id, (row.edit_version ?? 0) + 1, creating ? "create" : initialAction ?? (body.restoreRevisionId ? "restore" : "save"), user.id),

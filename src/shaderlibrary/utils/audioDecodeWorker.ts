@@ -57,7 +57,7 @@ class Decoder {
     const duration = await track.getDurationFromMetadata();
     this.duration = duration !== null && Number.isFinite(duration) && duration > 0 ? duration : await track.computeDuration();
     if (this.channels < 1 || this.channels > 32 || !Number.isFinite(this.duration) || this.duration <= 0) throw new Error("Unsupported audio metadata.");
-    if (!await track.canDecode()) throw new Error("This browser cannot incrementally decode this audio format.");
+    if (!await track.canDecode()) throw Object.assign(new Error("This browser cannot incrementally decode this audio format."), { fallback: { duration: this.duration, rate: this.rate, channels: this.channels } });
     this.blockFrames = Math.max(1, Math.min(Math.round(this.rate / 2), Math.floor(1024 * 1024 / (this.channels * 4))));
     this.sink = new AudioSampleSink(track);
   }
@@ -128,5 +128,5 @@ scope.onmessage = async event => {
       const buffers = planes.map(plane => plane.buffer);
       scope.postMessage({ id, value: buffers }, buffers);
     }
-  } catch (error) { scope.postMessage({ id, error: error instanceof Error ? error.message : String(error) }); }
+  } catch (error) { scope.postMessage({ id, error: error instanceof Error ? error.message : String(error), fallback: (error as { fallback?: unknown })?.fallback }); }
 };

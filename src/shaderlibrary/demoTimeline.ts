@@ -19,6 +19,7 @@ interface DemoPointer {
   originalValue: number;
   value: number;
   target: DemoItem | null;
+  insertion: number | null;
   moved: boolean;
   editable: boolean;
   fitting: boolean;
@@ -111,6 +112,7 @@ export class DemoTimeline {
     selectKeyframes(frames: FrameSelection[]): void;
     removeKeyframes(ids: Set<string>): void;
     swapSketches(first: DemoItem, second: DemoItem): void;
+    moveSketch(item: DemoItem, boundary: number): void;
     resizeSketch(item: DemoItem, duration: number, stretch: boolean): void;
     fade(field: "fadeInDuration" | "fadeOutDuration", item?: DemoItem | null): number;
     changeFade(field: "fadeInDuration" | "fadeOutDuration", duration: number, item?: DemoItem | null): void;
@@ -319,7 +321,7 @@ export class DemoTimeline {
       startScroll: this.scroll.scrollLeft, scale: this.pixelsPerSecond, item, key, frame,
       originalValue, audioIndex, audioSourceOffset: audioRange.sourceOffset ?? 0, audioStart: audioRange.start, audioEnd: audioRange.end, spacePan: this.spaceDown,
       selectSketchOnScrub: kind === "scrub",
-      value: originalValue, target: null, moved: false, editable,
+      value: originalValue, target: null, insertion: null, moved: false, editable,
       fitting: this.fitting, fittedItemId: this.fittedItemId,
       shift: event.shiftKey, clone: event.altKey, additive: event.ctrlKey || event.metaKey, startContentX: event.clientX - bounds.left, startContentY: event.clientY - bounds.top, selection: previousSelection, frames: this.frameSelection(),
     };
@@ -428,10 +430,20 @@ export class DemoTimeline {
       const y = p.latestY - this.svg.getBoundingClientRect().top;
       let offset = 0;
       p.target = null;
-      for (const item of this.options.items()) {
-        if (y >= this.heading.getBoundingClientRect().top - this.svg.getBoundingClientRect().top && y <= this.heading.getBoundingClientRect().bottom - this.svg.getBoundingClientRect().top && x >= offset && x < offset + this.options.duration(item)) { p.target = item.id === p.item.id ? null : item; break; }
-        offset += this.options.duration(item);
+      p.insertion = null;
+      if (y < this.heading.getBoundingClientRect().top - this.svg.getBoundingClientRect().top || y > this.heading.getBoundingClientRect().bottom - this.svg.getBoundingClientRect().top) return;
+      if (p.shift && x < 0) return;
+      const items = this.options.items();
+      for (const [index, item] of items.entries()) {
+        const duration = this.options.duration(item);
+        if (x < offset + duration) {
+          p.target = item.id === p.item.id ? null : item;
+          p.insertion = index + (x >= offset + duration / 2 ? 1 : 0);
+          return;
+        }
+        offset += duration;
       }
+      p.insertion = items.length;
     }
   }
 
@@ -534,6 +546,8 @@ export class DemoTimeline {
   private pointerUp(event: PointerEvent): void {
     const p = this.pointer;
     if (!p || p.id !== event.pointerId) return;
+    p.shift = event.shiftKey;
+    p.clone = event.altKey;
     p.latestX = event.clientX;
     p.latestY = event.clientY;
     p.moved ||= Math.hypot(event.clientX - p.startX, event.clientY - p.startY) > 3;
@@ -582,8 +596,10 @@ export class DemoTimeline {
       }
     } else if ((p.kind === "fade-in" || p.kind === "fade-out") && p.moved && p.editable) this.options.changeFade(p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", p.value, p.item);
     else if (p.kind === "resize" && p.item && p.moved && p.editable) this.options.resizeSketch(p.item, p.value, p.shift);
-    else if (p.kind === "clip" && p.item && p.moved && p.editable && p.target) this.options.swapSketches(p.item, p.target);
-    else if (!p.moved && p.item) this.options.selectSketch(p.item);
+    else if (p.kind === "clip" && p.item && p.moved && p.editable) {
+      if (p.shift && p.target) this.options.swapSketches(p.item, p.target);
+      else if (!p.shift && p.insertion !== null) this.options.moveSketch(p.item, p.insertion);
+    } else if (!p.moved && p.item) this.options.selectSketch(p.item);
   }
 
   private cancelPointer(): void {
@@ -841,7 +857,7 @@ export class DemoTimeline {
       const boxWidth = clipDuration * this.pixelsPerSecond;
       const p = this.pointer;
       const source = dragging && p?.kind === "clip" && p.item?.id === item.id;
-      const target = dragging && p?.kind === "clip" && p.target?.id === item.id;
+      const target = dragging && p?.kind === "clip" && p.shift && p.target?.id === item.id;
       const summary = item.sketchId ? this.options.sketch(item.sketchId) : null;
       const title = summary?.title ?? (item.sketchId ? "Unavailable sketch" : "Assign sketch");
       const group = this.element("g", { class: `demo-clip${this.options.selected() === index ? " active" : ""}${source ? " drag-source" : ""}${target ? " drop-target" : ""}`, "data-demo-start": offset, "data-index": index, role: "button", tabindex: 0, "aria-label": `Slot ${index + 1}: ${title}, ${this.options.duration(item).toFixed(3)} seconds` });
@@ -1009,6 +1025,11 @@ export class DemoTimeline {
     for (const marker of this.svg.querySelectorAll(".demo-keyframe")) this.svg.append(marker);
     this.rulerPlayhead = this.element("line", { x1: 0, x2: 0, y1: 14, y2: 28, class: "demo-playhead" }, this.rulerSvg);
     this.tip = this.element("path", { d: "M -5 0 L 5 0 L 0 7 Z", class: "demo-playhead-tip" }, this.rulerSvg);
+    if (drag?.kind === "clip" && drag.moved && drag.editable && !drag.shift && drag.insertion !== null) {
+      const x = items.slice(0, drag.insertion).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
+      this.element("line", { x1: x, x2: x, y1: clipTop, y2: clipBottom, class: "demo-clip-insertion" });
+      this.element("line", { x1: x, x2: x, y1: 0, y2: 28, class: "demo-clip-insertion" }, this.rulerSvg);
+    }
     if (!this.pointer && fittedIndex >= 0) this.scroll.scrollLeft = items.slice(0, fittedIndex).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
     this.update(this.currentTime);
     this.paintWaveforms();

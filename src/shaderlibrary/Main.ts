@@ -3852,6 +3852,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     let releaseDemoBuffer: (() => void) | null = null;
     const applyDemoVisuals = () => {
       if (capturing) return;
+      const maxResolution = demoPlayback?.maxResolution();
+      const baseline = runtimeSketch?.loadedTweaks.baseline;
+      shaderCanvas.maxResolution = maxResolution !== undefined ? maxResolution : baseline?.maxResolution === null ? null : baseline?.maxResolution ?? 1920;
       applyDownsample(shaderCanvas, demoPlayback?.downsample() ?? demoRenderSettings?.downsample ?? tweaks.sketchDownsample);
       shaderCanvas.fixedPassResolution = demoRenderSettings?.fixedResolution ?? null;
       applySketchAspect(demoRenderSettings?.aspect ?? null);
@@ -4058,6 +4061,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           }
           const slotChanged = activeSlot !== index;
           if (slotChanged) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
+          const maxResolution = demoPlayback?.item(index)?.downsample != null ? demoPlayback.item(index)?.maxResolution : undefined;
+          const baseline = (entry.source.tweaks as TweaksFile).baseline;
+          shaderCanvas.maxResolution = maxResolution !== undefined ? maxResolution : baseline?.maxResolution === null ? null : baseline?.maxResolution ?? 1920;
+          if (!capturing) shaderCanvas.resize();
           applyDownsample(shaderCanvas, demoPlayback?.item(index)?.downsample ?? demoRenderSettings?.downsample ?? entry.state.sketchDownsample);
           shaderCanvas.time = time;
           shaderCanvas.playbackFadeOverride = demoPlayback?.fade(index, time) ?? null;

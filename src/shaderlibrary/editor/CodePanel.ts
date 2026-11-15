@@ -1531,6 +1531,7 @@ export async function setupCodePanel(
     if (sketchId !== captureSettingsSketchId) {
       captureSettingsSketchId = sketchId;
       settings = loadSettings(sketchId, captureDefaults());
+      settings.fullRes = true;
       autoLength = true;
       previewPlaying = true;
       previewTime = 0;

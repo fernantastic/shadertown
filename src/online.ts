@@ -405,6 +405,7 @@ export interface DemoKeyframe {
 }
 
 export interface DemoItem {
+  maxResolution?: number | null;
   downsample?: number | null;
   uniforms?: Record<string, DemoUniformValue>;
   fadeInDuration?: number;
@@ -492,6 +493,6 @@ export async function uploadDemoThumbnail(id: string, blob: Blob): Promise<void>
   await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}/thumbnail`, { method: "PUT", headers: { "Content-Type": blob.type }, body: blob }));
 }
 
-export async function listSelectableSketches(): Promise<SketchSummary[]> {
-  return (await responseJson<{ sketches: SketchSummary[] }>(await fetch("/api/sketches?list=available"))).sketches;
+export async function listSelectableSketches(scope: "my" | "class" | "professor" = "class"): Promise<SketchSummary[]> {
+  return (await responseJson<{ sketches: SketchSummary[] }>(await fetch(`/api/sketches?list=available&scope=${scope}`))).sketches;
 }
