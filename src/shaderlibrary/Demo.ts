@@ -89,9 +89,8 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       demo.extraAudio[index - 1] = settings;
     }
   };
-  const summaries = publicToken ? [] : await Online.listSelectableSketches();
-  const names = new Map(summaries.map(sketch => [sketch.id, sketch.title]));
-  const sketchSummaries = new Map(summaries.map(sketch => [sketch.id, sketch]));
+  const names = new Map<string, string>();
+  const sketchSummaries = new Map<string, Online.SketchSummary>();
   const panel = document.createElement("div");
   panel.id = "demo-panel";
   panel.className = "gui_root gui_panel";
@@ -625,15 +624,17 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     renderSlots();
     try {
       const sources: Array<Online.SketchPackage | null> = [];
+      const updateProgress = (fraction: number) => { buffering.textContent = `Buffering... ${Math.min(100, Math.max(0, Math.round(fraction * 100)))}%`; };
       for (const item of demo.items) {
         abort.signal.throwIfAborted();
         if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await (publicToken ? Online.loadDemoSketch(publicToken, item.sketchId) : Online.loadSketch(item.sketchId)).catch(() => null));
         sources.push(item.sketchId ? loadedSketches.get(item.sketchId) ?? null : null);
+        updateProgress(0.2 * sources.length / Math.max(1, demo.items.length));
       }
       if (!sources.length) sources.push(null);
       for (const source of sources) if (source) { names.set(source.id, source.title); sketchSummaries.set(source.id, source); }
       abort.signal.throwIfAborted();
-      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; buffering.textContent = `Buffering... ${total > 0 ? Math.min(100, Math.max(0, Math.round(loaded / total * 100))) : 0}%`; }, abort.signal, buffer);
+      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; updateProgress(0.2 + 0.8 * (total > 0 ? loaded / total : 0)); }, abort.signal, buffer);
       abort.signal.throwIfAborted();
       status.textContent = "Buffered";
     } finally {
@@ -1636,7 +1637,6 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   settings.click();
   sidebarMode = "intro";
   syncSidebar();
-  await preview(demo.items.length ? 0 : -1);
   if (!viewerMode && !new URLSearchParams(location.search).has("kiosk")) {
     try {
       const saved = JSON.parse(localStorage.getItem(viewStorageKey) ?? "null");
@@ -1653,6 +1653,37 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       }
     } catch { }
     viewReady = true;
+  }
+  loading = true;
+  renderSlots();
+  syncSidebar();
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  await Promise.all([...new Set(demo.items.map(item => item.sketchId).filter((id): id is string => !!id))].map(async id => {
+    const source = await (publicToken ? Online.loadDemoSketch(publicToken, id) : Online.loadSketch(id)).catch(() => null);
+    loadedSketches.set(id, source);
+    if (!source) return;
+    names.set(source.id, source.title);
+    sketchSummaries.set(source.id, source);
+    renderSlots();
+    syncSidebar();
+    if (source.thumbnailUrl) {
+      const thumbnail = new Image();
+      thumbnail.src = source.thumbnailUrl;
+      await thumbnail.decode().catch(() => {});
+    }
+  }));
+  await document.fonts.ready;
+  await new Promise<void>(resolve => {
+    if ("requestIdleCallback" in window) window.requestIdleCallback(() => resolve(), { timeout: 1000 });
+    else setTimeout(resolve, 0);
+  });
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  await new Promise<void>(resolve => setTimeout(resolve, 250));
+  try {
+    await preview(demo.items.length ? 0 : -1);
+  } finally {
+    loading = false;
+    renderSlots();
   }
   sourcesReady = true;
   if (new URLSearchParams(location.search).has("kiosk")) await togglePlaying();

@@ -161,7 +161,7 @@ export function createSketchMetadataSettings(
   visibility.disabled ||= metadata.canSetPermissions === false;
   syncVisibilityNote(visibilityValue);
   row("", visibilityNote);
-  if (metadata.canSetEditableBy) {
+  if (metadata.kind !== "demo" && metadata.canSetEditableBy) {
     const editableByWarning = document.createElement("small");
     const editableBy = select("editable by", String(changes.editableBy ?? metadata.editableBy), [["only_me", "Only me"], ["everyone", "Anyone"]], (value) => {
       changes.editableBy = value as SketchMetadata["editableBy"];

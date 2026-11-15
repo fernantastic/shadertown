@@ -2269,7 +2269,7 @@ async function performLaunch(
   );
 
   // Show UI immediately while shaders compile in the background
-  updateLaunchUI(activeExperiment);
+  if (!demoPlayback) updateLaunchUI(activeExperiment);
   syncTimeControls();
   // The sketch's saved framing applies wherever it runs, panel or not. Once
   // now and once after layout settles: the size is derived from the space the
@@ -2281,7 +2281,7 @@ async function performLaunch(
       if (generation === navigationGeneration) applySketchAspect(tweaks?.sketchAspect ?? null);
     });
   });
-  codePanel?.refresh();
+  if (!demoPlayback) codePanel?.refresh();
 
   if (shouldPushState) {
     const url = urlForSketch(definition.id);
@@ -2299,7 +2299,7 @@ async function performLaunch(
     // 3. Render the very first frame so the canvas has the new content
     shaderCanvas.time = playbackPlaying() && runtimeSketch?.room ? (Date.now() / 1000) % 4096 : 0;
     launched.applyTweaks();
-    codePanel?.refresh();
+    if (!demoPlayback) codePanel?.refresh();
     // This first update() also reconciles each particle system's amount against
     // the settings tweaks.launch() just applied, swapping in each system's real
     // material (init() built them all with placeholder defaults) â€” so the scene
@@ -3921,6 +3921,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               const key = `${source.id}:${source.revisionId}`;
               let entryIndex = byId.get(key);
               if (entryIndex === undefined) {
+                progress(index + 0.05, sources.length);
+                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
                 cancelAnimationFrame(rafId);
                 setPreview(null);
                 if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
@@ -3930,6 +3932,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 activeExperiment = null;
                 activeExperimentId = null;
                 await launch(onlineDefinition(source), false, true);
+                progress(index + 0.25, sources.length);
                 await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
                 cancelAnimationFrame(rafId);
                 if (!activeExperiment || !runtimeSketch) throw new Error(`Could not prepare ${source.title}`);
@@ -3941,7 +3944,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 entryIndex = entries.length - 1;
                 byId.set(key, entryIndex);
                 entry.experiment.applyTweaks(0);
-                await entry.canvas.prepareResources(signal);
+                await entry.canvas.prepareResources(signal, fraction => progress(index + 0.25 + 0.7 * fraction, sources.length));
                 entry.canvas.time = 0;
                 entry.experiment.applyTweaks(0);
                 entry.canvas.render();

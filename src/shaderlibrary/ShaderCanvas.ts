@@ -952,24 +952,42 @@ export class ShaderCanvas {
     await this.cubeTexturePromise;
   }
 
-  async prepareResources(signal?: AbortSignal): Promise<void> {
+  async prepareResources(signal?: AbortSignal, progress?: (fraction: number) => void): Promise<void> {
     const started = performance.now();
+    let totalResources = 0;
+    let completedResources = 0;
+    let previousPending: number | null = null;
+    let reported = 0;
+    const report = (fraction: number) => {
+      reported = Math.max(reported, fraction);
+      progress?.(reported);
+    };
     for (;;) {
       signal?.throwIfAborted();
       this.finalizePendingRecompile();
       this.webcam.update();
+      const pending = this._pendingTextureLoads.size + this._urlMediaLoads.size + Number(!this.webcam.ready) + Number(!this.isShaderReady || !!this.pendingRecompile);
+      if (previousPending === null) totalResources = Math.max(1, pending);
+      else if (pending < previousPending) completedResources += previousPending - pending;
+      else totalResources += pending - previousPending;
+      previousPending = pending;
+      report(0.85 * completedResources / totalResources);
       if (!this.pendingRecompile && !this.isShaderReady) throw new Error("Shader compilation failed");
       if (this.isShaderReady && !this.pendingRecompile && this._pendingTextureLoads.size === 0 && this._urlMediaLoads.size === 0 && this.webcam.ready) break;
       if (performance.now() - started > 60000) throw new Error("Timed out loading shader assets");
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     }
+    report(0.85);
     await this.cubeTexturePromise;
+    report(0.9);
     await this.prepareUrlMedia(0);
+    report(0.95);
     signal?.throwIfAborted();
     const missing = this.getUnloadedRequestedTextures().filter(name => this._textureSources.get(name) !== WEBCAM_TEXTURE_KEY);
     if (missing.length) throw new Error(`Could not load textures: ${missing.join(", ")}`);
     this.render();
     this._gl.finish();
+    report(1);
   }
 
   dispose(): void {
