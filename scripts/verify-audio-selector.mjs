@@ -46,10 +46,10 @@ try {
  assert.deepEqual(await music.locator('.texture_source_header button').allTextContents(), ['Library', 'Microphone', 'URL']);
  await music.getByText('No audio files in the library yet.', { exact: true }).waitFor();
  await page.screenshot({ path: 'playwright/audio-selector-library.png' });
- await page.getByRole('button', {name:'Start playback',exact:true}).click();
  await source(voice, 'Microphone');
  await voice.getByRole('button', { name: 'Ask for microphone', exact: true }).click();
  await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_voice')?.stream?.active);
+ await page.getByRole('button', {name:'Start playback',exact:true}).click();
  console.log('Audio selectors: prefix routing, menu, thumbnail, independent microphone source passed');
  await voice.locator('.texture_actions .ui_button').nth(1).click();
  assert(await audioDialog.locator('[data-audio-setting=loop] input').isDisabled());
@@ -77,9 +77,10 @@ try {
  await music.locator('.texture_url_controls input').fill(audioUrl);
  await music.locator('.texture_url_controls input').press('Enter');
  await page.waitForFunction(url => window.__hatchi.canvas.audioTextures.get('u_audio_music')?.key === url, audioUrl);
+ if (await page.getByRole('button', {name:'Start playback',exact:true}).isVisible()) await page.getByRole('button', {name:'Start playback',exact:true}).click();
  await page.waitForFunction(() => {
   const source = window.__hatchi.canvas.audioTextures.get('u_audio_music');
-  return source?.media && !source.media.paused && source.update()[1] > 0.2;
+  return source?.scheduled && window.__hatchi.canvas.audioTransport.running && source.update()[1] > 0.2;
  });
  console.log('Audio URL: playback and frequency data passed; Library releases microphone');
  await music.getByRole('button', { name: 'Audio settings', exact: true }).click();
@@ -109,7 +110,8 @@ try {
   await page.waitForFunction(time => Math.abs(window.__hatchi.canvas.time - time) < 0.02 && !window.__hatchi.canvas.audioPlaying, time);
   await page.waitForFunction(time => {
    const source = window.__hatchi.canvas.audioTextures.get('u_audio_music');
-   return source.media.paused && Math.abs(source.media.currentTime - Math.min(time, source.media.duration)) < 0.03;
+   const duration = source.reader?.duration || source.reader?.duration || Infinity;
+   return !window.__hatchi.canvas.audioTransport.running && Math.abs(source.update()[18] - Math.min(time, duration)) < 0.03 && (time >= duration && !source.settings.loop || source.windowTime === source.position());
   }, time);
  };
  await seek(0.1);
@@ -142,7 +144,7 @@ try {
  await music.getByRole('button', { name: 'Audio settings', exact: true }).click();
  await audioDialog.locator('[data-audio-setting=loop] input').check();
  await audioDialog.getByRole('button', { name: 'CLOSE', exact: true }).click();
- await page.waitForFunction(() => Math.abs(window.__hatchi.canvas.audioTextures.get('u_audio_music').media.currentTime - 0.5) < 0.03);
+ await page.waitForFunction(() => Math.abs(window.__hatchi.canvas.audioTextures.get('u_audio_music').update()[18] - 0.5) < 0.03);
  await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_music').update()[10] === 1);
  state = await page.evaluate(() => [...window.__hatchi.canvas.audioTextures.get('u_audio_music').update()]);
  assert(Math.abs(state[13] - 0.375) < 0.03);
@@ -151,10 +153,10 @@ try {
  await page.waitForFunction(() => {
   const canvas = window.__hatchi.canvas;
   const source = canvas.audioTextures.get('u_audio_music');
-  return canvas.audioPlaying && !source.media.paused && Math.abs(source.media.currentTime - canvas.time % source.media.duration) < 0.12;
+  return canvas.audioPlaying && canvas.audioTransport.running && source.scheduled && Math.abs(source.update()[18] - canvas.time % source.reader.duration) < 0.12;
  });
  await page.getByTitle('Pause the preview', { exact: true }).click();
- await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_music').media.paused);
+ await page.waitForFunction(() => !window.__hatchi.canvas.audioTransport.running);
  await page.locator('#code-editor-button').click();
  console.log('Gear settings, microphone loop disabled, master seek/restart/play/pause, loop/end, delayed beats and GPU AudioHelper values passed');
 
@@ -199,7 +201,7 @@ try {
  await audioDialog.waitFor({ state: 'hidden' });
  await source(music, 'URL');
  await page.getByRole('button', {name:'Start playback',exact:true}).click();
- await page.waitForFunction(() => !window.__hatchi.canvas.audioTextures.get('u_audio_music')?.media?.paused);
+ await page.waitForFunction(() => window.__hatchi.canvas.audioTextures.get('u_audio_music')?.scheduled);
  await page.evaluate(source => new Promise((resolve, reject) => {
   window.__hatchi.canvas.startShaderRecompile(source.replace('0.3', '0.4'), resolve, reject);
  }), shader);

@@ -555,7 +555,6 @@ export async function captureToMp4(
     output.addVideoTrack(source, { frameRate: settings.fps });
     const soundtrack = audioCodec ? new AudioBufferSource({ codec: audioCodec, bitrate: audioBitrate }) : null;
     if (soundtrack) output.addAudioTrack(soundtrack);
-    const channels = audio.map(source => Array.from({ length: source.buffer.numberOfChannels }, (_, channel) => source.buffer.getChannelData(channel)));
     await output.start();
     for (let frame = 0; frame < total; frame++) {
       if (signal?.cancelled) break;
@@ -572,6 +571,12 @@ export async function captureToMp4(
       if (soundtrack) {
         const start = Math.round(frame * 48000 / settings.fps);
         const end = Math.round((frame + 1) * 48000 / settings.fps);
+        const buffers = await Promise.all(audio.map(track => {
+          const clipStart = track.start ?? 0;
+          if (end / 48000 <= clipStart || start / 48000 >= clipStart + (track.duration ?? Infinity)) return new AudioBuffer({ numberOfChannels: 2, sampleRate: 48000, length: end - start });
+          return track.read(start / 48000 - clipStart, end - start);
+        }));
+        const channels = buffers.map(buffer => Array.from({ length: buffer.numberOfChannels }, (_, channel) => buffer.getChannelData(channel)));
         const mixed = new AudioBuffer({ numberOfChannels: 2, sampleRate: 48000, length: end - start });
         for (let channel = 0; channel < 2; channel++) {
           const samples = mixed.getChannelData(channel);
@@ -579,15 +584,10 @@ export async function captureToMp4(
             const time = (start + sample) / 48000;
             let value = 0;
             for (let track = 0; track < audio.length; track++) {
-              const { buffer, loop, volume } = audio[track];
               const localTime = time - (audio[track].start ?? 0);
               if (localTime < 0 || localTime >= (audio[track].duration ?? Infinity)) continue;
-              const position = localTime * buffer.sampleRate;
-              if (!loop && position >= buffer.length) continue;
-              const index = Math.floor(position) % buffer.length;
-              const next = loop ? (index + 1) % buffer.length : Math.min(index + 1, buffer.length - 1);
               const data = channels[track][Math.min(channel, channels[track].length - 1)];
-              value += (data[index] + (data[next] - data[index]) * (position - Math.floor(position))) * volume * (audio[track].fade?.(localTime) ?? 1);
+              value += data[sample] * audio[track].volume * (audio[track].fade?.(localTime) ?? 1);
             }
             samples[sample] = Math.max(-1, Math.min(1, value * (hooks.audioFade?.(time) ?? sketchPlaybackFade(time, canvas.playbackSettings))));
           }

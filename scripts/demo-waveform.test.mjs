@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/shaderlibrary/demoWaveform.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } });
-const { buildDemoWaveform, loadDemoWaveform, demoWaveformPath } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { buildDemoWaveform, buildDemoWaveformFromReader, loadDemoWaveform, demoWaveformPath } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 const buffer = (...channels) => ({ duration: 1, length: channels[0].length, numberOfChannels: channels.length, getChannelData: index => channels[index] });
 
 test("stereo channels combine into one peak envelope without phase cancellation", async () => {
@@ -55,4 +55,24 @@ test("silent audio produces no amplitude and invalid samples remain finite", asy
   assert.equal(demoWaveformPath(silent, 0, 200, 100, 0, 24, true), "");
   const invalid = await buildDemoWaveform(buffer(Float32Array.from([NaN, Infinity, -Infinity, 2, -0.5])));
   assert.ok(invalid.levels[0].every(value => Number.isFinite(value) && value <= 1));
+});
+
+
+test("streamed waveform matches full-buffer peaks without full-file allocation", async () => {
+  const rate = 8000;
+  const samples = Float32Array.from({ length: rate * 3 + 71 }, (_, i) => Math.sin(i / 17) * (i < rate ? 0.2 : 0.8));
+  const duration = samples.length / rate;
+  const calls = [];
+  const reader = {
+    duration, nativeSampleRate: rate,
+    async read(time, frames, loop, outputRate) {
+      calls.push({ frames, loop, outputRate });
+      const offset = Math.round(time * rate);
+      return { numberOfChannels: 2, getChannelData: channel => channel ? samples.slice(offset, offset + frames).map(value => -value) : samples.slice(offset, offset + frames) };
+    },
+  };
+  const streamed = await buildDemoWaveformFromReader(reader);
+  const full = await buildDemoWaveform({ duration, length: samples.length, numberOfChannels: 1, getChannelData: () => samples });
+  assert.deepEqual(streamed, full);
+  assert.ok(calls.length === 4 && calls.every(call => call.frames <= rate && !call.loop && call.outputRate === rate));
 });

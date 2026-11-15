@@ -5,6 +5,7 @@ import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSe
 import { sketchFrameSize } from "./utils/sketchFraming";
 import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
+import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
 import { setupTimeControls } from "./timeControls";
 import { audioMuted, audioSettings, setAudioMuted } from "./utils/audioTextures";
@@ -60,6 +61,8 @@ import { makeZip } from "../zip";
 import { createSketchExporter } from "../exportHtml";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
+
+setupRangeTouch(document);
 
 /** Per-sketch thumbnails, bundled as URLs. Written by the Tweaks panel's
  *  Screenshot button to `<experiment-dir>/thumbnail.jpg`.
@@ -345,7 +348,7 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
-        if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
+        if (playbackPlaying()) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
         else shaderCanvas.pauseUrlMedia();
       }
     },
@@ -377,7 +380,7 @@ function makeCaptureController() {
         );
       } finally {
         capturing = false;
-        if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
+        if (playbackPlaying()) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
         else shaderCanvas.pauseUrlMedia();
       }
     },
@@ -2728,6 +2731,7 @@ function setPreview(
     previewRestore = [];
     return;
   }
+  const entering = !preview;
   if (!preview) {
     // Entering: park the timelines, exactly as a capture does, so their own
     // playback does not fight the per-frame seek below.
@@ -2743,6 +2747,10 @@ function setPreview(
   if (next.fps !== undefined) preview.fps = Math.max(1, Math.round(next.fps));
   if (next.playing !== undefined) preview.playing = next.playing;
   preview.time = Math.min(Math.max(0, preview.time), preview.length);
+  if (!demoPlayback) {
+    if (!preview.playing) shaderCanvas.pauseUrlMedia();
+    if (entering || next.time !== undefined) shaderCanvas.seekAudioPlayback(preview.time);
+  }
 }
 
 /** Advance and apply the preview clock; returns the time `u_time` should take. */
@@ -2750,7 +2758,9 @@ function tickPreview(delta: number): number {
   const p = preview!;
   const totalFrames = Math.max(1, Math.round(p.length * p.fps));
   const frameDuration = totalFrames / p.fps;
-  if (p.playing) {
+  const audioTime = demoPlayback ? null : shaderCanvas.audioPlaybackTime(p.time, p.playing, frameDuration);
+  if (audioTime !== null) p.time = audioTime;
+  else if (p.playing) {
     p.time += delta;
     if (p.time >= frameDuration) p.time -= frameDuration * Math.floor(p.time / frameDuration);
   }
@@ -2784,8 +2794,11 @@ function seekPlayback(time: number): void {
   }
   shaderCanvas.time = target;
   shaderCanvas.resetFrameFeedback();
-  if (playbackPlaying()) shaderCanvas.resumeUrlMedia();
-  else shaderCanvas.pauseUrlMedia();
+  if (playbackPlaying()) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
+  else {
+    shaderCanvas.pauseUrlMedia();
+    shaderCanvas.seekAudioPlayback(target);
+  }
   syncTimeControls();
 }
 
@@ -2802,7 +2815,7 @@ function setPlaybackPlaying(playing: boolean): void {
     pauseBtn.textContent = playing ? "\u23f8" : "\u25b6";
     activeExperiment?._onPauseChange(!playing);
   }
-  if (playing) shaderCanvas.resumeUrlMedia();
+  if (playing) shaderCanvas.resumeUrlMedia(preview?.length ?? shaderCanvas.playbackSettings.duration);
   else shaderCanvas.pauseUrlMedia();
   syncTimeControls();
 }
@@ -2828,6 +2841,15 @@ function loop(): void {
       : runtimeSketch?.room
         ? (Date.now() / 1000) % 4096 + roomClockOffset
         : now - startTime;
+  if (!preview) {
+    const audioTime = shaderCanvas.audioPlaybackTime(time, !isPaused);
+    if (audioTime !== null) {
+      time = audioTime;
+      startTime = now - time;
+      pausedClockTime = time;
+      roomClockOffset = time - (Date.now() / 1000) % 4096;
+    }
+  }
   if (!preview && !isPaused && time >= shaderCanvas.playbackSettings.duration) {
     time %= shaderCanvas.playbackSettings.duration;
     seekPlayback(time);
@@ -3131,6 +3153,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     time: () => demoPlayback?.time() ?? shaderCanvas.time,
     duration: () => demoPlayback?.duration() ?? preview?.length ?? shaderCanvas.playbackSettings.duration,
     playing: playbackPlaying,
+    status: () => shaderCanvas.audioPlaybackStatus,
     seek: seekPlayback,
     togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
     fullscreen: isFullscreen,
@@ -4002,14 +4025,16 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             document.body.classList.add("online-sketch", "online-readonly");
             lastTime = performance.now() / 1000;
           }
-          if (activeSlot !== index) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
+          const slotChanged = activeSlot !== index;
+          if (slotChanged) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
           shaderCanvas.time = time;
           shaderCanvas.playbackFadeOverride = demoPlayback?.fade(index, time) ?? null;
-          if (playing !== mediaPlaying) {
+          if (playing !== mediaPlaying || playing && slotChanged) {
             mediaPlaying = playing;
-            if (playing) shaderCanvas.resumeUrlMedia();
+            if (playing) shaderCanvas.resumeUrlMedia(duration);
             else shaderCanvas.pauseUrlMedia();
           }
+          shaderCanvas.audioPlaybackTime(time, playing, duration);
           if (!playing && !capturing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));
           entry.uniforms.apply(demoPlayback?.item(index) ?? demo.items[index], time);
           setPreview({ time, length: duration, playing: false, fps: 60 });

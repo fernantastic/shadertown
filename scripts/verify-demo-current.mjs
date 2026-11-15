@@ -108,13 +108,15 @@ try {
   await page.locator('.demo-transport').click({ position: { x: 200, y: 10 } });
   check('Empty transport deselects to empty cover', await sidebar.locator('button:visible,hr:visible,h2:visible').count() === 0);
   await page.locator('.demo-audio-row').first().getByRole('button', { name: '+ Add audio', exact: true }).click();
-  check('Add sound creates selectable clip without a source', await page.locator('.demo-audio-row').first().getAttribute('role') === 'button' && await page.getByText('No audio source set. Click to add it', { exact: true }).isVisible());
+  check('Add sound creates selectable clip without a source', await page.locator('.demo-audio-row').first().getAttribute('role') === 'button' && await page.getByText('Load an audio URL on the sidebar', { exact: true }).isVisible());
   check('Empty audio lanes remain non-selectable', await page.locator('.demo-audio-row').nth(1).getAttribute('role') === null);
   check('Audio selector defaults to URL and hides name/icon', await sidebar.getByRole('textbox', { name: 'Audio URL' }).isVisible() && await sidebar.locator('.texture_value').count() === 0);
-  check('Audio sidebar shows source indicator and Settings header', await sidebar.locator('.audio-source-status').textContent() === 'No audio source set' && await sidebar.getByRole('heading', { name: 'Settings', exact: true }).isVisible());
+  check('Audio sidebar shows source indicator and Settings header', await sidebar.locator('.audio-source-status').textContent() === 'Set an audio URL' && await sidebar.getByRole('heading', { name: 'Settings', exact: true }).isVisible());
   const audioUrl = `${baseURL}/demo-test-audio.wav`;
   await sidebar.getByRole('textbox', { name: 'Audio URL' }).fill(audioUrl); await sidebar.getByRole('textbox', { name: 'Audio URL' }).press('Enter');
   await sidebar.locator('.audio-source-status.loaded').waitFor();
+  await page.waitForFunction(() => (document.querySelector('.demo-audio-waveform')?.getAttribute('d')?.length ?? 0) > 0);
+  check('Demo waveform is generated from the bounded audio reader');
   check('Audio actually loads and shows green status', await sidebar.locator('.audio-source-status.loaded').evaluate(e => getComputedStyle(e).color) === 'rgb(122, 203, 131)');
   check('Audio Library selector is hidden', await sidebar.getByRole('button', { name: 'Library', exact: true }).count() === 0);
   await sidebar.getByRole('button', { name: 'load', exact: true }).click();
@@ -155,10 +157,22 @@ try {
   await page.waitForTimeout(220); await page.reload(); await ready();
   check('Reload restores zoom, both scroll positions, and audio selection', await page.evaluate(view => Math.abs(Number(document.querySelector('.demo-timeline').dataset.pixelsPerSecond) - Number(view.scale)) < .1 && Math.abs(document.querySelector('.demo-timeline-scroll').scrollLeft - view.left) < 2 && Math.abs(document.querySelector('.demo-content').scrollTop - view.top) < 2 && document.querySelector('.demo-audio-row.active')?.dataset.audioIndex === '0', view));
   await page.getByRole('button', { name: 'Zoom All', exact: true }).click();
-  await seek(.5); await page.waitForTimeout(200);
-  check('Before clip start, audio stays at source time zero', await page.evaluate(() => window.demoTestAudio.filter(e => e.src.includes('demo-test-audio')).every(e => Math.abs(e.currentTime) < .1)));
-  await seek(3); await page.waitForTimeout(200);
-  check('Audio uses clip-local time', await page.evaluate(() => window.demoTestAudio.some(e => e.src.includes('demo-test-audio') && Math.abs(e.currentTime - 2) < .15)));
+  await page.evaluate(async () => {
+    window.demoReaderWindows = [];
+    const { AudioReader } = await import('/src/shaderlibrary/utils/audioReader.ts');
+    const read = AudioReader.prototype.read;
+    AudioReader.prototype.read = function(time, frames, loop, rate, ...rest) {
+      if (frames === 1024 && rate === 48000) window.demoReaderWindows.push(time);
+      return read.call(this, time, frames, loop, rate, ...rest);
+    };
+  });
+  await seek(4);
+  await seek(.5);
+  await page.waitForFunction(() => window.demoReaderWindows.some(time => time < 0 && time > -.02));
+  check('Before clip start, paused audio analysis uses source time zero');
+  await seek(3);
+  await page.waitForFunction(() => window.demoReaderWindows.some(time => Math.abs(time - (2 - 512 / 48000)) < .002));
+  check('Audio uses clip-local time with bounded analysis windows');
   await page.getByRole('button', { name: 'demo settings', exact: true }).click();
   const headings = await sidebar.locator('h3').allTextContents();
   check('Settings show Info then Share then Permissions', headings.indexOf('Info') < headings.indexOf('Share') && headings.indexOf('Share') < headings.indexOf('Permissions'));
@@ -189,6 +203,17 @@ try {
   await dialog.getByRole('button', { name: 'Export Video', exact: true }).click();
   const video = await download; await video.saveAs(`${output}/export.mp4`);
   const videoBytes = await readFile(`${output}/export.mp4`);
+  const audioLevels = await page.evaluate(async bytes => {
+    const context = new OfflineAudioContext(2, 1, 48000);
+    const audio = await context.decodeAudioData(new Uint8Array(bytes).buffer);
+    const data = audio.getChannelData(0);
+    return [.3, 1.1, 5, 9.8, 10.5].map(time => {
+      const from = Math.round(time * audio.sampleRate), to = Math.min(data.length, from + Math.round(.04 * audio.sampleRate));
+      let sum = 0; for (let i = from; i < to; i++) sum += data[i] ** 2;
+      return Math.sqrt(sum / Math.max(1, to - from));
+    });
+  }, [...videoBytes]);
+  check('Export audio preserves clip offset, duration, fade-in and fade-out', audioLevels[0] < .001 && audioLevels[4] < .001 && audioLevels[2] > .05 && audioLevels[1] < audioLevels[2] * .25 && audioLevels[3] < audioLevels[2] * .3);
   check('Export video downloads an MP4 with audio', videoBytes.length > 10000 && videoBytes.includes(Buffer.from('soun')) && videoBytes.includes(Buffer.from('vide')));
   await page.getByRole('button', { name: 'demo settings', exact: true }).click();
   await sidebar.getByRole('button', { name: 'MAKE PUBLIC LINK', exact: true }).click();

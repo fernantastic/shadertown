@@ -135,6 +135,7 @@ export const BUILTIN_UNIFORMS = [
   "u_cameraOffset",
   "u_sky1",
   "u_previous_frame",
+  "u_audio_all",
 ] as const;
 
 const BUILTINS = new Set<string>(BUILTIN_UNIFORMS);

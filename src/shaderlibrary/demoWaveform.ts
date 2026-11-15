@@ -5,10 +5,10 @@ export interface DemoWaveform {
 
 const cache = new Map<string, Promise<DemoWaveform | null>>();
 
-export function loadDemoWaveform(key: string, load: () => Promise<AudioBuffer | null>): Promise<DemoWaveform | null> {
+export function loadDemoWaveform(key: string, load: () => Promise<AudioBuffer | DemoWaveform | null>): Promise<DemoWaveform | null> {
   const existing = cache.get(key);
   if (existing) { cache.delete(key); cache.set(key, existing); return existing.then(waveform => waveform ?? loadDemoWaveform(key, load)); }
-  const pending: Promise<DemoWaveform | null> = load().then(buffer => buffer ? buildDemoWaveform(buffer) : null).catch(() => null).then(waveform => {
+  const pending: Promise<DemoWaveform | null> = load().then(buffer => buffer ? "levels" in buffer ? buffer : buildDemoWaveform(buffer) : null).catch(() => null).then(waveform => {
     if (!waveform && cache.get(key) === pending) cache.delete(key);
     return waveform;
   });
@@ -35,6 +35,10 @@ export async function buildDemoWaveform(buffer: Pick<AudioBuffer, "duration" | "
       if (performance.now() - sliceStart >= 4) { await yieldTask(); sliceStart = performance.now(); }
     }
   }
+  return { duration: buffer.duration, levels: waveformLevels(peaks) };
+}
+
+function waveformLevels(peaks: Float32Array): Float32Array[] {
   const levels = [peaks];
   while (levels[levels.length - 1].length > 1) {
     const previous = levels[levels.length - 1];
@@ -42,7 +46,30 @@ export async function buildDemoWaveform(buffer: Pick<AudioBuffer, "duration" | "
     for (let index = 0; index < next.length; index++) next[index] = Math.max(previous[index * 2], previous[index * 2 + 1] ?? 0);
     levels.push(next);
   }
-  return { duration: buffer.duration, levels };
+  return levels;
+}
+
+export async function buildDemoWaveformFromReader(reader: { duration: number; nativeSampleRate: number; read(time: number, frames: number, loop: boolean, outputRate: number): Promise<AudioBuffer> }): Promise<DemoWaveform> {
+  const rate = reader.nativeSampleRate;
+  const length = Math.max(1, Math.ceil(reader.duration * rate));
+  const samplesPerPeak = Math.max(1, Math.ceil(length / Math.min(32768, Math.max(1, Math.ceil(reader.duration * 256)))));
+  const peaks = new Float32Array(Math.ceil(length / samplesPerPeak));
+  let sliceStart = performance.now();
+  for (let offset = 0; offset < length; offset += rate) {
+    const buffer = await reader.read(offset / rate, Math.min(rate, length - offset), false, rate);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const samples = buffer.getChannelData(channel);
+      for (let start = 0; start < samples.length; start += 16384) {
+        for (let index = start; index < Math.min(samples.length, start + 16384); index++) {
+          const bin = Math.floor((offset + index) / samplesPerPeak);
+          const value = Math.abs(samples[index]);
+          if (Number.isFinite(value) && value > peaks[bin]) peaks[bin] = Math.min(1, value);
+        }
+        if (performance.now() - sliceStart >= 4) { await new Promise<void>(resolve => setTimeout(resolve, 0)); sliceStart = performance.now(); }
+      }
+    }
+  }
+  return { duration: reader.duration, levels: waveformLevels(peaks) };
 }
 
 function peakBetween(waveform: DemoWaveform, start: number, end: number): number {

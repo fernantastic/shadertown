@@ -52,6 +52,15 @@ struct AudioHelper {
 | `duration` | 0 and above | File duration in seconds; 0 for microphone input or while unknown. |
 | `currentTime` | 0 to `duration` | File position in seconds, following seeking and looping; 0 for microphone input or while duration is unknown. |
 
+## Combined audio
+
+Use `u_audio_all` to read all audio sources mixed together, including volume and fades. It is available automatically, hidden from the Values panel, with BPM and beat values set to 0.
+
+```glsl
+AudioHelper audio = read_audio_data(u_audio_all);
+float strength = audio.volume;
+```
+
 ## Waveform
 
 Sample a position, 0 to 1, within the current waveform. Returns -1 to 1.

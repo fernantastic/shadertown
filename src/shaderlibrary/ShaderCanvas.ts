@@ -19,7 +19,7 @@ import type { TweakGroup, TweakRegister } from "./thirdparty/tweaks/tweaks/tweak
 import type { UniformParser } from "./UniformParser";
 import { groupHasUniform, uniformKeys } from "./UniformParser";
 import type { TweakSchema } from "./tweaking/Tweaking";
-import { AudioTextureSource, audioSettings, type AudioSettings } from "./utils/audioTextures";
+import { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, type AudioSettings } from "./utils/audioTextures";
 import { Webcam } from "./Webcam";
 import { loadUrlMedia, syncUrlMediaPreview, type UrlMedia } from "./utils/urlMedia";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
@@ -270,7 +270,9 @@ export class ShaderCanvas {
 
   audioPlaying = true;
 
+  private audioTransport = new AudioTransport();
   private audioTextures = new Map<string, AudioTextureSource>();
+  private combinedAudio: InstanceType<typeof CombinedAudioTexture> | null = null;
 
   private additionalTextures: Map<
     string,
@@ -974,6 +976,7 @@ export class ShaderCanvas {
     this._resizeObserver?.disconnect();
     this._resizeObserver = null;
     this.resetForLoad("");
+    this.audioTransport.dispose();
     this.webcam.dispose();
     if (this._presentProgram) this._gl.deleteProgram(this._presentProgram);
     this._presentProgram = null;
@@ -1045,7 +1048,7 @@ export class ShaderCanvas {
       return;
     }
     this.audioTextures.get(uniformName)?.dispose();
-    const source = new AudioTextureSource(uniformName, key, refresh, settings);
+    const source = new AudioTextureSource(uniformName, key, refresh, settings, this.audioTransport);
     this.audioTextures.set(uniformName, source);
     setTextureUrlFailure(uniformName);
     const gl = this._gl;
@@ -1067,6 +1070,7 @@ export class ShaderCanvas {
   }
 
   setTextureSource(uniformName: string, key: string): void {
+    if (uniformName === "u_audio_all") return;
     if (uniformName.startsWith("u_audio_")) {
       this.setAudioTextureSource(uniformName, key, audioSettings(key));
       return;
@@ -1223,9 +1227,22 @@ export class ShaderCanvas {
     return prepared;
   }
 
+  audioPlaybackTime(time: number, playing: boolean, duration = this.playbackSettings.duration): number | null {
+    return this.audioTransport.tick(time, playing, duration);
+  }
+
+  get audioPlaybackStatus(): string {
+    return this.audioTransport.status;
+  }
+
+  seekAudioPlayback(time: number): void {
+    this.audioTransport.seek(time);
+  }
+
   async prepareUrlMedia(time: number): Promise<void> {
     const generation = ++this.mediaPlaybackGeneration;
     this.audioPlaying = false;
+    this.audioTransport.pause();
     for (const source of this.audioTextures.values()) source.update(time, false);
     for (const media of this._urlMedia.values()) media.pause?.();
     await Promise.all(this._urlMediaLoads.values());
@@ -1238,13 +1255,16 @@ export class ShaderCanvas {
   pauseUrlMedia(): void {
     this.mediaPlaybackGeneration++;
     this.audioPlaying = false;
+    this.audioTransport.pause();
     for (const source of this.audioTextures.values()) source.update(this.time, false);
     for (const media of this._urlMedia.values()) media.pause?.();
   }
 
-  resumeUrlMedia(): void {
+  resumeUrlMedia(duration = this.playbackSettings.duration): void {
     this.mediaPlaybackGeneration++;
     this.audioPlaying = true;
+    this.audioTransport.seek(this.time);
+    this.audioTransport.tick(this.time, true, duration);
     for (const source of this.audioTextures.values()) {
       source.setPlaybackGain(this.playbackFade);
       source.update(this.time, true);
@@ -1462,6 +1482,7 @@ export class ShaderCanvas {
     this.additionalTextures.clear();
     for (const source of this.audioTextures.values()) source.dispose();
     this.audioTextures.clear();
+    this.combinedAudio = null;
     for (const controller of this._urlMediaAbort.values()) controller.abort();
     this._urlMediaAbort.clear();
     for (const media of this._urlMedia.values()) media.dispose();
@@ -2936,6 +2957,37 @@ void main() {
     return { pixels, error: null };
   }
 
+  private usesCombinedAudio(): boolean {
+    if (this._chain) return this._chain.some(pass => this.getUniformLocation("u_audio_all", pass.program) !== null);
+    return this.getUniformLocation("u_audio_all") !== null ||
+      this.hasSecondPass && this.secondPassProgram !== null && this.getUniformLocation("u_audio_all", this.secondPassProgram) !== null;
+  }
+
+  private updateCombinedAudio(): void {
+    if (!this.usesCombinedAudio()) return;
+    let combined = this.additionalTextures.get("u_audio_all");
+    if (!combined) {
+      const gl = this._gl;
+      const texture = gl.createTexture();
+      if (texture) {
+        combined = { texture, unit: this.nextTextureUnit++, url: "" };
+        this.additionalTextures.set("u_audio_all", combined);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 512, 2, 0, gl.RGBA, gl.FLOAT, null);
+      }
+    }
+    if (combined) {
+      const gl = this._gl;
+      gl.bindTexture(gl.TEXTURE_2D, combined.texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 2, gl.RGBA, gl.FLOAT, (this.combinedAudio ??= new CombinedAudioTexture()).update(this.audioTextures.values(), this.time, this.audioPlaying));
+    }
+  }
+
   /** Called by the main loop every frame. Do not call manually.
    *  In TwoPass mode, this renders main() to an FBO texture
    *  first, then renders main_pass_two() (which may sample u_pass_1) to
@@ -2950,6 +3002,7 @@ void main() {
       this._gl.bindTexture(this._gl.TEXTURE_2D, entry.texture);
       this._gl.texSubImage2D(this._gl.TEXTURE_2D, 0, 0, 0, 512, 2, this._gl.RGBA, this._gl.FLOAT, source.update(this.time, this.audioPlaying));
     }
+    this.updateCombinedAudio();
     for (const [uniformName, media] of this._urlMedia) this.updateUrlMedia(uniformName, media);
 
     const gl = this._gl;
@@ -3426,8 +3479,7 @@ void main() {
     return shader;
   }
 
-  private getUniformLocation(name: string): WebGLUniformLocation | null {
-    const program = this.program;
+  private getUniformLocation(name: string, program = this.program): WebGLUniformLocation | null {
     if (!program) {
       return null;
     }
