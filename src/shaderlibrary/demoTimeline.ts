@@ -287,7 +287,17 @@ export class DemoTimeline {
     if (event.button !== 0 || this.pointer || this.pinching) return;
     const target = this.keyframeAt(event) ?? event.target as Element;
     if (target.closest(".demo-add")) return;
-    if (!this.options.selectable() && !this.spaceDown && target.closest("[data-demo-start], .demo-clip-keyframes, .demo-keyframe, .demo-audio-row, .demo-fade-handle")) return;
+    if (!this.options.selectable() && !this.spaceDown && target.closest("[data-demo-start], .demo-clip-keyframes, .demo-keyframe, .demo-audio-row, .demo-fade-handle")) {
+      const marker = target.closest<SVGGElement>(".demo-keyframe");
+      const item = marker ? this.options.items()[Number(marker.dataset.index)] : null;
+      const key = marker?.dataset.uniform;
+      const frame = key && item ? item.keyframes?.[key]?.find(frame => frame.id === marker?.dataset.keyframeId) : null;
+      if (item && key && frame) {
+        event.preventDefault();
+        this.options.selectKeyframe(item, key, frame);
+      }
+      return;
+    }
     const audioEdge = target.closest<SVGRectElement>(".demo-audio-resize");
     const audioRow = target.closest<SVGGElement>(".demo-audio-row");
     const audioIndex = audioRow ? Number(audioRow.dataset.audioIndex) : null;

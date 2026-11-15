@@ -600,11 +600,12 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       void seek(demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0) + time, index);
     },
     selectKeyframe: (item, key, frame) => {
-      if (readOnly) return;
-      selectionCleared = false;
-      sidebarMode = "selection";
-      selectedClipId = null;
-      selectedKeyframe = { itemId: item.id, key, id: frame.id };
+      if (!readOnly) {
+        selectionCleared = false;
+        sidebarMode = "selection";
+        selectedClipId = null;
+        selectedKeyframe = { itemId: item.id, key, id: frame.id };
+      }
       const index = demo.items.indexOf(item);
       void seek(demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0) + frame.time, index);
     },

@@ -373,16 +373,17 @@ function renderDemoKeyframes(tweaks: Tweaking): void {
       label.prepend(button);
     }
     const active = controls.active(key);
+    const editable = controls.editable();
     button.classList.toggle("active", active);
-    button.disabled = !controls.editable();
-    button.title = active ? controls.pending(key) ? "Set Keyframe" : "Delete Keyframe" : "Add Keyframe";
+    button.disabled = !editable;
+    button.title = editable ? active ? controls.pending(key) ? "Set Keyframe" : "Delete Keyframe" : "Add Keyframe" : active ? "Keyframe" : "";
     button.setAttribute("aria-label", button.title);
     button.setAttribute("aria-pressed", String(active));
     let reminder = label.querySelector<HTMLButtonElement>(".demo-keyframe-reminder");
     const changed = controls.pending(key);
     const pending = controls.editable() && !controls.autoAdd && changed;
     const hovered = button.matches(":hover, :focus-visible") || reminder?.matches(":hover, :focus-visible") || (reminder?.matches(":popover-open") && label.matches(":hover"));
-    const visible = controls.editable() && (active || pending || !!hovered);
+    const visible = editable ? active || pending || !!hovered : active;
     if (visible && !reminder) {
       reminder = document.createElement("button");
       reminder.type = "button";
@@ -404,16 +405,18 @@ function renderDemoKeyframes(tweaks: Tweaking): void {
           if (current.active(uniform) && !current.pending(uniform)) current.toggle(uniform);
           else current.add(uniform);
         }
+        if (!current?.editable()) return;
         reminder?.hidePopover();
         GUI.requestRender();
       };
       label.append(reminder);
     }
     if (reminder) {
-      const removing = active && !changed && !!hovered;
-      reminder.classList.toggle("demo-keyframe-current", active && !changed);
+      reminder.disabled = !editable;
+      const removing = editable && active && !changed && !!hovered;
+      reminder.classList.toggle("demo-keyframe-current", active && (!editable || !changed));
       reminder.classList.toggle("demo-keyframe-delete", removing);
-      reminder.querySelector("span")!.textContent = removing ? "− Del Keyframe" : active ? changed ? "+ Set Keyframe" : "Keyframe" : "+ Add Keyframe";
+      reminder.querySelector("span")!.textContent = !editable ? "Keyframe" : removing ? "− Del Keyframe" : active ? changed ? "+ Set Keyframe" : "Keyframe" : "+ Add Keyframe";
     }
     if (reminder && visible !== reminder.matches(":popover-open")) {
       if (visible) reminder.showPopover();
