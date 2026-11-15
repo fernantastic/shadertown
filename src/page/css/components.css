@@ -2036,7 +2036,8 @@ button,
     font-weight: normal;
 }
 
-.library-card-demo .library-card-actions button.button-dark {
+.library-card-demo .library-card-actions button.button-dark,
+.demo-playback-popup .popup-header-actions button.button-dark {
     --button-bright-color: var(--accent-color);
     --button-bright-border: var(--accent-color);
 }
