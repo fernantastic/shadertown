@@ -167,7 +167,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       return this.wrap(this.anchorTime + (this.running ? Math.max(0, clock - this.anchorClock) : 0));
     }
 
-    tick(time: number, playing: boolean, duration: number): number | null {
+    tick(time: number, playing: boolean, duration: number, followTime = false): number | null {
       const nextDuration = Math.max(0.01, duration);
       if (nextDuration !== this.duration) {
         const position = this.running ? this.position() : time;
@@ -187,6 +187,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
         this.requested = true;
         if (this.timer === null) this.timer = setInterval(() => this.service(), 100);
       }
+      if (followTime && playing && this.running && Math.abs(this.position() - this.wrap(time)) > 0.15) this.seek(time);
       this.service();
       return this.running ? this.position() : this.anchorTime;
     }

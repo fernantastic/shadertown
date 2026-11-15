@@ -4034,7 +4034,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             if (playing) shaderCanvas.resumeUrlMedia(duration);
             else shaderCanvas.pauseUrlMedia();
           }
-          shaderCanvas.audioPlaybackTime(time, playing, duration);
+          shaderCanvas.audioPlaybackTime(time, playing, duration, true);
           if (!playing && !capturing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));
           entry.uniforms.apply(demoPlayback?.item(index) ?? demo.items[index], time);
           setPreview({ time, length: duration, playing: false, fps: 60 });

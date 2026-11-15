@@ -157,13 +157,23 @@ try {
   await page.waitForTimeout(220); await page.reload(); await ready();
   check('Reload restores zoom, both scroll positions, and audio selection', await page.evaluate(view => Math.abs(Number(document.querySelector('.demo-timeline').dataset.pixelsPerSecond) - Number(view.scale)) < .1 && Math.abs(document.querySelector('.demo-timeline-scroll').scrollLeft - view.left) < 2 && Math.abs(document.querySelector('.demo-content').scrollTop - view.top) < 2 && document.querySelector('.demo-audio-row.active')?.dataset.audioIndex === '0', view));
   await page.getByRole('button', { name: 'Zoom All', exact: true }).click();
-  await page.evaluate(async () => {
+  await page.evaluate(() => {
     window.demoReaderWindows = [];
-    const { AudioReader } = await import('/src/shaderlibrary/utils/audioReader.ts');
-    const read = AudioReader.prototype.read;
-    AudioReader.prototype.read = function(time, frames, loop, rate, ...rest) {
-      if (frames === 1024 && rate === 48000) window.demoReaderWindows.push(time);
-      return read.call(this, time, frames, loop, rate, ...rest);
+    const AudioTransport = window.__hatchi.canvas.audioTransport.constructor;
+    const tick = AudioTransport.prototype.tick;
+    AudioTransport.prototype.tick = function(...args) {
+      if (!window.demoReaderPatched) {
+        const reader = [...this.tracks].find(source => source.reader)?.reader;
+        if (reader) {
+          window.demoReaderPatched = true;
+          const read = reader.constructor.prototype.read;
+          reader.constructor.prototype.read = function(time, frames, loop, rate, ...rest) {
+            if (frames === 1024 && rate === 48000) window.demoReaderWindows.push(time);
+            return read.call(this, time, frames, loop, rate, ...rest);
+          };
+        }
+      }
+      return tick.apply(this, args);
     };
   });
   await seek(4);

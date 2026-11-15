@@ -16,12 +16,17 @@ try{
  const context=await browser.newContext({baseURL,storageState:await api.storageState(),viewport:{width:1440,height:1000}});
  await context.route('**/merge-tone.wav',route=>{const range=route.request().headers().range?.match(/bytes=(\d+)-(\d*)/),start=range?Number(range[1]):0,end=range?.[2]?Math.min(wav.length-1,Number(range[2])):wav.length-1;return route.fulfill({status:range?206:200,contentType:'audio/wav',headers:{'accept-ranges':'bytes',...(range?{'content-range':`bytes ${start}-${end}/${wav.length}`}:{})},body:wav.subarray(start,end+1)});});
  page=await context.newPage();page.on('pageerror',e=>errors.push(e.stack));await page.goto(`/demo/${demo.shortId}?gl-debug`);await page.waitForFunction(()=>document.querySelector('.demo-status')?.textContent==='Buffered');await page.locator('#loading-overlay').waitFor({state:'hidden'});
- await page.evaluate(async()=>{window.mergeTransports=new Set();const {AudioTransport}=await import('/src/shaderlibrary/utils/audioTextures.ts');const tick=AudioTransport.prototype.tick;AudioTransport.prototype.tick=function(...args){window.mergeTransports.add(this);return tick.apply(this,args);};});
+ await page.evaluate(()=>{window.mergeTransports=new Set();const AudioTransport=window.__hatchi.canvas.audioTransport.constructor;const tick=AudioTransport.prototype.tick;AudioTransport.prototype.tick=function(...args){window.mergeTransports.add(this);return tick.apply(this,args);};});
  const seek=async time=>{const ruler=await page.locator('.demo-ruler-scroll').boundingBox(),pps=Number(await page.locator('.demo-timeline').getAttribute('data-pixels-per-second'));await page.mouse.click(ruler.x+time*pps,ruler.y+10);await page.waitForFunction(t=>Math.abs(parseFloat(document.querySelector('#demo-panel .tl-time').textContent)-t)<.03,time);};
  await seek(2);await page.getByRole('button',{name:'Play demo',exact:true}).click();
  await page.waitForFunction(()=>{const tracks=[...window.mergeTransports].flatMap(t=>[...t.tracks]);return tracks.some(s=>s.uniformName==='u_audio_music'&&s.scheduled)&&tracks.some(s=>s.uniformName.startsWith('demo_audio_')&&s.scheduled);});
  await page.waitForTimeout(300);
  check('Soundtrack and sketch audio both stay scheduled during demo playback',await page.evaluate(()=>{const tracks=[...window.mergeTransports].flatMap(t=>[...t.tracks]);return tracks.filter(s=>s.key).every(s=>s.scheduled&&!s.failed);}));
+ await page.evaluate(async()=>{await Promise.all([...window.mergeTransports].filter(t=>t.context).map(t=>t.context.suspend()));});
+ await page.waitForTimeout(450);
+ await page.evaluate(async()=>{await Promise.all([...window.mergeTransports].filter(t=>t.context).map(t=>t.context.resume()));});
+ await page.waitForFunction(()=>[...window.mergeTransports].filter(t=>[...t.tracks].some(s=>s.key)).every(t=>t.running&&[...t.tracks].filter(s=>s.key).every(s=>Math.abs(t.position()-s.time)<.2)),undefined,{timeout:2500});
+ check('Soundtrack and sketch audio resynchronize after AudioContext suspension');
  await page.getByRole('button',{name:'Pause demo',exact:true}).click();await page.waitForTimeout(30);
  check('Pausing a demo stops all scheduled audio',await page.evaluate(()=>[...window.mergeTransports].every(t=>[...t.tracks].every(s=>!s.scheduled))));
  await seek(3.7);await page.getByRole('button',{name:'Play demo',exact:true}).click();
@@ -32,5 +37,5 @@ try{
  await page.waitForFunction(()=>parseFloat(document.querySelector('#demo-panel .tl-time').textContent)===8);
  check('Demo end stops all audio',await page.evaluate(()=>[...window.mergeTransports].every(t=>[...t.tracks].every(s=>!s.scheduled))));
  check('No uncaught browser errors',errors.length===0);await page.screenshot({path:`${output}/ended.png`});await writeFile(`${output}/report.json`,JSON.stringify({checks,errors},null,2));
-}catch(error){console.error(error.stack);if(page)await page.screenshot({path:`${output}/failure.png`}).catch(()=>{});await writeFile(`${output}/report.json`,JSON.stringify({checks,errors,failure:error.stack},null,2));process.exitCode=1;}
+}catch(error){console.error(error.stack);console.log('test errors',JSON.stringify(errors),'url',page?.url());if(page)await page.screenshot({path:`${output}/failure.png`}).catch(()=>{});await writeFile(`${output}/report.json`,JSON.stringify({checks,errors,failure:error.stack},null,2));process.exitCode=1;}
 finally{await browser.close();if(ids.demo)await api.delete(`/api/demos/${ids.demo}`);if(ids.sketch)await api.delete(`/api/sketches/${ids.sketch}`);await api.dispose();}

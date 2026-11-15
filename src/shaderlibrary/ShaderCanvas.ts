@@ -1227,8 +1227,8 @@ export class ShaderCanvas {
     return prepared;
   }
 
-  audioPlaybackTime(time: number, playing: boolean, duration = this.playbackSettings.duration): number | null {
-    return this.audioTransport.tick(time, playing, duration);
+  audioPlaybackTime(time: number, playing: boolean, duration = this.playbackSettings.duration, followTime = false): number | null {
+    return this.audioTransport.tick(time, playing, duration, followTime);
   }
 
   get audioPlaybackStatus(): string {

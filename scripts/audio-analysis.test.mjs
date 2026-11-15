@@ -181,3 +181,21 @@ test("standalone player skips all combined work when the shader does not use it"
   player.tick(1000);
   player.tick(2000);
 });
+
+
+test("demo transports follow demo time while ordinary sketch transports keep the audio clock", () => {
+  const { source } = fixture();
+  const transport = source.transport;
+  transport.context = { currentTime: 10, state: "suspended" };
+  transport.duration = 20;
+  transport.anchorTime = 2;
+  transport.anchorClock = 10;
+  transport.running = true;
+  transport.requested = true;
+  const seeks = [];
+  transport.seek = time => { seeks.push(time); transport.running = false; transport.anchorTime = time; };
+  close(transport.tick(5, true, 20), 2);
+  assert.deepEqual(seeks, []);
+  close(transport.tick(5, true, 20, true), 5);
+  assert.deepEqual(seeks, [5]);
+});

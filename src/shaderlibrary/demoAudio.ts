@@ -36,7 +36,7 @@ export class DemoAudio {
     this.source.settings = settings;
     this.source.setPlaybackGain(fade * (settings.fadeInOut ? demoFade(localTime, range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1));
     this.source.update(localTime, playing && time >= range.start && time < range.end);
-    this.transport.tick(localTime, playing && time >= range.start && time < range.end, Math.max(0.25, range.duration));
+    this.transport.tick(localTime, playing && time >= range.start && time < range.end, Math.max(0.25, range.duration), true);
     if (!this.started && (settings.source !== "microphone" || playing)) {
       this.started = true;
       void this.source.start();
