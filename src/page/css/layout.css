@@ -2507,6 +2507,10 @@ body.demo-editor #code-sketch-view {
     text-align: center;
 }
 
+.demo-readonly-notice > button {
+    width: 100%;
+}
+
 .demo-sketch-thumbnail {
     width: 100%;
     height: var(--demo-sketch-thumbnail-height);
@@ -2673,14 +2677,7 @@ body.demo-editor #timeline-panel-resize-handle {
     display: none;
 }
 
-body.demo-editor:not(.demo-viewer):not(.kiosk):not(.is-fullscreen) #timecontrols-panel {
-    display: none;
-}
-
-body.demo-viewer #demo-panel,
-body.demo-viewer #demo-panel-resize-handle,
-body.demo-viewer #dev-panel,
-body.demo-viewer #dev-panel-resize-handle {
+body.demo-editor:not(.kiosk):not(.is-fullscreen) #timecontrols-panel {
     display: none;
 }
 
@@ -2764,8 +2761,15 @@ body.kiosk #kiosk-fullscreen {
     gap: var(--control-margin);
 }
 
-.library-card.library-card-demo .library-card-note:empty {
-    display: none;
+.library-card.library-card-demo .library-card-title {
+    height: 2lh;
+    -webkit-line-clamp: 2;
+}
+
+.library-card.library-card-demo .library-card-note {
+    flex: 0 0 auto;
+    height: 4lh;
+    -webkit-line-clamp: 4;
 }
 
 .library-card.library-card-demo img,

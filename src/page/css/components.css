@@ -1631,6 +1631,10 @@
     font-size: 0.85rem;
 }
 
+.library-card.library-card-demo .library-card-note {
+    font-size: var(--font-size-main);
+}
+
 .popup {
     position: fixed;
     inset: 0;
@@ -1919,7 +1923,8 @@
     color: var(--accent-color);
 }
 
-button {
+button,
+.library-card-demo .library-card-actions button {
     color: var(--button-bright-color) !important;
     background: var(--button-bright-background) !important;
     border-color: var(--button-bright-border) !important;
@@ -2009,7 +2014,8 @@ button {
 }
 
 #code-panel button,
-#function-graph .code-tab {
+#function-graph .code-tab,
+.library-card-demo .library-card-actions button {
     font-family: var(--font-monospace);
     font-size: var(--font-size-medium);
     touch-action: manipulation;
@@ -2024,6 +2030,15 @@ button {
 
 .library-card-copy button {
     font-size: var(--font-size-small);
+}
+
+.library-card-demo .library-card-actions button {
+    font-weight: normal;
+}
+
+.library-card-demo .library-card-actions button.button-dark {
+    --button-bright-color: var(--accent-color);
+    --button-bright-border: var(--accent-color);
 }
 .icons-page-header {
     display: flex;
@@ -2787,4 +2802,9 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
 #dev-panel .gui_root .audio_picker > .texture_value > .texture_preview {
     border: 0;
     outline: none;
+}
+
+.demo-readonly-notice > button {
+    font-size: var(--font-size-large);
+    padding: var(--font-size-small);
 }

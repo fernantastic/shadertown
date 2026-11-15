@@ -3888,8 +3888,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           if (!entry || activeSlot < 0) return false;
           const edits = entry.uniforms.edits();
           if (!edits.length) return false;
-          if (demo.editable) demoPlayback?.recordUniforms(activeSlot, edits, demoUniformControls.get(entry.state.valuesGroup)?.autoAdd);
-          return demo.editable;
+          demoPlayback?.recordUniforms(activeSlot, edits, demoUniformControls.get(entry.state.valuesGroup)?.autoAdd);
+          return true;
         };
         pollDemoUniforms = poll;
         const dispose = () => {
@@ -4042,7 +4042,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           if (!demoUniformControls.has(entry.state.valuesGroup)) {
             demoUniformControls.set(entry.state.valuesGroup, {
               autoAdd: false,
-              editable: () => demo.editable && !capturing,
+              editable: () => demo.editable && !demo.historical && !capturing,
               active: key => demoPlayback?.keyframeActive(activeSlot, key) ?? false,
               animated: key => !!demoPlayback?.item(activeSlot)?.keyframes?.[key]?.length,
               pending: key => entry.uniforms.pending(demoPlayback?.item(activeSlot), demoPlayback?.keyframeTime(activeSlot, key) ?? preview?.time ?? shaderCanvas.time, key),

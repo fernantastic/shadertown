@@ -93,11 +93,11 @@ function revisionStatement(env: Env, id: string, version: number, action: string
     .bind(crypto.randomUUID(), action, userId, id, version);
 }
 
-export async function handleDemos(request: Request, env: Env, user: AppUser, parts: string[], initialAction?: "fork" | "save_as"): Promise<Response> {
+export async function handleDemos(request: Request, env: Env, user: AppUser, parts: string[], initialAction?: "fork" | "save_as", createSketch?: (request: Request) => Promise<Response>): Promise<Response> {
   const fail = (error: string, status = 400) => Response.json({ error }, { status });
   if (!parts.length && request.method === "GET") {
     const where = user.role === "admin" ? "1 = 1" : "d.owner_id = ? OR d.visibility = 'professor' OR (d.visibility = 'class' AND d.section_id = ?)";
-    const rows = await env.DB.prepare(`${demoQuery} WHERE ${where} ORDER BY d.updated_at DESC`).bind(...(user.role === "admin" ? [] : [user.id, user.sectionId])).all<DemoRow>();
+    const rows = await env.DB.prepare(`${demoQuery} WHERE d.deleted_at IS NULL AND (${where}) ORDER BY d.updated_at DESC`).bind(...(user.role === "admin" ? [] : [user.id, user.sectionId])).all<DemoRow>();
     return Response.json({ demos: rows.results.map(row => summary(row, user)) });
   }
   const creating = !parts.length && request.method === "POST";
@@ -133,12 +133,46 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     }
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    await env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, source_demo_id, source_revision_id, thumbnail, thumbnail_type, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, thumbnail, thumbnail_type, ?, ? FROM demos WHERE id = ?")
-      .bind(id, user.id, user.sectionId, user.className, source.title, body.action === "fork" ? row.id : null, body.action === "fork" ? body.revisionId ?? sourceRevision?.id ?? null : null, now, now, row.id).run();
     const draft = body.draft && typeof body.draft === "object" ? body.draft as Record<string, unknown> : source;
-    const response = await handleDemos(new Request(request.url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...draft, visibility: "private", editableBy: "only_me", sectionId: user.sectionId, className: user.className, title: body.action === "save_as" ? `${String(draft.title ?? source.title).slice(0, 113).trimEnd()} (Copy)` : draft.title ?? source.title, baseVersion: 0 }) }), env, user, [id], body.action);
-    if (!response.ok) { await env.DB.prepare("DELETE FROM demos WHERE id = ?").bind(id).run(); return response; }
-    return new Response(response.body, { status: 201, headers: response.headers });
+    const forkIds: string[] = [];
+    let copied = false;
+    try {
+      let items = draft.items;
+      if (body.action === "save_as" && row.owner_id !== user.id && Array.isArray(items)) {
+        const forks = new Map<string, string>();
+        for (const item of items) {
+          if (!item || typeof item !== "object" || typeof item.sketchId !== "string" || forks.has(item.sketchId)) continue;
+          const sketch = await env.DB.prepare("SELECT k.id, k.owner_id, k.title, k.note, k.category, k.saved_revision_id, r.shader_frag, r.tweaks_json FROM sketches k JOIN sketch_revisions r ON r.id = k.saved_revision_id AND r.sketch_id = k.id WHERE k.id = ?")
+            .bind(item.sketchId).first<{ id: string; owner_id: string; title: string; note: string; category: string; saved_revision_id: string; shader_frag: string; tweaks_json: string }>();
+          if (!sketch) return fail("Source shader not found", 404);
+          if (sketch.owner_id === user.id) continue;
+          if (!createSketch) return fail("Shader copying is unavailable", 500);
+          const forkId = crypto.randomUUID();
+          forkIds.push(forkId);
+          const response = await createSketch(new Request(request.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: forkId, title: sketch.title, note: sketch.note, category: sketch.category, shader: sketch.shader_frag, tweaks: sketch.tweaks_json, action: "fork", sourceSketchId: sketch.id, sourceRevisionId: sketch.saved_revision_id, visibility: "private", editableBy: "only_me", isDraft: false }),
+          }));
+          if (!response.ok) return response;
+          await env.DB.prepare("UPDATE sketches SET thumbnail = (SELECT thumbnail FROM sketches WHERE id = ?), thumbnail_type = (SELECT thumbnail_type FROM sketches WHERE id = ?) WHERE id = ?")
+            .bind(sketch.id, sketch.id, forkId).run();
+          forks.set(sketch.id, forkId);
+        }
+        items = items.map(item => item && typeof item === "object" && forks.has(item.sketchId) ? { ...item, sketchId: forks.get(item.sketchId) } : item);
+      }
+      await env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, source_demo_id, source_revision_id, thumbnail, thumbnail_type, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, thumbnail, thumbnail_type, ?, ? FROM demos WHERE id = ?")
+        .bind(id, user.id, user.sectionId, user.className, source.title, body.action === "fork" ? row.id : null, body.action === "fork" ? body.revisionId ?? sourceRevision?.id ?? null : null, now, now, row.id).run();
+      const response = await handleDemos(new Request(request.url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...draft, items, visibility: "private", editableBy: "only_me", sectionId: user.sectionId, className: user.className, title: body.action === "save_as" ? `${String(draft.title ?? source.title).slice(0, 113).trimEnd()} (Copy)` : draft.title ?? source.title, baseVersion: 0 }) }), env, user, [id], body.action);
+      if (!response.ok) return response;
+      copied = true;
+      return new Response(response.body, { status: 201, headers: response.headers });
+    } finally {
+      if (!copied) await env.DB.batch([
+        env.DB.prepare("DELETE FROM demos WHERE id = ?").bind(id),
+        ...forkIds.map(forkId => env.DB.prepare("DELETE FROM sketches WHERE id = ? AND owner_id = ?").bind(forkId, user.id)),
+      ]);
+    }
   }
   if (parts.length === 2 && parts[1] === "public-link") {
     if (row.owner_id !== user.id && user.role !== "admin") return fail("Forbidden", 403);
@@ -175,7 +209,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   }
   if (request.method === "DELETE") {
     if (row.owner_id !== user.id && user.role !== "admin") return fail("Forbidden", 403);
-    await env.DB.prepare("DELETE FROM demos WHERE id = ?").bind(row.id).run();
+    await env.DB.prepare("UPDATE demos SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(new Date().toISOString(), row.id).run();
     return Response.json({ ok: true });
   }
   if (!creating && request.method !== "PATCH") return fail("Method not allowed", 405);

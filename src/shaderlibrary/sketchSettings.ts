@@ -66,6 +66,7 @@ export function createSketchMetadataSettings(
   onChange: () => void,
   onFork?: () => void,
   publicLinkActions?: PublicLinkActions,
+  confirmAction: (title: string, message: string, confirmLabel: string) => Promise<boolean> = async (_title, message, _confirmLabel) => window.confirm(message),
 ): HTMLElement {
   const root = document.createElement("div");
   root.className = "sketch-metadata-settings";
@@ -223,7 +224,7 @@ export function createSketchMetadataSettings(
         makePublic.className = "code-sketch-save";
         makePublic.textContent = "MAKE PUBLIC LINK";
         makePublic.addEventListener("click", async () => {
-          if (!window.confirm("Anyone with the link can view. This will be visible to the internet. Continue?")) return;
+          if (!await confirmAction("Make public link", "Anyone with the link can view. This will be visible to the internet. Continue?", "Make public link")) return;
           makePublic.disabled = true;
           makePublic.textContent = "CREATING…";
           try {
@@ -256,7 +257,7 @@ export function createSketchMetadataSettings(
       revoke.className = "code-sketch-save";
       revoke.textContent = "REMOVE PUBLIC LINK";
       revoke.addEventListener("click", async () => {
-        if (!window.confirm("Remove this public link? Anyone using it will lose access.")) return;
+        if (!await confirmAction("Remove public link", "Remove this public link? Anyone using it will lose access.", "Remove public link")) return;
         revoke.disabled = true;
         try {
           await publicLinkActions.revoke();

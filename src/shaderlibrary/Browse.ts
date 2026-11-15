@@ -277,6 +277,7 @@ function card(
   author = "",
   editDemo = false,
   demoAspect = 16 / 9,
+  showDemoLabel = true,
 ): HTMLElement {
   const card = document.createElement("div");
   card.className = smaller ? "library-card library-card-smaller" : "library-card";
@@ -307,7 +308,7 @@ function card(
     badge.textContent = label as string;
     card.appendChild(badge);
   }
-  if (demo) {
+  if (demo && showDemoLabel) {
     const badge = document.createElement("span");
     badge.className = "library-card-public library-card-demo-label";
     badge.textContent = "DEMO";
@@ -386,7 +387,7 @@ function card(
     const icon = document.createElement("span");
     icon.className = "icon-label";
     icon.dataset.icon = "symbol play";
-    play.append(icon, "Play Demo");
+    play.append(icon, "PLAY");
     play.onclick = event => {
       event.preventDefault();
       event.stopPropagation();
@@ -394,21 +395,19 @@ function card(
     };
     const playRow = document.createElement("div");
     playRow.className = "library-card-actions";
-    if (owned) {
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.className = "button-dark";
-      const editIcon = document.createElement("span");
-      editIcon.className = "icon-label";
-      editIcon.dataset.icon = "pencil";
-      edit.append(editIcon, "Edit Demo");
-      edit.onclick = event => {
-        event.preventDefault();
-        event.stopPropagation();
-        window.location.href = href;
-      };
-      playRow.append(edit);
-    }
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "button-dark";
+    const editIcon = document.createElement("span");
+    editIcon.className = "icon-label";
+    editIcon.dataset.icon = "pencil";
+    edit.append(editIcon, "EDIT");
+    edit.onclick = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      window.location.href = href;
+    };
+    playRow.append(edit);
     playRow.append(play);
     copy.insertBefore(playRow, copy.querySelector(".library-card-actions"));
   }
@@ -416,9 +415,37 @@ function card(
   return card;
 }
 
-function openDemoPlayback(href: string, title: string, author: string, aspect = 16 / 9, owned = false): void {
+let demoPlaybackDialog: HTMLDialogElement | null = null;
+
+async function syncDemoPlayback(): Promise<void> {
+  const id = new URLSearchParams(location.search).get("demo");
+  if (demoPlaybackDialog?.dataset.demoId === id) return;
+  const previousDialog = demoPlaybackDialog;
+  demoPlaybackDialog = null;
+  previousDialog?.close();
+  if (!id || new URLSearchParams(location.search).has("picker")) return;
+  try {
+    const demo = await Online.loadDemo(id);
+    if (new URLSearchParams(location.search).get("demo") !== id || demoPlaybackDialog) return;
+    openDemoPlayback(`/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, demo.title, demo.ownerName, demo.render?.aspect ?? 16 / 9, demo.owned, false);
+  } catch (cause) {
+    if (new URLSearchParams(location.search).get("demo") === id) document.getElementById("library-status")!.textContent = cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
+function openDemoPlayback(href: string, title: string, author: string, aspect = 16 / 9, owned = false, push = true): void {
+  const previousDialog = demoPlaybackDialog;
+  demoPlaybackDialog = null;
+  previousDialog?.close();
+  const demoId = decodeURIComponent(new URL(href, location.href).pathname.split("/").filter(Boolean).pop()!);
+  const browseUrl = new URL(location.href);
+  browseUrl.searchParams.set("demo", demoId);
+  if (push) history.pushState({}, "", browseUrl);
+  else history.replaceState(history.state, "", browseUrl);
   const dialog = document.createElement("dialog");
   dialog.className = "popup demo-playback-popup";
+  dialog.dataset.demoId = demoId;
+  demoPlaybackDialog = dialog;
   const close = document.createElement("button");
   close.type = "button";
   close.textContent = "CLOSE";
@@ -426,17 +453,15 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   heading.textContent = `${title} by ${author}`;
   const headerActions = document.createElement("div");
   headerActions.className = "popup-header-actions";
-  if (owned) {
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.className = "button-dark";
-    const icon = document.createElement("span");
-    icon.className = "icon-label";
-    icon.dataset.icon = "pencil";
-    edit.append(icon, "Edit Demo");
-    edit.onclick = () => { window.location.href = href; };
-    headerActions.append(edit);
-  }
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "button-dark";
+  const icon = document.createElement("span");
+  icon.className = "icon-label";
+  icon.dataset.icon = "pencil";
+  edit.append(icon, owned ? "EDIT DEMO" : "SHOW IN EDITOR");
+  edit.onclick = () => { window.location.href = href; };
+  headerActions.append(edit);
   headerActions.append(close);
   const header = document.createElement("div");
   header.className = "popup-header";
@@ -471,6 +496,14 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
     });
   });
   dialog.addEventListener("close", () => {
+    if (demoPlaybackDialog === dialog) {
+      demoPlaybackDialog = null;
+      const browseUrl = new URL(location.href);
+      if (browseUrl.searchParams.get("demo") === demoId) {
+        browseUrl.searchParams.delete("demo");
+        history.replaceState(history.state, "", browseUrl);
+      }
+    }
     observer.disconnect();
     window.removeEventListener("resize", fit);
     frame.remove();
@@ -734,8 +767,9 @@ async function render(list: BrowseList, push = true): Promise<void> {
       sketch.owned,
       !!sketch.demo,
       sketch.ownerName,
-      list === "demos",
+      demosOnly,
       sketch.demo?.render?.aspect ?? 16 / 9,
+      !demosOnly,
     );
     if (list === "recent") {
       const recentCards = document.createElement("div");
@@ -887,7 +921,7 @@ export async function initBrowse(): Promise<void> {
     const link = (event.target as Element).closest<HTMLAnchorElement>(".library-card-demo a");
     if (!link || !new URL(link.href).pathname.match(/^\/demo\/[^/]+\/?$/)) return;
     const card = link.closest<HTMLElement>(".library-card-demo")!;
-    if (card.dataset.demoEditor === "true") return;
+    if (card.dataset.demoEditor === "true" && selectedList() === "demos") return;
     event.preventDefault();
     openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9, card.classList.contains("library-card-owned"));
   });
@@ -953,7 +987,11 @@ export async function initBrowse(): Promise<void> {
       void render(list);
     });
   });
-  window.addEventListener("popstate", () => void render(selectedList(), false));
+  window.addEventListener("popstate", () => {
+    void render(selectedList(), false);
+    void syncDemoPlayback();
+  });
   await render(selectedList(), window.location.pathname === "/");
+  await syncDemoPlayback();
   if (new URLSearchParams(window.location.search).get("new") === "1") void createSketch();
 }

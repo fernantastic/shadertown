@@ -52,6 +52,10 @@ const time = () => page.locator("#demo-panel .tl-time").evaluate(element => pars
 const item = (sketchId, duration = 4) => ({ id: randomUUID(), sketchId, duration });
 
 async function json(path, method = "GET", data, status = 200, client = api) {
+  if (method === "PATCH" && /^\/api\/demos\/[^/]+$/.test(path) && data && data.baseVersion === undefined) {
+    const current = await client.get(new URL(path, apiBase).href);
+    if (current.ok()) data = { ...data, baseVersion: (await current.json()).demo.editVersion };
+  }
   const response = await client.fetch(new URL(path, apiBase).href, { method, data });
   const body = await response.json();
   assert.equal(response.status(), status, `${method} ${path}: ${JSON.stringify(body)}`);
@@ -157,7 +161,7 @@ async function seek(value) {
 async function selectSketch(index) {
   await page.locator(".demo-clip").nth(index).focus();
   await page.keyboard.press("Enter");
-  await page.locator(".demo-assign").waitFor();
+  await page.locator(".demo-assign").first().waitFor();
   await settle();
 }
 
@@ -825,16 +829,17 @@ try {
     const demo = await makeDemo("sharing", [item(uniformSketch.id, 1), item(blueSketch.id, 1)]);
     await json(`/api/demos/${demo.id}`, "PATCH", { editableBy: "everyone" });
     await openDemo(demo);
+    await button("Demo settings").click();
     const sidebar = page.locator("#code-sketch-view");
     const headings = await sidebar.locator("h3").allTextContents();
-    check("Demo shares the sketch Share UI directly after Permissions", headings.indexOf("Share") === headings.indexOf("Permissions") + 1 && await button("COPY LINK FOR OTHER STUDENTS").count() === 1 && await button("MAKE PUBLIC LINK").count() === 1);
+    check("Demo settings include the shared Share and Permissions controls", headings.includes("Share") && headings.includes("Permissions") && await button("COPY LINK FOR OTHER STUDENTS").count() === 1 && await button("MAKE PUBLIC LINK").count() === 1);
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
     await button("COPY LINK FOR OTHER STUDENTS").click();
     const classLink = await page.evaluate(() => navigator.clipboard.readText());
     check("Class link points to the demo without a public token", new URL(classLink).pathname === `/demo/${demo.shortId}` && !new URL(classLink).search);
-    page.once("dialog", dialog => dialog.accept());
     const created = page.waitForResponse(response => response.url().endsWith(`/api/demos/${demo.id}/public-link`) && response.request().method() === "POST");
     await button("MAKE PUBLIC LINK").click();
+    await page.locator("#unsaved-changes-popup").getByRole("button", { name: "Make public link", exact: true }).click();
     const { publicLink } = await (await created).json();
     const token = new URL(publicLink, base).searchParams.get("public");
     check("Public demo link uses the shared short-URL design", publicLink.startsWith(`/demo/${demo.shortId}?public=`) && token.length === 64);
@@ -849,7 +854,7 @@ try {
     await guestPage.goto(`${base}${publicLink}`);
     await guestPage.locator(".demo-status").filter({ hasText: "Buffered" }).waitFor();
     check("A public demo opens without signing in", !guestPage.url().includes("/login") && await guestPage.locator("#canvas").isVisible());
-    check("Public demo stays read-only even when editable by everyone", !await guestPage.locator("#demo-save").isVisible() && await guestPage.getByRole("button", { name: "+ Add sketch", exact: true }).count() === 0);
+    check("Public demo stays read-only even when editable by everyone", await guestPage.locator("#demo-save").isDisabled() && await guestPage.locator(".demo-add-sketch-end-button").isDisabled());
     await guestPage.getByRole("button", { name: "Play demo", exact: true }).click();
     await guestPage.getByRole("button", { name: "Pause demo", exact: true }).waitFor();
     await guestPage.getByRole("button", { name: "Pause demo", exact: true }).click();
@@ -864,9 +869,9 @@ try {
     await json(`/api/demos/${demo.id}`, "GET", undefined, 401, guest.request);
     check("Public tokens cannot access unrelated sketches or edit demos");
     await guestPage.screenshot({ path: `${output}/public-demo-guest.png`, fullPage: true });
-    page.once("dialog", dialog => dialog.accept());
     const revoked = page.waitForResponse(response => response.url().endsWith(`/api/demos/${demo.id}/public-link`) && response.request().method() === "DELETE");
     await button("REMOVE PUBLIC LINK").click();
+    await page.locator("#unsaved-changes-popup").getByRole("button", { name: "Remove public link", exact: true }).click();
     assert.equal((await revoked).status(), 200);
     await json(`/api/public-demos/${token}`, "GET", undefined, 404, guest.request);
     await json(`/api/public-demos/${token}/sketches/${uniformSketch.id}`, "GET", undefined, 404, guest.request);
@@ -1311,8 +1316,145 @@ try {
     await screenshot("dirty-state-saved");
   });
 
+  await scenario("fork-on-add-confirmation", async () => {
+    const creator = { username: `fork-source-${runId}`, password: `Demo-${randomUUID()}` };
+    const created = await json("/api/admin/users", "POST", { ...creator, displayName: `Fork source ${runId}`, role: "admin", sectionId: null }, 201);
+    await trackFixture("users", created.id ?? created.user?.id);
+    const creatorApi = await request.newContext({ baseURL: apiBase });
+    let foreign;
+    try {
+      await json("/api/auth/login", "POST", creator, 200, creatorApi);
+      ({ sketch: foreign } = await json("/api/sketches", "POST", { title: `Foreign shader ${runId}`, shader: "uniform float u_foreign; void main() { fragColor = vec4(u_foreign, 0., 0., 1.); }", tweaks: { baseline: {} }, visibility: "professor", isDraft: false }, 201, creatorApi));
+      await trackFixture("sketches", foreign.id);
+    } finally { await creatorApi.dispose(); }
+    const demo = await makeDemo("fork on add");
+    await openDemo(demo);
+    await page.locator(".demo-add-sketch-end-button").click();
+    const picker = page.frameLocator(".demo-picker iframe");
+    await picker.locator('#library-tabs [data-list="professor"]').click();
+    const source = picker.locator(`a[href="/sketch/${foreign.shortId}"] .library-card-title`);
+    await source.click();
+    const confirmation = page.locator("#unsaved-changes-popup");
+    await confirmation.getByRole("heading", { name: "Fork sketch", exact: true }).waitFor();
+    assert.ok((await confirmation.textContent()).includes("will be forked to your account before being added to the demo"));
+    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(await page.locator(".demo-picker").isVisible(), true);
+    assert.equal(await page.locator(".demo-clip").count(), 0);
+    check("Cancelling a foreign sketch leaves the picker open and demo unchanged");
+    await source.click();
+    await confirmation.waitFor();
+    await page.keyboard.press("Escape");
+    await confirmation.waitFor({ state: "hidden" });
+    assert.equal(await page.locator(".demo-picker").isVisible(), true);
+    check("Escape cancels the fork confirmation without closing the picker");
+    await source.click();
+    const forked = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/sketches");
+    await confirmation.getByRole("button", { name: "Fork and Add", exact: true }).click();
+    const response = await forked;
+    assert.equal(response.status(), 201);
+    const { sketch: fork } = await response.json();
+    await trackFixture("sketches", fork.id);
+    await page.locator(".demo-picker").waitFor({ state: "detached" });
+    await settle();
+    const saved = await save(demo);
+    assert.equal(saved.items.length, 1);
+    assert.equal(saved.items[0].sketchId, fork.id);
+    const { sketch: owned } = await json(`/api/sketches/${fork.id}`);
+    assert.equal(owned.owned, true);
+    assert.equal(owned.visibility, "private");
+    assert.equal(owned.sourceSketchId, foreign.id);
+    assert.equal(owned.shader, (await json(`/api/sketches/${foreign.id}`)).sketch.shader);
+    check("Fork and Add saves an owned private fork and assigns it to the demo");
+    await screenshot("fork-on-add-confirmation-result");
+    await page.locator(".demo-add-sketch-end-button").click();
+    await picker.locator(`a[href="/sketch/${uniformSketch.shortId}"] .library-card-title`).click();
+    await page.locator(".demo-picker").waitFor({ state: "detached" });
+    assert.equal(await confirmation.isVisible(), false);
+    const withOwned = await save(demo);
+    assert.equal(withOwned.items[1].sketchId, uniformSketch.id);
+    check("Owned sketches add directly without confirmation or a new fork");
+    assert.equal(await confirmation.locator("h2").textContent(), "Unsaved shader changes");
+    assert.equal(await confirmation.locator("#unsaved-changes-keep").textContent(), "Keep Working");
+    check("The shared confirmation restores the original unsaved-changes dialog");
+  });
+
+  await scenario("browse-demo-updates", async () => {
+    const teacher = await makeDemo("browse teacher", [item(uniformSketch.id)]);
+    const short = await makeDemo("browse short", [item(uniformSketch.id)]);
+    const shared = await makeDemo("browse class", [item(uniformSketch.id)]);
+    for (const demo of [teacher, short, shared]) {
+      const response = await api.put(`/api/demos/${demo.id}/thumbnail`, { headers: { "Content-Type": "image/png" }, data: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZ8AAAAASUVORK5CYII=", "base64") });
+      assert.equal(response.status(), 200);
+    }
+    const { sections } = await json("/api/sections");
+    await json(`/api/demos/${teacher.id}`, "PATCH", { title: `Long demo title that wraps onto two lines ${runId}`, visibility: "professor", note: "A longer demo note that uses the available space across several lines to verify the reserved note area and its larger font size." });
+    await json(`/api/demos/${short.id}`, "PATCH", { title: `Short ${runId}`, visibility: "professor", note: "" });
+    await json(`/api/demos/${shared.id}`, "PATCH", { visibility: "class", sectionId: sections[0].id });
+    const demoCard = demo => page.locator(".library-card-demo").filter({ has: page.locator(`.library-card-title`).filter({ hasText: demo.id === teacher.id ? `Long demo title` : demo.id === short.id ? `Short ${runId}` : `Demo test browse class ${runId}` }) });
+    for (const [list, demo] of [["demos", teacher], ["demos-class", shared], ["demos-professor", teacher]]) {
+      await page.goto(`${base}/browse?list=${list}`);
+      const card = demoCard(demo);
+      await card.waitFor();
+      assert.equal(await card.getByRole("button", { name: "EDIT", exact: true }).count(), 1);
+      assert.equal(await card.getByRole("button", { name: "PLAY", exact: true }).count(), 1);
+      assert.equal(await card.locator(".library-card-demo-label").count(), 0);
+      check(`${list} cards show EDIT and PLAY without a DEMO badge`);
+      if (list !== "demos") {
+        for (const target of [".library-card-title", "img"]) {
+          await card.locator(target).click();
+          const popup = page.locator(".demo-playback-popup");
+          await popup.waitFor();
+          assert.equal(new URL(page.url()).searchParams.get("demo"), demo.shortId);
+          await popup.getByRole("button", { name: "EDIT DEMO", exact: true }).waitFor();
+          await popup.getByRole("button", { name: "CLOSE", exact: true }).click();
+          await popup.waitFor({ state: "detached" });
+          assert.equal(new URL(page.url()).searchParams.has("demo"), false);
+          check(`${list} ${target} opens the player and updates the URL`);
+        }
+      }
+    }
+    const geometry = await page.locator(".library-card.library-card-demo").evaluateAll(cards => cards.map(card => {
+      const title = card.querySelector(".library-card-title");
+      const note = card.querySelector(".library-card-note");
+      const edit = [...card.querySelectorAll("button")].find(button => button.textContent === "EDIT");
+      const style = getComputedStyle(edit);
+      return { title: title.getBoundingClientRect().height, note: note.getBoundingClientRect().height, font: getComputedStyle(note).fontSize, family: style.fontFamily, color: style.color, border: style.borderTopColor, height: card.getBoundingClientRect().height, image: card.querySelector("img").getBoundingClientRect().height };
+    }));
+    assert.equal(geometry.length, 2);
+    assert.equal(geometry[0].title, geometry[1].title);
+    assert.equal(geometry[0].note, geometry[1].note);
+    assert.equal(geometry[0].image, geometry[1].image);
+    assert.equal(geometry[0].height, geometry[1].height);
+    assert.equal(geometry[0].font, "16px");
+    assert.equal(geometry[0].family, "monospace");
+    assert.equal(geometry[0].color, "rgb(224, 163, 62)");
+    assert.equal(geometry[0].border, geometry[0].color);
+    check("Demo cards align titles, four-line notes, thumbnails, and card heights with monospace orange EDIT buttons");
+    await screenshot("browse-demo-cards");
+    await demoCard(teacher).getByRole("button", { name: "PLAY", exact: true }).click();
+    await page.locator(".demo-playback-popup").waitFor();
+    const permalink = page.url();
+    await page.reload();
+    await page.locator(".demo-playback-popup").waitFor();
+    assert.equal(page.url(), permalink);
+    await page.goBack();
+    await page.locator(".demo-playback-popup").waitFor({ state: "detached" });
+    await page.goForward();
+    await page.locator(".demo-playback-popup").waitFor();
+    check("Reload, Back, and Forward restore the demo player from its URL");
+    await screenshot("browse-demo-popup");
+    await page.locator(".demo-playback-popup").getByRole("button", { name: "CLOSE", exact: true }).click();
+    await openDemo(teacher);
+    await page.locator(".demo-add-sketch-end-button").click();
+    const picker = page.frameLocator(".demo-picker iframe");
+    await picker.locator('#library-tabs [data-list="my"].active').waitFor();
+    check("Add Sketch opens My Shaders");
+    await page.keyboard.press("Escape");
+  });
+
   await scenario("validation-permissions-and-delete", async () => {
-    const demo = await makeDemo("permissions", [item(uniformSketch.id)]);
+    const demo = await makeDemo("permissions", [item(uniformSketch.id), item(uniformSketch.id)]);
+    await json(`/api/demos/${demo.id}`, "PATCH", { visibility: "professor" });
     const viewer = { username: `demo-${runId}`, password: `Demo-${randomUUID()}` };
     const created = await json("/api/admin/users", "POST", { ...viewer, displayName: `Demo regression ${runId}`, role: "admin", sectionId: null }, 201);
     await trackFixture("users", created.id ?? created.user?.id);
@@ -1321,20 +1463,92 @@ try {
       await json("/api/auth/login", "POST", viewer, 200, viewerApi);
       await json(`/api/demos/${demo.id}`, "GET", undefined, 200, viewerApi);
       await json(`/api/demos/${demo.id}`, "PATCH", { title: "Must not save" }, 403, viewerApi);
+      const { sketch: ownedSketch } = await json("/api/sketches", "POST", { title: `Owned shader ${runId}`, shader: "void main() { fragColor = vec4(1.); }", tweaks: { baseline: {} }, visibility: "professor", isDraft: false }, 201, viewerApi);
+      await trackFixture("sketches", ownedSketch.id);
+      const sourceDemo = (await json(`/api/demos/${demo.id}`)).demo;
+      const frames = [{ id: randomUUID(), time: 0, value: 0, interpolation: "linear" }, { id: randomUUID(), time: 2, value: 1, interpolation: "linear" }];
+      sourceDemo.items[0].keyframes = { "Uniforms / u_amount": frames };
+      sourceDemo.items.push(item(ownedSketch.id));
+      await json(`/api/demos/${demo.id}`, "PATCH", { items: sourceDemo.items });
       const viewerContext = await session(viewer);
       const original = page;
       page = await viewerContext.newPage();
       try {
+        await page.goto(`${base}/browse?list=demos-professor`);
+        const card = page.locator(".library-card-demo").filter({ hasText: `Demo test permissions ${runId}` });
+        await card.getByRole("button", { name: "EDIT", exact: true }).waitFor();
+        await card.locator(".library-card-title").click();
+        const popup = page.locator(".demo-playback-popup");
+        await popup.getByRole("button", { name: "SHOW IN EDITOR", exact: true }).waitFor();
+        await popup.getByRole("button", { name: "CLOSE", exact: true }).click();
+        check("Non-owned demo cards and popup expose editor actions");
         await openDemo(demo);
-        check("Read-only viewers cannot add sketches or save", await button("+ Add sketch").count() === 0 && !await page.locator("#demo-save").isVisible());
-        await seek(2);
+        check("Read-only demos keep timeline and uniform panels visible", await page.locator("#demo-panel").isVisible() && await page.locator("#dev-panel").isVisible());
+        check("Read-only demos hide settings", !await button("Demo settings").isVisible() && !await page.locator("#code-sketch").isVisible());
+        check("Read-only cover offers Save As", await page.locator(".demo-readonly-notice").isVisible());
+        await screenshot("readonly-demo-cover");
+        const save = page.locator("#demo-save");
+        assert.equal(await save.isDisabled(), true);
+        assert.equal(await save.getAttribute("title"), "Viewing in Read-Only. Click Save As to make your own version");
+        for (const button of await page.locator(".demo-add").all()) assert.equal(await button.isDisabled(), true);
+        await page.locator(".demo-clip").first().click();
+        await page.locator(".demo-clip").first().focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("ControlOrMeta+a");
+        await page.locator(".demo-keyframe").first().click();
+        await page.locator(".demo-keyframe").first().focus();
+        await page.keyboard.press("Enter");
+        check("Read-only clips and keyframes stay unselected", await page.locator(".demo-readonly-notice").isVisible());
         await page.getByLabel("u_amount", { exact: true }).fill("0.8");
-        await expectValue("u_amount", 0);
-        check("Read-only uniform changes do not create keyframes", !(await json(`/api/demos/${demo.id}`)).demo.items[0].keyframes);
+        for (const button of await page.locator(".tweak_keyframe").all()) assert.equal(await button.isDisabled(), true);
+        assert.equal(await page.locator(".demo-keyframe-reminder:visible").count(), 0);
+        await page.keyboard.press("ControlOrMeta+s");
+        assert.equal(await page.locator(".demo-playback-popup").count(), 0);
+        const originalDemo = (await json(`/api/demos/${demo.id}`)).demo;
+        assert.deepEqual(originalDemo.items, sourceDemo.items);
+        check("Read-only controls cannot change clips or keyframes");
+        const saveAs = page.locator(".demo-readonly-notice").getByRole("button", { name: "Save As", exact: true });
+        await saveAs.click();
+        const confirmation = page.locator("#unsaved-changes-popup");
+        await confirmation.waitFor();
+        assert.ok((await confirmation.textContent()).includes("1 sketch will be forked to your account. Continue with Save As?"));
+        await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+        assert.equal(new URL(page.url()).pathname, `/demo/${demo.shortId}`);
+        assert.equal((await json("/api/sketches?list=my", "GET", undefined, 200, viewerApi)).sketches.length, 1);
+        check("Cancel leaves the demo open and creates no shader forks");
+        const copied = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/copy"));
+        await saveAs.click();
+        await confirmation.getByRole("button", { name: "Save As", exact: true }).click();
+        const response = await copied;
+        assert.equal(response.status(), 201);
+        await page.waitForURL(url => url.pathname.startsWith("/demo/") && ![demo.id, demo.shortId].includes(url.pathname.split("/").pop()));
+        const { demo: copy } = await json(`/api/demos/${page.url().split("/").pop()}`, "GET", undefined, 200, viewerApi);
+        await trackFixture("demos", copy.id);
+        assert.equal(copy.owned, true);
+        assert.equal(copy.visibility, "private");
+        assert.equal(copy.editableBy, "only_me");
+        const forkId = copy.items[0].sketchId;
+        await trackFixture("sketches", forkId);
+        assert.notEqual(forkId, uniformSketch.id);
+        const { sketch: fork } = await json(`/api/sketches/${forkId}`, "GET", undefined, 200, viewerApi);
+        assert.equal(fork.owned, true);
+        assert.equal(fork.visibility, "private");
+        assert.equal(fork.sourceSketchId, uniformSketch.id);
+        assert.equal(copy.items[0].duration, 4);
+        assert.equal(copy.items[1].sketchId, forkId);
+        assert.equal(copy.items[2].sketchId, ownedSketch.id);
+        assert.deepEqual(copy.items[0].keyframes, sourceDemo.items[0].keyframes);
+        check("Save As forks each distinct foreign shader once, reuses owned shaders, and preserves keyframes");
+        const before = (await json("/api/sketches?list=my", "GET", undefined, 200, viewerApi)).sketches.map(sketch => sketch.id).sort();
+        await json(`/api/demos/${demo.id}/copy`, "POST", { action: "save_as", draft: { ...sourceDemo, defaultDuration: 0 } }, 400, viewerApi);
+        const after = (await json("/api/sketches?list=my", "GET", undefined, 200, viewerApi)).sketches.map(sketch => sketch.id).sort();
+        assert.deepEqual(after, before);
+        check("An invalid Save As cleans up newly forked shaders");
       } finally {
         await page.close();
         page = original;
       }
+      await json(`/api/sketches/${uniformSketch.id}`, "PATCH", { visibility: "professor" });
       await json(`/api/demos/${demo.id}`, "PATCH", { editableBy: "everyone" });
       await json(`/api/demos/${demo.id}`, "PATCH", { note: "Permitted edit" }, 200, viewerApi);
       check("Everyone-editable demos accept permitted non-owner edits");
@@ -1354,11 +1568,30 @@ try {
     await anonymous.dispose();
     check("Demo API requires authentication");
     await openDemo(demo);
-    page.once("dialog", dialog => dialog.accept());
+    await button("Demo settings").click();
     await page.locator("#code-sketch-view").getByRole("button", { name: "Delete demo", exact: true }).click();
+    await page.locator("#unsaved-changes-popup").getByRole("button", { name: "Delete demo", exact: true }).click();
     await page.waitForURL("**/browse?list=demos");
-    await json(`/api/demos/${demo.id}`, "GET", undefined, 404);
-    check("Deleting a demo removes it and returns to Browse");
+    await json(`/api/demos/${demo.id}`);
+    assert.ok(!(await json("/api/demos")).demos.some(entry => entry.id === demo.id));
+    check("Deleting a demo hides it from Browse while keeping its URL accessible");
+    await json(`/api/sketches/${uniformSketch.id}`, "DELETE");
+    await json(`/api/sketches/${uniformSketch.id}`);
+    assert.ok(!(await json("/api/sketches?list=my")).sketches.some(entry => entry.id === uniformSketch.id));
+    assert.ok(!(await json("/api/sketches?list=available")).sketches.some(entry => entry.id === uniformSketch.id));
+    await openDemo(demo);
+    await button("Restart demo").click();
+    await page.locator('[data-tweak-key="Uniforms / u_amount"]').waitFor();
+    await button("Play demo").click();
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector("#canvas");
+      const gl = canvas.getContext("webgl2");
+      const pixel = new Uint8Array(4);
+      gl.readPixels(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return pixel[0] > 20;
+    });
+    await button("Pause demo").click();
+    check("Trashed demos still play trashed sketches with animated shader output");
     await page.goto(`${base}/demo/${randomUUID()}`);
     await page.getByRole("alert").filter({ hasText: "Demo not found" }).waitFor();
     check("Missing demo routes show a readable error");
@@ -1375,6 +1608,10 @@ try {
       if (!id) { cleanupErrors.push("Fixture ID was missing"); continue; }
       try {
         const response = await api.delete(`/api/${path}/${encodeURIComponent(id)}`);
+        if (path === "admin/users" && response.status() === 409) {
+          const { error } = await response.json();
+          if (["This user owns sketches; delete or transfer them first", "This user owns demos; delete or transfer them first"].includes(error)) continue;
+        }
         if (![200, 404].includes(response.status())) cleanupErrors.push(`DELETE ${path}/${id}: ${response.status()}`);
       } catch (error) {
         cleanupErrors.push(error.message);

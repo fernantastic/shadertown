@@ -107,6 +107,7 @@ export class DemoTimeline {
     addAudio(index: number): void;
     addSketch(): void;
     editable(): boolean;
+    selectable(): boolean;
     beginEdit(): boolean;
     moveKeyframes(frames: FrameSelection[], delta: number, clone: boolean): string[];
     selectKeyframes(frames: FrameSelection[]): void;
@@ -286,6 +287,7 @@ export class DemoTimeline {
     if (event.button !== 0 || this.pointer || this.pinching) return;
     const target = this.keyframeAt(event) ?? event.target as Element;
     if (target.closest(".demo-add")) return;
+    if (!this.options.selectable() && !this.spaceDown && target.closest("[data-demo-start], .demo-clip-keyframes, .demo-keyframe, .demo-audio-row, .demo-fade-handle")) return;
     const audioEdge = target.closest<SVGRectElement>(".demo-audio-resize");
     const audioRow = target.closest<SVGGElement>(".demo-audio-row");
     const audioIndex = audioRow ? Number(audioRow.dataset.audioIndex) : null;
@@ -495,6 +497,7 @@ export class DemoTimeline {
   }
 
   selectAll(): void {
+    if (!this.options.selectable()) return;
     this.selectedFrames = new Set(this.options.items().flatMap(item => Object.values(item.keyframes ?? {}).flat().filter(frame => frame.time <= this.options.duration(item)).map(frame => frame.id)));
     this.options.selectKeyframes(this.frameSelection());
     this.render();
@@ -795,7 +798,7 @@ export class DemoTimeline {
     this.scroll.classList.toggle("demo-editable", this.options.editable());
     const fittedIndex = this.fittedItemId ? items.findIndex(item => item.id === this.fittedItemId) : -1;
     this.actions.hidden = ![this.toolbar, ...this.audioToolbars].some(toolbar => [...toolbar.children].some(child => !child.hasAttribute("hidden")));
-    const addWidth = this.options.editable() ? parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-add-sketch-width")) : 0;
+    const addWidth = this.options.editable() || !this.options.selectable() ? parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-add-sketch-width")) : 0;
     if (this.fittedItemId && fittedIndex < 0) { this.fittedItemId = null; this.fitting = true; }
     if (!this.pointer && fittedIndex >= 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - 1) / this.options.duration(items[fittedIndex]));
     if (!this.pointer && this.fitting && this.total > 0) this.pixelsPerSecond = Math.max(0.1, (this.scroll.clientWidth - addWidth - 1) * 0.97 / this.total);
@@ -944,7 +947,7 @@ export class DemoTimeline {
       }
       offset += clipDuration;
     });
-    if (!items.length && this.options.editable()) {
+    if (!items.length && (this.options.editable() || !this.options.selectable())) {
       const empty = this.element("foreignObject", { x: 0, y: clipTop, width: demoEnd, height: height - 2 });
       const content = document.createElement("div");
       content.className = "demo-track-add-content";
@@ -952,7 +955,7 @@ export class DemoTimeline {
       button.type = "button";
       button.className = "demo-add";
       button.textContent = "+ Add sketch";
-      button.disabled = this.options.playing();
+      button.disabled = !this.options.editable() || this.options.playing();
       button.onclick = event => { event.stopPropagation(); this.options.addSketch(); };
       button.onkeydown = event => event.stopPropagation();
       content.append(button);
@@ -965,7 +968,7 @@ export class DemoTimeline {
       button.className = "demo-add demo-add-sketch-end-button";
       button.textContent = "+ Add sketch";
       button.setAttribute("aria-label", "+ Add sketch at end");
-      button.disabled = this.options.playing();
+      button.disabled = !this.options.editable() || this.options.playing();
       button.onclick = event => { event.stopPropagation(); this.options.addSketch(); };
       button.onkeydown = event => event.stopPropagation();
       end.append(button);
@@ -980,7 +983,7 @@ export class DemoTimeline {
       this.element("rect", { x: audioX, y: audioTop + index * audioHeight, width: audioWidth, height: audioHeight, fill: "transparent", class: demoEnd > 0 ? assigned ? "demo-audio-clip" : "demo-clip-box" : "" }, audio);
       this.element("path", { class: "demo-audio-waveform", "aria-hidden": "true" }, audio);
       if (assigned && this.options.audioSelected(index)) selectionOverlay(audioX, audioTop + index * audioHeight, audioWidth, audioHeight, audio);
-      if (!this.options.audioSource(index) && (assigned || this.options.editable())) {
+      if (!this.options.audioSource(index) && (assigned || this.options.editable() || !this.options.selectable())) {
         const add = this.element("foreignObject", { x: 0, y: audioTop + index * audioHeight, width: this.scroll.clientWidth, height: audioHeight }, audio);
         const content = document.createElement("div");
         content.className = "demo-track-add-content";
@@ -989,6 +992,7 @@ export class DemoTimeline {
           button.type = "button";
           button.className = "demo-add demo-audio-add-button";
           button.textContent = "+ Add audio";
+          button.disabled = !this.options.editable();
           button.setAttribute("aria-label", index === 0 ? "+ Add audio" : `+ Add audio ${index + 1}`);
           button.onclick = event => { event.stopPropagation(); this.options.addAudio(index); };
           button.onkeydown = event => event.stopPropagation();

@@ -946,7 +946,7 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
-     WHERE ${where}
+     WHERE k.deleted_at IS NULL AND (${where})
      ORDER BY k.saved_at DESC, k.created_at DESC`,
   ).bind(...args).all<SketchRow>();
   return json({ sketches: result.results.map((row) => sketchSummary(user, row)) });
@@ -1245,11 +1245,7 @@ async function saveThumbnail(request: Request, env: Env, user: AppUser, sketch: 
 
 async function deleteSketch(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
-  if (roomActive(sketch)) {
-    const object = env.ROOMS.get(env.ROOMS.idFromName(sketch.room_id!));
-    await object.fetch(new Request("https://room.internal/close", { method: "POST" }));
-  }
-  await env.DB.prepare("DELETE FROM sketches WHERE id = ?").bind(sketch.id).run();
+  await env.DB.prepare("UPDATE sketches SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(new Date().toISOString(), sketch.id).run();
   return json({ ok: true });
 }
 
@@ -1324,7 +1320,7 @@ async function listRooms(env: Env, user: AppUser): Promise<Response> {
      JOIN users u ON u.id = k.owner_id
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
-     WHERE r.archived_at IS NULL AND k.editable_by = 'everyone'
+     WHERE r.archived_at IS NULL AND k.deleted_at IS NULL AND k.editable_by = 'everyone'
        AND (k.owner_id = ? OR k.visibility = 'professor')
      ORDER BY r.updated_at DESC`,
   ).bind(user.id).all<SketchRow>();
@@ -1335,9 +1331,7 @@ async function deleteRoom(env: Env, user: AppUser, roomId: string): Promise<Resp
   if (user.role !== "admin") return error("Forbidden", 403);
   const room = await env.DB.prepare("SELECT sketch_id FROM multiuser_rooms WHERE id = ?").bind(roomId).first<{ sketch_id: string }>();
   if (!room) return error("Room not found", 404);
-  const object = env.ROOMS.get(env.ROOMS.idFromName(roomId));
-  await object.fetch(new Request("https://room.internal/close", { method: "POST" }));
-  await env.DB.prepare("DELETE FROM sketches WHERE id = ?").bind(room.sketch_id).run();
+  await env.DB.prepare("UPDATE sketches SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(new Date().toISOString(), room.sketch_id).run();
   return json({ ok: true });
 }
 
@@ -1623,7 +1617,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (parts[0] === "rooms" && parts.length === 1 && request.method === "GET") return listRooms(env, user);
     if (parts[0] === "rooms" && parts[1] === "live" && parts[2] && request.method === "GET") return openRoomSocket(request, env, user, parts[2]);
     if (parts[0] === "rooms" && parts[1] && parts.length === 2 && request.method === "DELETE") return deleteRoom(env, user, parts[1]);
-    if (parts[0] === "demos") return await handleDemos(request, env, user, parts.slice(1));
+    if (parts[0] === "demos") return await handleDemos(request, env, user, parts.slice(1), undefined, forkRequest => createSketch(forkRequest, env, user));
     if (parts[0] !== "sketches") return error("Not found", 404);
     if (parts.length === 1 && request.method === "GET") return listSketches(request, env, user);
     if (parts.length === 1 && request.method === "POST") return createSketch(request, env, user);
