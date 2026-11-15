@@ -1,3 +1,4 @@
+import { audioSourceUrl } from "./audioSourceUrl";
 import source from "virtual:audio-decoder-worker";
 
 let workerUrl: string | null = null;
@@ -56,7 +57,7 @@ export function openAudioDecoder(url: string | Blob) {
   const readerId = ++nextReader;
   let closed = false;
   return {
-    ready: worker.request<{ duration: number; rate: number; channels: number; blockFrames: number }>(readerId, "open", { url }),
+    ready: worker.request<{ duration: number; rate: number; channels: number; blockFrames: number }>(readerId, "open", { url: typeof url === "string" ? audioSourceUrl(url) : url }),
     block: (index: number) => closed ? Promise.reject(new DOMException("Audio reading cancelled", "AbortError")) : worker.request<ArrayBuffer[]>(readerId, "block", { index }),
     close: () => { if (!closed) { closed = true; worker.close(readerId); } },
   };

@@ -2817,3 +2817,38 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
 .demo-audio-picker > .popup-header {
     justify-content: flex-end;
 }
+
+.shared-audio-control .audio-library {
+    display: flex;
+    flex-direction: column;
+    max-height: var(--audio-library-height);
+    overflow-y: auto;
+    gap: var(--control-margin);
+}
+
+.shared-audio-control .audio-library-row {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: var(--control-margin);
+    min-width: 0;
+}
+
+.shared-audio-control .audio-library-row > span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.shared-audio-control .audio-library-row > button {
+    flex: none;
+    width: auto;
+    height: var(--audio-library-row-height);
+}
+
+.shared-audio-control .audio-library-row > .audio-library-play {
+    width: var(--audio-library-row-height);
+    padding: 0;
+}

@@ -1,3 +1,4 @@
+import { createAudioLibrary } from "./audioLibrary";
 import { activateAudioSource, audioSettings, audioSourceStatus, audioSourceLoaded, type AudioSettings } from "./audioTextures";
 import { createAudioSettingsFields, openAudioSettingsPopup } from "./audioSettingsPopup";
 import { getTextureUrlFailure, requestTextureUrlRefresh, setTextureUrlFailure } from "./textures";
@@ -28,7 +29,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   let source = options.read().source;
   let recentOpen = false;
   const sourceTab = (source: string) => source === "microphone" && options.allowMicrophone !== false ? "microphone" : "url";
-  let tab = sourceTab(source);
+  let tab = source ? sourceTab(source) : initial.defaultSource ?? "library";
   const element = document.createElement("div");
   element.className = "texture_picker audio_picker shared-audio-control";
   const button = (text: string, action: () => void) => {
@@ -75,7 +76,6 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   const tabs = document.createElement("div");
   tabs.className = "row texture_source_header";
   for (const [key, caption] of [["library", "Library"], ["microphone", "Microphone"], ["url", "URL"]]) {
-    if (key === "library") continue;
     if (key === "microphone" && initial.allowMicrophone === false) continue;
     const control = button(caption, () => {
       tab = key;
@@ -119,9 +119,12 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   recentList.className = "col texture_recent_list";
   urlControls.append(url, button("load", () => commitUrl(true)), recent);
   urlArea.append(urlControls, recentList);
-  const library = document.createElement("div");
-  library.className = "texture_source_prompt";
-  library.textContent = "No audio files in the library yet.";
+  const audioLibrary = createAudioLibrary(source => {
+    recentAudioUrls.remember(source);
+    setTextureUrlFailure(options.uniformName);
+    commit({ ...options.read(), source });
+  }, () => !!options.disabled);
+  const library = audioLibrary.element;
   const microphone = button("Ask for microphone", () => activateAudioSource(options.uniformName));
   const status = document.createElement("div");
   status.className = "texture_source_prompt";
@@ -166,6 +169,8 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     menu.hidden = options.collapsible === false;
     actions.hidden = options.collapsible === false && !!options.inlineSettings;
     library.hidden = tab !== "library";
+    if (!library.hidden && !browser.hidden) void audioLibrary.load();
+    else audioLibrary.stop();
     urlArea.hidden = tab !== "url";
     microphone.hidden = tab !== "microphone";
     settings.hidden = !!options.inlineSettings;
