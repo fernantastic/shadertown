@@ -548,11 +548,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   content.after(timelineFooter);
   const viewStorageKey = `restofus:demo-view:${user?.username ?? "public"}:${demo.id}`;
   let viewReady = false;
+  let restoredTimeline: ReturnType<typeof timeline.viewState> | null = null;
   let viewSaveTimer = 0;
   const saveView = () => {
     if (!viewReady) return;
     try {
-      localStorage.setItem(viewStorageKey, JSON.stringify({ timeline: timeline.viewState(), selectedClipId, selectedKeyframe, selectedAudio, sidebarMode, selectionCleared }));
+      localStorage.setItem(viewStorageKey, JSON.stringify({ time: currentTime, timeline: timeline.viewState(), selectedClipId, selectedKeyframe, selectedAudio, sidebarMode, selectionCleared }));
     } catch { }
   };
   const scheduleViewSave = () => {
@@ -573,6 +574,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     demoAudio.forEach((audio, index) => audio.sync(readAudio(index), currentTime, playing, demoFade(currentTime, totalDuration(), demo.fadeInDuration, demo.fadeOutDuration), totalDuration()));
     timeDisplay.textContent = `${currentTime.toFixed(3)} / ${totalDuration().toFixed(3)} s`;
     syncSidebar();
+    if (!playing) scheduleViewSave();
   };
   const syncDirty = () => {
     for (const id of invalidDurations.keys()) if (!demo.items.some(item => item.id === id)) invalidDurations.delete(id);
@@ -1641,6 +1643,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     try {
       const saved = JSON.parse(localStorage.getItem(viewStorageKey) ?? "null");
       if (saved && typeof saved === "object") {
+        if (typeof saved.time === "number" && Number.isFinite(saved.time)) currentTime = Math.max(0, Math.min(totalDuration(), saved.time));
         selectedClipId = typeof saved.selectedClipId === "string" && demo.items.some(item => item.id === saved.selectedClipId) ? saved.selectedClipId : null;
         const frame = saved.selectedKeyframe;
         selectedKeyframe = frame && typeof frame.itemId === "string" && typeof frame.key === "string" && typeof frame.id === "string" && demo.items.find(item => item.id === frame.itemId)?.keyframes?.[frame.key]?.some(candidate => candidate.id === frame.id) ? { itemId: frame.itemId, key: frame.key, id: frame.id } : null;
@@ -1649,10 +1652,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
         selectionCleared = sidebarMode === "intro" || saved.selectionCleared === true;
         sidebarSelectionKey = "";
         renderSlots();
-        if (saved.timeline && typeof saved.timeline === "object") timeline.restoreView(saved.timeline);
+        if (saved.timeline && typeof saved.timeline === "object") {
+          restoredTimeline = saved.timeline;
+          timeline.restoreView(saved.timeline);
+        }
       }
     } catch { }
-    viewReady = true;
   }
   loading = true;
   renderSlots();
@@ -1680,10 +1685,16 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   await new Promise<void>(resolve => setTimeout(resolve, 250));
   try {
-    await preview(demo.items.length ? 0 : -1);
+    await seek(currentTime);
   } finally {
     loading = false;
     renderSlots();
+  }
+  if (!viewerMode && !new URLSearchParams(location.search).has("kiosk")) {
+    if (restoredTimeline) timeline.restoreView(restoredTimeline);
+    zoom.value = String(timeline.viewState().scale);
+    viewReady = true;
+    saveView();
   }
   sourcesReady = true;
   if (new URLSearchParams(location.search).has("kiosk")) await togglePlaying();
