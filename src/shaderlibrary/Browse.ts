@@ -274,10 +274,17 @@ function card(
   note = "",
   owned = false,
   demo = false,
+  author = "",
+  editDemo = false,
 ): HTMLElement {
   const card = document.createElement("div");
   card.className = smaller ? "library-card library-card-smaller" : "library-card";
-  if (demo) card.classList.add("library-card-demo");
+  if (demo) {
+    card.classList.add("library-card-demo");
+    card.dataset.demoTitle = title;
+    card.dataset.demoAuthor = author;
+    card.dataset.demoEditor = String(editDemo);
+  }
   if (owned) card.classList.add("library-card-owned");
   if (thumbnail) {
     const imageLink = document.createElement("a");
@@ -369,8 +376,63 @@ function card(
     });
     copy.querySelector<HTMLElement>(".library-card-actions")?.appendChild(settings);
   }
+  if (demo && editDemo && !smaller) {
+    const play = document.createElement("button");
+    play.type = "button";
+    play.className = "library-card-demo-play";
+    const icon = document.createElement("span");
+    icon.className = "icon-label";
+    icon.dataset.icon = "symbol play";
+    play.append(icon, "Play Demo");
+    play.onclick = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      openDemoPlayback(href, title, author);
+    };
+    const playRow = document.createElement("div");
+    playRow.className = "library-card-actions";
+    playRow.append(play);
+    copy.insertBefore(playRow, copy.querySelector(".library-card-actions"));
+  }
   card.appendChild(copy);
   return card;
+}
+
+function openDemoPlayback(href: string, title: string, author: string): void {
+  const dialog = document.createElement("dialog");
+  dialog.className = "popup demo-playback-popup";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "CLOSE";
+  const heading = document.createElement("h2");
+  heading.textContent = `${title} by ${author}`;
+  const headerActions = document.createElement("div");
+  headerActions.className = "popup-header-actions";
+  headerActions.append(close);
+  const header = document.createElement("div");
+  header.className = "popup-header";
+  header.append(heading, headerActions);
+  close.onclick = () => dialog.close();
+  const frame = document.createElement("iframe");
+  frame.title = "Demo playback";
+  frame.allowFullscreen = true;
+  frame.allow = "autoplay; fullscreen";
+  const url = new URL(href, location.href);
+  url.searchParams.set("kiosk", "");
+  frame.src = url.toString();
+  frame.addEventListener("load", () => {
+    frame.contentWindow?.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !frame.contentDocument?.fullscreenElement) dialog.close();
+    });
+  });
+  dialog.addEventListener("close", () => {
+    frame.remove();
+    dialog.remove();
+  }, { once: true });
+  dialog.append(header, frame);
+  document.body.append(dialog);
+  closePopupOnBackdrop(dialog);
+  dialog.showModal();
 }
 
 function relativeTime(value: string): string {
@@ -598,7 +660,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         heading.textContent = headingText;
         container.appendChild(heading);
         for (const sketch of items) {
-          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned, !!sketch.demo));
+          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned, !!sketch.demo, sketch.ownerName));
         }
       };
       if (teacher.length) appendPartyGroup("Class Party shaders", teacher);
@@ -621,6 +683,8 @@ async function render(list: BrowseList, push = true): Promise<void> {
       sketch.note,
       sketch.owned,
       !!sketch.demo,
+      sketch.ownerName,
+      list === "demos",
     );
     if (list === "recent") {
       const recentCards = document.createElement("div");
@@ -635,7 +699,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
         demoCards.className = "library-recent";
         container.append(label, demoCards);
         for (const demo of recentDemos) {
-          demoCards.appendChild(card(demo.title, demo.ownerName, demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined, undefined, demo.owned, false, false, true, demo.note, demo.owned, true));
+          demoCards.appendChild(card(demo.title, demo.ownerName, demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined, undefined, demo.owned, false, false, true, demo.note, demo.owned, true, demo.ownerName));
         }
       }
       status.textContent = container.childElementCount ? "" : "No recent shaders yet.";
@@ -767,6 +831,15 @@ function selectedFilter(list: BrowseList): BrowseFilter {
 }
 
 export async function initBrowse(): Promise<void> {
+  document.getElementById("library-sketches")!.addEventListener("click", event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element).closest<HTMLAnchorElement>(".library-card-demo a");
+    if (!link || !new URL(link.href).pathname.match(/^\/demo\/[^/]+\/?$/)) return;
+    const card = link.closest<HTMLElement>(".library-card-demo")!;
+    if (card.dataset.demoEditor === "true") return;
+    event.preventDefault();
+    openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "");
+  });
   const user = await requireUser();
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);

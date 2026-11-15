@@ -2633,3 +2633,14 @@ body.demo-editor.is-fullscreen #timecontrols-panel {
 .library-card.library-card-demo.library-card-owned {
     border-color: var(--accent-color);
 }
+
+.demo-buffering {
+    color: var(--text-color);
+    background: var(--surface-color);
+}
+
+.library-card-demo-play {
+    --button-accent-background: var(--demo-label-background);
+    --button-accent-border: var(--demo-label-background);
+    --button-accent-color: var(--surface-color);
+}

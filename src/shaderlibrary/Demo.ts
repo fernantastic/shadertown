@@ -56,7 +56,12 @@ interface DemoHost {
 export async function initDemo(id: string, host: DemoHost): Promise<void> {
   const publicToken = new URLSearchParams(window.location.search).get("public");
   const revisionId = new URLSearchParams(window.location.search).get("revision");
-  let demo = await Online.loadDemo(id, publicToken, revisionId);
+  const buffering = document.createElement("p");
+  buffering.className = "demo-buffering";
+  buffering.textContent = "Buffering... 0%";
+  buffering.setAttribute("role", "status");
+  document.getElementById("canvas-parent")!.append(buffering);
+  let demo = await Online.loadDemo(id, publicToken, revisionId).catch(cause => { buffering.remove(); throw cause; });
   try {
     const key = "shaderlibrary-recent-demos";
     const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
@@ -589,7 +594,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     if (settingsApply) { settingsApply.disabled = save.disabled; settingsApply.classList.toggle("dirty", dirty); }
   };
   const markDirty = () => { stop(); syncDirty(); renderSlots(); };
-  const report = (cause: unknown) => { status.textContent = cause instanceof Error ? cause.message : String(cause); };
+  const report = (cause: unknown) => { buffering.hidden = true; status.textContent = cause instanceof Error ? cause.message : String(cause); };
   const stop = () => {
     generation++;
     playing = false;
@@ -609,6 +614,8 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       return;
     }
     const abort = new AbortController();
+    buffering.textContent = "Buffering... 0%";
+    buffering.hidden = false;
     preparing = abort;
     panel.setAttribute("aria-busy", "true");
     updatePlay(false, true);
@@ -626,10 +633,11 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       if (!sources.length) sources.push(null);
       for (const source of sources) if (source) { names.set(source.id, source.title); sketchSummaries.set(source.id, source); }
       abort.signal.throwIfAborted();
-      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; }, abort.signal, buffer);
+      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; buffering.textContent = `Buffering... ${total > 0 ? Math.min(100, Math.max(0, Math.round(loaded / total * 100))) : 0}%`; }, abort.signal, buffer);
       abort.signal.throwIfAborted();
       status.textContent = "Buffered";
     } finally {
+      buffering.hidden = true;
       if (preparing === abort) preparing = null;
       panel.removeAttribute("aria-busy");
       updatePlay(false);
@@ -646,7 +654,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     try {
       await ensureBuffered();
       if (token === generation) buffer!.activate(Math.max(0, index), time, item ? duration(item) : demo.defaultDuration);
-    } finally { loading = false; renderSlots(); }
+    } finally { buffering.hidden = true; loading = false; renderSlots(); }
   };
 
   const seek = (time: number, clipIndex?: number): Promise<void> => {
@@ -685,7 +693,10 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     frame.title = "Select a sketch";
     frame.src = `/browse?list=my&picker=${encodeURIComponent(picker)}`;
     close.onclick = () => dialog.close();
-    dialog.append(close, frame);
+    const header = document.createElement("div");
+    header.className = "popup-header";
+    header.append(close);
+    dialog.append(header, frame);
     let choosing = false;
     const receive = async (event: MessageEvent) => {
       if (event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.type !== "demo-sketch-selection" || event.data.picker !== picker || typeof event.data.sketchId !== "string") return;
@@ -727,9 +738,10 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     pick(item, true);
   };
 
-  function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void) {
+  function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void, adding = false) {
     const heading = document.createElement("h2");
     heading.textContent = "Audio Clip";
+    heading.hidden = adding;
     const selector = createAudioSelector({
       uniformName,
       label: "Audio",
@@ -742,15 +754,18 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       allowMicrophone: false,
       advancedBeatSettings: true,
       hideSummary: true,
-      sourceHeading: "Source",
+      sourceHeading: adding ? undefined : "Source",
       showSourceStatus: true,
       defaultSource: "url",
     });
 
     const audioSettingsHeading = document.createElement("h3");
     audioSettingsHeading.textContent = "Settings";
-    selector.element.querySelector(".popup-settings")!.prepend(audioSettingsHeading);
+    const settingsFields = selector.element.querySelector<HTMLElement>(".popup-settings")!;
+    settingsFields.prepend(audioSettingsHeading);
+    settingsFields.hidden = adding;
     const advanced = selector.element.querySelector("details")!;
+    advanced.hidden = adding;
     const fadeToggle = document.createElement("label");
     fadeToggle.className = "code-sketch-row";
     const fadeEnabled = document.createElement("input");
@@ -813,7 +828,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
     const controls = audioClipControls(audio.uniformName, () => draft, settings => { draft = settings; }, () => {
       audio.sync(draft, 0, false, 1, totalDuration());
       controls.action.disabled = !valid();
-    });
+    }, true);
     controls.action.textContent = "Add Audio";
     controls.action.disabled = true;
     controls.action.onclick = () => {
@@ -823,7 +838,12 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
       dialog.close();
       openAudioClip(index);
     };
-    dialog.append(close, ...controls.element);
+    const header = document.createElement("div");
+    header.className = "popup-header";
+    header.append(close);
+    const sourceStatus = controls.selector.element.querySelector(".audio-source-status")!;
+    dialog.append(header, ...controls.element);
+    dialog.insertBefore(sourceStatus, controls.action);
     const refresh = window.setInterval(() => { controls.action.disabled = !valid(); }, 200);
     dialog.addEventListener("close", () => { window.clearInterval(refresh); audio.dispose(); dialog.remove(); }, { once: true });
     document.body.append(dialog);
@@ -1232,7 +1252,7 @@ export async function initDemo(id: string, host: DemoHost): Promise<void> {
   resizeHandle.onpointerup = endResize;
   resizeHandle.onpointercancel = endResize;
   resizeHandle.onkeydown = event => { if (preparing) return; if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); resizePanel(panel.clientHeight + (event.key === "ArrowUp" ? 20 : -20)); } };
-  window.addEventListener("resize", () => { stop(); host.resize(); });
+  window.addEventListener("resize", () => host.resize());
   window.addEventListener("pagehide", () => { stop(); for (const audio of demoAudio) audio.dispose(); buffer?.dispose(); timeline.destroy(); });
   const saveDemo = async () => {
     if (saving || !demo.editable) return;

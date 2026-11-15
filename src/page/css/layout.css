@@ -2482,11 +2482,13 @@ body.demo-editor #code-sketch-view {
     align-self: stretch;
 }
 
-body.demo-editor #code-sketch-view hr {
+body.demo-editor #code-sketch-view hr,
+.demo-audio-picker > hr {
     margin-block: var(--header-height);
 }
 
-.demo-keyframe-delete {
+.demo-keyframe-delete,
+.demo-audio-picker > button:last-child {
     display: block;
     margin-inline: auto;
 }
@@ -2764,4 +2766,42 @@ body.demo-editor.is-fullscreen #timecontrols-panel.timecontrols-idle {
 body.demo-editor.is-fullscreen #timeline-panel-resize-handle,
 body.demo-editor.is-fullscreen #code-panel-resize-handle {
     display: none;
+}
+
+.demo-playback-popup {
+    display: flex;
+    flex-direction: column;
+    width: min(var(--demo-playback-popup-width), 90vw);
+    height: 80vh;
+    max-height: 90vh;
+    gap: var(--page-padding);
+}
+
+.demo-playback-popup:not([open]) {
+    display: none;
+}
+
+.demo-playback-popup iframe {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 0;
+    border: 0;
+}
+
+.demo-buffering {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    z-index: 2;
+    pointer-events: none;
+}
+
+.demo-buffering[hidden] {
+    display: none;
+}
+
+.demo-picker > .popup-header,
+.demo-audio-picker > .popup-header {
+    justify-content: flex-end;
 }
