@@ -202,11 +202,11 @@ async function screenshot(name) {
   await page.screenshot({ path: `${output}/${name}.png`, fullPage: true });
 }
 
-async function serveTone(url, frequency, seconds = 6) {
+async function serveTone(url, frequency, seconds = 6, client = context) {
   const rate = 16000, frames = rate * seconds, wav = Buffer.alloc(44 + frames * 2);
   wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(frames * 2, 40);
   for (let index = 0; index < frames; index++) wav.writeInt16LE(Math.round(10000 * Math.sin(index * 2 * Math.PI * frequency / rate)), 44 + index * 2);
-  await context.route(url, route => {
+  await client.route(url, route => {
     const range = route.request().headers().range?.match(/bytes=(\d+)-(\d*)/);
     const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), wav.length - 1) : wav.length - 1;
     return route.fulfill({ status: range ? 206 : 200, contentType: "audio/wav", headers: { "Accept-Ranges": "bytes", ...(range ? { "Content-Range": `bytes ${start}-${end}/${wav.length}` } : {}) }, body: wav.subarray(start, end + 1) });
@@ -825,6 +825,48 @@ try {
     await sourcePage.close();
   });
 
+  await scenario("first-click-demo-start", async () => {
+    const tone = `${base}/first-click-${runId}.wav`;
+    const demo = await makeDemo("first click", [item(clockSketch.id, 20)]);
+    await json(`/api/demos/${demo.id}`, "PATCH", { fadeInDuration: 0, fadeOutDuration: 0, audio: { source: tone, volume: 1, loop: true, bpm: 120, bpm_samples_delay: 0 } });
+    const { publicLink } = await json(`/api/demos/${demo.id}/public-link`, "POST");
+    for (const [kiosk, delay] of [[true, 0], [true, 100], [false, 0], [false, 100]]) {
+      const guest = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      contexts.push(guest);
+      await serveTone(tone, 440, 25, guest);
+      await guest.addInitScript(() => {
+        window.startClickEvents = [];
+        window.testContexts = [];
+        let interacted = false;
+        for (const type of ["pointerdown", "keydown", "touchend"]) document.addEventListener(type, event => { interacted ||= event.isTrusted; }, true);
+        const NativeContext = window.AudioContext;
+        window.AudioContext = class extends NativeContext {
+          constructor(...args) { super(...args); void this.suspend(); window.testContexts.push(this); }
+          resume() { return interacted ? super.resume() : Promise.resolve(); }
+        };
+        for (const type of ["pointerdown", "pointerup", "click"]) document.addEventListener(type, event => {
+          window.startClickEvents.push({ type, target: event.target.className, startHidden: document.querySelector(".playback-start")?.hidden, contexts: window.testContexts.map(context => context.state) });
+        }, true);
+      });
+      const original = page;
+      page = await guest.newPage();
+      page.on("pageerror", error => errors.push({ url: page.url(), error: error.stack }));
+      try {
+        await page.goto(`${base}${publicLink}${kiosk ? "&kiosk" : ""}`);
+        await page.locator(".demo-status").filter({ hasText: "Buffered" }).waitFor({ state: "attached" });
+        await page.locator(".playback-start").waitFor({ timeout: 5000 });
+        await page.locator(".playback-start").click({ delay });
+        await page.waitForFunction(() => document.querySelector("#timecontrols-play")?.getAttribute("aria-label") === "Pause playback" && Number(document.querySelector("#timecontrols-seek")?.value) > 0.5, null, { timeout: 5000 });
+        assert.equal(await page.locator(".playback-start").isVisible(), false);
+        if (kiosk) assert.equal(await page.locator("#canvas").evaluate(canvas => getComputedStyle(canvas).backgroundImage), "none");
+        check(`One ${delay ? "held" : "fast"} start click starts ${kiosk ? "kiosk" : "normal"} demo playback`);
+      } catch (error) {
+        console.log(JSON.stringify(await page.evaluate(() => ({ events: window.startClickEvents, play: document.querySelector("#timecontrols-play")?.getAttribute("aria-label"), time: document.querySelector("#timecontrols-seek")?.value, startHidden: document.querySelector(".playback-start")?.hidden, contexts: window.testContexts.map(context => context.state) })), null, 2));
+        throw error;
+      } finally { await page.close(); page = original; }
+    }
+  });
+
   await scenario("sharing-and-public-demo", async () => {
     const demo = await makeDemo("sharing", [item(uniformSketch.id, 1), item(blueSketch.id, 1)]);
     await json(`/api/demos/${demo.id}`, "PATCH", { editableBy: "everyone" });
@@ -844,7 +886,10 @@ try {
     const token = new URL(publicLink, base).searchParams.get("public");
     check("Public demo link uses the shared short-URL design", publicLink.startsWith(`/demo/${demo.shortId}?public=`) && token.length === 64);
     await button("COPY PUBLIC LINK").click();
-    check("Public link copies correctly", await page.evaluate(() => navigator.clipboard.readText()) === `${base}${publicLink}`);
+    const copiedPublicLink = new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    assert.equal(copiedPublicLink.searchParams.has("kiosk"), true);
+    copiedPublicLink.searchParams.delete("kiosk");
+    check("Public demo links copy with kiosk mode", copiedPublicLink.toString() === `${base}${publicLink}`);
     check("Creating a public link again preserves the existing token", (await json(`/api/demos/${demo.id}/public-link`, "POST")).publicLink === publicLink);
     await screenshot("demo-sharing-settings");
     const guest = await browser.newContext({ viewport: { width: 1440, height: 1000 } });

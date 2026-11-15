@@ -8,7 +8,7 @@ import defaultTweaks from "./assets/default/tweaks.json";
 import { makeZip } from "../zip";
 import { galleryExportHtml, createSketchExporter } from "../exportHtml";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
-import { closePopupOnBackdrop } from "./popup";
+import { closePopupOnBackdrop, confirmPopup } from "./popup";
 import browseSidesFrag from "../shaders/browse_sides.frag?raw";
 
 function initBrowseSides(): void {
@@ -462,6 +462,40 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   edit.append(icon, owned ? "EDIT DEMO" : "SHOW IN EDITOR");
   edit.onclick = () => { window.location.href = href; };
   headerActions.append(edit);
+  if (owned) {
+    let publicLink: string | null = null;
+    const share = document.createElement("button");
+    share.type = "button";
+    share.textContent = "MAKE PUBLIC LINK";
+    share.disabled = true;
+    const updateShareLabel = () => { share.textContent = publicLink ? "COPY PUBLIC LINK" : "MAKE PUBLIC LINK"; };
+    void Online.loadDemo(demoId).then(demo => {
+      publicLink = demo.publicLink ?? null;
+      updateShareLabel();
+      share.disabled = false;
+    }).catch(cause => { share.title = cause instanceof Error ? cause.message : String(cause); });
+    share.onclick = async () => {
+      share.disabled = true;
+      try {
+        if (!publicLink) {
+          if (!await confirmPopup("Make public link", "Anyone with the link can view. This will be visible to the internet. Continue?", "Make public link")) return;
+          publicLink = await Online.createPublicLink(demoId, "demo");
+          updateShareLabel();
+        } else {
+          const url = new URL(publicLink, location.origin);
+          url.searchParams.set("kiosk", "");
+          await navigator.clipboard.writeText(url.toString());
+          share.textContent = "LINK COPIED";
+          window.setTimeout(updateShareLabel, 1800);
+        }
+      } catch (cause) {
+        share.title = cause instanceof Error ? cause.message : String(cause);
+        share.textContent = publicLink ? "COPY FAILED" : "CREATE FAILED";
+        window.setTimeout(updateShareLabel, 1800);
+      } finally { share.disabled = false; }
+    };
+    headerActions.append(share);
+  }
   headerActions.append(close);
   const header = document.createElement("div");
   header.className = "popup-header";

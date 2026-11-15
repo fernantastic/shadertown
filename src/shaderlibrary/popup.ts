@@ -7,10 +7,35 @@ export function closePopupOnBackdrop(dialog: HTMLDialogElement): void {
 }
 
 export function confirmPopup(title: string, message: string, confirmLabel: string): Promise<boolean> {
-  const dialog = document.getElementById("unsaved-changes-popup") as HTMLDialogElement;
-  if (dialog.open) return Promise.resolve(false);
-  const heading = dialog.querySelector("h2")!;
-  const description = dialog.querySelector("p")!;
+  let dialog = document.getElementById("unsaved-changes-popup") as HTMLDialogElement | null;
+  const temporary = !dialog;
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "unsaved-changes-popup";
+    dialog.className = "popup";
+    dialog.setAttribute("aria-labelledby", "unsaved-changes-title");
+    const heading = document.createElement("h2");
+    heading.id = "unsaved-changes-title";
+    const description = document.createElement("p");
+    const status = document.createElement("p");
+    status.id = "unsaved-changes-status";
+    status.hidden = true;
+    const actions = document.createElement("div");
+    actions.className = "popup-actions";
+    for (const name of ["keep", "save", "discard"]) {
+      const button = document.createElement("button");
+      button.id = `unsaved-changes-${name}`;
+      button.type = "button";
+      if (name === "save") button.className = "button-accent";
+      actions.append(button);
+    }
+    dialog.append(heading, description, status, actions);
+    document.body.append(dialog);
+  }
+  const popup = dialog;
+  if (popup.open) return Promise.resolve(false);
+  const heading = popup.querySelector("h2")!;
+  const description = popup.querySelector("p")!;
   const keep = document.getElementById("unsaved-changes-keep") as HTMLButtonElement;
   const confirm = document.getElementById("unsaved-changes-save") as HTMLButtonElement;
   const discard = document.getElementById("unsaved-changes-discard") as HTMLButtonElement;
@@ -26,12 +51,12 @@ export function confirmPopup(title: string, message: string, confirmLabel: strin
   confirm.textContent = confirmLabel;
   for (const button of [keep, confirm]) { button.hidden = false; button.disabled = false; }
   discard.hidden = true;
-  dialog.returnValue = "";
-  keep.onclick = () => dialog.close("cancel");
-  confirm.onclick = () => dialog.close("confirm");
+  popup.returnValue = "";
+  keep.onclick = () => popup.close("cancel");
+  confirm.onclick = () => popup.close("confirm");
   return new Promise(resolve => {
-    dialog.addEventListener("close", () => {
-      const confirmed = dialog.returnValue === "confirm";
+    popup.addEventListener("close", () => {
+      const confirmed = popup.returnValue === "confirm";
       heading.textContent = originalTitle;
       description.textContent = originalMessage;
       status.hidden = originalStatusHidden;
@@ -41,8 +66,9 @@ export function confirmPopup(title: string, message: string, confirmLabel: strin
         button.disabled = disabled;
         button.onclick = onclick;
       }
+      if (temporary) popup.remove();
       resolve(confirmed);
     }, { once: true });
-    dialog.showModal();
+    popup.showModal();
   });
 }

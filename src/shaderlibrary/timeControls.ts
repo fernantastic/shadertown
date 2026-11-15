@@ -1,3 +1,5 @@
+import { resumeAudioSources } from "./utils/audioTextures";
+
 interface TimeControls {
   icons?: boolean;
   audioKey?(): string | null;
@@ -35,6 +37,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
   let dragging = false;
   let audioKey: string | null = null;
   let waitingForStart = false;
+  let waitingForInteraction = false;
   const start = document.createElement("button");
   start.type = "button";
   start.className = "playback-start";
@@ -47,7 +50,10 @@ export function setupTimeControls(controls: TimeControls): () => void {
   start.setAttribute("aria-label", "Start playback");
   start.hidden = true;
   if (controls.audioKey) document.getElementById("canvas")?.parentElement?.append(start);
-  start.addEventListener("click", () => { if (!controls.playing()) controls.togglePlaying(); });
+  start.addEventListener("click", async () => {
+    await resumeAudioSources();
+    if (!controls.playing()) controls.togglePlaying();
+  });
   restart.addEventListener("click", () => controls.seek(0));
   play.addEventListener("click", controls.togglePlaying);
   fullscreen.addEventListener("click", controls.toggleFullscreen);
@@ -108,7 +114,10 @@ export function setupTimeControls(controls: TimeControls): () => void {
     const status = controls.status?.() ?? "";
     const buffering = /^(Loading|Buffering)/.test(status);
     const needsInteraction = status === "Tap to enable audio";
-    start.hidden = !(needsInteraction || nextAudioKey && waitingForStart);
+    if (audioChanged) waitingForInteraction = false;
+    if (needsInteraction && !controls.playing()) waitingForInteraction = true;
+    if (controls.playing()) waitingForInteraction = false;
+    start.hidden = !(needsInteraction || waitingForInteraction || nextAudioKey && waitingForStart);
     const duration = controls.duration();
     const time = Math.max(0, controls.time());
     seek.max = String(duration);

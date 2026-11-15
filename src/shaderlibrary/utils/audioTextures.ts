@@ -49,8 +49,8 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     return sources.get(uniformName)?.loaded ?? false;
   }
 
-  const resumeAudioSources = () => {
-    for (const source of allSources) source.resumeFromInteraction();
+  const resumeAudioSources = async (): Promise<void> => {
+    await Promise.all([...allSources].map(source => source.resumeFromInteraction()));
   };
 
   for (const event of ["pointerdown", "keydown", "touchend"]) {
@@ -140,10 +140,13 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       this.context = null;
     }
 
-    resume(): void {
-      if (!this.context || document.hidden) return;
-      if (this.context.state === "running") this.service();
-      else void this.context.resume().then(() => this.service()).catch(() => {});
+    resume(): Promise<void> {
+      if (!this.context || document.hidden) return Promise.resolve();
+      if (this.context.state === "running") {
+        this.service();
+        return Promise.resolve();
+      }
+      return this.context.resume().then(() => this.service()).catch(() => {});
     }
 
     private files(): AudioTextureSource[] {
@@ -480,9 +483,9 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       return this.analysisError && (this.windowTime !== this.position() || this.windowLoop !== (this.key !== "microphone" && this.settings.loop));
     }
 
-    resumeFromInteraction(): void {
-      if (!this.enabled || this.disposed) return;
-      this.transport.resume();
+    resumeFromInteraction(): Promise<void> {
+      if (!this.enabled || this.disposed) return Promise.resolve();
+      return this.transport.resume();
     }
 
     start(): Promise<void> {
@@ -866,9 +869,9 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
   }
 
-  return { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate };
+  return { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources };
 }
 
 const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader);
-export const { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate } = runtime;
+export const { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources } = runtime;
 export type AudioTextureSource = InstanceType<typeof runtime.AudioTextureSource>;

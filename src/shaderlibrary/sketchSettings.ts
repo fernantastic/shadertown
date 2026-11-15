@@ -238,7 +238,9 @@ export function createSketchMetadataSettings(
         controls.appendChild(makePublic);
         return;
       }
-      const link = new URL(metadata.publicLink, window.location.origin).toString();
+      const publicUrl = new URL(metadata.publicLink, window.location.origin);
+      if (metadata.kind === "demo") publicUrl.searchParams.set("kiosk", "");
+      const link = publicUrl.toString();
       const copy = document.createElement("button");
       copy.type = "button";
       copy.className = "code-sketch-save";
