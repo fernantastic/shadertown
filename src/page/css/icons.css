@@ -2044,3 +2044,9 @@ span[data-icon="keyframe"] {
     mask: url("/icons/keyframe.svg") center / contain no-repeat;
     -webkit-mask: url("/icons/keyframe.svg") center / contain no-repeat;
 }
+
+:is(#dev-panel .gui_root, .shared-audio-control) .audio_picker .texture_actions .icon,
+.shared-audio-control .texture_actions .icon {
+    width: 1lh;
+    height: 1lh;
+}

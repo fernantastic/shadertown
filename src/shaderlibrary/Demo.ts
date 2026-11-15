@@ -6,6 +6,7 @@ import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow } from "./revisionView";
 import { audioSettings } from "./utils/audioTextures";
 import { createAudioSelector } from "./utils/audioSelector";
+import { audioSourceUrl } from "./utils/audioSourceUrl";
 import { demoFade } from "./demoFades";
 import { DemoEditing, demoDraft } from "./demoEditing";
 import { readDemoFile, writeDemoFile } from "./demoFile";
@@ -811,7 +812,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     label.append("Duration (s) ", input);
     return label;
   }
-  function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void, adding = false) {
+  function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void, adding = false, chooseSource?: () => void) {
     const heading = document.createElement("h2");
     heading.textContent = "Audio Clip";
     heading.hidden = adding;
@@ -827,10 +828,30 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       allowMicrophone: false,
       advancedBeatSettings: true,
       hideSummary: true,
-      sourceHeading: adding ? undefined : "Source",
       showSourceStatus: !adding,
       defaultSource: "url",
     });
+
+    if (!adding) {
+      const sourceHeading = document.createElement("h3");
+      sourceHeading.textContent = "Source";
+      const sourceName = document.createElement("p");
+      const settings = read();
+      const source = settings?.source ?? "";
+      let filename = source.split("/").pop()?.split(/[?#]/)[0] || source;
+      try { filename = decodeURIComponent(filename); } catch {}
+      const name = settings?.libraryItem || filename;
+      const shortName = name.length > 25 ? `${name.slice(0, 24)}…` : name;
+      sourceName.textContent = `Source (${settings?.libraryItem ? "Library" : "via URL"}): ${shortName}`;
+      sourceName.title = name;
+      const selectSource = document.createElement("button");
+      selectSource.type = "button";
+      selectSource.className = "demo-select-audio-source";
+      selectSource.textContent = "Choose another sound file";
+      selectSource.disabled = !demo.editable;
+      selectSource.onclick = () => chooseSource?.();
+      selector.element.querySelector(".texture_browser")?.replaceWith(sourceHeading, sourceName, selectSource);
+    }
 
     const audioSettingsHeading = document.createElement("h3");
     audioSettingsHeading.textContent = "Settings";
@@ -894,15 +915,15 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     return { element: [heading, selector.element, separator, remove], selector, action: remove };
 
   }
-  function addAudioClip(index: number) {
-    if (!demo.editable || loading || preparing || exporting || readAudio(index)) return;
+  function addAudioClip(index: number, replacing = false) {
+    if (!demo.editable || loading || preparing || exporting || (replacing ? !readAudio(index) : readAudio(index))) return;
     stop();
     const dialog = document.createElement("dialog");
     dialog.className = "popup demo-audio-picker";
     const close = document.createElement("button");
     close.textContent = "Close";
     close.onclick = () => dialog.close();
-    let draft: DemoAudioSettings | null = { ...audioSettings(null), duration: null, fadeInOut: true, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
+    let draft: DemoAudioSettings | null = replacing ? { ...readAudio(index)! } : { ...audioSettings(null), volume: 0.85, duration: null, fadeInOut: true, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
     let validation: AbortController | null = null;
     const sourceStatus = document.createElement("p");
     sourceStatus.className = "audio-source-status";
@@ -917,16 +938,18 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       sourceStatus.textContent = "Validating...";
       controls.action.disabled = true;
       try {
-        const url = new URL(source, location.href);
-        const target = /^https?:$/.test(url.protocol) && url.origin !== location.origin ? `/api/texture-source?url=${encodeURIComponent(source)}` : source;
+        const resolvedSource = audioSourceUrl(source);
+        const url = new URL(resolvedSource, location.href);
+        const target = /^https?:$/.test(url.protocol) && url.origin !== location.origin ? `/api/texture-source?url=${encodeURIComponent(resolvedSource)}` : resolvedSource;
         let response: Response | undefined;
-        try { response = await fetch(source, { method: "HEAD", signal: controller.signal }); } catch {}
-        if ((!response || !response.ok) && target !== source && !controller.signal.aborted) response = await fetch(target, { method: "HEAD", signal: controller.signal });
+        try { response = await fetch(resolvedSource, { method: "HEAD", signal: controller.signal }); } catch {}
+        if ((!response || !response.ok) && target !== resolvedSource && !controller.signal.aborted) response = await fetch(target, { method: "HEAD", signal: controller.signal });
         if (!response?.ok) throw new Error("The audio URL could not be reached.");
         const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
         if (type && !type.startsWith("audio/") && !["application/octet-stream", "video/mp4", "application/ogg"].includes(type)) throw new Error("The URL does not point to audio.");
-        if (controller.signal.aborted || !dialog.open || !demo.editable || readAudio(index) || draft?.source !== source) return;
-        writeAudio(draft, index);
+        if (controller.signal.aborted || !dialog.open || !demo.editable || (replacing ? !readAudio(index) : readAudio(index)) || draft?.source !== source) return;
+        writeAudio(replacing ? { ...readAudio(index)!, source, libraryItem: draft?.libraryItem } : draft, index);
+        sidebarSelectionKey = "";
         markDirty();
         dialog.close();
         openAudioClip(index);
@@ -938,7 +961,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     };
     const controls = audioClipControls(`demo_audio_picker_${randomUUID()}`, () => draft, settings => { draft = settings; }, () => { void validate(); }, true);
     controls.selector.element.querySelectorAll<HTMLElement>(".texture_source_prompt").forEach(element => { element.hidden = true; });
-    controls.action.textContent = "Add Audio";
+    controls.action.textContent = replacing ? "Select Audio Source" : "Add Audio";
     controls.action.disabled = true;
     controls.action.onclick = () => { void validate(); };
     const header = document.createElement("div");
@@ -982,10 +1005,10 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       selectionDetails.hidden = false;
       selectionDetails.classList.remove("demo-sketch-selected");
       const index = selectedAudio;
-      const signature = `audio:${index}:${readAudio(index)?.source ?? ""}:${readAudio(index) !== null}`;
+      const signature = `audio:${index}:${readAudio(index)?.source ?? ""}:${readAudio(index)?.libraryItem ?? ""}:${readAudio(index) !== null}`;
       if (sidebarSelectionKey === signature) { audioSelector?.update(); return; }
       sidebarSelectionKey = signature;
-      const controls = audioClipControls(demoAudio[index].uniformName, () => readAudio(index), settings => writeAudio(settings, index), markDirty);
+      const controls = audioClipControls(demoAudio[index].uniformName, () => readAudio(index), settings => writeAudio(settings, index), markDirty, false, () => addAudioClip(index, true));
       audioSelector = controls.selector;
       selectionDetails.replaceChildren(...controls.element);
       return;

@@ -1,3 +1,4 @@
+import { audioSourceUrl } from "./shaderlibrary/utils/audioSourceUrl";
 import viewerIcons from "./page/css/icons.css?raw";
 import { createAudioRuntime, audioSettings } from "./shaderlibrary/utils/audioTextures";
 import { createAudioWindow } from "./shaderlibrary/utils/audioWindow";
@@ -195,6 +196,7 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
     for (const texture of new UniformParser(expandIncludes(shader)).textures) {
       if (texture.name.startsWith("u_audio_")) {
         const audio = audioSettings(saved[texture.name]);
+        audio.source = audioSourceUrl(audio.source);
         if (/^(data:|blob:)/i.test(audio.source)) {
           const response = await fetch(audio.source);
           if (!response.ok) throw new Error(`Unable to export audio ${texture.name}`);

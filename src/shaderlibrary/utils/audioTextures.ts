@@ -4,6 +4,7 @@ import { AudioReader, type AudioChunk } from "./audioReader";
 
 export interface AudioSettings {
   source: string;
+  libraryItem?: string;
   volume: number;
   bpm: number;
   bpm_samples_delay: number;
@@ -15,7 +16,8 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     const data = value && typeof value === "object" ? value as Partial<AudioSettings> : {};
     return {
       source: typeof value === "string" ? value : typeof data.source === "string" ? data.source : "",
-      volume: typeof data.volume === "number" && Number.isFinite(data.volume) ? Math.min(1, Math.max(0, data.volume)) : 1,
+      ...(typeof data.libraryItem === "string" && data.libraryItem && data.source && data.source !== "microphone" ? { libraryItem: data.libraryItem } : {}),
+      volume: typeof data.volume === "number" && Number.isFinite(data.volume) ? Math.min(1, Math.max(0, data.volume)) : 0.85,
       bpm: typeof data.bpm === "number" && Number.isFinite(data.bpm) ? Math.min(1000, Math.max(1, data.bpm)) : 120,
       bpm_samples_delay: typeof data.bpm_samples_delay === "number" && Number.isFinite(data.bpm_samples_delay) ? Math.max(0, Math.round(data.bpm_samples_delay)) : 0,
       loop: data.loop !== false,

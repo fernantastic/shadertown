@@ -2402,6 +2402,14 @@ body.online-readonly #code-save-sketch {
     height: 100%;
 }
 
+#dev-panel .gui_root .shared-audio-selector,
+.shared-audio-control {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
 .shared-audio-control,
 .shared-audio-control .texture_controls,
 .shared-audio-control .texture_browser,
@@ -2419,7 +2427,34 @@ body.online-readonly #code-save-sketch {
 .shared-audio-control .texture_url_controls {
     display: flex;
     align-items: center;
+    flex-wrap: nowrap;
+    width: 100%;
+    min-width: 0;
     gap: var(--control-margin);
+}
+
+#dev-panel .gui_root .shared-audio-control,
+#dev-panel .gui_root .shared-audio-control .texture_controls,
+#dev-panel .gui_root .shared-audio-control .texture_browser {
+    align-items: stretch;
+}
+
+.shared-audio-control .texture_url_controls > button {
+    flex: none;
+    width: auto;
+}
+
+.shared-audio-control .texture_recent_list,
+.shared-audio-control .audio-library {
+    width: 100%;
+    min-width: 0;
+}
+
+.shared-audio-control .texture_recent_row {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
 }
 
 .shared-audio-control .texture_controls,
@@ -2429,6 +2464,7 @@ body.online-readonly #code-save-sketch {
 }
 
 .shared-audio-control .texture_name {
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2743,7 +2779,7 @@ body.kiosk #kiosk-fullscreen {
 }
 
 .demo-audio-picker {
-    width: var(--code-width);
+    width: calc(var(--code-width) * var(--demo-audio-picker-scale));
     max-width: 90vw;
     max-height: 90vh;
     overflow-y: auto;
@@ -2818,7 +2854,8 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     justify-content: flex-end;
 }
 
-.shared-audio-control .audio-library {
+.shared-audio-control .audio-library,
+.shared-audio-control .texture_recent_list {
     display: flex;
     flex-direction: column;
     max-height: var(--audio-library-height);
@@ -2827,6 +2864,7 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
 }
 
 .shared-audio-control .audio-library-row {
+    width: 100%;
     display: flex;
     align-items: center;
     flex: none;
@@ -2848,7 +2886,35 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     height: var(--audio-library-row-height);
 }
 
-.shared-audio-control .audio-library-row > .audio-library-play {
+.shared-audio-control .audio-library-row > .audio-library-play,
+.shared-audio-control .audio-library-row > .audio-library-remove {
     width: var(--audio-library-row-height);
     padding: 0;
+}
+
+.demo-select-audio-source {
+    width: 100%;
+    margin-inline: 0;
+    padding-block: var(--page-padding);
+}
+
+.demo-audio-picker > .shared-audio-control {
+    padding: var(--component-padding);
+    margin-block: var(--page-padding);
+}
+
+.demo-audio-picker .texture_browser,
+.demo-audio-picker .texture_source_header,
+.demo-audio-picker .texture_url_area,
+.demo-audio-picker .texture_url_controls,
+.demo-audio-picker .audio-library,
+.demo-audio-picker .texture_recent_list,
+.demo-audio-picker .audio-library-row {
+    gap: var(--control-padding);
+}
+
+.demo-audio-picker .audio-library,
+.demo-audio-picker .texture_recent_list {
+    max-height: calc(var(--audio-library-height) * var(--demo-audio-picker-scale));
+    padding: var(--component-padding);
 }

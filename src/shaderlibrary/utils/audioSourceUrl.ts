@@ -1,3 +1,7 @@
 export function audioSourceUrl(source: string): string {
-  return source.replace(/^(https?:\/\/)drive\.google\.com\/file\/d\/([^/?#]+).*$/i, "$1drive.google.com/uc?export=download&id=$2");
+  if (!/^https?:\/\/drive\.google\.com\//i.test(source)) return source;
+  const url = new URL(source);
+  const id = url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]+)/)?.[1]
+    ?? (url.pathname === "/uc" ? url.searchParams.get("id") : null);
+  return id ? new URL(`/api/audio-source?id=${encodeURIComponent(id)}`, location.origin).href : source;
 }

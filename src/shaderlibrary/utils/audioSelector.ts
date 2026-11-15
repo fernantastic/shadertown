@@ -1,4 +1,5 @@
-import { createAudioLibrary } from "./audioLibrary";
+import { createIcon } from "../thirdparty/tweaks/tweaks/icons.js";
+import { createAudioLibrary, createAudioLibraryRow, audioLibraryEntryName } from "./audioLibrary";
 import { activateAudioSource, audioSettings, audioSourceStatus, audioSourceLoaded, type AudioSettings } from "./audioTextures";
 import { createAudioSettingsFields, openAudioSettingsPopup } from "./audioSettingsPopup";
 import { getTextureUrlFailure, requestTextureUrlRefresh, setTextureUrlFailure } from "./textures";
@@ -27,9 +28,10 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   let options = initial;
   let open = initial.expanded ?? false;
   let source = options.read().source;
-  let recentOpen = false;
-  const sourceTab = (source: string) => source === "microphone" && options.allowMicrophone !== false ? "microphone" : "url";
-  let tab = source ? sourceTab(source) : initial.defaultSource ?? "library";
+  let libraryItem = options.read().libraryItem;
+  let recentOpen = true;
+  const sourceTab = (settings: AudioSettings) => settings.source === "microphone" && options.allowMicrophone !== false ? "microphone" : settings.libraryItem ? "library" : "url";
+  let tab = source ? sourceTab(options.read()) : initial.defaultSource ?? "library";
   const element = document.createElement("div");
   element.className = "texture_picker audio_picker shared-audio-control";
   const button = (text: string, action: () => void) => {
@@ -44,9 +46,14 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   const name = document.createElement("span");
   name.className = "texture_name";
   const toggleSource = () => { if (options.collapsible === false) return; open = !open; update(); };
-  const menu = button("☰", toggleSource);
+  const menu = button("", toggleSource);
+  menu.append(createIcon("menu"));
   menu.setAttribute("aria-label", "Choose audio source");
-  const settings = button("⚙", () => openAudioSettingsPopup(options.uniformName, () => options.read(), commit));
+  const settings = button("", () => openAudioSettingsPopup(options.uniformName, () => options.read(), commit));
+  const settingsIcon = document.createElement("span");
+  settingsIcon.className = "icon";
+  settingsIcon.dataset.icon = "symbol gear settings preferences";
+  settings.append(settingsIcon);
   settings.setAttribute("aria-label", "Audio settings");
   const waveform = document.createElement("span");
   waveform.className = "icon";
@@ -79,7 +86,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     if (key === "microphone" && initial.allowMicrophone === false) continue;
     const control = button(caption, () => {
       tab = key;
-      if (key === "microphone") commit({ ...options.read(), source: key });
+      if (key === "microphone") commit({ ...options.read(), source: key, libraryItem: undefined });
       update();
       if (key === "url") { url.focus(); url.select(); }
     });
@@ -108,7 +115,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     if (refresh) requestTextureUrlRefresh(options.uniformName);
     setTextureUrlFailure(options.uniformName);
     recentAudioUrls.remember(next);
-    commit({ ...options.read(), source: next });
+    commit({ ...options.read(), source: next, libraryItem: undefined });
   };
   url.onkeydown = event => {
     if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); commitUrl(); }
@@ -119,10 +126,9 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   recentList.className = "col texture_recent_list";
   urlControls.append(url, button("load", () => commitUrl(true)), recent);
   urlArea.append(urlControls, recentList);
-  const audioLibrary = createAudioLibrary(source => {
-    recentAudioUrls.remember(source);
+  const audioLibrary = createAudioLibrary(entry => {
     setTextureUrlFailure(options.uniformName);
-    commit({ ...options.read(), source });
+    commit({ ...options.read(), source: entry.url, libraryItem: entry.name });
   }, () => !!options.disabled);
   const library = audioLibrary.element;
   const microphone = button("Ask for microphone", () => activateAudioSource(options.uniformName));
@@ -159,12 +165,14 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     options = next;
     const current = audioSettings(options.read());
     label.textContent = options.label ?? options.uniformName;
-    if (current.source !== source) {
+    if (current.source !== source || current.libraryItem !== libraryItem) {
       source = current.source;
-      tab = sourceTab(source);
-      if (source && source !== "microphone") url.value = source;
-    } else if (!url.value && source !== "microphone") url.value = source;
-    name.textContent = source === "microphone" ? "Microphone" : source.split("/").pop()?.split("?")[0] || "audio";
+      libraryItem = current.libraryItem;
+      tab = sourceTab(current);
+      if (source && source !== "microphone" && !libraryItem) url.value = source;
+    } else if (!url.value && source !== "microphone" && !libraryItem) url.value = source;
+    name.textContent = source === "microphone" ? "Microphone" : libraryItem || source.split("/").pop()?.split("?")[0] || "audio";
+    name.title = name.textContent;
     browser.hidden = options.collapsible !== false && !open;
     menu.hidden = options.collapsible === false;
     actions.hidden = options.collapsible === false && !!options.inlineSettings;
@@ -187,18 +195,12 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
         recentList.append(empty);
       }
       for (const savedUrl of recentAudioUrls.get()) {
-        const row = document.createElement("div");
-        row.className = "row texture_recent_row";
-        const choice = button("", () => { url.value = savedUrl; recentOpen = false; commitUrl(source === savedUrl); });
-        choice.classList.add("texture_recent_choice");
-        choice.title = savedUrl;
-        const caption = document.createElement("span");
-        caption.textContent = savedUrl.split("/").pop()?.split(/[?#]/)[0] || savedUrl;
-        choice.append(caption);
-        const remove = button("×", () => { recentAudioUrls.forget(savedUrl); update(); });
-        remove.setAttribute("aria-label", `Forget ${savedUrl}`);
-        row.append(choice, remove);
-        recentList.append(row);
+        const name = audioLibraryEntryName(savedUrl);
+        recentList.append(createAudioLibraryRow({ name, url: savedUrl }, selectedUrl => {
+          url.value = selectedUrl;
+          recentOpen = false;
+          commitUrl(source === selectedUrl);
+        }, () => !!options.disabled, () => { recentAudioUrls.forget(savedUrl); update(); }));
       }
     }
     for (const control of element.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")) control.disabled = !!options.disabled;

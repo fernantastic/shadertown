@@ -75,8 +75,9 @@ main.docs-page {
     --control-padding: 0.3rem 0.55rem;
     --margin: 2px;
     --control-margin: var(--margin);
-    --audio-library-height: 12lh;
+    --audio-library-height: 9.6lh;
     --audio-library-row-height: 1.5lh;
+    --demo-audio-picker-scale: 1.4;
     --component-padding: var(--control-padding);
     --radius: 0;
     --header-height: 1.6rem;

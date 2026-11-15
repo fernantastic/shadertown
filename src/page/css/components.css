@@ -34,8 +34,12 @@
     border: var(--gui-gap-x) solid transparent;
 }
 
-#dev-panel .gui_root .texture_picker:has(> .texture_browser) {
+#dev-panel .gui_root .texture_picker:not(.audio_picker):has(> .texture_browser) {
     border-color: var(--accent-color);
+}
+
+#dev-panel .gui_root .audio_picker:has(> .texture_browser:not([hidden])) {
+    border-color: currentColor;
 }
 
 #dev-panel .gui_root .texture_picker > .texture_value {
@@ -190,7 +194,7 @@
     min-height: 3lh;
 }
 
-:is(#dev-panel .gui_root, .shared-audio-control) .texture_recent_list {
+#dev-panel .gui_root .texture_recent_list:not(.shared-audio-control *) {
     height: 5lh;
     overflow-y: auto;
 }
@@ -2757,4 +2761,14 @@ body.demo-editor #dev-panel .demo-keyframe-reminder > span {
 
 body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     display: none;
+}
+
+:is(#dev-panel .gui_root, .shared-audio-control) .texture_source_button[aria-pressed="true"] {
+    outline: var(--control-margin) solid var(--accent-color);
+    outline-offset: calc(0px - var(--control-margin));
+}
+
+#dev-panel .gui_root .audio_picker > .texture_value > .texture_preview {
+    border: 0;
+    outline: none;
 }
