@@ -49,7 +49,13 @@ export function setupTimeControls(controls: TimeControls): () => void {
   start.append(startIcon, startText);
   start.setAttribute("aria-label", "Start playback");
   start.hidden = true;
-  if (controls.audioKey) document.getElementById("canvas")?.parentElement?.append(start);
+  const enableAudio = document.createElement("button");
+  enableAudio.type = "button";
+  enableAudio.className = "playback-start playback-enable-audio";
+  enableAudio.textContent = "Click needed to enable audio";
+  enableAudio.hidden = true;
+  if (controls.audioKey) document.getElementById("canvas")?.parentElement?.append(start, enableAudio);
+  enableAudio.addEventListener("click", () => { void resumeAudioSources(); });
   start.addEventListener("click", async () => {
     await resumeAudioSources();
     if (!controls.playing()) controls.togglePlaying();
@@ -117,7 +123,9 @@ export function setupTimeControls(controls: TimeControls): () => void {
     if (audioChanged) waitingForInteraction = false;
     if (needsInteraction && !controls.playing()) waitingForInteraction = true;
     if (controls.playing()) waitingForInteraction = false;
-    start.hidden = !(needsInteraction || waitingForInteraction || nextAudioKey && waitingForStart);
+    const demoEditor = document.body.classList.contains("demo-editor") && !document.body.classList.contains("demo-viewer") && !document.body.classList.contains("kiosk");
+    enableAudio.hidden = !demoEditor || !needsInteraction;
+    start.hidden = demoEditor || !(needsInteraction || waitingForInteraction || nextAudioKey && waitingForStart);
     const duration = controls.duration();
     const time = Math.max(0, controls.time());
     seek.max = String(duration);

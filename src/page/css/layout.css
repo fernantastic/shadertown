@@ -2732,6 +2732,11 @@ body.kiosk #kiosk-fullscreen {
     margin: 0;
 }
 
+.playback-start.playback-enable-audio {
+    justify-content: flex-end;
+    padding: var(--page-padding);
+}
+
 .playback-start-icon {
     display: grid;
     place-items: center;

@@ -355,6 +355,7 @@ function renderDemoKeyframes(tweaks: Tweaking): void {
       icon.dataset.icon = "keyframe";
       button.append(icon);
       button.onpointerenter = () => GUI.requestRender();
+      button.onpointerleave = () => GUI.requestRender();
       button.onfocus = () => GUI.requestRender();
       button.onblur = () => GUI.requestRender();
       label.onpointerleave = () => GUI.requestRender();
@@ -382,7 +383,7 @@ function renderDemoKeyframes(tweaks: Tweaking): void {
     let reminder = label.querySelector<HTMLButtonElement>(".demo-keyframe-reminder");
     const changed = controls.pending(key);
     const pending = controls.editable() && !controls.autoAdd && changed;
-    const hovered = button.matches(":hover, :focus-visible") || reminder?.matches(":hover, :focus-visible") || (reminder?.matches(":popover-open") && label.matches(":hover"));
+    const hovered = button.matches(":hover, :focus-visible") || reminder?.matches(":hover, :focus-visible");
     const visible = editable ? active || pending || !!hovered : active;
     if (visible && !reminder) {
       reminder = document.createElement("button");

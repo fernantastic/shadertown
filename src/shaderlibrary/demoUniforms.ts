@@ -97,17 +97,33 @@ export class DemoUniforms {
 
   pending(item: DemoItem | undefined, time: number, key: string): boolean {
     const frames = item?.keyframes?.[key] ?? [];
-    const onKeyframe = frames.some(frame => Math.abs(frame.time - time) < 0.0005);
     const equal = (a: unknown, b: unknown): boolean => {
       if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a), Math.abs(b));
       if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((value, index) => equal(value, b[index]));
       return a === b;
     };
-    return (this.userEdited.has(key) || onKeyframe) && !!frames.length && !equal(this.group.nameSpace[key]?.value, this.valueAt(item, time, key));
+    return this.userEdited.has(key) && !!frames.length && !equal(this.group.nameSpace[key]?.value, this.valueAt(item, time, key));
   }
 
   edited(key: string): void {
     if (this.baseline.has(key)) this.userEdited.add(key);
+  }
+
+  previewEdits(): DemoUniformEdit[] {
+    return [...this.userEdited].map(key => ({
+      key,
+      value: structuredClone(this.group.nameSpace[key].value) as DemoUniformValue,
+      baseline: structuredClone(this.baseline.get(key)!),
+    }));
+  }
+
+  restorePreview(edits: DemoUniformEdit[]): void {
+    for (const edit of edits) {
+      if (!this.baseline.has(edit.key)) continue;
+      this.group.nameSpace[edit.key].value = structuredClone(edit.value);
+      this.last.set(edit.key, structuredClone(edit.value));
+      this.userEdited.add(edit.key);
+    }
   }
 
   apply(item: DemoItem | undefined, time: number): void {

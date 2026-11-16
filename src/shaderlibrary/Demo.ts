@@ -25,6 +25,8 @@ import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sket
 import type { TweaksFile } from "./tweaking/utils";
 
 export interface PreparedDemo {
+  uniformPreview(): { index: number; time: number; edits: DemoUniformEdit[] } | null;
+  restoreUniformPreview(index: number, edits: DemoUniformEdit[]): void;
   update(sources: Array<Online.SketchPackage | null>, demo: Online.DemoRecord, progress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<void>;
   reset(): void;
   has(source: Online.SketchPackage | null): boolean;
@@ -218,12 +220,14 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const invalidDurations = new Map<string, string>();
   const invalidFades = new Map<string, string>();
   let saving = false;
+  let buffer: PreparedDemo | null = null;
   const editing = new DemoEditing(demo);
   const historySnapshot = () => ({
     draft: { ...demoDraft(demo), title: demo.title, note: demo.note, category: demo.category, className: demo.className },
     invalidDefaultDuration,
     invalidDurations: [...invalidDurations],
     invalidFades: [...invalidFades],
+    uniformPreview: buffer?.uniformPreview() ?? null,
   });
   const demoHistory = new DemoHistory(historySnapshot(), 200);
   let restoringHistory = false;
@@ -424,7 +428,6 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   let loading = false;
   let exporting = false;
   let preparing: AbortController | null = null;
-  let buffer: PreparedDemo | null = null;
   const loadedSketches = new Map<string, Online.SketchPackage | null>();
   let currentTime = 0;
   let playbackFrame = 0;
@@ -1517,7 +1520,6 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         frames.splice(existing, 1);
         if (!frames.length) {
           delete item.keyframes[edit.key];
-          (item.uniforms ??= {})[edit.key] = structuredClone(edit.value);
         }
         selectedKeyframe = null;
       } else {
@@ -1526,6 +1528,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         frames.sort((a, b) => a.time - b.time);
         selectedKeyframe = { itemId: item.id, key: edit.key, id: frame.id };
       }
+      buffer?.activate(index, Math.max(0, currentTime - offset), duration(item));
       markDirty();
     },
     recordUniforms: (index, edits, autoAdd = false) => {
@@ -1548,6 +1551,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         }
       }
       if (changed) markDirty();
+      else syncDirty();
     },
   });
 
@@ -1802,8 +1806,8 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       },
     });
   };
-  const restoreHistory = (redo: boolean) => {
-    if (!canEditLocally || preparing || timeline.interacting) return;
+  const restoreHistory = async (redo: boolean) => {
+    if (!canEditLocally || preparing || timeline.interacting || restoringHistory) return;
     host.flushUniforms();
     syncDirty();
     const snapshot = redo ? demoHistory.redo() : demoHistory.undo();
@@ -1826,7 +1830,12 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       if (sidebarMode === "demo") settings.click();
       syncDirty();
       renderSlots();
-      void seek(currentTime);
+      const preview = snapshot.uniformPreview;
+      const previewItem = preview ? demo.items[preview.index] : null;
+      const time = preview && previewItem ? demo.items.slice(0, preview.index).reduce((sum, item) => sum + duration(item), 0) + preview.time : currentTime;
+      await seek(time, preview && previewItem ? preview.index : undefined);
+      if (preview && previewItem) buffer?.restoreUniformPreview(preview.index, preview.edits);
+      GUI.requestRender();
     } finally { restoringHistory = false; }
   };
   function selectSketchAtTime(time: number) {
@@ -1882,11 +1891,11 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const navigateTimeline = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || timeline.interacting) return;
     const target = event.target;
-    if (target instanceof Element && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor, dialog")) return;
     const command = event.ctrlKey || event.metaKey;
+    if (target instanceof Element && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor, dialog") && !(command && event.key.toLowerCase() === "z" && target.closest("#dev-panel [data-tweak-key]"))) return;
     if (command && event.key.toLowerCase() === "z") {
       event.preventDefault(); event.stopPropagation();
-      restoreHistory(event.shiftKey);
+      void restoreHistory(event.shiftKey);
       return;
     }
     if (command && event.key.toLowerCase() === "a") {

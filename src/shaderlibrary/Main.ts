@@ -3153,7 +3153,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     time: () => demoPlayback?.time() ?? shaderCanvas.time,
     duration: () => demoPlayback?.duration() ?? preview?.length ?? shaderCanvas.playbackSettings.duration,
     playing: playbackPlaying,
-    status: () => demoPlayback?.status() || shaderCanvas.audioPlaybackStatus,
+    status: () => editingDemo && !document.body.classList.contains("demo-viewer") && !document.body.classList.contains("kiosk") ? demoPlayback?.status() ?? "" : demoPlayback?.status() || shaderCanvas.audioPlaybackStatus,
     seek: seekPlayback,
     togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
     fullscreen: isFullscreen,
@@ -4178,7 +4178,18 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               reset();
             }
           };
-          return { activate, dispose, update, reset, has, record };
+          const uniformPreview = () => {
+            const entry = entries[active];
+            const item = demoPlayback?.item(activeSlot);
+            const time = preview?.time ?? shaderCanvas.time;
+            const edits = entry?.uniforms.previewEdits().filter(edit => entry.uniforms.pending(item, demoPlayback?.keyframeTime(activeSlot, edit.key) ?? time, edit.key)) ?? [];
+            return edits.length ? { index: activeSlot, time, edits } : null;
+          };
+          const restoreUniformPreview = (index: number, edits: import("./demoUniforms").DemoUniformEdit[]) => {
+            if (index !== activeSlot) return;
+            entries[active]?.uniforms.restorePreview(edits);
+          };
+          return { activate, dispose, update, reset, has, record, uniformPreview, restoreUniformPreview };
         } catch (cause) {
           dispose();
           throw cause;

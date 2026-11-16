@@ -2509,6 +2509,12 @@ input[type="range"]::-moz-range-track {
     cursor: pointer;
 }
 
+.playback-start.playback-enable-audio {
+    --button-bright-background: transparent;
+    background: transparent;
+    font-size: calc(var(--playback-start-font-size) / 2);
+}
+
 .playback-start:hover:not(:disabled) {
     filter: none;
 }

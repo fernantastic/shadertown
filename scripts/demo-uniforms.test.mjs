@@ -58,3 +58,21 @@ test("integer uniforms round interpolated values and runtime controls are exclud
   group.nameSpace["Runtime / u_time"].value = 2;
   assert.deepEqual(uniforms.edits(), []);
 });
+
+test("pending keyframes require a user edit and reset when values are applied", () => {
+  const key = "Uniforms / u_amount";
+  const group = { nameSpace: { [key]: { value: 0 } } };
+  const uniforms = new DemoUniforms(group, { metas: [{ folder: "Uniforms", name: "u_amount", type: "float", components: 1 }] });
+  const item = { keyframes: { [key]: [frame(0, 0), frame(2, 1)] } };
+  uniforms.apply(item, 0.01);
+  assert.equal(uniforms.pending(item, 0, key), false);
+  group.nameSpace[key].value = 0.8;
+  assert.equal(uniforms.pending(item, 0, key), false);
+  uniforms.edited(key);
+  assert.equal(uniforms.pending(item, 0, key), true);
+  group.nameSpace[key].value = 0;
+  assert.equal(uniforms.pending(item, 0, key), false);
+  group.nameSpace[key].value = 0.8;
+  uniforms.apply(item, 2);
+  assert.equal(uniforms.pending(item, 2, key), false);
+});
