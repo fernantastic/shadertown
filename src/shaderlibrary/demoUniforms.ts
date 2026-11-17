@@ -1,4 +1,4 @@
-import type { DemoItem, DemoKeyframe, DemoUniformValue } from "../online";
+import type { DemoInterpolation, DemoItem, DemoKeyframe, DemoUniformValue } from "../online";
 import type { TweakGroup } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { UniformParser } from "./UniformParser";
 
@@ -22,6 +22,19 @@ export function demoKeyframeKeys(group: TweakGroup): ReadonlySet<string> | undef
   return keyframeKeys.get(group) ?? keyframeKeys.get(Object.getPrototypeOf(group));
 }
 
+export function demoInterpolation(interpolation: DemoInterpolation, t: number): number {
+  if (interpolation === "hold") return t < 1 ? 0 : 1;
+  if (interpolation === "ease-in") return t * t;
+  if (interpolation === "ease-out") return 1 - (1 - t) ** 2;
+  if (interpolation === "ease-in-out") return t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+  if (interpolation === "linear-with-easing") {
+    if (t < 0.05) return t * t / 0.095;
+    if (t > 0.95) return 1 - (1 - t) ** 2 / 0.095;
+    return (t - 0.025) / 0.95;
+  }
+  return t;
+}
+
 export function sampleDemoUniform(frames: DemoKeyframe[], time: number): DemoUniformValue | undefined {
   if (!frames.length) return undefined;
   const exact = frames.find(frame => Math.abs(frame.time - time) < 0.0005);
@@ -33,9 +46,7 @@ export function sampleDemoUniform(frames: DemoKeyframe[], time: number): DemoUni
     if (time >= right.time) { left = right; continue; }
     let t = (time - left.time) / (right.time - left.time);
     if (left.interpolation === "hold") return structuredClone(left.value);
-    if (left.interpolation === "ease-in") t *= t;
-    if (left.interpolation === "ease-out") t = 1 - (1 - t) ** 2;
-    if (left.interpolation === "ease-in-out") t = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+    t = demoInterpolation(left.interpolation, t);
     if (typeof left.value === "number" && typeof right.value === "number") return left.value + (right.value - left.value) * t;
     if (Array.isArray(left.value) && Array.isArray(right.value) && left.value.length === right.value.length) {
       const end = right.value;

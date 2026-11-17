@@ -2820,3 +2820,172 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     font-size: var(--font-size-large);
     padding: var(--font-size-small);
 }
+
+#code-sketch-view button.demo-interpolation-curve {
+    --button-bright-color: var(--accent-color);
+    --button-bright-background: var(--panel-color);
+    color: var(--accent-color) !important;
+    background: var(--panel-color) !important;
+    border-color: var(--accent-color) !important;
+}
+
+.demo-interpolation-curve path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: var(--demo-drop-outline-width);
+    vector-effect: non-scaling-stroke;
+}
+
+.demo-interpolation-control.is-endpoint {
+    opacity: var(--demo-interpolation-endpoint-opacity);
+}
+
+.demo-clip-fade-control.is-off {
+    opacity: var(--demo-clip-fade-control-opacity);
+}
+
+#code-sketch-view button.demo-interpolation-preset[aria-pressed="true"] {
+    color: var(--panel-color) !important;
+    background: var(--accent-color) !important;
+}
+
+.demo-interpolation-control.is-endpoint button:disabled {
+    opacity: 1;
+}
+
+#code-sketch-view .demo-interpolation-control.is-endpoint button.demo-interpolation-curve {
+    color: var(--demo-uniform-label-color) !important;
+    background: var(--panel-color) !important;
+    border-color: var(--demo-uniform-label-color) !important;
+}
+
+#code-sketch-view button.demo-interpolation-curve:hover:not(:disabled) {
+    filter: none;
+}
+
+.demo-interpolation-curve:hover:not(:disabled) path {
+    stroke-width: calc(var(--demo-drop-outline-width) * 2);
+}
+
+#code-sketch-view button.demo-clip-fade {
+    cursor: ew-resize;
+    touch-action: none;
+}
+
+#code-sketch-view button.demo-clip-fade[aria-pressed="false"] {
+    color: var(--demo-clip-fade-control-color) !important;
+    border-color: var(--demo-clip-fade-control-color) !important;
+}
+
+.demo-clip-fade .demo-clip-fade-fill {
+    fill: currentColor;
+    stroke: none;
+}
+
+.demo-clip-fade-value > input {
+    border: 0;
+    outline: none;
+}
+
+#code-sketch-view .demo-interpolation-control button.demo-interpolation-preset {
+    border: 0;
+}
+
+.demo-interpolation-control {
+    background: color-mix(in srgb, var(--accent-color) 10%, transparent);
+}
+
+.demo-clip-fade-control {
+    color: var(--demo-clip-fade-control-color);
+    background: var(--demo-clip-fade-control-background);
+}
+
+#code-sketch-view .demo-interpolation-control button.demo-interpolation-curve:not([aria-pressed="true"]) {
+    background: transparent !important;
+}
+
+.demo-interpolation-control.is-endpoint {
+    background-image: repeating-linear-gradient(45deg, transparent 0 var(--demo-empty-stripe-size), var(--border-color) var(--demo-empty-stripe-size) calc(var(--demo-empty-stripe-size) * 2));
+}
+
+.demo-clip-fade-control.is-off {
+    background-image: repeating-linear-gradient(45deg, transparent 0 var(--demo-clip-fade-control-stripe-size), var(--border-color) var(--demo-clip-fade-control-stripe-size) calc(var(--demo-clip-fade-control-stripe-size) * 2));
+}
+
+#code-sketch-view .demo-clip-fade-control button.demo-clip-fade {
+    color: var(--demo-clip-fade-control-color) !important;
+    border-color: var(--demo-clip-fade-control-color) !important;
+    background: transparent !important;
+}
+
+#code-sketch-view button.demo-clip-fade:hover:not(:disabled) {
+    filter: none;
+}
+
+.demo-clip-fade path {
+    fill: none;
+    stroke: var(--demo-clip-fade-control-line-color);
+    stroke-width: var(--demo-clip-fade-control-stroke-width);
+    vector-effect: non-scaling-stroke;
+}
+
+.demo-clip-fade:hover:not(:disabled) path {
+    stroke-width: calc(var(--demo-clip-fade-control-stroke-width) * 2);
+}
+
+.demo-clip-fade-indicator {
+    stroke: var(--border-color);
+    stroke-width: var(--demo-drop-outline-width);
+    pointer-events: none;
+}
+
+.demo-clip:hover .demo-clip-fade-indicator,
+.demo-audio-row:hover .demo-clip-fade-indicator {
+    stroke: var(--accent-color);
+}
+
+.demo-clip.active .demo-clip-fade-indicator,
+.demo-audio-row.active .demo-clip-fade-indicator {
+    stroke: var(--demo-selected-color);
+}
+
+.demo-fade-handle.demo-clip-fade-drag {
+    fill: var(--demo-selected-color);
+    stroke: var(--demo-clip-fade-handle-outline);
+    stroke-width: var(--demo-drop-outline-width);
+    cursor: ew-resize;
+    visibility: hidden;
+}
+
+.demo-clip.active .demo-clip-fade-drag,
+.demo-audio-row.active .demo-clip-fade-drag {
+    visibility: visible;
+}
+
+.demo-clip-fade-hover {
+    fill: var(--demo-selected-color);
+    fill-opacity: var(--demo-clip-fade-hover-opacity);
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.demo-clip-fade-region:has(.demo-clip-fade-drag:hover) .demo-clip-fade-indicator,
+.demo-clip-fade-region:has(.demo-clip-fade-drag:focus-visible) .demo-clip-fade-indicator,
+.demo-clip-fade-region.is-dragging .demo-clip-fade-indicator {
+    stroke: var(--demo-fade-handle-color);
+}
+
+.demo-clip-fade-region:has(.demo-clip-fade-drag:hover) .demo-clip-fade-hover,
+.demo-clip-fade-region:has(.demo-clip-fade-drag:focus-visible) .demo-clip-fade-hover,
+.demo-clip-fade-region.is-dragging .demo-clip-fade-hover {
+    visibility: visible;
+}
+
+.demo-clip-fade-shade {
+    fill: var(--demo-clip-fade-shade);
+    pointer-events: none;
+}
+
+:is(.demo-clip, .demo-audio-row):not(.active) .demo-clip-fade-region .demo-clip-fade-indicator {
+    visibility: hidden;
+}

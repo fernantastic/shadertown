@@ -188,6 +188,19 @@ main.docs-page {
 
 :root {
     --demo-height: 240px;
+    --demo-interpolation-control-height: 120px;
+    --demo-clip-fade-unit-width: 2em;
+    --demo-clip-fade-control-height: 90px;
+    --demo-clip-fade-control-aspect-ratio: 1,2;
+    --demo-clip-fade-control-opacity: 0.25;
+    --demo-clip-fade-control-color: rgb(162 162 162);
+    --demo-clip-fade-control-line-color: rgb(220 220 220);
+    --demo-clip-fade-control-background: color-mix(in srgb, var(--demo-clip-fade-control-color) 10%, transparent);
+    --demo-clip-fade-control-stroke-width: 2px;
+    --demo-clip-fade-control-stripe-size: 8px;
+    --demo-interpolation-preset-height: 20px;
+    --demo-interpolation-endpoint-opacity: 0.25;
+    --demo-interpolation-control-aspect-ratio: 1.25;
     --demo-track-label-width: 80px;
     --demo-track-actions-width: 0px;
     --demo-track-height: 117.6px;
@@ -220,6 +233,10 @@ main.docs-page {
     --demo-end-line-opacity: 0.4;
     --demo-fade-handle-width: 24px;
     --demo-fade-handle-color: #fff;
+    --demo-clip-fade-shade: rgb(0 0 0 / 60%);
+    --demo-clip-fade-handle-radius: 5.25px;
+    --demo-clip-fade-handle-outline: rgb(0 0 0 / 50%);
+    --demo-clip-fade-hover-opacity: 0.4;
     --demo-duration-hint-width: 128px;
     --demo-duration-hint-padding: 6px;
     --demo-drag-overlay-opacity: 0.2;

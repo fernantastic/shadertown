@@ -68,11 +68,7 @@
         <div id="code-sketch-view" hidden>
           <h3>Playback</h3>
           <label class="code-sketch-row"><span class="code-sketch-label">Duration</span><input class="code-sketch-input" id="code-sketch-duration" type="number" min="0.01" step="0.1" value="120" title="Sketch duration in seconds"></label>
-          <label class="code-sketch-row"><span class="code-sketch-label">Fade in and out?</span><input id="code-sketch-fade-enabled" type="checkbox"></label>
-          <div class="code-sketch-fades" hidden>
-          <label class="code-sketch-row" id="code-sketch-fade-in-row" hidden><span class="code-sketch-label">Fade In (s)</span><input class="code-sketch-input" id="code-sketch-fade-in" type="number" min="0" step="0.1" value="3" title="Fade-in duration in seconds"></label>
-          <label class="code-sketch-row" id="code-sketch-fade-out-row" hidden><span class="code-sketch-label">Fade Out (s)</span><input class="code-sketch-input" id="code-sketch-fade-out" type="number" min="0" step="0.1" value="5" title="Fade-out duration in seconds"></label>
-          </div>
+          <div id="code-sketch-fades"></div>
           <h3>Visuals</h3>
             <label class="code-sketch-row"><span class="code-sketch-label">Aspect Ratio</span><select class="code-sketch-input" id="code-sketch-aspect" title="How this sketch is framed outside the capture tab."><option value="">none (canvas)</option><option value="2.3333333333333335">21:9</option><option value="1.7777777777777777">16:9</option><option value="1.5">3:2</option><option value="1.3333333333333333">4:3</option><option value="1">1:1</option><option value="0.8">4:5</option><option value="0.5625">9:16</option></select></label>
             <h3>Quality</h3>

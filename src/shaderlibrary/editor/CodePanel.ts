@@ -14,6 +14,7 @@
  */
 
 import type * as Monaco from "monaco-editor";
+import { createClipFadeControls } from "../demoClipFades";
 import { bindVisualSettings } from "../visualSettings";
 import type { ProjectDefinition } from "../Registry";
 import { GLSL_LANGUAGE_ID, registerGlsl } from "./glslLanguage";
@@ -532,11 +533,7 @@ export async function setupCodePanel(
   const fixedResolution = sketchEl?.querySelector<HTMLSelectElement>("#code-fixed-resolution");
   const sketchAspect = sketchEl?.querySelector<HTMLSelectElement>("#code-sketch-aspect");
   const durationInput = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-duration");
-  const fadeEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-fade-enabled");
-  const fadeInInput = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-fade-in");
-  const fadeOutInput = sketchEl?.querySelector<HTMLInputElement>("#code-sketch-fade-out");
-  const fadeInRow = sketchEl?.querySelector<HTMLElement>("#code-sketch-fade-in-row");
-  const fadeOutRow = sketchEl?.querySelector<HTMLElement>("#code-sketch-fade-out-row");
+  const fadeControls = sketchEl?.querySelector<HTMLElement>("#code-sketch-fades");
   const downsampleWarning = sketchEl?.querySelector<HTMLElement>("#code-downsample-warning");
   const downsampleResolution = sketchEl?.querySelector<HTMLElement>("#code-downsample-resolution");
   const twoPassEnabled = sketchEl?.querySelector<HTMLInputElement>("#code-two-pass-enabled");
@@ -546,7 +543,7 @@ export async function setupCodePanel(
   // hidden with it whenever a settings view takes over the panel.
   const editorMountEl = document.getElementById("code-editor-mount");
   const statusEl = document.getElementById("code-status");
-  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !maxResolution || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !durationInput || !fadeEnabled || !fadeInInput || !fadeOutInput || !fadeInRow || !fadeOutRow || !downsampleWarning || !downsampleResolution || !twoPassEnabled || !frameFeedbackEnabled) {
+  if (!panel || !handle || !headerEl || !contentEl || !editorParentEl || !tabsEl || !editorEl || !editorMountEl || !statusEl || !sketchEl || !captureEl || !maxResolution || !mainDownsample || !downsampleEnabled || !fixedResolutionEnabled || !fixedResolutionRow || !fixedResolution || !sketchAspect || !durationInput || !fadeControls || !downsampleWarning || !downsampleResolution || !twoPassEnabled || !frameFeedbackEnabled) {
     return null;
   }
   const renderSettings = [...sketchEl.children];
@@ -2305,27 +2302,33 @@ export async function setupCodePanel(
     const state = host.renderSettings();
     const playback = host.playbackSettings();
     durationInput.value = playback.duration.toFixed(3);
-    fadeEnabled.checked = playback.fadeInOut;
-    fadeInInput.value = playback.fadeInDuration.toFixed(3);
-    fadeOutInput.value = playback.fadeOutDuration.toFixed(3);
-    fadeInRow.parentElement!.hidden = !playback.fadeInOut;
-    fadeInRow.hidden = !playback.fadeInOut;
-    fadeOutRow.hidden = !playback.fadeInOut;
     const playbackChanged = (settings: Partial<SketchPlaybackSettings>) => {
       host.setPlaybackSettings(settings);
       renderSettingsDirty = true;
       syncSketchActions();
     };
     durationInput.oninput = () => { if (durationInput.value !== "" && Number.isFinite(durationInput.valueAsNumber)) playbackChanged({ duration: durationInput.valueAsNumber }); };
-    fadeInInput.oninput = () => { if (fadeInInput.value !== "" && Number.isFinite(fadeInInput.valueAsNumber)) playbackChanged({ fadeInDuration: fadeInInput.valueAsNumber }); };
-    fadeOutInput.oninput = () => { if (fadeOutInput.value !== "" && Number.isFinite(fadeOutInput.valueAsNumber)) playbackChanged({ fadeOutDuration: fadeOutInput.valueAsNumber }); };
-    for (const input of [durationInput, fadeInInput, fadeOutInput]) input.onblur = () => { if (input.value !== "" && Number.isFinite(input.valueAsNumber)) input.value = input.valueAsNumber.toFixed(3); };
-    fadeEnabled.onchange = () => {
-      playbackChanged({ fadeInOut: fadeEnabled.checked });
-      fadeInRow.parentElement!.hidden = !fadeEnabled.checked;
-      fadeInRow.hidden = !fadeEnabled.checked;
-      fadeOutRow.hidden = !fadeEnabled.checked;
-    };
+    durationInput.onblur = () => { if (durationInput.value !== "" && Number.isFinite(durationInput.valueAsNumber)) durationInput.value = String(Number(durationInput.valueAsNumber.toFixed(3))); };
+    fadeControls.replaceChildren(createClipFadeControls({
+      storageKey: `restofus:sketch-fade:${host.onlineMetadata()?.id ?? pendingParamsFor ?? "local"}`,
+      label: "Sketch",
+      defaults: { fadeInDuration: 3, fadeOutDuration: 5 },
+      read: () => {
+        const current = host.playbackSettings();
+        return { fadeInDuration: current.fadeInOut ? current.fadeInDuration : 0, fadeOutDuration: current.fadeInOut ? current.fadeOutDuration : 0 };
+      },
+      duration: () => host.playbackSettings().duration,
+      disabled: () => host.onlineMetadata()?.editable === false,
+      change: (field, value) => {
+        const current = host.playbackSettings();
+        const fades = {
+          fadeInDuration: current.fadeInOut ? current.fadeInDuration : 0,
+          fadeOutDuration: current.fadeInOut ? current.fadeOutDuration : 0,
+          [field]: value,
+        };
+        playbackChanged({ ...fades, fadeInOut: fades.fadeInDuration > 0 || fades.fadeOutDuration > 0 });
+      },
+    }));
     maxResolution.value = state.maxResolution === null ? "" : String(state.maxResolution);
     maxResolution.onchange = () => {
       host.setRenderSettings({ maxResolution: maxResolution.value ? Number(maxResolution.value) : null });

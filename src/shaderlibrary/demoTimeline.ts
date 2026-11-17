@@ -1,3 +1,4 @@
+import { renderClipFades } from "./demoClipFades";
 import type { DemoItem, DemoKeyframe, SketchSummary } from "../online";
 import { DEMO_AUDIO_TRACK_COUNT, DEMO_MIN_DURATION } from "./demoDefaults";
 import { demoWaveformPath, type DemoWaveform } from "./demoWaveform";
@@ -98,6 +99,8 @@ export class DemoTimeline {
     selectedKeyframe(): string | null;
     audioSource(index: number): string | null;
     audioClip(index: number): boolean;
+    audioFade(index: number, field: "fadeInDuration" | "fadeOutDuration"): number;
+    changeAudioFade(index: number, field: "fadeInDuration" | "fadeOutDuration", value: number): void;
     audioRange(index: number, total: number): { start: number; end: number; duration: number; sourceOffset?: number };
     resizeAudio(index: number, start: number, duration: number | null, sourceOffset?: number): void;
     audioWaveform(index: number): DemoWaveform | null;
@@ -309,7 +312,7 @@ export class DemoTimeline {
     }
     const marker = target.closest<SVGGElement>(".demo-keyframe");
     const edge = target.closest<SVGRectElement>(".demo-clip-resize");
-    const fadeHandle = target.closest<SVGRectElement>(".demo-fade-handle");
+    const fadeHandle = target.closest<SVGElement>(".demo-fade-handle");
     const clip = target.closest<SVGGElement>("[data-demo-start]");
     const lane = target.closest<SVGGElement>(".demo-keyframes-row[data-uniform]");
     const keyframeTrack = lane?.closest<SVGGElement>(".demo-clip-keyframes");
@@ -319,9 +322,9 @@ export class DemoTimeline {
     const frame = key && item ? item.keyframes?.[key]?.find(frame => frame.id === marker?.dataset.keyframeId) ?? null : null;
     const ruler = !!target.closest(".demo-timeline-ruler, .demo-playhead-hit, .demo-playhead-tip");
     const head = Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8;
-    const kind: DemoPointer["kind"] = this.spaceDown ? "pan" : audioEdge ? (audioEdge.dataset.edge === "start" ? "audio-start" : "audio-end") : audioRow && audioIndex !== null && this.options.audioClip(audioIndex) ? "audio-move" : fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip ? "clip" : head ? "scrub" : "pan";
+    const kind: DemoPointer["kind"] = this.spaceDown ? "pan" : audioEdge ? (audioEdge.dataset.edge === "start" ? "audio-start" : "audio-end") : fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : audioRow && audioIndex !== null && this.options.audioClip(audioIndex) ? "audio-move" : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip ? "clip" : head ? "scrub" : "pan";
     const editable = (kind === "select" || kind === "audio-move" || !!item || !!fadeHandle || !!audioEdge) && ["keyframe", "resize", "clip", "fade-in", "fade-out", "select", "audio-start", "audio-end", "audio-move"].includes(kind) && this.options.editable() && this.options.beginEdit();
-    const originalValue = kind === "audio-move" ? audioRange.start : audioEdge ? (kind === "audio-start" ? audioRange.start : audioRange.end) : kind === "fade-in" ? this.options.fade("fadeInDuration", item) : kind === "fade-out" ? this.options.fade("fadeOutDuration", item) : frame?.time ?? (item ? this.options.duration(item) : 0);
+    const originalValue = kind === "audio-move" ? audioRange.start : audioEdge ? (kind === "audio-start" ? audioRange.start : audioRange.end) : kind === "fade-in" ? audioIndex !== null ? this.options.audioFade(audioIndex, "fadeInDuration") : this.options.fade("fadeInDuration", item) : kind === "fade-out" ? audioIndex !== null ? this.options.audioFade(audioIndex, "fadeOutDuration") : this.options.fade("fadeOutDuration", item) : frame?.time ?? (item ? this.options.duration(item) : 0);
     const previousSelection = new Set(this.selectedFrames);
     if (frame && !this.selectedFrames.has(frame.id)) {
       if (!event.ctrlKey && !event.metaKey) this.selectedFrames.clear();
@@ -410,7 +413,7 @@ export class DemoTimeline {
       return;
     }
     if (p.kind === "fade-in" || p.kind === "fade-out") {
-      p.value = Math.max(0, Math.min(p.item ? this.options.duration(p.item) : this.total, Math.round((p.originalValue + delta * (p.kind === "fade-out" ? -1 : 1)) * 60) / 60));
+      p.value = Math.max(0, Math.min(p.audioIndex !== null ? p.audioEnd - p.audioStart : p.item ? this.options.duration(p.item) : this.total, Math.round((p.originalValue + delta * (p.kind === "fade-out" ? -1 : 1)) * 60) / 60));
       return;
     }
     if (p.kind === "select") {
@@ -616,7 +619,11 @@ export class DemoTimeline {
         if (this.selectedFrames.size > 1 || !this.selectedFrames.has(p.frame.id)) this.options.selectKeyframes(this.frameSelection());
         else this.options.selectKeyframe(p.item, p.key, p.frame);
       }
-    } else if ((p.kind === "fade-in" || p.kind === "fade-out") && p.moved && p.editable) this.options.changeFade(p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", p.value, p.item);
+    } else if ((p.kind === "fade-in" || p.kind === "fade-out") && p.moved && p.editable) {
+      const field = p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration";
+      if (p.audioIndex !== null) this.options.changeAudioFade(p.audioIndex, field, p.value);
+      else this.options.changeFade(field, p.value, p.item);
+    }
     else if (p.kind === "resize" && p.item && p.moved && p.editable) this.options.resizeSketch(p.item, p.value, p.shift);
     else if (p.kind === "clip" && p.item && p.moved && p.editable) {
       if (p.shift && p.target) this.options.swapSketches(p.item, p.target);
@@ -828,7 +835,7 @@ export class DemoTimeline {
     }
     const height = this.heading.getBoundingClientRect().height;
     const rowHeight = parseFloat(getComputedStyle(this.fadeLabel).height);
-    const clipTop = 2;
+    const clipTop = Math.ceil(parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")) + parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-drop-outline-width")));
     const clipBottom = height;
     const audioTop = clipBottom + rowCount * rowHeight;
     const audioHeight = this.audioLabel.firstElementChild!.getBoundingClientRect().height;
@@ -885,19 +892,29 @@ export class DemoTimeline {
       const group = this.element("g", { class: `demo-clip${this.options.selected() === index ? " active" : ""}${source ? " drag-source" : ""}${target ? " drop-target" : ""}`, "data-demo-start": offset, "data-index": index, role: "button", tabindex: 0, "aria-label": `Slot ${index + 1}: ${title}, ${this.options.duration(item).toFixed(3)} seconds` });
       const defs = this.element("defs", {}, group);
       const clip = this.element("clipPath", { id: `demo-clip-${item.id}` }, defs);
-      this.element("rect", { x, y: clipTop, width: Math.max(0, boxWidth - 2), height: height - 2 }, clip);
-      this.element("rect", { x, y: clipTop, width: Math.max(0, boxWidth - 2), height: height - 2, rx: 2, class: "demo-clip-box" }, group);
+      this.element("rect", { x, y: clipTop, width: Math.max(0, boxWidth - 2), height: height - clipTop }, clip);
+      this.element("rect", { x, y: clipTop, width: Math.max(0, boxWidth - 2), height: height - clipTop, rx: 2, class: "demo-clip-box" }, group);
       const inside = this.element("g", { "clip-path": `url(#demo-clip-${item.id})` }, group);
       if (summary) {
-        const image = this.element("image", { href: summary.thumbnailUrl, x: x + 1, y: clipTop + 1, width: Math.max(0, boxWidth - 4), height: Math.max(0, height - 4), preserveAspectRatio: "xMidYMid slice" }, inside);
+        const image = this.element("image", { href: summary.thumbnailUrl, x: x + 1, y: clipTop + 1, width: Math.max(0, boxWidth - 4), height: Math.max(0, height - clipTop - 2), preserveAspectRatio: "xMidYMid slice" }, inside);
         image.addEventListener("error", () => image.remove());
       }
-      if (this.options.selected() === index) selectionOverlay(x, clipTop, Math.max(0, boxWidth - 2), height - 2, group);
+      if (this.options.selected() === index) selectionOverlay(x, clipTop, Math.max(0, boxWidth - 2), height - clipTop, group);
       if (this.options.editable()) {
         const handleWidth = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-resize-hit-width"));
-        const handle = this.element("rect", { x: x + Math.max(0, boxWidth - handleWidth), y: clipTop, width: Math.min(handleWidth, boxWidth), height: height - 2, class: "demo-clip-resize", "data-index": index }, group);
+        const handle = this.element("rect", { x: x + Math.max(0, boxWidth - handleWidth), y: clipTop, width: Math.min(handleWidth, boxWidth), height: height - clipTop, class: "demo-clip-resize", "data-index": index }, group);
         this.element("title", {}, handle).textContent = "Drag to change duration. Existing keyframes are preserved.";
       }
+      renderClipFades(group, {
+        id: item.id, x, top: clipTop, bottom: height, width: boxWidth, duration: clipDuration,
+        pixelsPerSecond: this.pixelsPerSecond,
+        radius: parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")),
+        editable: this.options.editable() && this.options.selected() === index, attributes: { "data-index": index },
+        dragging: p?.item?.id === item.id && p.moved && (p.kind === "fade-in" || p.kind === "fade-out") ? { field: p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", value: p.value } : undefined,
+        read: field => this.options.fade(field, item),
+        change: (field, value) => this.options.changeFade(field, value, item),
+        beginEdit: () => this.options.beginEdit(),
+      });
       group.ondblclick = () => this.options.assign(item);
       group.onkeydown = event => {
         if (event.key === "Enter") this.options.selectSketch(item);
@@ -958,7 +975,7 @@ export class DemoTimeline {
       offset += clipDuration;
     });
     if (!items.length && (this.options.editable() || !this.options.selectable())) {
-      const empty = this.element("foreignObject", { x: 0, y: clipTop, width: demoEnd, height: height - 2 });
+      const empty = this.element("foreignObject", { x: 0, y: clipTop, width: demoEnd, height: height - clipTop });
       const content = document.createElement("div");
       content.className = "demo-track-add-content";
       const button = document.createElement("button");
@@ -972,7 +989,7 @@ export class DemoTimeline {
       empty.append(content);
     }
     if (addWidth > 0) {
-      const end = this.element("foreignObject", { x: this.total * this.pixelsPerSecond, y: clipTop, width: addWidth, height: height - 2 });
+      const end = this.element("foreignObject", { x: this.total * this.pixelsPerSecond, y: clipTop, width: addWidth, height: height - clipTop });
       const button = document.createElement("button");
       button.type = "button";
       button.className = "demo-add demo-add-sketch-end-button";
@@ -1019,6 +1036,20 @@ export class DemoTimeline {
           this.element("title", {}, handle).textContent = edge === "start" ? "Drag to change audio start" : "Drag to change audio length";
         }
       }
+      if (assigned && range.duration > 0) {
+        const pointer = this.pointer;
+        renderClipFades(audio, {
+          id: `audio-${index}`, x: audioX, top: audioTop + index * audioHeight,
+          bottom: audioTop + (index + 1) * audioHeight, width: audioWidth, duration: range.duration,
+          pixelsPerSecond: this.pixelsPerSecond,
+          radius: parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")),
+          editable: this.options.editable() && this.options.audioSelected(index), attributes: { "data-audio-index": index },
+          dragging: pointer?.audioIndex === index && pointer.moved && (pointer.kind === "fade-in" || pointer.kind === "fade-out") ? { field: pointer.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", value: pointer.value } : undefined,
+          read: field => this.options.audioFade(index, field),
+          change: (field, value) => this.options.changeAudioFade(index, field, value),
+          beginEdit: () => this.options.beginEdit(),
+        });
+      }
       audio.onkeydown = event => {
         if (assigned && event.key === "Enter") { event.preventDefault(); this.options.selectAudio(index); }
       };
@@ -1028,7 +1059,7 @@ export class DemoTimeline {
     if (drag?.kind === "clip" && drag.moved && drag.editable && drag.item) {
       const start = items.slice(0, items.findIndex(item => item.id === drag.item!.id)).reduce((sum, item) => sum + this.options.duration(item), 0) * this.pixelsPerSecond;
       const ghost = this.element("g", { class: "demo-swap-preview" });
-      this.element("rect", { x: Math.max(0, start + drag.latestX - drag.startX + this.scroll.scrollLeft - drag.startScroll), y: clipTop, width: this.options.duration(drag.item) * this.pixelsPerSecond, height: height - 2 }, ghost);
+      this.element("rect", { x: Math.max(0, start + drag.latestX - drag.startX + this.scroll.scrollLeft - drag.startScroll), y: clipTop, width: this.options.duration(drag.item) * this.pixelsPerSecond, height: height - clipTop }, ghost);
     }
     const hovered = items.find(item => item.id === this.hoveredResize);
     if (hovered) {

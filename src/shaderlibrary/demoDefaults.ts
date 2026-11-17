@@ -6,5 +6,5 @@ export const DEMO_DEFAULT_FADE_OUT = 1;
 export const DEMO_SKETCH_DEFAULT_FADE = 0.5;
 export const DEMO_AUDIO_DEFAULT_FADE_IN = 0.7;
 export const DEMO_AUDIO_DEFAULT_FADE_OUT = 0.25;
-export const DEMO_DEFAULT_INTERPOLATION = "ease-in-out" as const;
+export const DEMO_DEFAULT_INTERPOLATION = "linear-with-easing" as const;
 export const DEMO_AUDIO_TRACK_COUNT = 3;

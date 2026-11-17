@@ -395,7 +395,7 @@ export function legacyEmergencyDraftKey(id: string): string {
   return `restofus_emergency_${id}`;
 }
 export type DemoUniformValue = number | boolean | string | number[];
-export type DemoInterpolation = "linear" | "hold" | "ease-in" | "ease-out" | "ease-in-out";
+export type DemoInterpolation = "linear" | "linear-with-easing" | "hold" | "ease-in" | "ease-out" | "ease-in-out";
 
 export interface DemoKeyframe {
   id: string;

@@ -48,7 +48,7 @@ export function readDemoFile(text: string): DemoDraft {
       require(string(key, 512, false) && !["__proto__", "constructor", "prototype"].includes(key) && Array.isArray(frames) && frames.length <= 10000, "Invalid demo keyframe channel");
       const frameIds = new Set<string>(), times = new Set<number>();
       for (const frame of frames as any[]) {
-        require(object(frame) && string(frame.id, 128, false) && !frameIds.has(frame.id) && number(frame.time, 0) && !times.has(frame.time) && ["linear", "hold", "ease-in", "ease-out", "ease-in-out"].includes(frame.interpolation), "Invalid demo keyframe");
+        require(object(frame) && string(frame.id, 128, false) && !frameIds.has(frame.id) && number(frame.time, 0) && !times.has(frame.time) && ["linear", "linear-with-easing", "hold", "ease-in", "ease-out", "ease-in-out"].includes(frame.interpolation), "Invalid demo keyframe");
         const value = frame.value;
         require(typeof value === "boolean" || string(value, 4096) || (typeof value === "number" && Number.isFinite(value)) || (Array.isArray(value) && value.length > 0 && value.length <= 16 && value.every(value => typeof value === "number" && Number.isFinite(value))), "Invalid demo uniform value");
         frameIds.add(frame.id); times.add(frame.time);

@@ -1,6 +1,7 @@
+import { createClipFadeControls, updateClipFadeControls } from "./demoClipFades";
 import { DemoAudio } from "./demoAudio";
 import { GUI } from "./thirdparty/tweaks/tweaks/gui";
-import { demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
+import { demoAudioFades, demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_AUDIO_DEFAULT_FADE_IN, DEMO_AUDIO_DEFAULT_FADE_OUT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
 import { createVisualSettings } from "./visualSettings";
 import { openPlaybackWindow } from "./windowPlayback";
@@ -447,6 +448,16 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     audioSource: index => readAudio(index)?.source ?? null,
     audioClip: index => readAudio(index) !== null,
     audioRange: (index, total) => demoAudioRange(readAudio(index), total),
+    audioFade: (index, field) => demoAudioFades(readAudio(index))[field],
+    changeAudioFade: (index, field, value) => {
+      const settings = readAudio(index);
+      if (!settings || !canEditLocally) return;
+      openAudioClip(index);
+      const fades = { ...demoAudioFades(settings), [field]: value };
+      writeAudio({ ...settings, ...fades, fadeInOut: fades.fadeInDuration > 0 || fades.fadeOutDuration > 0 }, index);
+      markDirty();
+      void previewTime();
+    },
     resizeAudio: (index, start, duration, sourceOffset) => {
       const settings = readAudio(index);
       if (!settings || !canEditLocally) return;
@@ -562,7 +573,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       }
       const label = `${item ? "Sketch" : "Demo"} ${field === "fadeInDuration" ? "fade in" : "fade out"} (seconds)`;
       const input = panel.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`) ?? sidebar.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-      if (input) input.value = nextDuration.toFixed(3);
+      if (input) input.value = String(Number(nextDuration.toFixed(3)));
       const index = item ? demo.items.indexOf(item) : -1;
       const offset = demo.items.slice(0, Math.max(0, index)).reduce((sum, clip) => sum + duration(clip), 0);
       void seek(item ? Math.max(offset, Math.min(offset + duration(item), currentTime)) : currentTime, item ? index : undefined);
@@ -596,11 +607,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         frames.sort((a, b) => a.time - b.time);
         markDirty();
       }
-      selectionCleared = false;
-      selectedClipId = null;
-      sidebarMode = "selection";
-      selectedKeyframe = { itemId: item.id, key, id: frame.id };
-      timeline.clearSelection(false);
+      selectFrame(item, key, frame);
       const index = demo.items.indexOf(item);
       void seek(demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0) + time, index);
     },
@@ -920,53 +927,33 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     settingsFields.hidden = adding;
     const advanced = selector.element.querySelector("details")!;
     advanced.hidden = adding;
-    const fadeToggle = document.createElement("label");
-    fadeToggle.className = "code-sketch-row";
-    const fadeEnabled = document.createElement("input");
-    fadeEnabled.type = "checkbox";
-    fadeEnabled.checked = read()?.fadeInOut === true;
-    fadeEnabled.disabled = !canEditLocally;
-    fadeToggle.append("Fade in and out", fadeEnabled);
-    const fadeFields = document.createElement("div");
-    fadeFields.className = "code-sketch-fades";
-    fadeFields.hidden = !fadeEnabled.checked;
-    fadeEnabled.onchange = () => {
-      const settings = read();
-      if (!settings || !canEditLocally) return;
-      write({ ...settings, fadeInOut: fadeEnabled.checked, fadeInDuration: settings.fadeInDuration ?? DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: settings.fadeOutDuration ?? DEMO_AUDIO_DEFAULT_FADE_OUT });
-      fadeFields.hidden = !fadeEnabled.checked;
-      changed();
-    };
-    for (const field of ["fadeInDuration", "fadeOutDuration"] as const) {
-      const defaultFade = field === "fadeInDuration" ? DEMO_AUDIO_DEFAULT_FADE_IN : DEMO_AUDIO_DEFAULT_FADE_OUT;
-      const label = document.createElement("label");
-      label.className = "code-sketch-row";
-      const input = document.createElement("input");
-      input.className = "code-sketch-input";
-      input.type = "number";
-      input.min = "0";
-      input.step = "any";
-      input.required = true;
-      input.disabled = !canEditLocally;
-      input.value = (read()?.[field] ?? defaultFade).toFixed(3);
-      input.setAttribute("aria-label", `Audio ${field === "fadeInDuration" ? "fade in" : "fade out"} (seconds)`);
-      input.oninput = () => {
+    const fades = createClipFadeControls({
+      storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:audio:${adding ? uniformName : selectedAudio}`,
+      label: "Audio",
+      defaults: { fadeInDuration: DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_AUDIO_DEFAULT_FADE_OUT },
+      read: () => demoAudioFades(read()),
+      duration: () => demoAudioRange(read(), totalDuration()).duration,
+      disabled: () => !canEditLocally || playing || !!preparing || !read(),
+      begin: () => { stop(); pointerHistoryGroup = {}; },
+      end: () => { pointerHistoryGroup = null; },
+      change: (field, value) => {
         const settings = read();
-        if (!settings || !canEditLocally || !input.validity.valid || !Number.isFinite(input.valueAsNumber)) return;
-        write({ ...settings, [field]: input.valueAsNumber });
+        if (!settings || !canEditLocally) return;
+        const values = { ...demoAudioFades(settings), [field]: value };
+        write({ ...settings, ...values, fadeInOut: values.fadeInDuration > 0 || values.fadeOutDuration > 0 });
         changed();
-      };
-      input.onblur = () => { input.value = (read()?.[field] ?? defaultFade).toFixed(3); };
-      label.append(field === "fadeInDuration" ? "Fade In (s) " : "Fade Out (s) ", input);
-      fadeFields.append(label);
-    }
+        if (!adding) void previewTime();
+      },
+    });
+    fades.hidden = adding;
+    selector.element.querySelector('[data-audio-setting="loop"]')!.after(fades);
     const audioDuration = clipDurationControl("Audio", () => demoAudioRange(read(), totalDuration()).duration, value => {
       const settings = read();
       if (!settings) return;
       write({ ...settings, duration: value });
       changed();
     });
-    advanced.append(audioDuration, fadeToggle, fadeFields);
+    advanced.append(audioDuration);
     const remove = document.createElement("button");
     remove.textContent = "Remove";
     remove.hidden = !canEditLocally || !read();
@@ -1062,7 +1049,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       selectionDetails.classList.remove("demo-sketch-selected");
       const index = selectedAudio;
       const signature = `audio:${index}:${readAudio(index)?.source ?? ""}:${readAudio(index)?.libraryItem ?? ""}:${readAudio(index) !== null}`;
-      if (sidebarSelectionKey === signature) { audioSelector?.update(); return; }
+      if (sidebarSelectionKey === signature) { audioSelector?.update(); updateClipFadeControls(selectionDetails); return; }
       sidebarSelectionKey = signature;
       const controls = audioClipControls(demoAudio[index].uniformName, () => readAudio(index), settings => writeAudio(settings, index), markDirty, false, () => addAudioClip(index, true));
       audioSelector = controls.selector;
@@ -1079,8 +1066,12 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const title = item.sketchId ? source?.title ?? names.get(item.sketchId) ?? "Unavailable sketch" : "Empty sketch slot";
     const selection = selectedKeyframe?.itemId === item.id ? selectedKeyframe : null;
     const frame = selection ? item.keyframes?.[selection.key]?.find(frame => frame.id === selection.id) : null;
+    const frames = selection ? [...(item.keyframes?.[selection.key] ?? [])].sort((a, b) => a.time - b.time) : [];
+    const frameIndex = frame ? frames.findIndex(candidate => candidate.id === frame.id) : -1;
+    const previous = frameIndex > 0 ? frames[frameIndex - 1] : null;
+    const next = frameIndex >= 0 ? frames[frameIndex + 1] : null;
     const available = !publicToken && !!item.sketchId && (!loadedSketches.has(item.sketchId) || loadedSketches.get(item.sketchId) !== null);
-    const signature = JSON.stringify([item.id, index, item.sketchId, title, source?.shortId, source?.thumbnailUrl, available, selection?.key, frame ? { ...frame, value: typeof frame.value, components: Array.isArray(frame.value) ? frame.value.length : null } : null, demo.items.length, canEditLocally, playing, !!preparing]);
+    const signature = JSON.stringify([item.id, index, item.sketchId, title, source?.shortId, source?.thumbnailUrl, available, selection?.key, frame ? { ...frame, value: typeof frame.value, components: Array.isArray(frame.value) ? frame.value.length : null } : null, previous?.id, previous?.interpolation, next?.id, demo.items.length, canEditLocally, playing, !!preparing]);
     if (signature === sidebarSelectionKey && sidebarItem === item) {
       for (const input of selectionDetails.querySelectorAll<HTMLInputElement>("input[data-demo-keyframe-value]")) {
         input.disabled = !canEditLocally || playing || !!preparing;
@@ -1089,11 +1080,12 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         if (typeof value === "boolean") input.checked = value;
         else input.value = String(value);
       }
+      updateClipFadeControls(selectionDetails);
       for (const input of selectionDetails.querySelectorAll<HTMLInputElement>("input[data-demo-duration], input[data-demo-fade]")) {
         input.disabled = !canEditLocally || playing || !!preparing;
         if (input === document.activeElement) continue;
         const field = input.dataset.demoFade as "fadeInDuration" | "fadeOutDuration" | undefined;
-        input.value = field ? invalidFades.get(JSON.stringify([item.id, field])) ?? (item[field] ?? 0).toFixed(3) : invalidDurations.get(item.id) ?? (item.duration === null ? "" : item.duration.toFixed(3));
+        input.value = field ? invalidFades.get(JSON.stringify([item.id, field])) ?? String(Number((item[field] ?? 0).toFixed(3))) : invalidDurations.get(item.id) ?? (item.duration === null ? "" : item.duration.toFixed(3));
         if (!field) input.placeholder = demo.defaultDuration.toFixed(3);
       }
       return;
@@ -1105,7 +1097,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const details = document.createElement("div");
     selectionDetails.append(details);
     const heading = document.createElement("h2");
-    heading.textContent = frame && selection ? `Uniform: ${selection.key.split(" / ").pop()}` : "Sketch Clip";
+    heading.textContent = frame && selection ? `Keyframe: ${selection.key.split(" / ").pop()}` : "Sketch Clip";
     details.append(heading);
     if (frame && selection) {
       const valueRow = document.createElement("label");
@@ -1136,14 +1128,32 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         valueRow.append(input);
       });
       const settingsHeading = document.createElement("h3");
-      settingsHeading.textContent = "Settings";
-      const row = document.createElement("label");
-      row.className = "code-sketch-row";
-      const { interpolation, remove } = keyframeControls(item, selection, frame);
+      settingsHeading.textContent = "Smoothing";
+      const easingRow = document.createElement("div");
+      easingRow.className = "demo-interpolation-row";
+      const incoming = keyframeControls(item, selection, previous ?? { ...frame, interpolation: DEMO_DEFAULT_INTERPOLATION }, true);
+      incoming.interpolation.setAttribute("aria-description", "Interpolation from the previous keyframe to the selected keyframe");
+      incoming.curveControls!.classList.toggle("is-endpoint", !previous);
+      const { interpolation, remove, curveControls } = keyframeControls(item, selection, next ? frame : { ...frame, interpolation: DEMO_DEFAULT_INTERPOLATION }, true);
+      interpolation.setAttribute("aria-description", "Interpolation from the selected keyframe to the next keyframe");
+      curveControls!.classList.toggle("is-endpoint", !next);
+      if (!previous) for (const button of incoming.curveControls!.querySelectorAll("button")) button.disabled = true;
+      if (!next) for (const button of curveControls!.querySelectorAll("button")) button.disabled = true;
+      const easeInLabel = document.createElement("div");
+      easeInLabel.className = "demo-interpolation-label";
+      easeInLabel.textContent = "Ease In";
+      const easeOutLabel = document.createElement("div");
+      easeOutLabel.className = "demo-interpolation-label";
+      easeOutLabel.textContent = "Ease Out";
+      const easeIn = document.createElement("div");
+      easeIn.className = "demo-interpolation-column";
+      easeIn.append(easeInLabel, incoming.curveControls!);
+      const easeOut = document.createElement("div");
+      easeOut.className = "demo-interpolation-column";
+      easeOut.append(easeOutLabel, curveControls!);
+      easingRow.append(easeIn, easeOut);
       remove.className = "demo-keyframe-delete";
-      interpolation.className = "code-sketch-input";
-      row.append("Interpolation", interpolation);
-      details.append(valueRow, settingsHeading, row, document.createElement("hr"), remove);
+      details.append(valueRow, settingsHeading, easingRow, document.createElement("hr"), remove);
       return;
     }
     if (!frame) {
@@ -1185,37 +1195,22 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       };
       const settingsHeading = document.createElement("h3");
       settingsHeading.textContent = "Settings";
-      const fadeToggle = document.createElement("label");
-      fadeToggle.className = "code-sketch-row";
-      const fadeEnabled = document.createElement("input");
-      fadeEnabled.type = "checkbox";
-      fadeEnabled.checked = (item.fadeInDuration ?? 0) > 0 || (item.fadeOutDuration ?? 0) > 0;
-      fadeEnabled.disabled = !canEditLocally || playing || !!preparing;
-      fadeToggle.append("Fade in/out", fadeEnabled);
-      const fadeFields = document.createElement("div");
-      fadeFields.className = "code-sketch-fades";
-      const renderFadeFields = () => {
-        fadeFields.hidden = !fadeEnabled.checked;
-        fadeFields.replaceChildren(fadeControl("fadeInDuration", item.id, () => item), fadeControl("fadeOutDuration", item.id, () => item));
-      };
-      let fadeIn = fadeEnabled.checked ? item.fadeInDuration ?? 0 : DEMO_SKETCH_DEFAULT_FADE;
-      let fadeOut = fadeEnabled.checked ? item.fadeOutDuration ?? 0 : DEMO_SKETCH_DEFAULT_FADE;
-      fadeEnabled.onchange = () => {
-        if (!canEditLocally) return;
-        stop();
-        if (!fadeEnabled.checked) {
-          fadeIn = item.fadeInDuration ?? 0;
-          fadeOut = item.fadeOutDuration ?? 0;
-        }
-        item.fadeInDuration = fadeEnabled.checked ? fadeIn : 0;
-        item.fadeOutDuration = fadeEnabled.checked ? fadeOut : 0;
-        invalidFades.delete(JSON.stringify([item.id, "fadeInDuration"]));
-        invalidFades.delete(JSON.stringify([item.id, "fadeOutDuration"]));
-        renderFadeFields();
-        markDirty();
-        void previewTime();
-      };
-      renderFadeFields();
+      const fadeBoxes = createClipFadeControls({
+        storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:${item.id}`,
+        label: "Sketch",
+        defaults: { fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE },
+        read: () => item,
+        duration: () => duration(item),
+        disabled: () => !canEditLocally || playing || !!preparing,
+        begin: () => { stop(); pointerHistoryGroup = {}; },
+        end: () => { pointerHistoryGroup = null; },
+        invalid: (field, value) => {
+          const key = JSON.stringify([item.id, field]);
+          if (value === null) invalidFades.delete(key);
+          else { invalidFades.set(key, value); syncDirty(); }
+        },
+        change: (field, value) => { item[field] = value; markDirty(); void previewTime(); },
+      });
       const clipSettings = document.createElement("div");
       clipSettings.className = "demo-clip-settings";
       const sketchDuration = clipDurationControl("Sketch", () => duration(item), value => {
@@ -1280,19 +1275,101 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         markDirty();
         void previewTime();
       };
-      clipSettings.append(settingsHeading, sketchDuration, fadeToggle, fadeFields, qualityToggle, maxResolutionRow, qualityRow);
+      clipSettings.append(settingsHeading, sketchDuration, fadeBoxes, qualityToggle, maxResolutionRow, qualityRow);
       action.append(edit, note, reload, clipSettings, document.createElement("hr"), sketchActions(item));
       selectionDetails.append(action);
     }
   }
-  function keyframeControls(item: Online.DemoItem, selection: { key: string; id: string }, frame: Online.DemoKeyframe) {
-    const interpolation = document.createElement("select");
-    interpolation.setAttribute("aria-label", "Keyframe interpolation");
-    for (const [value, text] of [["linear", "Linear"], ["hold", "Hold"], ["ease-in", "Ease in"], ["ease-out", "Ease out"], ["ease-in-out", "Ease in/out"]]) interpolation.add(new Option(text, value));
-    interpolation.value = frame.interpolation;
-    interpolation.title = "Interpolation from this keyframe to the next";
-    interpolation.disabled = !canEditLocally;
-    interpolation.onchange = () => { frame.interpolation = interpolation.value as Online.DemoInterpolation; markDirty(); void previewTime(); };
+  function keyframeControls(item: Online.DemoItem, selection: { key: string; id: string }, frame: Online.DemoKeyframe, curve = false) {
+    const options: [Online.DemoInterpolation, string][] = [["linear", "Linear"], ["hold", "Hold"], ["ease-in", "Ease in"], ["ease-out", "Ease out"], ["ease-in-out", "Ease in/out"], ["linear-with-easing", "Linear with Easing"]];
+    const change = (value: Online.DemoInterpolation) => {
+      if (!canEditLocally || playing || preparing) return;
+      frame.interpolation = value;
+      markDirty();
+      void previewTime();
+    };
+    let interpolation: HTMLButtonElement | HTMLSelectElement;
+    let curveControls: HTMLDivElement | undefined;
+    if (curve) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "demo-interpolation-curve";
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 200 100");
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.setAttribute("aria-hidden", "true");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      const presets = document.createElement("div");
+      presets.className = "demo-interpolation-presets";
+      const drawCurve = (path: SVGPathElement, mode: Online.DemoInterpolation) => {
+        const curves: Record<Online.DemoInterpolation, string> = {
+          "linear-with-easing": "",
+          "linear": "M0 100 L200 0",
+          "hold": "M0 100 H200 V0",
+          "ease-in": "M0 100 C110 100 180 100 200 0",
+          "ease-out": "M0 100 C20 0 90 0 200 0",
+          "ease-in-out": "M0 100 C100 100 100 0 200 0",
+        };
+        if (mode === "linear-with-easing") {
+          const ramp = 0.26;
+          const distance = 2 * ramp / Math.PI;
+          const speed = 1 / (2 * distance + 1 - 2 * ramp);
+          const sineIn = (t: number) => speed * distance * (1 - Math.cos(t / ramp * Math.PI / 2));
+          path.setAttribute("d", Array.from({ length: 201 }, (_, i) => {
+            const t = i / 200;
+            const value = t < ramp ? sineIn(t) : t > 1 - ramp ? 1 - sineIn(1 - t) : speed * (distance + t - ramp);
+            return `${i ? "L" : "M"}${i} ${100 - value * 100}`;
+          }).join(" "));
+        } else path.setAttribute("d", curves[mode]);
+      };
+      for (const [mode, name] of options) {
+        const preset = document.createElement("button");
+        preset.type = "button";
+        preset.className = "demo-interpolation-curve demo-interpolation-preset";
+        preset.dataset.interpolation = mode;
+        preset.setAttribute("aria-label", name);
+        preset.title = name;
+        preset.disabled = !canEditLocally || playing || !!preparing;
+        const preview = svg.cloneNode(false) as SVGSVGElement;
+        const previewPath = path.cloneNode(false) as SVGPathElement;
+        drawCurve(previewPath, mode);
+        preview.append(previewPath);
+        preset.append(preview);
+        preset.onpointerenter = () => { if (!preset.disabled) draw(mode); };
+        preset.onpointerleave = () => draw();
+        preset.onfocus = () => draw(mode);
+        preset.onblur = () => draw();
+        preset.onclick = () => { change(mode); draw(); };
+        presets.append(preset);
+      }
+      const draw = (mode = frame.interpolation) => {
+        const name = options.find(([value]) => value === mode)![1];
+        button.setAttribute("aria-label", `${name}. Cycle keyframe interpolation`);
+        button.title = name;
+        drawCurve(path, mode);
+        for (const preset of presets.querySelectorAll<HTMLButtonElement>("button")) preset.setAttribute("aria-pressed", String(preset.dataset.interpolation === frame.interpolation));
+      };
+      draw();
+      svg.append(path);
+      button.append(svg);
+      button.onclick = () => {
+        change(options[(options.findIndex(([value]) => value === frame.interpolation) + 1) % options.length][0]);
+        draw();
+      };
+      curveControls = document.createElement("div");
+      curveControls.className = "demo-interpolation-control";
+      curveControls.append(presets, button);
+      interpolation = button;
+    } else {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Keyframe interpolation");
+      for (const [value, text] of options) select.add(new Option(text, value));
+      select.value = frame.interpolation;
+      select.title = "Interpolation from this keyframe to the next";
+      select.onchange = () => change(select.value as Online.DemoInterpolation);
+      interpolation = select;
+    }
+    interpolation.disabled = !canEditLocally || playing || !!preparing;
     const remove = document.createElement("button");
     remove.textContent = "Delete Keyframe";
     remove.disabled = !canEditLocally;
@@ -1308,7 +1385,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       markDirty();
       void previewTime();
     };
-    return { interpolation, remove };
+    return { interpolation, remove, curveControls };
   }
   function duplicateClip(item: Online.DemoItem) {
     if (!canEditLocally || playing || preparing) return;
@@ -1531,7 +1608,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         const frame = { id: randomUUID(), time, value: structuredClone(edit.value), interpolation: DEMO_DEFAULT_INTERPOLATION };
         frames.push(frame);
         frames.sort((a, b) => a.time - b.time);
-        selectedKeyframe = { itemId: item.id, key: edit.key, id: frame.id };
+        selectFrame(item, edit.key, frame);
       }
       buffer?.activate(index, Math.max(0, currentTime - offset), duration(item));
       markDirty();
@@ -1558,10 +1635,14 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       for (const edit of edits) {
         if (autoAdd) {
           const frames = (item.keyframes ??= {})[edit.key] ??= [];
-          const frame = currentKeyframe(index, edit.key);
+          let frame = currentKeyframe(index, edit.key);
           if (frame) frame.value = structuredClone(edit.value);
-          else frames.push({ id: randomUUID(), time, value: structuredClone(edit.value), interpolation: DEMO_DEFAULT_INTERPOLATION });
+          else {
+            frame = { id: randomUUID(), time, value: structuredClone(edit.value), interpolation: DEMO_DEFAULT_INTERPOLATION };
+            frames.push(frame);
+          }
           frames.sort((a, b) => a.time - b.time);
+          selectFrame(item, edit.key, frame);
           changed = true;
         } else if (!item.keyframes?.[edit.key]?.length) {
           (item.uniforms ??= {})[edit.key] = structuredClone(edit.value);
@@ -1866,6 +1947,13 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       return time < offset || index === demo.items.length - 1;
     });
     if (item && (selectionCleared || selectedClipId !== item.id || selectedKeyframe || sidebarMode !== "selection")) selectClip(item);
+  }
+  function selectFrame(item: Online.DemoItem, key: string, frame: Online.DemoKeyframe) {
+    selectionCleared = false;
+    selectedClipId = null;
+    selectedKeyframe = { itemId: item.id, key, id: frame.id };
+    sidebarMode = "selection";
+    timeline.clearSelection(false);
   }
   function selectClip(item: Online.DemoItem) {
     if (readOnly) return;

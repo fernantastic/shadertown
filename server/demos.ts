@@ -272,7 +272,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
         const frameIds = new Set<string>();
         const times = new Set<number>();
         for (const frame of frames) {
-          if (!frame || typeof frame.id !== "string" || !frame.id || frame.id.length > 128 || frameIds.has(frame.id) || typeof frame.time !== "number" || !Number.isFinite(frame.time) || frame.time < 0 || times.has(frame.time) || !["linear", "hold", "ease-in", "ease-out", "ease-in-out"].includes(frame.interpolation)) return fail("Invalid demo keyframe");
+          if (!frame || typeof frame.id !== "string" || !frame.id || frame.id.length > 128 || frameIds.has(frame.id) || typeof frame.time !== "number" || !Number.isFinite(frame.time) || frame.time < 0 || times.has(frame.time) || !["linear", "linear-with-easing", "hold", "ease-in", "ease-out", "ease-in-out"].includes(frame.interpolation)) return fail("Invalid demo keyframe");
           const value = frame.value;
           if (!(typeof value === "boolean" || (typeof value === "string" && value.length <= 4096) || (typeof value === "number" && Number.isFinite(value)) || (Array.isArray(value) && value.length > 0 && value.length <= 16 && value.every(v => typeof v === "number" && Number.isFinite(v))))) return fail("Invalid demo uniform value");
           frameIds.add(frame.id);

@@ -2928,3 +2928,127 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     max-height: calc(var(--audio-library-height) * var(--demo-audio-picker-scale));
     padding: var(--component-padding);
 }
+
+.demo-interpolation-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--control-padding);
+}
+
+.demo-selection-details .demo-interpolation-curve {
+    flex: none;
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+}
+
+.demo-interpolation-curve > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.demo-interpolation-control {
+    box-sizing: border-box;
+    padding: var(--control-padding);
+    display: grid;
+    grid-template-rows: var(--demo-interpolation-preset-height) minmax(0, 1fr);
+    flex: none;
+    height: var(--demo-interpolation-control-height);
+    aspect-ratio: var(--demo-interpolation-control-aspect-ratio);
+    gap: var(--control-margin);
+    text-align: center;
+}
+
+.demo-interpolation-presets {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.demo-selection-details .demo-interpolation-preset {
+    height: var(--demo-interpolation-preset-height);
+    margin: 0;
+    padding: var(--slider-padding);
+}
+
+#code-sketch-view .demo-clip-fade {
+    display: block;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    padding: var(--control-padding);
+}
+
+.demo-clip-fade-control {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    flex: none;
+    height: var(--demo-clip-fade-control-height);
+    aspect-ratio: var(--demo-clip-fade-control-aspect-ratio);
+    padding: var(--control-padding);
+    gap: var(--control-margin);
+}
+
+.demo-clip-fade-column > label {
+    width: 100%;
+    margin: 0;
+    text-align: center;
+}
+
+.demo-clip-fade-value {
+    display: flex;
+    align-items: center;
+    width: 100%;
+}
+
+.demo-clip-fade-value > input {
+    box-sizing: border-box;
+    flex: 1;
+    min-width: 0;
+    width: 0;
+    margin: 0;
+}
+
+.demo-clip-fade-value > span {
+    flex: 0 0 var(--demo-clip-fade-unit-width);
+    text-align: center;
+}
+
+.demo-clip-fades {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--control-padding);
+    width: 100%;
+}
+
+.demo-clip-fade > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.demo-interpolation-column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--control-margin);
+}
+
+.demo-interpolation-label {
+    text-align: center;
+}
+
+.demo-clip-fade-column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--control-margin);
+}

@@ -14,3 +14,10 @@ export function demoAudioRange(settings: DemoAudioSettings | null, total: number
   const end = Math.min(total, start + (settings?.duration ?? total - start));
   return { start, end, duration: Math.max(0, end - start), sourceOffset: settings?.sourceOffset ?? 0 };
 }
+
+export function demoAudioFades(settings: DemoAudioSettings | null) {
+  return {
+    fadeInDuration: settings?.fadeInOut ? settings.fadeInDuration ?? 0 : 0,
+    fadeOutDuration: settings?.fadeInOut ? settings.fadeOutDuration ?? 0 : 0,
+  };
+}
