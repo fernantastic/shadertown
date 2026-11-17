@@ -2970,14 +2970,14 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     pointer-events: none;
 }
 
-.demo-clip-fade-region:has(.demo-clip-fade-drag:hover) .demo-clip-fade-indicator,
-.demo-clip-fade-region:has(.demo-clip-fade-drag:focus-visible) .demo-clip-fade-indicator,
+.demo-clip-fade-region:has(:is(.demo-clip-fade-drag, .demo-clip-fade-hit):hover) .demo-clip-fade-indicator,
+.demo-clip-fade-region:has(:is(.demo-clip-fade-drag, .demo-clip-fade-hit):focus-visible) .demo-clip-fade-indicator,
 .demo-clip-fade-region.is-dragging .demo-clip-fade-indicator {
     stroke: var(--demo-fade-handle-color);
 }
 
-.demo-clip-fade-region:has(.demo-clip-fade-drag:hover) .demo-clip-fade-hover,
-.demo-clip-fade-region:has(.demo-clip-fade-drag:focus-visible) .demo-clip-fade-hover,
+.demo-clip-fade-region:has(:is(.demo-clip-fade-drag, .demo-clip-fade-hit):hover) .demo-clip-fade-hover,
+.demo-clip-fade-region:has(:is(.demo-clip-fade-drag, .demo-clip-fade-hit):focus-visible) .demo-clip-fade-hover,
 .demo-clip-fade-region.is-dragging .demo-clip-fade-hover {
     visibility: visible;
 }
@@ -2989,4 +2989,57 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
 
 :is(.demo-clip, .demo-audio-row):not(.active) .demo-clip-fade-region .demo-clip-fade-indicator {
     visibility: hidden;
+}
+
+.demo-master-fade-row {
+    cursor: pointer;
+}
+
+.demo-master-fade-row .demo-clip-fade-drag {
+    visibility: visible;
+}
+
+
+
+.demo-master-fade-row .demo-clip-fade-drag {
+    fill: var(--demo-fade-handle-color);
+    stroke: none;
+    pointer-events: none;
+}
+
+.demo-master-fade-row .demo-clip-fade-handle-line {
+    stroke: var(--demo-fade-handle-color);
+    stroke-width: var(--demo-drop-outline-width);
+    pointer-events: none;
+}
+
+.demo-master-fade-row .demo-clip-fade-hover {
+    fill: var(--demo-master-fade-hover-color);
+    fill-opacity: var(--demo-master-fade-hover-opacity);
+}
+
+.demo-master-fade-row:not(.is-hovered) :is(.demo-clip-fade-indicator, .demo-clip-fade-handle-line) {
+    stroke: var(--demo-master-fade-idle-color);
+}
+
+.demo-master-fade-row .demo-clip-fade-hit {
+    fill: transparent;
+    stroke: none;
+    cursor: ew-resize;
+    pointer-events: all;
+}
+
+.demo-master-fade-row:not(.is-hovered) .demo-clip-fade-drag {
+    fill: var(--demo-master-fade-idle-color);
+}
+
+.demo-master-fade-stripe {
+    stroke: var(--border-color);
+    stroke-width: var(--demo-drop-outline-width);
+    opacity: var(--demo-empty-stripe-opacity);
+}
+
+.demo-master-fade-row .demo-clip-fade-region:has(.demo-clip-fade-hit:hover) .demo-clip-fade-hover,
+.demo-master-fade-row .demo-clip-fade-region.is-dragging .demo-clip-fade-hover {
+    visibility: visible;
 }

@@ -3052,3 +3052,8 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     flex-direction: column;
     gap: var(--control-margin);
 }
+
+.demo-master-fade-spacer {
+    flex: none;
+    height: var(--demo-master-fade-height);
+}

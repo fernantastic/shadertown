@@ -1035,6 +1035,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     renderSlots();
   }
   function syncSidebar() {
+    updateClipFadeControls(demoSettings);
     demoOverview.hidden = true;
     if (sidebarMode === "selection" && !demo.items.some(item => item.id === (selectedKeyframe?.itemId ?? selectedClipId))) sidebarMode = "intro";
     demoIntro.hidden = sidebarMode !== "intro";
@@ -1492,34 +1493,6 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     }
     if (slot.childNodes.length) slots.append(slot);
   }
-  function fadeControl(field: "fadeInDuration" | "fadeOutDuration", itemId: string | null, owner: () => { fadeInDuration?: number; fadeOutDuration?: number }): HTMLLabelElement {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    const key = JSON.stringify([itemId, field]);
-    const name = field === "fadeInDuration" ? "Fade In" : "Fade Out";
-    input.type = "number";
-    input.min = "0";
-    input.step = "any";
-    input.required = true;
-    input.value = invalidFades.get(key) ?? (owner()[field] ?? 0).toFixed(3);
-    input.dataset.demoFade = field;
-    input.setAttribute("aria-label", `${itemId === null ? "Demo" : "Sketch"} ${name.toLowerCase()} (seconds)`);
-    input.disabled = !canEditLocally || (itemId !== null && (playing || !!preparing));
-    input.oninput = () => {
-      if (!input.validity.valid || !Number.isFinite(input.valueAsNumber) || input.valueAsNumber < 0) invalidFades.set(key, input.value);
-      else { invalidFades.delete(key); owner()[field] = input.valueAsNumber; }
-      stop();
-      syncDirty();
-      timeline.render();
-      updateTime(currentTime);
-    };
-    input.onchange = () => { if (invalidFades.has(key)) input.reportValidity(); };
-    input.onblur = () => { if (!invalidFades.has(key)) input.value = (owner()[field] ?? 0).toFixed(3); };
-    label.className = "code-sketch-row";
-    input.className = "code-sketch-input";
-    label.append(`${name} (s) `, input);
-    return label;
-  }
   const previewTime = () => seek(currentTime, selected >= 0 ? selected : undefined);
   const togglePlaying = async () => {
     if (playing || preparing) { stop(); renderSlots(); return; }
@@ -1819,41 +1792,32 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       host.visuals(demo.render);
       markDirty();
     }, canEditLocally, { hideFixedResolution: true });
-    const fadeToggle = document.createElement("label");
-    fadeToggle.className = "code-sketch-row";
-    const fadeEnabled = document.createElement("input");
-    fadeEnabled.type = "checkbox";
-    fadeEnabled.checked = (demo.fadeInDuration ?? 0) > 0 || (demo.fadeOutDuration ?? 0) > 0;
-    fadeEnabled.disabled = !canEditLocally;
-    fadeToggle.append("Fade in and out", fadeEnabled);
-    const fadeFields = document.createElement("div");
-    fadeFields.className = "code-sketch-fades";
-    const renderFadeFields = () => {
-      fadeFields.hidden = !fadeEnabled.checked;
-      fadeFields.replaceChildren(fadeControl("fadeInDuration", null, () => demo), fadeControl("fadeOutDuration", null, () => demo));
-    };
-    let fadeIn = fadeEnabled.checked ? demo.fadeInDuration ?? 0 : DEMO_DEFAULT_FADE_IN;
-    let fadeOut = fadeEnabled.checked ? demo.fadeOutDuration ?? 0 : DEMO_DEFAULT_FADE_OUT;
-    fadeEnabled.onchange = () => {
-      stop();
-      if (!fadeEnabled.checked) {
-        fadeIn = demo.fadeInDuration ?? 0;
-        fadeOut = demo.fadeOutDuration ?? 0;
-      }
-      demo.fadeInDuration = fadeEnabled.checked ? fadeIn : 0;
-      demo.fadeOutDuration = fadeEnabled.checked ? fadeOut : 0;
-      invalidFades.delete(JSON.stringify([null, "fadeInDuration"]));
-      invalidFades.delete(JSON.stringify([null, "fadeOutDuration"]));
-      renderFadeFields();
-      markDirty();
-      void seek(currentTime);
-    };
-    renderFadeFields();
+    const fades = createClipFadeControls({
+      storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:main`,
+      label: "Demo",
+      defaults: { fadeInDuration: DEMO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_DEFAULT_FADE_OUT },
+      read: () => demo,
+      duration: totalDuration,
+      disabled: () => !canEditLocally || playing || !!preparing,
+      begin: () => { stop(); pointerHistoryGroup = {}; },
+      end: () => { pointerHistoryGroup = null; },
+      invalid: (field, value) => {
+        const key = JSON.stringify([null, field]);
+        if (value === null) invalidFades.delete(key);
+        else { invalidFades.set(key, value); syncDirty(); }
+      },
+      change: (field, value) => { demo[field] = value; markDirty(); void seek(currentTime); },
+    });
     const aspect = visuals.firstElementChild!;
     const quality = document.createElement("h3");
     quality.textContent = "Quality";
     visuals.prepend(quality);
-    demoSettings.append(heading, aspect, fadeToggle, fadeFields, fields, visuals, apply, thumbnail, remove);
+    const settingsHeading = document.createElement("h3");
+    settingsHeading.textContent = "Settings";
+    const infoHeading = fields.querySelector("h3");
+    if (infoHeading?.textContent === "Info") infoHeading.remove();
+    fields.querySelector("textarea")!.closest("label")!.after(settingsHeading, aspect, fades);
+    demoSettings.append(heading, fields, visuals, apply, thumbnail, remove);
     if (demo.historical) {
       const saved = document.createElement("button");
       saved.textContent = "Open saved demo";

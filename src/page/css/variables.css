@@ -188,10 +188,15 @@ main.docs-page {
 
 :root {
     --demo-height: 240px;
+    --demo-master-fade-height: 28px;
+    --demo-master-fade-hover-color: #808080;
+    --demo-master-fade-hover-opacity: 0.6;
+    --demo-master-fade-idle-color: #333;
+    --demo-master-fade-hit-padding: 3px;
     --demo-interpolation-control-height: 120px;
     --demo-clip-fade-unit-width: 2em;
     --demo-clip-fade-control-height: 90px;
-    --demo-clip-fade-control-aspect-ratio: 1,2;
+    --demo-clip-fade-control-aspect-ratio: 1.2;
     --demo-clip-fade-control-opacity: 0.25;
     --demo-clip-fade-control-color: rgb(162 162 162);
     --demo-clip-fade-control-line-color: rgb(220 220 220);

@@ -65,6 +65,7 @@ export class DemoTimeline {
   private selectedFrames = new Set<string>();
   private lastPrimary: string | null = null;
   private hoveredResize: string | null = null;
+  private masterFadeHovered = false;
   private playhead: SVGLineElement | null = null;
   private playheadHit: SVGLineElement | null = null;
   private tip: SVGPathElement | null = null;
@@ -161,8 +162,13 @@ export class DemoTimeline {
       this.audioToolbars[index].className = "demo-audio-toolbar";
     }
     this.actions.className = "demo-track-actions";
-    this.actions.append(this.toolbar, this.keyframeActions, ...this.audioToolbars);
-    this.row.append(this.fadeLabel, this.heading, this.keyframeLabels, this.audioLabel);
+    const fadeSpacer = document.createElement("div");
+    fadeSpacer.className = "demo-master-fade-spacer demo-keyframe-label";
+    fadeSpacer.textContent = "Fade";
+    const fadeActionSpacer = document.createElement("div");
+    fadeActionSpacer.className = "demo-master-fade-spacer";
+    this.actions.append(fadeActionSpacer, this.toolbar, this.keyframeActions, ...this.audioToolbars);
+    this.row.append(fadeSpacer, this.fadeLabel, this.heading, this.keyframeLabels, this.audioLabel);
     this.container.append(this.row, this.scroll, this.actions);
     this.scroll.tabIndex = 0;
     this.rulerScroll.addEventListener("wheel", event => this.navigateWheel(event, true), { passive: false });
@@ -229,6 +235,8 @@ export class DemoTimeline {
       this.pointerUp(new PointerEvent("pointerup", { pointerId: p.id, clientX: p.latestX, clientY: p.latestY }));
     });
     this.scroll.addEventListener("pointerleave", () => {
+      this.masterFadeHovered = false;
+      this.syncMasterFadeHover();
       if (!this.pointer && this.hoveredResize) { this.hoveredResize = null; this.render(); }
     });
     window.addEventListener("keydown", this.cancelKey, true);
@@ -287,6 +295,7 @@ export class DemoTimeline {
   }
 
   private pointerDown(event: PointerEvent): void {
+    this.syncMasterFadeHover(event);
     if (event.button !== 0 || this.pointer || this.pinching) return;
     const target = this.keyframeAt(event) ?? event.target as Element;
     if (target.closest(".demo-add")) return;
@@ -322,7 +331,7 @@ export class DemoTimeline {
     const frame = key && item ? item.keyframes?.[key]?.find(frame => frame.id === marker?.dataset.keyframeId) ?? null : null;
     const ruler = !!target.closest(".demo-timeline-ruler, .demo-playhead-hit, .demo-playhead-tip");
     const head = Math.abs(event.clientX - this.svg.getBoundingClientRect().left - this.currentTime * this.pixelsPerSecond) <= 8;
-    const kind: DemoPointer["kind"] = this.spaceDown ? "pan" : audioEdge ? (audioEdge.dataset.edge === "start" ? "audio-start" : "audio-end") : fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : audioRow && audioIndex !== null && this.options.audioClip(audioIndex) ? "audio-move" : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row") ? "scrub" : clip ? "clip" : head ? "scrub" : "pan";
+    const kind: DemoPointer["kind"] = this.spaceDown ? "pan" : audioEdge ? (audioEdge.dataset.edge === "start" ? "audio-start" : "audio-end") : fadeHandle ? (fadeHandle.dataset.fade === "fadeInDuration" ? "fade-in" : "fade-out") : audioRow && audioIndex !== null && this.options.audioClip(audioIndex) ? "audio-move" : marker ? "keyframe" : edge ? "resize" : target.closest(".demo-keyframes-row, .demo-clip-keyframes") ? "select" : ruler || target.closest(".demo-fade-row, .demo-master-fade-row") ? "scrub" : clip ? "clip" : head ? "scrub" : "pan";
     const editable = (kind === "select" || kind === "audio-move" || !!item || !!fadeHandle || !!audioEdge) && ["keyframe", "resize", "clip", "fade-in", "fade-out", "select", "audio-start", "audio-end", "audio-move"].includes(kind) && this.options.editable() && this.options.beginEdit();
     const originalValue = kind === "audio-move" ? audioRange.start : audioEdge ? (kind === "audio-start" ? audioRange.start : audioRange.end) : kind === "fade-in" ? audioIndex !== null ? this.options.audioFade(audioIndex, "fadeInDuration") : this.options.fade("fadeInDuration", item) : kind === "fade-out" ? audioIndex !== null ? this.options.audioFade(audioIndex, "fadeOutDuration") : this.options.fade("fadeOutDuration", item) : frame?.time ?? (item ? this.options.duration(item) : 0);
     const previousSelection = new Set(this.selectedFrames);
@@ -349,7 +358,23 @@ export class DemoTimeline {
     if (kind === "resize") { this.hoveredResize = item?.id ?? null; this.render(); }
   }
 
+  private masterFadeActive(): boolean {
+    const pointer = this.pointer;
+    return this.masterFadeHovered || !!(pointer && !pointer.item && pointer.audioIndex === null && (pointer.kind === "fade-in" || pointer.kind === "fade-out"));
+  }
+
+  private syncMasterFadeHover(event?: PointerEvent): void {
+    if (event) {
+      const bounds = this.svg.getBoundingClientRect();
+      const viewport = this.scroll.getBoundingClientRect();
+      const height = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-master-fade-height"));
+      this.masterFadeHovered = event.clientX >= viewport.left && event.clientX <= viewport.right && event.clientY >= bounds.top && event.clientY <= bounds.top + height;
+    }
+    this.svg.querySelector(".demo-master-fade-row")?.classList.toggle("is-hovered", this.masterFadeActive());
+  }
+
   private pointerMove(event: PointerEvent): void {
+    this.syncMasterFadeHover(event);
     const p = this.pointer;
     if (!p) {
       this.container.classList.toggle("demo-keyframe-hover", !!this.keyframeAt(event));
@@ -582,6 +607,7 @@ export class DemoTimeline {
     cancelAnimationFrame(this.dragFrame);
     this.dragFrame = 0;
     this.pointer = null;
+    this.syncMasterFadeHover(event);
     if (this.scroll.hasPointerCapture(event.pointerId)) this.scroll.releasePointerCapture(event.pointerId);
     this.hoveredResize = null;
     this.render();
@@ -833,9 +859,10 @@ export class DemoTimeline {
       spacer.className = "demo-keyframe-label";
       this.keyframeActions.append(spacer);
     }
-    const height = this.heading.getBoundingClientRect().height;
+    const masterFadeHeight = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-master-fade-height"));
+    const height = masterFadeHeight + this.heading.getBoundingClientRect().height;
     const rowHeight = parseFloat(getComputedStyle(this.fadeLabel).height);
-    const clipTop = Math.ceil(parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")) + parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-drop-outline-width")));
+    const clipTop = masterFadeHeight + Math.ceil(parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")) + parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-drop-outline-width")));
     const clipBottom = height;
     const audioTop = clipBottom + rowCount * rowHeight;
     const audioHeight = this.audioLabel.firstElementChild!.getBoundingClientRect().height;
@@ -860,7 +887,7 @@ export class DemoTimeline {
     const demoEnd = this.total * this.pixelsPerSecond;
     this.element("rect", { x: demoEnd, y: 0, width: Math.max(0, width - demoEnd), height: totalHeight, fill: "url(#demo-empty-track-pattern)", "pointer-events": "none" });
     if (rowCount) this.element("rect", { x: 0, y: clipBottom, width, height: rowCount * rowHeight, fill: "transparent", class: "demo-keyframes-row" });
-    for (const y of [0, clipBottom, ...Array.from({ length: rowCount }, (_, row) => clipBottom + (row + 1) * rowHeight), ...Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, row) => audioTop + (row + 1) * audioHeight)]) {
+    for (const y of [0, masterFadeHeight, clipBottom, ...Array.from({ length: rowCount }, (_, row) => clipBottom + (row + 1) * rowHeight), ...Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, row) => audioTop + (row + 1) * audioHeight)]) {
       this.element("line", { x1: 0, x2: width, y1: y, y2: y, stroke: "var(--border-color)", "pointer-events": "none" });
     }
     this.rulerSvg.setAttribute("width", String(width));
@@ -879,6 +906,34 @@ export class DemoTimeline {
       this.element("line", { x1: x, x2: x, y1: 16, y2: 28, stroke: "var(--border-color)" }, this.ruler);
       this.element("text", { x: x + 4, y: 12, class: "tl-ruler-label", fill: "var(--muted-color)" }, this.ruler).textContent = `${Number(tick.toFixed(3))}s`;
     }
+    const masterDuration = this.total;
+    const masterEnd = masterDuration * this.pixelsPerSecond;
+    const masterFade = this.element("g", { class: `demo-master-fade-row${this.masterFadeActive() ? " is-hovered" : ""}` });
+    this.element("rect", { x: 0, y: 0, width: masterEnd, height: masterFadeHeight, fill: "transparent" }, masterFade);
+    const masterPointer = this.pointer;
+    const masterPattern = this.element("pattern", { id: "demo-master-fade-pattern", patternUnits: "userSpaceOnUse", width: stripeSize, height: stripeSize, patternTransform: "rotate(45)" }, backgroundDefs);
+    this.element("line", { x1: 0, y1: 0, x2: 0, y2: stripeSize, class: "demo-master-fade-stripe" }, masterPattern);
+    const masterValue = (field: "fadeInDuration" | "fadeOutDuration") => {
+      const kind = field === "fadeInDuration" ? "fade-in" : "fade-out";
+      const value = masterPointer && !masterPointer.item && masterPointer.audioIndex === null && masterPointer.kind === kind ? masterPointer.value : this.options.fade(field);
+      return Math.max(0, Math.min(masterDuration, value));
+    };
+    const middleStart = masterValue("fadeInDuration") * this.pixelsPerSecond;
+    const middleEnd = (masterDuration - masterValue("fadeOutDuration")) * this.pixelsPerSecond;
+    this.element("rect", { x: middleStart, y: 0, width: Math.max(0, middleEnd - middleStart), height: masterFadeHeight, fill: "url(#demo-master-fade-pattern)", "pointer-events": "none" }, masterFade);
+    renderClipFades(masterFade, {
+      id: "master", x: 0, top: 0, bottom: masterFadeHeight,
+      curve: "linear", handlePosition: "center", handleLine: true,
+      patternFill: "url(#demo-master-fade-pattern)",
+      hitPadding: parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-master-fade-hit-padding")),
+      width: masterEnd, duration: masterDuration, pixelsPerSecond: this.pixelsPerSecond,
+      radius: parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")),
+      editable: this.options.editable() && masterDuration > 0, attributes: {},
+      dragging: masterPointer && !masterPointer.item && masterPointer.audioIndex === null && masterPointer.moved && (masterPointer.kind === "fade-in" || masterPointer.kind === "fade-out") ? { field: masterPointer.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", value: masterPointer.value } : undefined,
+      read: field => this.options.fade(field),
+      change: (field, value) => this.options.changeFade(field, value),
+      beginEdit: () => this.options.beginEdit(),
+    });
     let offset = 0;
     items.forEach((item, index) => {
       const x = offset * this.pixelsPerSecond;

@@ -158,6 +158,11 @@ interface TimelineFadeOptions {
   pixelsPerSecond: number;
   radius: number;
   editable: boolean;
+  curve?: "linear" | "cubic";
+  handlePosition?: "top" | "center";
+  handleLine?: boolean;
+  hitPadding?: number;
+  patternFill?: string;
   attributes: Record<string, string | number>;
   dragging?: { field: FadeField; value: number };
   read(field: FadeField): number;
@@ -186,9 +191,15 @@ export function renderClipFades(parent: SVGElement, options: TimelineFadeOptions
     const region = element("g", { class: `demo-clip-fade-region${options.dragging?.field === field ? " is-dragging" : ""}` }, fades);
     const fadeX = incoming ? x : boundary;
     const fadeWidth = seconds * options.pixelsPerSecond;
-    const curve = incoming
+    const curve = options.curve === "linear"
+      ? `M${fadeX} ${incoming ? bottom : top} L${fadeX + fadeWidth} ${incoming ? top : bottom}`
+      : incoming
       ? `M${fadeX} ${bottom} C${fadeX + fadeWidth / 3} ${top} ${fadeX + fadeWidth * 2 / 3} ${top} ${fadeX + fadeWidth} ${top}`
       : `M${fadeX} ${top} C${fadeX + fadeWidth / 3} ${top} ${fadeX + fadeWidth * 2 / 3} ${top} ${fadeX + fadeWidth} ${bottom}`;
+    if (seconds > 0 && options.patternFill) element("path", {
+      d: `${curve} L${fadeX + fadeWidth} ${bottom} H${fadeX} Z`,
+      fill: options.patternFill, "pointer-events": "none", "clip-path": `url(#${clipId})`,
+    }, region);
     if (seconds > 0) element("path", {
       d: `${curve} L${fadeX + fadeWidth} ${top} H${fadeX} Z`,
       class: "demo-clip-fade-shade", "clip-path": `url(#${clipId})`,
@@ -203,12 +214,30 @@ export function renderClipFades(parent: SVGElement, options: TimelineFadeOptions
       class: "demo-clip-fade-indicator", "clip-path": `url(#${clipId})`,
     }, region);
     if (options.editable) {
-      const handle = element("circle", {
-        cx: boundary, cy: top, r: fadeRadius,
-        class: "demo-fade-handle demo-clip-fade-drag", ...options.attributes, "data-fade": field,
+      if (options.handleLine) element("line", {
+        x1: boundary, x2: boundary, y1: top, y2: bottom,
+        class: "demo-clip-fade-handle-line",
+      }, region);
+      const attributes = {
+        ...options.attributes, "data-fade": field,
         tabindex: 0, role: "slider", "aria-label": incoming ? "Clip fade in" : "Clip fade out",
         "aria-valuemin": 0, "aria-valuemax": clipDuration, "aria-valuenow": seconds,
+      };
+      const circleY = options.handlePosition === "center" ? (top + bottom) / 2 : top;
+      if (options.hitPadding !== undefined) element("circle", {
+        cx: boundary, cy: circleY, r: fadeRadius,
+        class: "demo-clip-fade-drag", "aria-hidden": "true",
       }, region);
+      const handle = options.hitPadding !== undefined
+        ? element("rect", {
+          x: boundary - fadeRadius - options.hitPadding, y: top,
+          width: (fadeRadius + options.hitPadding) * 2, height: bottom - top,
+          class: "demo-fade-handle demo-clip-fade-hit", ...attributes,
+        }, region)
+        : element("circle", {
+          cx: boundary, cy: circleY, r: fadeRadius,
+          class: "demo-fade-handle demo-clip-fade-drag", ...attributes,
+        }, region);
       element("title", {}, handle).textContent = `${incoming ? "Fade in" : "Fade out"}: ${Number(seconds.toFixed(3))} s`;
       handle.ondblclick = event => event.stopPropagation();
       handle.onkeydown = event => {
