@@ -1,0 +1,1 @@
+ALTER TABLE demos ADD COLUMN thumbnail_manual INTEGER NOT NULL DEFAULT 0;

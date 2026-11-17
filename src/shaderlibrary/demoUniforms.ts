@@ -3,6 +3,7 @@ import type { TweakGroup } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { UniformParser } from "./UniformParser";
 
 export interface DemoUniformControls {
+  randomize(mutate: boolean): void;
   autoAdd: boolean;
   editable(): boolean;
   active(key: string): boolean;

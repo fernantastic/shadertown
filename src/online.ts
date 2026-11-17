@@ -417,6 +417,7 @@ export interface DemoItem {
 }
 
 export interface DemoRecord {
+  thumbnailManual?: boolean;
   extraAudio?: Array<import("./shaderlibrary/demoAudioClip").DemoAudioSettings | null>;
   render?: import("./shaderlibrary/visualSettings").VisualSettings | null;
   historical?: boolean;
@@ -489,8 +490,8 @@ export async function copyDemo(id: string, action: "fork" | "save_as", draft: im
   return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}/copy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, draft, revisionId }) }))).demo;
 }
 
-export async function uploadDemoThumbnail(id: string, blob: Blob): Promise<void> {
-  await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}/thumbnail`, { method: "PUT", headers: { "Content-Type": blob.type }, body: blob }));
+export async function uploadDemoThumbnail(id: string, blob: Blob, manual = true): Promise<void> {
+  await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}/thumbnail`, { method: "PUT", headers: { "Content-Type": blob.type, "X-Thumbnail-Manual": String(manual) }, body: blob }));
 }
 
 export async function listSelectableSketches(scope: "my" | "class" | "professor" = "class"): Promise<SketchSummary[]> {

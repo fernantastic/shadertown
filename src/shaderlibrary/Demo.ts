@@ -1,7 +1,7 @@
 import { DemoAudio } from "./demoAudio";
 import { GUI } from "./thirdparty/tweaks/tweaks/gui";
 import { demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
-import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
+import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_AUDIO_DEFAULT_FADE_IN, DEMO_AUDIO_DEFAULT_FADE_OUT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
 import { createVisualSettings } from "./visualSettings";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow } from "./revisionView";
@@ -25,6 +25,7 @@ import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sket
 import type { TweaksFile } from "./tweaking/utils";
 
 export interface PreparedDemo {
+  randomize(mutate: boolean): void;
   uniformPreview(): { index: number; time: number; edits: DemoUniformEdit[] } | null;
   restoreUniformPreview(index: number, edits: DemoUniformEdit[]): void;
   update(sources: Array<Online.SketchPackage | null>, demo: Online.DemoRecord, progress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<void>;
@@ -46,6 +47,7 @@ export interface DemoPlayback {
   seek(time: number): void;
   setPlaying(playing: boolean): void;
   recordUniforms(index: number, edits: DemoUniformEdit[], autoAdd?: boolean): void;
+  editUniforms(action: () => void): void;
   keyframeActive(index: number, key: string): boolean;
   keyframeTime(index: number, key: string): number | undefined;
   toggleKeyframe(index: number, edit: DemoUniformEdit): void;
@@ -931,11 +933,12 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     fadeEnabled.onchange = () => {
       const settings = read();
       if (!settings || !canEditLocally) return;
-      write({ ...settings, fadeInOut: fadeEnabled.checked, fadeInDuration: settings.fadeInDuration ?? DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: settings.fadeOutDuration ?? DEMO_SKETCH_DEFAULT_FADE });
+      write({ ...settings, fadeInOut: fadeEnabled.checked, fadeInDuration: settings.fadeInDuration ?? DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: settings.fadeOutDuration ?? DEMO_AUDIO_DEFAULT_FADE_OUT });
       fadeFields.hidden = !fadeEnabled.checked;
       changed();
     };
     for (const field of ["fadeInDuration", "fadeOutDuration"] as const) {
+      const defaultFade = field === "fadeInDuration" ? DEMO_AUDIO_DEFAULT_FADE_IN : DEMO_AUDIO_DEFAULT_FADE_OUT;
       const label = document.createElement("label");
       label.className = "code-sketch-row";
       const input = document.createElement("input");
@@ -945,7 +948,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       input.step = "any";
       input.required = true;
       input.disabled = !canEditLocally;
-      input.value = (read()?.[field] ?? DEMO_SKETCH_DEFAULT_FADE).toFixed(3);
+      input.value = (read()?.[field] ?? defaultFade).toFixed(3);
       input.setAttribute("aria-label", `Audio ${field === "fadeInDuration" ? "fade in" : "fade out"} (seconds)`);
       input.oninput = () => {
         const settings = read();
@@ -953,7 +956,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         write({ ...settings, [field]: input.valueAsNumber });
         changed();
       };
-      input.onblur = () => { input.value = (read()?.[field] ?? DEMO_SKETCH_DEFAULT_FADE).toFixed(3); };
+      input.onblur = () => { input.value = (read()?.[field] ?? defaultFade).toFixed(3); };
       label.append(field === "fadeInDuration" ? "Fade In (s) " : "Fade Out (s) ", input);
       fadeFields.append(label);
     }
@@ -981,7 +984,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const close = document.createElement("button");
     close.textContent = "Close";
     close.onclick = () => dialog.close();
-    let draft: DemoAudioSettings | null = replacing ? { ...readAudio(index)! } : { ...audioSettings(null), volume: 0.85, duration: null, fadeInOut: true, fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE };
+    let draft: DemoAudioSettings | null = replacing ? { ...readAudio(index)! } : { ...audioSettings(null), volume: 0.85, duration: null, fadeInOut: true, fadeInDuration: DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_AUDIO_DEFAULT_FADE_OUT };
     let validation: AbortController | null = null;
     const sourceStatus = document.createElement("p");
     sourceStatus.className = "audio-source-status";
@@ -1031,6 +1034,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     document.body.append(dialog);
     closePopupOnBackdrop(dialog);
     dialog.showModal();
+    controls.selector.element.querySelector<HTMLButtonElement>('.texture_source_button[data-source="url"]')?.click();
   }
   function openAudioClip(index: number) {
     if (readOnly || loading || preparing || exporting || !readAudio(index)) return;
@@ -1306,6 +1310,22 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     };
     return { interpolation, remove };
   }
+  function duplicateClip(item: Online.DemoItem) {
+    if (!canEditLocally || playing || preparing) return;
+    host.flushUniforms();
+    const current = demo.items.indexOf(item);
+    if (current < 0 || demo.items.length >= 10000) return;
+    const copy = structuredClone(item);
+    copy.id = randomUUID();
+    for (const frames of Object.values(copy.keyframes ?? {})) for (const frame of frames) frame.id = randomUUID();
+    demo.items.splice(current + 1, 0, copy);
+    selectClip(copy);
+    markDirty();
+    timeline.fitIfOverflow();
+    const start = demo.items.slice(0, current + 1).reduce((sum, clip) => sum + duration(clip), 0);
+    const afterFade = Math.min(copy.fadeInDuration ?? 0, Math.max(0, duration(copy) - 1 / 60));
+    void seek(start + afterFade, current + 1);
+  }
   function sketchActions(item: Online.DemoItem, timelineLabels = false): HTMLElement {
     const row = document.createElement("div");
     row.className = "demo-slot";
@@ -1318,22 +1338,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const duplicate = document.createElement("button");
     duplicate.textContent = "Duplicate";
     duplicate.disabled = replace.disabled || demo.items.length >= 10000;
-    duplicate.onclick = () => {
-      if (!canEditLocally || playing || preparing) return;
-      host.flushUniforms();
-      const current = demo.items.indexOf(item);
-      if (current < 0 || demo.items.length >= 10000) return;
-      const copy = structuredClone(item);
-      copy.id = randomUUID();
-      for (const frames of Object.values(copy.keyframes ?? {})) for (const frame of frames) frame.id = randomUUID();
-      demo.items.splice(current + 1, 0, copy);
-      selectClip(copy);
-      markDirty();
-      timeline.fitIfOverflow();
-      const start = demo.items.slice(0, current + 1).reduce((sum, clip) => sum + duration(clip), 0);
-      const afterFade = Math.min(copy.fadeInDuration ?? 0, Math.max(0, duration(copy) - 1 / 60));
-      void seek(start + afterFade, current + 1);
-    };
+    duplicate.onclick = () => duplicateClip(item);
     const move = (offset: number) => {
       const current = demo.items.indexOf(item);
       const next = current + offset;
@@ -1531,6 +1536,19 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       buffer?.activate(index, Math.max(0, currentTime - offset), duration(item));
       markDirty();
     },
+    editUniforms: action => {
+      if (!canEditLocally || playing || loading || preparing || exporting || restoringHistory) return;
+      host.flushUniforms();
+      pointerHistoryGroup = null;
+      fieldHistoryGroup = null;
+      syncDirty();
+      pointerHistoryGroup = {};
+      try {
+        action();
+        host.flushUniforms();
+        syncDirty();
+      } finally { pointerHistoryGroup = null; }
+    },
     recordUniforms: (index, edits, autoAdd = false) => {
       if (!canEditLocally || !demo.items[index] || loading || preparing || exporting || !edits.length) return;
       const item = demo.items[index];
@@ -1583,7 +1601,6 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       host.flushUniforms();
       syncDirty();
-      if (!dirty) return;
       if (invalidDefaultDuration !== null) { status.textContent = "Invalid default demo duration"; return; }
       if (invalidDurations.size) {
         status.textContent = "Correct the invalid clip duration before saving";
@@ -1619,6 +1636,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         renderMoreMenu();
       }
       demo.editVersion = updated.editVersion ?? demo.editVersion;
+      demo.thumbnailManual = demo.thumbnailManual || updated.thumbnailManual;
       editing.accept(submitted, updated);
       const unchanged = editing.matches(demo, submitted) && invalidDefaultDuration === null && !invalidDurations.size && !invalidFades.size;
       if (unchanged) { demo = updated; demoHistory.replace(historySnapshot()); }
@@ -1627,21 +1645,23 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       renderSlots();
       if (wasUnsaved) settings.click();
       let thumbnailFailed = false;
-      const restoreTime = currentTime;
-      const restoreIndex = selected;
-      const resumePlaying = playing;
-      try {
-        const first = demo.items[0];
-        const thumbnailTime = Math.min(Math.max(0, (first ? duration(first) : totalDuration()) - 1 / 60), Math.max(demo.fadeInDuration ?? 0, first?.fadeInDuration ?? 0));
-        await seek(thumbnailTime, first ? 0 : undefined);
-        const blob = await host.thumbnail();
-        if (!blob) throw new Error("Could not generate demo thumbnail");
-        await Online.uploadDemoThumbnail(demo.id, blob);
-      } catch {
-        thumbnailFailed = true;
-      } finally {
-        await seek(restoreTime, restoreIndex >= 0 && restoreIndex < demo.items.length ? restoreIndex : undefined);
-        if (resumePlaying) await togglePlaying();
+      if (!demo.thumbnailManual) {
+        const restoreTime = currentTime;
+        const restoreIndex = selected;
+        const resumePlaying = playing;
+        try {
+          const first = demo.items[0];
+          const thumbnailTime = Math.min(Math.max(0, totalDuration() - 1 / 60), Math.max(0.5, Math.max(demo.fadeInDuration ?? 0, first?.fadeInDuration ?? 0) + 0.25));
+          await seek(thumbnailTime);
+          const blob = await host.thumbnail();
+          if (!blob) throw new Error("Could not generate demo thumbnail");
+          await Online.uploadDemoThumbnail(demo.id, blob, false);
+        } catch {
+          thumbnailFailed = true;
+        } finally {
+          await seek(restoreTime, restoreIndex >= 0 && restoreIndex < demo.items.length ? restoreIndex : undefined);
+          if (resumePlaying) await togglePlaying();
+        }
       }
       status.textContent = dirty ? "Saved; newer changes are unsaved" : "Demo saved";
       if (thumbnailFailed) status.textContent += "; thumbnail could not be updated";
@@ -1698,7 +1718,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       thumbnail.disabled = true;
       try {
         const blob = await host.thumbnail();
-        if (blob) { await Online.uploadDemoThumbnail(demo.id, blob); status.textContent = "Demo thumbnail saved"; }
+        if (blob) { await Online.uploadDemoThumbnail(demo.id, blob); demo.thumbnailManual = true; status.textContent = "Demo thumbnail saved"; }
       } catch (cause) { report(cause); }
       finally {
         thumbnail.disabled = false;
@@ -1888,6 +1908,21 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     document.removeEventListener("pointerup", endEmptyClick);
     document.removeEventListener("pointercancel", cancelEmptyClick);
   }, { once: true });
+  let randomizingClip = false;
+  const randomizeClip = async (item: Online.DemoItem, mutate: boolean) => {
+    if (randomizingClip) return;
+    randomizingClip = true;
+    try {
+      const index = demo.items.indexOf(item);
+      if (index < 0) return;
+      if (selected !== index) {
+        const start = demo.items.slice(0, index).reduce((sum, clip) => sum + duration(clip), 0);
+        await seek(start, index);
+      }
+      if (selectedClipId === item.id && !playing && !loading && !preparing && !exporting) buffer?.randomize(mutate);
+    } catch (cause) { report(cause); }
+    finally { randomizingClip = false; }
+  };
   const navigateTimeline = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || timeline.interacting) return;
     const target = event.target;
@@ -1900,6 +1935,16 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     }
     if (command && event.key.toLowerCase() === "a") {
       event.preventDefault(); event.stopPropagation(); timeline.selectAll(); return;
+    }
+    if (command && !event.shiftKey && ["d", "r", "m"].includes(event.key.toLowerCase())) {
+      if (!canEditLocally || playing || preparing || loading || exporting || restoringHistory || selectionCleared || sidebarMode !== "selection" || !selectedClipId || selectedKeyframe) return;
+      const item = demo.items.find(item => item.id === selectedClipId);
+      if (!item) return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.repeat) return;
+      if (event.key.toLowerCase() === "d") duplicateClip(item);
+      else void randomizeClip(item, event.key.toLowerCase() === "m");
+      return;
     }
     if (command) return;
     if (["Delete", "Backspace"].includes(event.key)) {

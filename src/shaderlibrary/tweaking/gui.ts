@@ -1110,10 +1110,14 @@ function renderRandomControls(tweaks: Tweaking, group = tweaks.valuesGroup): voi
     .some((prop) => prop?.used !== false);
   GUI.BeginGroup("random_bar_values", "div.row");
   if (GUI.ButtonInput(hasUniforms ? "<{restart}>Randomize::width_2" : "<{restart}>Randomize::width_2[disabled]") && hasUniforms) {
-    randomizeGroup(group, tweaks.lockedKeys);
+    const controls = demoUniformControls.get(tweaks.valuesGroup);
+    if (controls) controls.randomize(false);
+    else randomizeGroup(group, tweaks.lockedKeys);
   }
   if (GUI.ButtonInput(hasUniforms ? "<{stagger}>Mutate::width_2" : "<{stagger}>Mutate::width_2[disabled]") && hasUniforms) {
-    mutateGroup(group, tweaks.lockedKeys);
+    const controls = demoUniformControls.get(tweaks.valuesGroup);
+    if (controls) controls.randomize(true);
+    else mutateGroup(group, tweaks.lockedKeys);
   }
   if (GUI.ButtonInput(`<{lock}>::${tweaks.lockMode ? ".lock-on" : ""}.lock-mode-btn.width_1`)) {
     tweaks.lockMode = !tweaks.lockMode;

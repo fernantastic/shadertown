@@ -1,6 +1,9 @@
 import { setTextureUrlFailure } from "./textures";
 import { AudioWindow } from "./audioWindow";
 import { AudioReader, type AudioChunk } from "./audioReader";
+import { createRecentUrls } from "./recentUrls";
+
+export const recentAudioUrls = createRecentUrls("restofus:recent-audio-urls");
 
 export interface AudioSettings {
   source: string;
@@ -529,7 +532,10 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.analysisOpen = acquired.reader.ready;
           await this.analysisOpen;
           this.analysisOpen = null;
-          if (!this.disposed) this.metadataReady = true;
+          if (!this.disposed) {
+            this.metadataReady = true;
+            if (!this.settings.libraryItem) recentAudioUrls.remember(this.key);
+          }
         }
       } catch (error) {
         if (!this.disposed) {

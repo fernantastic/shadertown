@@ -1,11 +1,8 @@
 import { createIcon } from "../thirdparty/tweaks/tweaks/icons.js";
 import { createAudioLibrary, createAudioLibraryRow, audioLibraryEntryName } from "./audioLibrary";
-import { activateAudioSource, audioSettings, audioSourceStatus, audioSourceLoaded, type AudioSettings } from "./audioTextures";
+import { activateAudioSource, audioSettings, audioSourceStatus, audioSourceLoaded, recentAudioUrls, type AudioSettings } from "./audioTextures";
 import { createAudioSettingsFields, openAudioSettingsPopup } from "./audioSettingsPopup";
 import { getTextureUrlFailure, requestTextureUrlRefresh, setTextureUrlFailure } from "./textures";
-import { createRecentUrls } from "./recentUrls";
-
-const recentAudioUrls = createRecentUrls("restofus:recent-audio-urls");
 
 interface AudioSelectorOptions {
   uniformName: string;
@@ -114,7 +111,6 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     if (!/^(https?:|data:|blob:)/i.test(next)) { setTextureUrlFailure(options.uniformName, next); update(); return; }
     if (refresh) requestTextureUrlRefresh(options.uniformName);
     setTextureUrlFailure(options.uniformName);
-    recentAudioUrls.remember(next);
     commit({ ...options.read(), source: next, libraryItem: undefined });
   };
   url.onkeydown = event => {

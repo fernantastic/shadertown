@@ -5,6 +5,7 @@ import { allowedDemoSketches } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
 interface DemoRow {
+  thumbnail_manual: number;
   id: string;
   short_id: string;
   owner_id: string;
@@ -52,6 +53,7 @@ function summary(row: DemoRow, user: AppUser) {
     audio: row.audio_json ? JSON.parse(row.audio_json) : null,
     extraAudio: JSON.parse(row.extra_audio_json ?? "[null,null]"),
     createdAt: row.created_at, updatedAt: row.updated_at, savedAt: row.updated_at,
+    thumbnailManual: !!row.thumbnail_manual,
     thumbnailUrl: `/api/demos/${row.short_id}/thumbnail?v=${encodeURIComponent(row.updated_at)}`,
   };
 }
@@ -109,7 +111,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     title: "Untitled Demo", note: "", category: "", visibility: "private", editable_by: "only_me",
     default_duration: DEMO_DEFAULT_DURATION, fade_in_duration: DEMO_DEFAULT_FADE_IN,
     fade_out_duration: DEMO_DEFAULT_FADE_OUT, items_json: "[]", audio_json: null,
-    extra_audio_json: "[null,null]", public_slug: null, edit_version: 0,
+    extra_audio_json: "[null,null]", public_slug: null, edit_version: 0, thumbnail_manual: 0,
     render_json: JSON.stringify({ aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null }),
     source_demo_id: null, source_revision_id: null, created_at: now, updated_at: now,
   } : await env.DB.prepare(`${demoQuery} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
@@ -161,7 +163,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
         }
         items = items.map(item => item && typeof item === "object" && forks.has(item.sketchId) ? { ...item, sketchId: forks.get(item.sketchId) } : item);
       }
-      await env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, source_demo_id, source_revision_id, thumbnail, thumbnail_type, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, thumbnail, thumbnail_type, ?, ? FROM demos WHERE id = ?")
+      await env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, source_demo_id, source_revision_id, thumbnail, thumbnail_type, thumbnail_manual, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, thumbnail, thumbnail_type, thumbnail_manual, ?, ? FROM demos WHERE id = ?")
         .bind(id, user.id, user.sectionId, user.className, source.title, body.action === "fork" ? row.id : null, body.action === "fork" ? body.revisionId ?? sourceRevision?.id ?? null : null, now, now, row.id).run();
       const response = await handleDemos(new Request(request.url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...draft, items, visibility: "private", editableBy: "only_me", sectionId: user.sectionId, className: user.className, title: body.action === "save_as" ? `${String(draft.title ?? source.title).slice(0, 113).trimEnd()} (Copy)` : draft.title ?? source.title, baseVersion: 0 }) }), env, user, [id], body.action);
       if (!response.ok) return response;
@@ -195,7 +197,8 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
       if (!["image/jpeg", "image/png", "image/webp"].includes(mime)) return fail("Invalid thumbnail");
       const bytes = await request.arrayBuffer();
       if (bytes.byteLength > 1000000) return fail("Thumbnail too large", 413);
-      await env.DB.prepare("UPDATE demos SET thumbnail = ?, thumbnail_type = ?, updated_at = ? WHERE id = ?").bind(bytes, mime, new Date().toISOString(), row.id).run();
+      const manual = request.headers.get("X-Thumbnail-Manual") !== "false";
+      await env.DB.prepare("UPDATE demos SET thumbnail = ?, thumbnail_type = ?, thumbnail_manual = ?, updated_at = ? WHERE id = ? AND (? = 1 OR thumbnail_manual = 0)").bind(bytes, mime, manual ? 1 : 0, new Date().toISOString(), row.id, manual ? 1 : 0).run();
       return Response.json({ ok: true });
     }
   }

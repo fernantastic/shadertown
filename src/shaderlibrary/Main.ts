@@ -1,4 +1,5 @@
 import { DemoUniforms, demoUniformControls } from "./demoUniforms";
+import { mutateGroup, randomizeGroup } from "./tweaking/randomize";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow, revisionActionLabel } from "./revisionView";
 import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
@@ -4042,6 +4043,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           if (!demoUniformControls.has(entry.state.valuesGroup)) {
             demoUniformControls.set(entry.state.valuesGroup, {
               autoAdd: false,
+              randomize: mutate => demoPlayback?.editUniforms(() => {
+                if (mutate) mutateGroup(entry.state.valuesGroup, entry.state.lockedKeys);
+                else randomizeGroup(entry.state.valuesGroup, entry.state.lockedKeys);
+              }),
               editable: () => demo.editable && !demo.historical && !capturing,
               active: key => demoPlayback?.keyframeActive(activeSlot, key) ?? false,
               animated: key => !!demoPlayback?.item(activeSlot)?.keyframes?.[key]?.length,
@@ -4189,7 +4194,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             if (index !== activeSlot) return;
             entries[active]?.uniforms.restorePreview(edits);
           };
-          return { activate, dispose, update, reset, has, record, uniformPreview, restoreUniformPreview };
+          const randomize = (mutate: boolean) => {
+            const entry = entries[active];
+            if (entry) demoUniformControls.get(entry.state.valuesGroup)?.randomize(mutate);
+          };
+          return { activate, dispose, update, reset, has, record, uniformPreview, restoreUniformPreview, randomize };
         } catch (cause) {
           dispose();
           throw cause;
