@@ -3146,3 +3146,109 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     white-space: nowrap;
     margin-inline: 0;
 }
+
+.demo-settings-controls,
+.demo-clip-fades,
+.demo-interpolation-row {
+    padding-block: var(--control-padding);
+}
+
+.demo-settings-controls > .demo-clip-fades {
+    padding-block: 0;
+}
+
+.toggle-control-column {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--control-margin);
+}
+
+.toggle-control-column > label {
+    width: 100%;
+    margin: 0;
+    text-align: center;
+}
+
+.toggle-control {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--control-margin);
+    box-sizing: border-box;
+    height: var(--toggle-control-height);
+    aspect-ratio: var(--toggle-control-aspect-ratio);
+    padding: var(--control-padding);
+}
+
+.toggle-control-button {
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: var(--control-padding);
+}
+
+.toggle-control-value {
+    padding: var(--control-padding);
+    text-align: center;
+}
+
+.value-control-column {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--control-margin);
+}
+
+.value-control-column > label {
+    width: 100%;
+    margin: 0;
+    text-align: center;
+}
+
+.value-control {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--control-margin);
+    box-sizing: border-box;
+    height: var(--value-control-height);
+    aspect-ratio: var(--value-control-aspect-ratio);
+    padding: var(--control-padding);
+}
+
+.value-control-button {
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: var(--control-padding);
+}
+
+.value-control-value {
+    display: flex;
+    align-items: center;
+    width: 100%;
+}
+
+.value-control-value > input {
+    box-sizing: border-box;
+    flex: 1;
+    min-width: 0;
+    width: 0;
+    margin: 0;
+}
+
+.value-control-value > span {
+    flex: 0 0 var(--value-control-unit-width);
+    text-align: center;
+}

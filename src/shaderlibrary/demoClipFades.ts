@@ -6,6 +6,7 @@ interface FadeControlOptions {
   label: string;
   defaults: Record<FadeField, number>;
   read(): ClipFades;
+  mixed?(field: FadeField): boolean;
   change(field: FadeField, value: number): void;
   duration(): number;
   disabled(): boolean;
@@ -76,7 +77,7 @@ export function createClipFadeControls(options: FadeControlOptions): HTMLDivElem
       if (button.disabled) return;
       const value = options.read()[field] ?? 0;
       remember(value);
-      set(value > 0 ? 0 : restore());
+      set(value > 0 || options.mixed?.(field) ? 0 : restore());
     };
     button.onpointerdown = event => {
       if (event.button !== 0 || button.disabled) return;
@@ -119,19 +120,22 @@ export function createClipFadeControls(options: FadeControlOptions): HTMLDivElem
     };
     input.onchange = () => { if (!input.validity.valid) input.reportValidity(); };
     input.onblur = () => {
-      if (input.validity.valid) input.value = String(Number((options.read()[field] ?? 0).toFixed(3)));
+      if (options.mixed?.(field)) { input.value = ""; input.placeholder = "?"; }
+      else if (input.validity.valid) input.value = String(Number((options.read()[field] ?? 0).toFixed(3)));
     };
     control.append(button, valueRow);
     const update = () => {
       const value = options.read()[field] ?? 0;
       const name = field === "fadeInDuration" ? "Fade in" : "Fade out";
-      button.setAttribute("aria-pressed", String(value > 0));
+      const mixed = options.mixed?.(field) ?? false;
+      button.setAttribute("aria-pressed", String(mixed || value > 0));
       button.setAttribute("aria-label", `${name}: ${Number(value.toFixed(3))} seconds`);
       button.title = `${name}: ${Number(value.toFixed(3))} s`;
       button.disabled = options.disabled();
-      control.classList.toggle("is-off", value <= 0);
+      control.classList.toggle("is-off", !mixed && value <= 0);
       input.disabled = button.disabled;
-      if (input !== document.activeElement) input.value = String(Number(value.toFixed(3)));
+      input.placeholder = mixed ? "?" : "";
+      if (input !== document.activeElement) input.value = mixed ? "" : String(Number(value.toFixed(3)));
     };
     updates.push(update);
     update();

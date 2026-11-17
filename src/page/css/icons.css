@@ -2050,3 +2050,21 @@ span[data-icon="keyframe"] {
     width: 1lh;
     height: 1lh;
 }
+
+span[data-icon="loop"] {
+    background-color: currentColor;
+    mask: url("/icons/loop.svg") center / contain no-repeat;
+    -webkit-mask: url("/icons/loop.svg") center / contain no-repeat;
+}
+
+.toggle-control-icon {
+    display: block;
+    width: var(--toggle-control-icon-size);
+    height: var(--toggle-control-icon-size);
+}
+
+.value-control-icon {
+    display: block;
+    width: var(--value-control-icon-size);
+    height: var(--value-control-icon-size);
+}

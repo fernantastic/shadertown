@@ -3113,3 +3113,71 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     -webkit-appearance: none;
     margin: 0;
 }
+
+.toggle-control {
+    color: var(--toggle-control-color);
+    background: var(--toggle-control-background);
+}
+
+.toggle-control-column > label {
+    color: var(--toggle-control-text-color);
+}
+
+.toggle-control.is-off {
+    opacity: var(--toggle-control-opacity);
+    background-image: repeating-linear-gradient(45deg, transparent 0 var(--toggle-control-stripe-size), var(--border-color) var(--toggle-control-stripe-size) calc(var(--toggle-control-stripe-size) * 2));
+}
+
+#code-sketch-view button.toggle-control-button {
+    color: var(--toggle-control-line-color) !important;
+    border-color: var(--toggle-control-color) !important;
+    background: transparent !important;
+}
+
+#code-sketch-view button.toggle-control-button:hover:not(:disabled) {
+    filter: none;
+    border-width: var(--toggle-control-stroke-width);
+}
+
+.toggle-control-value {
+    color: var(--toggle-control-text-color);
+}
+
+.value-control {
+    color: var(--value-control-color);
+    background: var(--value-control-background);
+}
+
+.value-control-column > label,
+.value-control-value {
+    color: var(--value-control-text-color);
+}
+
+.value-control-value > input {
+    color: var(--value-control-text-color);
+    border: 0;
+    outline: none;
+}
+
+#code-sketch-view button.value-control-button {
+    cursor: ew-resize;
+    touch-action: none;
+    color: var(--value-control-line-color) !important;
+    border-color: var(--value-control-color) !important;
+    background: transparent !important;
+}
+
+#code-sketch-view button.value-control-button:hover:not(:disabled) {
+    filter: none;
+    border-width: var(--value-control-stroke-width);
+}
+
+.value-control-number {
+    color: var(--value-control-text-color);
+    font-size: var(--value-control-number-font-size);
+}
+
+.demo-interpolation-mixed {
+    fill: var(--accent-color);
+    font-size: var(--demo-interpolation-mixed-font-size);
+}

@@ -155,7 +155,7 @@ export function createSketchMetadataSettings(
   const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
     changes.visibility = value as SketchMetadata["visibility"];
     const activeSection = changes.sectionId === undefined ? metadata.sectionId : changes.sectionId;
-    if (value === "class" && !activeSection && metadata.sections[0]) changes.sectionId = metadata.sections[0].id;
+    if (metadata.kind !== "demo" && value === "class" && !activeSection && metadata.sections[0]) changes.sectionId = metadata.sections[0].id;
     if (sectionControl) sectionControl.value = (changes.sectionId === undefined ? metadata.sectionId : changes.sectionId) ?? "";
     syncVisibilityNote(value);
   });

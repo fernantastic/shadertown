@@ -98,7 +98,7 @@ function revisionStatement(env: Env, id: string, version: number, action: string
 export async function handleDemos(request: Request, env: Env, user: AppUser, parts: string[], initialAction?: "fork" | "save_as", createSketch?: (request: Request) => Promise<Response>): Promise<Response> {
   const fail = (error: string, status = 400) => Response.json({ error }, { status });
   if (!parts.length && request.method === "GET") {
-    const where = user.role === "admin" ? "1 = 1" : "d.owner_id = ? OR d.visibility = 'professor' OR (d.visibility = 'class' AND d.section_id = ?)";
+    const where = user.role === "admin" ? "1 = 1" : "d.owner_id = ? OR d.visibility = 'professor' OR (d.visibility = 'class' AND (d.section_id IS NULL OR d.section_id = ?))";
     const rows = await env.DB.prepare(`${demoQuery} WHERE d.deleted_at IS NULL AND (${where}) ORDER BY d.updated_at DESC`).bind(...(user.role === "admin" ? [] : [user.id, user.sectionId])).all<DemoRow>();
     return Response.json({ demos: rows.results.map(row => summary(row, user)) });
   }
@@ -303,7 +303,6 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
       if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return fail("Class not found");
     }
   }
-  if (visibility === "class" && !sectionId) return fail("This demo is not assigned to a section");
   const category = String(body.category ?? row.category).trim().slice(0, 120);
   if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return fail("Category not found");
   const statement = env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ?, audio_json = ?, render_json = ?, extra_audio_json = ?, edit_version = edit_version + 1 WHERE id = ? AND edit_version = ?")

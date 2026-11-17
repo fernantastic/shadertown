@@ -95,6 +95,7 @@ export class DemoTimeline {
     duration(item: DemoItem): number;
     sketch(id: string): SketchSummary | undefined;
     selected(): number;
+    clipSelected(index: number): boolean;
     playing(): boolean;
     togglePlaying(): void;
     selectedKeyframe(): string | null;
@@ -121,7 +122,7 @@ export class DemoTimeline {
     resizeSketch(item: DemoItem, duration: number, stretch: boolean): void;
     fade(field: "fadeInDuration" | "fadeOutDuration", item?: DemoItem | null): number;
     changeFade(field: "fadeInDuration" | "fadeOutDuration", duration: number, item?: DemoItem | null): void;
-    selectSketch(item: DemoItem): void;
+    selectSketch(item: DemoItem, modifiers?: { range: boolean; additive: boolean }): void;
     selectKeyframe(item: DemoItem, key: string, frame: DemoKeyframe): void;
     addKeyframe(item: DemoItem, key: string, time: number): void;
     seek(time: number, selectSketch?: boolean): void;
@@ -171,7 +172,7 @@ export class DemoTimeline {
     this.row.append(fadeSpacer, this.fadeLabel, this.heading, this.keyframeLabels, this.audioLabel);
     this.container.append(this.row, this.scroll, this.actions);
     this.scroll.tabIndex = 0;
-    this.rulerScroll.addEventListener("wheel", event => this.navigateWheel(event, true), { passive: false });
+    this.rulerScroll.addEventListener("wheel", event => this.navigateWheel(event), { passive: false });
     this.scroll.addEventListener("wheel", event => this.navigateWheel(event), { passive: false });
     for (const surface of [this.scroll, this.rulerScroll]) {
       surface.addEventListener("gesturestart", event => {
@@ -515,6 +516,17 @@ export class DemoTimeline {
     this.dragFrame = requestAnimationFrame(step);
   }
 
+  selectedKeyframes(): FrameSelection[] {
+    return this.frameSelection();
+  }
+
+  restoreKeyframeSelection(ids: string[]): void {
+    const existing = new Set(this.options.items().flatMap(item => Object.values(item.keyframes ?? {}).flat().map(frame => frame.id)));
+    this.selectedFrames = new Set(ids.filter(id => existing.has(id)));
+    this.lastPrimary = this.options.selectedKeyframe();
+    this.render();
+  }
+
   private frameSelection(): FrameSelection[] {
     return this.options.items().flatMap(item => Object.entries(item.keyframes ?? {}).flatMap(([key, frames]) => frames.filter(frame => this.selectedFrames.has(frame.id)).map(frame => ({ itemId: item.id, key, id: frame.id, time: frame.time }))));
   }
@@ -534,9 +546,9 @@ export class DemoTimeline {
     return true;
   }
 
-  selectAll(): void {
+  selectAll(track?: { itemId: string; key: string }): void {
     if (!this.options.selectable()) return;
-    this.selectedFrames = new Set(this.options.items().flatMap(item => Object.values(item.keyframes ?? {}).flat().filter(frame => frame.time <= this.options.duration(item)).map(frame => frame.id)));
+    this.selectedFrames = new Set(this.options.items().flatMap(item => Object.entries(item.keyframes ?? {}).filter(([key]) => !track || item.id === track.itemId && key === track.key).flatMap(([, frames]) => frames.filter(frame => frame.time <= this.options.duration(item)).map(frame => frame.id))));
     this.options.selectKeyframes(this.frameSelection());
     this.render();
   }
@@ -547,7 +559,7 @@ export class DemoTimeline {
     this.render();
   }
 
-  private navigateWheel(event: WheelEvent, ruler = false): void {
+  private navigateWheel(event: WheelEvent): void {
     if (event.ctrlKey || event.metaKey) { this.zoomWheel(event); return; }
     const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
     if (horizontal) {
@@ -555,14 +567,7 @@ export class DemoTimeline {
       event.stopPropagation();
       const delta = event.deltaX || event.deltaY;
       this.scroll.scrollLeft += delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.scroll.clientWidth : 1);
-    } else if (ruler) this.zoomWheel(event);
-    else if (event.deltaX) {
-      event.preventDefault();
-      event.stopPropagation();
-      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.scroll.clientHeight : 1;
-      this.scroll.scrollLeft += event.deltaX * scale;
-      if (this.container.parentElement) this.container.parentElement.scrollTop += event.deltaY * scale;
-    }
+    } else this.zoomWheel(event);
   }
 
   zoomWheel(event: WheelEvent): void {
@@ -654,7 +659,7 @@ export class DemoTimeline {
     else if (p.kind === "clip" && p.item && p.moved && p.editable) {
       if (p.shift && p.target) this.options.swapSketches(p.item, p.target);
       else if (!p.shift && p.insertion !== null) this.options.moveSketch(p.item, p.insertion);
-    } else if (!p.moved && p.item) this.options.selectSketch(p.item);
+    } else if (!p.moved && p.item) this.options.selectSketch(p.item, p.kind === "clip" ? { range: p.shift, additive: p.additive } : undefined);
   }
 
   private cancelPointer(): void {
@@ -944,7 +949,7 @@ export class DemoTimeline {
       const target = dragging && p?.kind === "clip" && p.shift && p.target?.id === item.id;
       const summary = item.sketchId ? this.options.sketch(item.sketchId) : null;
       const title = summary?.title ?? (item.sketchId ? "Unavailable sketch" : "Assign sketch");
-      const group = this.element("g", { class: `demo-clip${this.options.selected() === index ? " active" : ""}${source ? " drag-source" : ""}${target ? " drop-target" : ""}`, "data-demo-start": offset, "data-index": index, role: "button", tabindex: 0, "aria-label": `Slot ${index + 1}: ${title}, ${this.options.duration(item).toFixed(3)} seconds` });
+      const group = this.element("g", { class: `demo-clip${this.options.clipSelected(index) ? " active" : ""}${source ? " drag-source" : ""}${target ? " drop-target" : ""}`, "data-demo-start": offset, "data-index": index, role: "button", tabindex: 0, "aria-label": `Slot ${index + 1}: ${title}, ${this.options.duration(item).toFixed(3)} seconds` });
       const defs = this.element("defs", {}, group);
       const clip = this.element("clipPath", { id: `demo-clip-${item.id}` }, defs);
       this.element("rect", { x, y: clipTop, width: Math.max(0, boxWidth - 2), height: height - clipTop }, clip);
@@ -954,7 +959,7 @@ export class DemoTimeline {
         const image = this.element("image", { href: summary.thumbnailUrl, x: x + 1, y: clipTop + 1, width: Math.max(0, boxWidth - 4), height: Math.max(0, height - clipTop - 2), preserveAspectRatio: "xMidYMid slice" }, inside);
         image.addEventListener("error", () => image.remove());
       }
-      if (this.options.selected() === index) selectionOverlay(x, clipTop, Math.max(0, boxWidth - 2), height - clipTop, group);
+      if (this.options.clipSelected(index)) selectionOverlay(x, clipTop, Math.max(0, boxWidth - 2), height - clipTop, group);
       if (this.options.editable()) {
         const handleWidth = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-resize-hit-width"));
         const handle = this.element("rect", { x: x + Math.max(0, boxWidth - handleWidth), y: clipTop, width: Math.min(handleWidth, boxWidth), height: height - clipTop, class: "demo-clip-resize", "data-index": index }, group);
@@ -964,7 +969,7 @@ export class DemoTimeline {
         id: item.id, x, top: clipTop, bottom: height, width: boxWidth, duration: clipDuration,
         pixelsPerSecond: this.pixelsPerSecond,
         radius: parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")),
-        editable: this.options.editable() && this.options.selected() === index, attributes: { "data-index": index },
+        editable: this.options.editable() && this.options.clipSelected(index), attributes: { "data-index": index },
         dragging: p?.item?.id === item.id && p.moved && (p.kind === "fade-in" || p.kind === "fade-out") ? { field: p.kind === "fade-in" ? "fadeInDuration" : "fadeOutDuration", value: p.value } : undefined,
         read: field => this.options.fade(field, item),
         change: (field, value) => this.options.changeFade(field, value, item),
@@ -974,8 +979,8 @@ export class DemoTimeline {
       group.onkeydown = event => {
         if (event.key === "Enter") this.options.selectSketch(item);
       };
-      const keyframes = this.element("g", { class: `demo-clip-keyframes${this.options.selected() === index ? " active" : ""}`, "data-index": index });
-      if (this.options.selected() === index) this.element("rect", { x, y: clipBottom, width: Math.max(0, boxWidth - 2), height: rowCount * rowHeight, fill: "var(--demo-selected-keyframe-background)", "pointer-events": "none" }, keyframes);
+      const keyframes = this.element("g", { class: `demo-clip-keyframes${this.options.clipSelected(index) ? " active" : ""}`, "data-index": index });
+      if (this.options.clipSelected(index)) this.element("rect", { x, y: clipBottom, width: Math.max(0, boxWidth - 2), height: rowCount * rowHeight, fill: "var(--demo-selected-keyframe-background)", "pointer-events": "none" }, keyframes);
       const labelClip = this.element("clipPath", { id: `demo-keyframe-labels-${item.id}` }, defs);
       this.element("rect", { x, y: clipBottom, width: Math.max(0, boxWidth - 2), height: clipRows[index].length * rowHeight }, labelClip);
       clipRows[index].forEach((key, row) => {
