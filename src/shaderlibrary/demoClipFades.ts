@@ -184,8 +184,13 @@ export function renderClipFades(parent: SVGElement, options: TimelineFadeOptions
     const seconds = Math.max(0, Math.min(clipDuration, value));
     const boundary = x + (incoming ? seconds : clipDuration - seconds) * options.pixelsPerSecond;
     const region = element("g", { class: `demo-clip-fade-region${options.dragging?.field === field ? " is-dragging" : ""}` }, fades);
+    const fadeX = incoming ? x : boundary;
+    const fadeWidth = seconds * options.pixelsPerSecond;
+    const curve = incoming
+      ? `M${fadeX} ${bottom} C${fadeX + fadeWidth / 3} ${top} ${fadeX + fadeWidth * 2 / 3} ${top} ${fadeX + fadeWidth} ${top}`
+      : `M${fadeX} ${top} C${fadeX + fadeWidth / 3} ${top} ${fadeX + fadeWidth * 2 / 3} ${top} ${fadeX + fadeWidth} ${bottom}`;
     if (seconds > 0) element("path", {
-      d: incoming ? `M${x} ${top} H${boundary} L${x} ${bottom} Z` : `M${boundary} ${top} H${x + boxWidth} V${bottom} Z`,
+      d: `${curve} L${fadeX + fadeWidth} ${top} H${fadeX} Z`,
       class: "demo-clip-fade-shade", "clip-path": `url(#${clipId})`,
     }, region);
     element("rect", {
@@ -193,9 +198,8 @@ export function renderClipFades(parent: SVGElement, options: TimelineFadeOptions
       width: seconds * options.pixelsPerSecond, height: bottom - top,
       class: "demo-clip-fade-hover", "clip-path": `url(#${clipId})`,
     }, region);
-    if (seconds > 0) element("line", {
-      x1: incoming ? x : boundary, y1: incoming ? bottom : top,
-      x2: incoming ? boundary : x + boxWidth, y2: incoming ? top : bottom,
+    if (seconds > 0) element("path", {
+      d: curve,
       class: "demo-clip-fade-indicator", "clip-path": `url(#${clipId})`,
     }, region);
     if (options.editable) {

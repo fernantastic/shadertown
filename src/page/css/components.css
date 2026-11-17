@@ -2934,6 +2934,7 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
 }
 
 .demo-clip-fade-indicator {
+    fill: none;
     stroke: var(--border-color);
     stroke-width: var(--demo-drop-outline-width);
     pointer-events: none;
