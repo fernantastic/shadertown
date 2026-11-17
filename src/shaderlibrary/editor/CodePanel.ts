@@ -2985,6 +2985,10 @@ export async function setupCodePanel(
   };
 
   const refresh = async () => {
+    if (window.location.pathname === "/new-demo" || window.location.pathname.startsWith("/demo/")) {
+      setStatus("");
+      return;
+    }
     openRequest++;
     scrubber.hide();
     // A launched sketch takes its saved framing straight away — the aspect is
