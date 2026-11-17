@@ -1,3 +1,4 @@
+import { createAspectControl } from "./aspectControl";
 import { createClipFadeControls, updateClipFadeControls } from "./demoClipFades";
 import { DemoAudio } from "./demoAudio";
 import { GUI } from "./thirdparty/tweaks/tweaks/gui";
@@ -960,7 +961,10 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     remove.onclick = () => { write(null); sidebarSelectionKey = ""; changed(); };
     const separator = document.createElement("hr");
     separator.hidden = remove.hidden;
-    return { element: [heading, selector.element, separator, remove], selector, action: remove };
+    const actions = document.createElement("div");
+    actions.className = "demo-sidebar-actions";
+    if (!adding) actions.append(remove);
+    return { element: [heading, selector.element, separator, adding ? remove : actions], selector, action: remove };
 
   }
   function addAudioClip(index: number, replacing = false) {
@@ -1154,7 +1158,10 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       easeOut.append(easeOutLabel, curveControls!);
       easingRow.append(easeIn, easeOut);
       remove.className = "demo-keyframe-delete";
-      details.append(valueRow, settingsHeading, easingRow, document.createElement("hr"), remove);
+      const actions = document.createElement("div");
+      actions.className = "demo-sidebar-actions";
+      actions.append(remove);
+      details.append(valueRow, settingsHeading, easingRow, document.createElement("hr"), actions);
       return;
     }
     if (!frame) {
@@ -1406,7 +1413,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   }
   function sketchActions(item: Online.DemoItem, timelineLabels = false): HTMLElement {
     const row = document.createElement("div");
-    row.className = "demo-slot";
+    row.className = timelineLabels ? "demo-slot" : "demo-slot demo-sidebar-actions";
     const index = demo.items.indexOf(item);
     const replace = document.createElement("button");
     replace.className = "demo-assign";
@@ -1808,7 +1815,12 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       },
       change: (field, value) => { demo[field] = value; markDirty(); void seek(currentTime); },
     });
-    const aspect = visuals.firstElementChild!;
+    const aspectRow = visuals.firstElementChild!;
+    const aspect = createAspectControl(aspectRow.querySelector("select")!);
+    aspectRow.remove();
+    const controlsRow = document.createElement("div");
+    controlsRow.className = "demo-settings-controls";
+    controlsRow.append(aspect, fades);
     const quality = document.createElement("h3");
     quality.textContent = "Quality";
     visuals.prepend(quality);
@@ -1816,7 +1828,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     settingsHeading.textContent = "Settings";
     const infoHeading = fields.querySelector("h3");
     if (infoHeading?.textContent === "Info") infoHeading.remove();
-    fields.querySelector("textarea")!.closest("label")!.after(settingsHeading, aspect, fades);
+    fields.querySelector("textarea")!.closest("label")!.after(settingsHeading, controlsRow);
     demoSettings.append(heading, fields, visuals, apply, thumbnail, remove);
     if (demo.historical) {
       const saved = document.createElement("button");

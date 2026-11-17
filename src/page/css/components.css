@@ -3043,3 +3043,73 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
 .demo-master-fade-row .demo-clip-fade-region.is-dragging .demo-clip-fade-hover {
     visibility: visible;
 }
+
+.aspect-control {
+    color: var(--aspect-control-color);
+    background: var(--aspect-control-background);
+}
+
+.aspect-control.is-disabled {
+    opacity: var(--aspect-control-opacity);
+    background-image: repeating-linear-gradient(45deg, transparent 0 var(--aspect-control-stripe-size), var(--border-color) var(--aspect-control-stripe-size) calc(var(--aspect-control-stripe-size) * 2));
+}
+
+#code-sketch-view button.aspect-control-preview {
+    color: var(--aspect-control-color) !important;
+    border-color: var(--aspect-control-color) !important;
+    background: transparent !important;
+}
+
+#code-sketch-view button.aspect-control-preview:hover:not(:disabled) {
+    filter: none;
+}
+
+.aspect-control-preview rect {
+    fill: var(--aspect-control-background);
+    stroke: var(--aspect-control-line-color);
+    stroke-width: var(--aspect-control-stroke-width);
+    vector-effect: non-scaling-stroke;
+}
+
+.aspect-control-preview path {
+    fill: none;
+    stroke: var(--aspect-control-line-color);
+    stroke-width: var(--aspect-control-stroke-width);
+    vector-effect: non-scaling-stroke;
+}
+
+.aspect-control-preview:hover:not(:disabled) :is(rect, path) {
+    stroke-width: calc(var(--aspect-control-stroke-width) * 2);
+}
+
+.aspect-control-select {
+    border: 0;
+    outline: none;
+}
+
+.aspect-control-column > label,
+.aspect-control-select {
+    color: var(--aspect-control-text-color);
+}
+
+.demo-clip-fade-column > label,
+.demo-clip-fade-value > input,
+.demo-clip-fade-value > span {
+    color: var(--demo-clip-fade-control-text-color);
+}
+
+.aspect-control-preview text {
+    fill: var(--aspect-control-text-color);
+    font-size: var(--aspect-control-preview-font-size);
+}
+
+#code-sketch-view input[type="number"] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
+#code-sketch-view input[type="number"]::-webkit-inner-spin-button,
+#code-sketch-view input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
