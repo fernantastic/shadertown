@@ -1074,8 +1074,9 @@ function showEditorPage(): void {
 
 async function openLibrary(list: Online.SketchList, shouldPushState = true): Promise<void> {
   if (shouldPushState) {
-    const confirmed = demoPlayback ? await demoPlayback.confirmBrowse() : await confirmUserNavigation();
+    const confirmed = demoPlayback ? await demoPlayback.confirmDeparture("Leave Demo") : await confirmUserNavigation();
     if (!confirmed) return;
+    demoPlayback?.setNavigatingAway();
     codePanel?.setNavigatingAway(true);
   }
   window.location.href = `/browse?list=${encodeURIComponent(list)}`;
@@ -3692,8 +3693,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       await navigateAway(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
       return;
     }
-    if (!await confirmUserNavigation()) return;
+    const confirmed = demoPlayback ? await demoPlayback.confirmDeparture("Sign out") : await confirmUserNavigation();
+    if (!confirmed) return;
     await Online.logout();
+    demoPlayback?.setNavigatingAway();
     codePanel?.setNavigatingAway(true);
     window.location.reload();
   });

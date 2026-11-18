@@ -53,7 +53,8 @@ export interface PreparedDemo {
 }
 
 export interface DemoPlayback {
-  confirmBrowse(): Promise<boolean>;
+  confirmDeparture(label: string): Promise<boolean>;
+  setNavigatingAway(): void;
   status(): string;
   time(): number;
   duration(): number;
@@ -1920,17 +1921,16 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   canvas?.addEventListener("click", toggleCanvasPlayback);
   window.addEventListener("pagehide", () => canvas?.removeEventListener("click", toggleCanvasPlayback), { once: true });
   host.playback({
-    confirmBrowse: async () => {
+    confirmDeparture: async label => {
       host.flushUniforms();
       syncDirty();
-      if (dirty && !await confirmPopup(
+      return !dirty || await confirmPopup(
         "Unsaved demo changes",
         "You have unsaved demo changes." + (demo.owned ? "" : " Use Save As to make your own version."),
-        "Leave Demo",
-      )) return false;
-      navigatingAway = true;
-      return true;
+        label,
+      );
     },
+    setNavigatingAway: () => { navigatingAway = true; },
     status: () => preparing ? status.textContent ?? "" : demoAudio.some(audio => audio.needsInteraction) ? "Tap to enable audio" : "",
     time: () => currentTime,
     duration: totalDuration,
