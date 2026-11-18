@@ -38,7 +38,7 @@ function watch(child) {
 function output(chunk, stream) {
   stream.write(chunk);
   readyOutput = (readyOutput + chunk.toString()).slice(-4000);
-  if (frontendStarted || !readyOutput.includes(`Ready on ${target}`)) return;
+  if (frontendStarted || !new RegExp(`Ready on https?://(?:127\\.0\\.0\\.1|localhost):${backendPort}(?:\\s|$)`).test(readyOutput)) return;
   frontendStarted = true;
   clearTimeout(timeout);
   console.log(`Local frontend API target: ${target}`);
