@@ -12,7 +12,7 @@ interface TimeControls {
   fullscreen(): boolean;
   toggleFullscreen(): void;
   muted(): boolean;
-  toggleMuted(): void;
+  toggleMuted?(): void;
   canFullscreen(): boolean;
 }
 
@@ -63,7 +63,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
   restart.addEventListener("click", () => controls.seek(0));
   play.addEventListener("click", controls.togglePlaying);
   fullscreen.addEventListener("click", controls.toggleFullscreen);
-  mute.addEventListener("click", controls.toggleMuted);
+  if (controls.toggleMuted) mute.addEventListener("click", controls.toggleMuted);
   const pauseForSeek = () => {
     if (controls.playing()) controls.togglePlaying();
   };
@@ -87,7 +87,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
     if (event.code !== "Space" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || (!panel.getClientRects().length && !document.getElementById("demo-panel"))) return;
     const target = event.target;
     if (target instanceof Element) {
-      if (target.closest("dialog")) return;
+      if (target.closest("dialog, .master-volume")) return;
       if (target !== seek && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor")) return;
       if (target.closest("button, a, [role=button], dialog") && !panel.contains(target) && !target.closest("#demo-panel")) return;
     }
@@ -155,6 +155,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
     }
     label(fullscreen, controls.fullscreen() ? "Exit fullscreen" : "Fullscreen");
     fullscreen.disabled = !controls.canFullscreen();
+    if (!controls.toggleMuted) return;
     const muted = controls.muted();
     label(mute, muted ? "Unmute audio" : "Mute audio");
     mute.setAttribute("aria-pressed", String(muted));

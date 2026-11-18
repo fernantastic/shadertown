@@ -1,3 +1,4 @@
+import { setupMasterVolume } from "./masterVolume";
 import { createValueControl, updateValueControls } from "./valueControl";
 import { createToggleControl } from "./toggleControl";
 import { createAspectControl } from "./aspectControl";
@@ -419,10 +420,17 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   zoom.oninput = () => timeline.zoomToPlayhead(zoom.valueAsNumber);
   const transport = document.createElement("div");
   transport.className = "demo-transport";
+  const mute = document.createElement("button");
+  mute.type = "button";
+  const muteIcon = document.createElement("span");
+  muteIcon.className = "icon";
+  muteIcon.setAttribute("aria-hidden", "true");
+  mute.append(muteIcon);
   transport.append(restart, play);
   const actions = document.createElement("div");
   actions.className = "demo-actions";
-  actions.append(timeDisplay, save, settings, exportVideo);
+  actions.append(timeDisplay, mute, save, settings, exportVideo);
+  setupMasterVolume(mute);
   const timelineControls = document.createElement("div");
   timelineControls.className = "demo-timeline-controls";
   timelineControls.append(fit, fitSketch, zoom);

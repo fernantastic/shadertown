@@ -8,8 +8,9 @@ import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
 import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
+import { setupMasterVolume } from "./masterVolume";
 import { setupTimeControls } from "./timeControls";
-import { audioMuted, audioSettings, setAudioMuted } from "./utils/audioTextures";
+import { audioMuted, audioSettings, audioVolume } from "./utils/audioTextures";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
@@ -2859,7 +2860,7 @@ function loop(): void {
   shaderCanvas.audioPlaying = playbackPlaying();
   shaderCanvas.time = time;
   shaderCanvas.playbackFadeOverride = demoPlayback?.fade() ?? null;
-  if (audio.ready) audio.setVolume((audioMuted() ? 0 : 1) * shaderCanvas.playbackFade);
+  if (audio.ready) audio.setVolume((audioMuted() ? 0 : audioVolume()) * shaderCanvas.playbackFade);
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;
   shaderCanvas.mouseButton = input.pointer(0).isDown ? 1 : 0;
@@ -3141,6 +3142,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   input = new Input(canvasEl);
   shaderCanvas.interaction = input.interaction;
   audio = new Audio();
+  const mute = document.querySelector<HTMLButtonElement>("#timecontrols-mute");
+  if (mute) setupMasterVolume(mute);
   syncTimeControls = setupTimeControls({
     audioKey: () => {
       if (demoPlayback) return document.body.classList.contains("demo-viewer") ? `demo:${location.pathname}` : null;
@@ -3160,12 +3163,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     fullscreen: isFullscreen,
     toggleFullscreen: () => { void toggleFullscreen(); },
     muted: audioMuted,
-    toggleMuted: () => {
-      const muted = !audioMuted();
-      setAudioMuted(muted);
-      audio.setVolume((muted ? 0 : 1) * shaderCanvas.playbackFade);
-      syncTimeControls();
-    },
     canFullscreen: canGoNativeFullscreen,
   });
   syncTimeControls();

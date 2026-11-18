@@ -6,10 +6,13 @@ export function setupRangeTouch(root: Document): void {
     const input = drag.input;
     if (input.disabled || input.readOnly) return;
     const rect = input.getBoundingClientRect();
-    if (rect.width <= 0) return;
+    const vertical = input.getAttribute("aria-orientation") === "vertical";
+    const size = vertical ? rect.height : rect.width;
+    if (size <= 0) return;
     const min = input.min === "" ? 0 : Number(input.min);
     const max = input.max === "" ? 100 : Number(input.max);
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    const offset = vertical ? rect.bottom - event.clientY : event.clientX - rect.left;
+    const ratio = Math.max(0, Math.min(1, offset / size));
     const value = input.value;
     input.value = String(min + (max - min) * (root.defaultView?.getComputedStyle(input).direction === "rtl" ? 1 - ratio : ratio));
     if (input.value !== value) input.dispatchEvent(new Event("input", { bubbles: true }));

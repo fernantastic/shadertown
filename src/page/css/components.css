@@ -2544,7 +2544,8 @@ input[type="range"],
     background-origin: content-box;
 }
 
-#timecontrols-panel > button {
+#timecontrols-panel > button,
+#timecontrols-panel .master-volume > button {
     border: 0;
     background: transparent;
     color: var(--text-color, var(--viewer-text));
@@ -3180,4 +3181,82 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
 .demo-interpolation-mixed {
     fill: var(--accent-color);
     font-size: var(--demo-interpolation-mixed-font-size);
+}
+
+.master-volume {
+    display: inline-flex;
+    anchor-name: --master-volume-button;
+}
+
+#demo-panel .demo-actions .master-volume {
+    align-items: center;
+}
+
+#demo-panel .demo-actions .master-volume::before,
+#demo-panel .demo-actions .master-volume::after {
+    content: "";
+    width: 0.2em;
+    aspect-ratio: 1;
+    margin-inline: 10px;
+    border-radius: 50%;
+    background-color: gray;
+}
+
+#demo-panel .demo-actions .master-volume > button {
+    display: grid;
+    place-items: center;
+    border: 0;
+    background: transparent;
+}
+
+#timecontrols-panel .master-volume {
+    anchor-name: --timecontrols-volume-button;
+}
+
+.master-volume-popup {
+    position-anchor: --master-volume-button;
+    position-area: top;
+    position-try-fallbacks: flip-block;
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    width: var(--header-height, var(--viewer-row));
+    height: calc(var(--header-height, var(--viewer-row)) * 4);
+}
+
+#timecontrols-panel .master-volume-popup {
+    position-anchor: --timecontrols-volume-button;
+}
+
+.master-volume-popup:popover-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+}
+
+.master-volume-popup input[type="range"] {
+    --slider-thumb-width: calc(var(--slider-thumb-height) * 0.7);
+    grid-area: 1 / 1;
+    width: calc(var(--header-height, var(--viewer-row)) * 4);
+    margin: 0;
+    padding-right: calc((var(--header-height, var(--viewer-row)) - var(--slider-thumb-width)) / 2 + var(--slider-padding)) !important;
+    border-top-right-radius: calc(var(--header-height, var(--viewer-row)) / 2);
+    border-bottom-right-radius: calc(var(--header-height, var(--viewer-row)) / 2);
+    rotate: -90deg;
+}
+
+.master-volume-popup input[type="range"]:is(:hover, :focus-visible) {
+    --slider-marker: none;
+}
+
+.master-volume-popup input[type="range"]::-webkit-slider-thumb {
+    height: var(--slider-thumb-width);
+    border-radius: 50%;
+}
+
+.master-volume-popup input[type="range"]::-moz-range-thumb {
+    height: var(--slider-thumb-width);
+    border-radius: 50%;
 }

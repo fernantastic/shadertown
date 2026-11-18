@@ -2703,7 +2703,8 @@ body.kiosk #kiosk-fullscreen {
     padding: var(--control-padding, var(--viewer-padding));
 }
 
-#timecontrols-panel > button {
+#timecontrols-panel > button,
+#timecontrols-panel .master-volume > button {
     flex: 0 0 auto;
     width: var(--header-height, var(--viewer-row));
     height: var(--header-height, var(--viewer-row));
@@ -2816,7 +2817,7 @@ body.demo-editor.is-fullscreen #timecontrols-panel {
     z-index: 100;
 }
 
-body.demo-editor.is-fullscreen #timecontrols-panel.timecontrols-idle {
+body.demo-editor.is-fullscreen #timecontrols-panel.timecontrols-idle:not(:has(.master-volume-popup:popover-open)) {
     visibility: hidden;
 }
 
