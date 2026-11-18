@@ -53,6 +53,7 @@ export interface PreparedDemo {
 }
 
 export interface DemoPlayback {
+  confirmBrowse(): Promise<boolean>;
   status(): string;
   time(): number;
   duration(): number;
@@ -325,7 +326,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const notice = document.createElement("p");
     notice.textContent = "Viewing in read-only mode.";
     const notice2 = document.createElement("p");
-    notice2.textContent = "Save a new version to save your changes.";
+    notice2.textContent = "Use Save As to make your own version.";
     const saveAs = document.createElement("button");
     saveAs.textContent = "Save As";
     saveAs.onclick = () => { void copy("save_as"); };
@@ -1919,6 +1920,17 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   canvas?.addEventListener("click", toggleCanvasPlayback);
   window.addEventListener("pagehide", () => canvas?.removeEventListener("click", toggleCanvasPlayback), { once: true });
   host.playback({
+    confirmBrowse: async () => {
+      host.flushUniforms();
+      syncDirty();
+      if (dirty && !await confirmPopup(
+        "Unsaved demo changes",
+        "You have unsaved demo changes." + (demo.owned ? "" : " Use Save As to make your own version."),
+        "Leave Demo",
+      )) return false;
+      navigatingAway = true;
+      return true;
+    },
     status: () => preparing ? status.textContent ?? "" : demoAudio.some(audio => audio.needsInteraction) ? "Tap to enable audio" : "",
     time: () => currentTime,
     duration: totalDuration,
@@ -2122,7 +2134,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const heading = document.createElement("h2");
     heading.textContent = "Demo settings";
     const changes: SketchMetadataChanges = {};
-    const fields = createSketchMetadataSettings({ ...demo, id: unsaved ? null : demo.id, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("fork"); }, {
+    const fields = createSketchMetadataSettings({ ...demo, id: unsaved ? null : demo.id, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("save_as"); }, {
       create: async () => {
         const link = await Online.createPublicLink(demo.id, "demo");
         demo.publicLink = link;

@@ -2270,10 +2270,15 @@ export async function setupCodePanel(
     Object.keys(pendingParams).length > 0 ||
     Object.keys(pendingMetadata).length > 0;
 
+  const isDemoRoute = () =>
+    window.location.pathname === "/new-demo" || window.location.pathname.startsWith("/demo/");
+
   const hasUnsavedChanges = () =>
-    allFiles.some((file) => file.dirty) ||
-    host.hasUnsavedTweaks() ||
-    sketchDirty();
+    !isDemoRoute() && (
+      allFiles.some((file) => file.dirty) ||
+      host.hasUnsavedTweaks() ||
+      sketchDirty()
+    );
 
   let sketchSaving = false;
 
@@ -2988,7 +2993,7 @@ export async function setupCodePanel(
   };
 
   const refresh = async () => {
-    if (window.location.pathname === "/new-demo" || window.location.pathname.startsWith("/demo/")) {
+    if (isDemoRoute()) {
       setStatus("");
       return;
     }

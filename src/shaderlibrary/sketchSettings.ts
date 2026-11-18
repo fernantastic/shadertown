@@ -122,7 +122,7 @@ export function createSketchMetadataSettings(
     if (onFork) {
       const fork = document.createElement("a");
       fork.href = "#fork";
-      fork.textContent = metadata.kind === "demo" ? "Fork this demo" : "Fork this shader";
+      fork.textContent = metadata.kind === "demo" ? "Use Save As to make your own version" : "Fork this shader";
       fork.addEventListener("click", (event) => {
         event.preventDefault();
         onFork();

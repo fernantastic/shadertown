@@ -1074,7 +1074,8 @@ function showEditorPage(): void {
 
 async function openLibrary(list: Online.SketchList, shouldPushState = true): Promise<void> {
   if (shouldPushState) {
-    if (!await confirmUserNavigation()) return;
+    const confirmed = demoPlayback ? await demoPlayback.confirmBrowse() : await confirmUserNavigation();
+    if (!confirmed) return;
     codePanel?.setNavigatingAway(true);
   }
   window.location.href = `/browse?list=${encodeURIComponent(list)}`;
