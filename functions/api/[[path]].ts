@@ -911,10 +911,10 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   let args: unknown[] = [user.id];
   // Anyone-editable shaders stay out of the Class Showcase and Teacher's Shaders lists.
   if (list === "class") {
-    where = user.role === "admin"
+    where = user.role !== "student"
       ? "k.visibility = 'class' AND k.editable_by != 'everyone'"
       : "k.visibility = 'class' AND k.editable_by != 'everyone' AND k.section_id = ?";
-    args = user.role === "admin" ? [] : [user.sectionId];
+    args = user.role !== "student" ? [] : [user.sectionId];
   } else if (list === "professor") {
     where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
     args = [];

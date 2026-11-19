@@ -28,15 +28,18 @@ try {
   await page.getByRole("button", { name: /^\+ Add sketch/ }).first().click();
   await page.frameLocator(".demo-picker iframe").locator(`a[href="/sketch/${sketch.shortId}"] .library-card-title`).click();
   await page.locator(".demo-clip.active").waitFor();
+  await page.locator("#header-browse").click();
   const [saved] = await Promise.all([
     page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/demos"),
-    page.locator("#demo-sidebar-save").click(),
+    page.getByRole("dialog", { name: "Unsaved demo changes" }).getByRole("button", { name: "Save and Exit", exact: true }).click(),
   ]);
   ({ demo } = await json(saved, 201));
-  await page.waitForURL(`**/demo/${demo.shortId}`);
-  await page.locator(".demo-status").filter({ hasText: "Demo saved" }).waitFor();
+  await page.waitForURL("**/browse?list=my");
+  console.log("PASS Save and Exit creates the demo and opens Browse");
   const original = await json(await owner.request.get(`/api/demos/${demo.id}`), 200);
   assert.equal(original.demo.items[0].sketchId, sketch.id);
+  await page.goto(`/demo/${demo.shortId}`);
+  await page.locator(".demo-status").filter({ hasText: "Buffered" }).waitFor();
   await page.locator("#header-browse").click();
   await page.waitForURL("**/browse?list=my");
   console.log("PASS saved demo opens Browse without a warning");
@@ -53,6 +56,10 @@ try {
   const viewer = await browser.newContext({ baseURL, viewport: { width: 1440, height: 950 } });
   const other = await viewer.newPage();
   other.setDefaultTimeout(12000);
+  await other.route("**/features.json", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), demoDrafts: true } });
+  });
   await other.goto("/login?return=%2Fbrowse");
   await other.locator("#account-username").fill(credentials.username);
   await other.locator("#account-password").fill(credentials.password);
@@ -75,19 +82,41 @@ try {
   await other.keyboard.press("Enter");
   await other.locator("#code-sketch-view").getByRole("button", { name: "Remove", exact: true }).click();
   await other.locator("#demo-sidebar-save.dirty").waitFor();
+  const draftPrefix = `restofus_demo_draft:${credentials.username}:${demo.id}:`;
+  const hasDraft = () => other.evaluate(prefix => Object.keys(localStorage).some(key => key.startsWith(prefix)), draftPrefix);
+  assert.equal(await hasDraft(), true);
   const warning = other.getByRole("dialog", { name: "Unsaved demo changes" });
   await other.locator("#header-browse").click();
-  await warning.getByText("Use Save As to make your own version.", { exact: false }).waitFor();
-  await warning.getByRole("button", { name: "Cancel", exact: true }).click();
+  await warning.getByRole("button", { name: "Save and Exit", exact: true }).waitFor();
+  await warning.getByRole("button", { name: "Keep Working", exact: true }).click();
   await warning.waitFor({ state: "hidden" });
   assert.equal(new URL(other.url()).pathname, `/demo/${demo.shortId}`);
   assert.equal(await other.locator(".demo-clip").count(), 0);
   await other.locator("#header-browse").click();
-  await warning.getByRole("button", { name: "Leave Demo", exact: true }).click();
+  await warning.getByRole("button", { name: "Discard my changes forever", exact: true }).click();
   await other.waitForURL("**/browse?list=my");
+  assert.equal(await hasDraft(), false);
   const unchanged = await json(await owner.request.get(`/api/demos/${demo.id}`), 200);
   assert.deepEqual(unchanged.demo.items, original.demo.items);
-  console.log("PASS unsaved cross-user edits show the demo warning, Cancel keeps edits, and Leave Demo preserves the saved original");
+  console.log("PASS unsaved cross-user edits show the demo warning, Keep Working keeps edits, and Discard preserves the saved original");
+
+  await page.goto(`/demo/${demo.shortId}`);
+  await page.locator(".demo-status").filter({ hasText: "Buffered" }).waitFor();
+  await page.locator(".demo-clip").first().focus();
+  await page.keyboard.press("Enter");
+  await page.locator("#code-sketch-view").getByRole("button", { name: "Remove", exact: true }).click();
+  await json(await owner.request.patch(`/api/demos/${demo.id}`, {
+    data: { note: "Saved while the editor was open", baseVersion: unchanged.demo.editVersion },
+  }), 200);
+  await page.locator("#header-browse").click();
+  const ownerWarning = page.getByRole("dialog", { name: "Unsaved demo changes" });
+  await ownerWarning.getByRole("button", { name: "Save and Exit", exact: true }).click();
+  await ownerWarning.getByRole("alert").filter({ hasText: "This demo changed" }).waitFor();
+  assert.equal(new URL(page.url()).pathname, `/demo/${demo.shortId}`);
+  assert.equal(await page.locator(".demo-clip").count(), 0);
+  await ownerWarning.getByRole("button", { name: "Discard my changes forever", exact: true }).click();
+  await page.waitForURL("**/browse?list=my");
+  console.log("PASS Save and Exit stays in the editor when the save conflicts");
 
   await page.goto(`/sketch/${sketch.shortId}`);
   await page.locator(".monaco-editor [role='textbox']").first().focus();

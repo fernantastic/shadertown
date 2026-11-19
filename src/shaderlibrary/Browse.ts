@@ -676,6 +676,8 @@ async function prepareExport(onProgress: (completed: number, total: number, crea
 
 let browseRequest = 0;
 let showDemoFeature = false;
+let hidePickerClassShowcase = false;
+let pickerListStorageKey: string | null = null;
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
 type BrowseFilter = "all" | "group" | "assignments";
@@ -704,7 +706,9 @@ function isInClassSketch(sketch: Online.SketchSummary): boolean {
 
 async function render(list: BrowseList, push = true): Promise<void> {
   const picker = new URLSearchParams(location.search).has("picker");
-  if (picker && list !== "my" && list !== "class" && list !== "professor") list = "class";
+  if (picker && list !== "my" && list !== "professor" && (list !== "class" || hidePickerClassShowcase)) {
+    list = hidePickerClassShowcase ? "my" : "class";
+  }
   if (isDemoList(list) && !showDemoFeature) list = "my";
   const layout = layoutList(list);
   const demosOnly = isDemoList(list);
@@ -725,7 +729,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
     params.set("list", list);
     history.pushState({}, "", `/browse?${params}`);
   }
-  localStorage.setItem(browseListStorageKey, list);
+  localStorage.setItem(pickerListStorageKey ?? browseListStorageKey, list);
   title.textContent = browseLabels[list];
   const exportAllButton = document.getElementById("library-export-all");
   const libraryHeader = document.getElementById("library-header");
@@ -930,6 +934,11 @@ async function render(list: BrowseList, push = true): Promise<void> {
 
 function selectedList(): BrowseList {
   const value = new URLSearchParams(window.location.search).get("list");
+  if (pickerListStorageKey) {
+    const list = value ?? localStorage.getItem(pickerListStorageKey);
+    if (list === "professor" || (list === "class" && !hidePickerClassShowcase)) return list;
+    return "my";
+  }
   if (value && isDemoList(value) && !showDemoFeature) return "my";
   if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms" || value === "demos" || value === "demos-class" || value === "demos-professor") return value;
   const stored = localStorage.getItem(browseListStorageKey);
@@ -975,6 +984,9 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("header-library")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
   const picker = new URLSearchParams(window.location.search).get("picker");
+  pickerListStorageKey = picker ? `shaderlibrary-demo-picker-list:${user.username}` : null;
+  hidePickerClassShowcase = !!picker && user.role === "visitor";
+  if (hidePickerClassShowcase) document.querySelector<HTMLButtonElement>('#library-tabs [data-list="class"]')!.hidden = true;
   for (const element of document.querySelectorAll<HTMLElement>("#library-tabs [data-demo-navigation]")) element.hidden = !showDemoFeature || !!picker;
   if (picker && window.parent !== window) {
     document.getElementById("browse-create-actions")!.hidden = true;
