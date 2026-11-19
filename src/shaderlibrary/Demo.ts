@@ -120,6 +120,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     history.replaceState(history.state, "", url);
   }
   const [user, sections, categories, classes] = publicToken ? [await Online.me().catch(() => null), [], [], []] as const : await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
+  const canExport = user?.role !== "visitor" || demo.owned;
   let draftStore = !readOnly && host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
   const pendingDraft = draftStore?.read();
   let recoveryReady = false;
@@ -351,6 +352,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     } catch (cause) { list.textContent = cause instanceof Error ? cause.message : String(cause); }
   };
   const exportJSON = () => {
+    if (!canExport) return;
     host.flushUniforms();
     if (invalidDefaultDuration !== null || invalidDurations.size || invalidFades.size) { status.textContent = "Correct invalid values before exporting"; return; }
     const name = demo.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || "demo";
@@ -397,7 +399,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const renderMoreMenu = () => moreMenu.replaceChildren(
     menuAction("Save As", () => { void copy("save_as"); }, unsaved, "code-save-as"),
     menuAction("Fork", () => { void copy("fork"); }, true),
-    menuAction("get video", () => exportVideo.click(), false, "code-capture"),
+    menuAction("get video", () => exportVideo.click(), !canExport, "code-capture"),
     menuAction("Revisions", () => { void showRevisions(); }, !demo.owned || !!publicToken || unsaved, "code-revisions"),
     menuAction("pop out", () => { openPlaybackWindow(); }, false, "code-pop-out"),
     menuAction("Export JSON", exportJSON, true, "code-export"),
@@ -877,7 +879,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       try {
         let sketch = await Online.loadSketch(event.data.sketchId);
         if (!dialog.open || !canEditLocally) return;
-        if (!sketch.owned) {
+        if (!sketch.owned && user?.role !== "visitor") {
           if (!await confirmPopup("Fork sketch", `“${sketch.title}” will be forked to your account before being added to the demo.`, "Fork and Add")) return;
           if (!dialog.open || !canEditLocally) return;
           const fork = await Online.createSketch({ title: sketch.title, shader: sketch.shader, tweaks: sketch.tweaks, note: sketch.note, category: sketch.category, action: "fork", sourceSketchId: sketch.id, sourceRevisionId: sketch.revisionId, visibility: "private", editableBy: "only_me", isDraft: false });
@@ -1271,29 +1273,32 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       thumbnail.onerror = () => thumbnail.remove();
       details.append(thumbnail);
     }
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.textContent = "Edit sketch";
-    edit.disabled = !available;
-    edit.onclick = () => {
-      if (item.sketchId) window.open(`/sketch/${encodeURIComponent(source?.shortId ?? item.sketchId)}`, "_blank", "noopener,noreferrer");
-    };
     {
       const action = document.createElement("div");
       action.className = "demo-edit-sketch";
-      const note = document.createElement("p");
-      note.textContent = "Changes will be reloaded automatically";
-      const reload = document.createElement("button");
-      reload.type = "button";
-      reload.textContent = "Reload Sketch";
-      reload.disabled = !available;
-      reload.onclick = async () => {
-        if (!item.sketchId) return;
-        reload.disabled = true;
-        try { await refreshSources(item.sketchId); }
-        catch (cause) { report(cause); }
-        finally { reload.disabled = !available; }
-      };
+      if (user?.role !== "visitor") {
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.textContent = "Edit sketch";
+        edit.disabled = !available;
+        edit.onclick = () => {
+          if (item.sketchId) window.open(`/sketch/${encodeURIComponent(source?.shortId ?? item.sketchId)}`, "_blank", "noopener,noreferrer");
+        };
+        const note = document.createElement("p");
+        note.textContent = "Changes will be reloaded automatically";
+        const reload = document.createElement("button");
+        reload.type = "button";
+        reload.textContent = "Reload Sketch";
+        reload.disabled = !available;
+        reload.onclick = async () => {
+          if (!item.sketchId) return;
+          reload.disabled = true;
+          try { await refreshSources(item.sketchId); }
+          catch (cause) { report(cause); }
+          finally { reload.disabled = !available; }
+        };
+        action.append(edit, note, reload);
+      }
       const settingsHeading = document.createElement("h3");
       settingsHeading.textContent = "Settings";
       const fadeBoxes = createClipFadeControls({
@@ -1385,7 +1390,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         void previewTime();
       };
       clipSettings.append(settingsHeading, controlsRow, qualityToggle, maxResolutionRow, qualityRow);
-      action.append(edit, note, reload, clipSettings, document.createElement("hr"), sketchActions(item));
+      action.append(clipSettings, document.createElement("hr"), sketchActions(item));
       selectionDetails.append(action);
     }
   }
@@ -2134,7 +2139,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const heading = document.createElement("h2");
     heading.textContent = "Demo settings";
     const changes: SketchMetadataChanges = {};
-    const fields = createSketchMetadataSettings({ ...demo, id: unsaved ? null : demo.id, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("save_as"); }, {
+    const fields = createSketchMetadataSettings({ ...demo, id: unsaved ? null : demo.id, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", isVisitor: user?.role === "visitor", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("save_as"); }, {
       create: async () => {
         const link = await Online.createPublicLink(demo.id, "demo");
         demo.publicLink = link;
@@ -2228,6 +2233,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     syncDirty();
   };
   exportVideo.onclick = () => {
+    if (!canExport) return;
     host.flushUniforms();
     stop();
     renderSlots();

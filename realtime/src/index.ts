@@ -262,6 +262,16 @@ export class MultiuserRoom {
       if (type === MESSAGE_SYNC) {
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_SYNC);
+        if (decoding.peekVarUint(decoder) !== syncProtocol.messageYjsSyncStep1) {
+          const { userId } = socket.deserializeAttachment() as SocketInfo;
+          const denied = await this.env.DB.prepare(
+            `SELECT 1 FROM multiuser_rooms r
+             JOIN sketches k ON k.id = r.sketch_id
+             JOIN users u ON u.id = ?
+             WHERE r.id = ? AND u.role_override = 'visitor' AND k.owner_id <> u.id`,
+          ).bind(userId, this.roomId).first();
+          if (denied) return;
+        }
         syncProtocol.readSyncMessage(decoder, encoder, this.doc, socket);
         if (encoding.length(encoder) > 1) socket.send(encoding.toUint8Array(encoder));
         return;

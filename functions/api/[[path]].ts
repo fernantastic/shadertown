@@ -15,7 +15,7 @@ export interface AppUser {
   id: string;
   username: string;
   displayName: string;
-  role: "student" | "admin";
+  role: "student" | "admin" | "visitor";
   sectionId: string | null;
   sectionName: string | null;
   className: string;
@@ -673,7 +673,7 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
   const token = cookieValue(request, sessionCookie);
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.username, u.display_name, u.role, u.section_id, u.class, s.name AS section_name
+    `SELECT u.id, u.username, u.display_name, COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name
      FROM sessions x
      JOIN users u ON u.id = x.user_id
      LEFT JOIN sections s ON s.id = u.section_id
@@ -711,7 +711,7 @@ function canRead(_user: AppUser, _sketch: SketchRow): boolean {
 }
 
 function canEditContent(user: AppUser, sketch: SketchRow): boolean {
-  return sketch.owner_id === user.id || (sketch.editable_by === "everyone" && canRead(user, sketch));
+  return sketch.owner_id === user.id || (user.role !== "visitor" && sketch.editable_by === "everyone" && canRead(user, sketch));
 }
 
 function canManage(user: AppUser, sketch: SketchRow): boolean {
@@ -871,7 +871,7 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   if (retryAfter > 0) return error("Too many login attempts. Try again later.", 429, { "Retry-After": String(retryAfter) });
   const row = await env.DB.prepare(
     `SELECT u.id, u.username, u.display_name, u.password_salt, u.password_hash,
-            u.role, u.section_id, u.class, s.name AS section_name
+            COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name
      FROM users u LEFT JOIN sections s ON s.id = u.section_id
      WHERE u.username = ? COLLATE NOCASE`,
   ).bind(username).first<Record<string, string | null>>();
@@ -985,6 +985,7 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
       if (sectionId && !await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first()) return error("Section not found");
     }
   }
+  if (user.role === "visitor" && (visibility !== "private" || editableBy === "everyone")) return error("Forbidden", 403);
   if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
   if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   let source: SketchRow | null = null;
@@ -1186,10 +1187,14 @@ async function updateSketch(request: Request, env: Env, user: AppUser, sketch: S
   if (body.visibility !== undefined) {
     if (!["private", "class", "professor"].includes(String(body.visibility))) return error("Invalid visibility");
     visibility = String(body.visibility) as SketchRow["visibility"];
-    if (visibility === "class" && user.role !== "admin") sectionId = user.sectionId;
-    if (visibility === "professor" && user.role !== "admin") return error("Only an admin can publish to Professor Sketches", 403);
-    if (visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
+    if (visibility === "class" && user.role === "student") sectionId = user.sectionId;
+    if (visibility === "professor" && user.role === "student") return error("Only an admin can publish to Professor Sketches", 403);
   }
+  if (user.role === "visitor" && (
+    (visibility !== "private" && (visibility !== sketch.visibility || editableBy !== sketch.editable_by)) ||
+    (editableBy === "everyone" && sketch.editable_by !== "everyone")
+  )) return error("Forbidden", 403);
+  if (body.visibility !== undefined && visibility === "class" && !sectionId) return error("This sketch is not assigned to a section");
   const now = new Date().toISOString();
   const updates = [env.DB.prepare("UPDATE sketches SET title = ?, note = ?, category = ?, section_id = ?, class = ?, visibility = ?, editable_by = ?, updated_at = ? WHERE id = ?")
     .bind(title || sketch.title, note, category, sectionId, className, visibility, editableBy, now, sketch.id)];
@@ -1352,9 +1357,9 @@ async function adminData(env: Env, user: AppUser): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
   const [users, sections, categories, classes] = await Promise.all([
     env.DB.prepare(
-      `SELECT u.id, u.username, u.display_name, u.role, u.section_id, u.class, s.name AS section_name, u.created_at
+      `SELECT u.id, u.username, u.display_name, COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name, u.created_at
        FROM users u LEFT JOIN sections s ON s.id = u.section_id
-       ORDER BY u.role, u.display_name`,
+       ORDER BY role, u.display_name`,
     ).all(),
     env.DB.prepare("SELECT id, name FROM sections ORDER BY name").all(),
     env.DB.prepare("SELECT name, description FROM category_order ORDER BY position").all(),
@@ -1429,12 +1434,12 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   const username = String(body.username ?? "").trim().slice(0, 80);
   const displayName = String(body.displayName ?? "").trim().slice(0, 120);
   const password = String(body.password ?? "");
-  const role = body.role === "admin" ? "admin" : body.role === "student" ? "student" : "";
+  const role = body.role;
   const sectionId = body.sectionId ? String(body.sectionId) : null;
   const className = String(body.className ?? "").trim().slice(0, 80);
   if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
-  if (!role) return error("Role is required");
+  if (role !== "admin" && role !== "student" && role !== "visitor") return error("Role is required");
   if (password.length < 10) return error("Password must be at least 10 characters");
   if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
   if (role === "student") {
@@ -1446,9 +1451,9 @@ async function createUser(request: Request, env: Env, user: AppUser): Promise<Re
   const now = new Date().toISOString();
   const statements = [env.DB.prepare(
     `INSERT INTO users
-     (id, username, display_name, password_salt, password_hash, role, section_id, class, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role, role === "student" ? sectionId : null, className, now)];
+     (id, username, display_name, password_salt, password_hash, role, role_override, section_id, class, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, className, now)];
   if (role === "student") {
     const sketchId = crypto.randomUUID();
     const revisionId = crypto.randomUUID();
@@ -1483,12 +1488,13 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
   const body = await requestBody(request);
   const username = body.username === undefined ? String(existing.username) : String(body.username).trim().slice(0, 80);
   const displayName = body.displayName === undefined ? String(existing.display_name) : String(body.displayName).trim().slice(0, 120);
-  const role = body.role === undefined ? String(existing.role) : body.role === "admin" ? "admin" : body.role === "student" ? "student" : "";
+  const existingRole = existing.role_override ?? existing.role;
+  const role = body.role === undefined ? existingRole : body.role;
   const sectionId = body.sectionId === undefined ? existing.section_id : body.sectionId === null ? null : String(body.sectionId);
   const className = body.className === undefined ? String(existing.class ?? "") : String(body.className).trim().slice(0, 80);
   if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
-  if (!role) return error("Role is required");
+  if (role !== "admin" && role !== "student" && role !== "visitor") return error("Role is required");
   if (role === "student") {
     const section = sectionId && await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first();
     if (!section) return error("Section is required");
@@ -1499,15 +1505,15 @@ async function updateStudent(request: Request, env: Env, user: AppUser, id: stri
   if (password) {
     const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
     await env.DB.prepare(
-      "UPDATE users SET username = ?, display_name = ?, role = ?, section_id = ?, password_salt = ?, password_hash = ? WHERE id = ?",
-    ).bind(username, displayName, role, role === "student" ? sectionId : null, salt, await passwordHash(password, salt), id).run();
+      "UPDATE users SET username = ?, display_name = ?, role = ?, role_override = ?, section_id = ?, password_salt = ?, password_hash = ? WHERE id = ?",
+    ).bind(username, displayName, role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, salt, await passwordHash(password, salt), id).run();
     await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
   } else {
-    await env.DB.prepare("UPDATE users SET username = ?, display_name = ?, role = ?, section_id = ? WHERE id = ?")
-      .bind(username, displayName, role, role === "student" ? sectionId : null, id).run();
+    await env.DB.prepare("UPDATE users SET username = ?, display_name = ?, role = ?, role_override = ?, section_id = ? WHERE id = ?")
+      .bind(username, displayName, role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, id).run();
   }
   await env.DB.prepare("UPDATE users SET class = ? WHERE id = ?").bind(className, id).run();
-  if (existing.role === "student" && (role !== existing.role || sectionId !== existing.section_id)) {
+  if (existingRole === "student" && role !== "visitor" && (role !== existingRole || sectionId !== existing.section_id)) {
     await env.DB.batch([
       env.DB.prepare("UPDATE sketches SET section_id = ?, updated_at = ? WHERE owner_id = ?")
         .bind(role === "student" ? sectionId : null, new Date().toISOString(), id),

@@ -847,9 +847,9 @@ async function openTransientSketch(
   const sketch: Online.SketchPackage = {
     id,
     title: input.title,
-    visibility: input.metadata?.visibility ?? (defaultSketchVisibility === "professor" && onlineUser.role !== "admin" ? "private" : defaultSketchVisibility),
+    visibility: onlineUser.role === "visitor" ? "private" : input.metadata?.visibility ?? (defaultSketchVisibility === "professor" && onlineUser.role === "student" ? "private" : defaultSketchVisibility),
     className: input.metadata?.className ?? onlineUser.className,
-    editableBy: input.metadata?.editableBy ?? defaultSketchEditableBy,
+    editableBy: onlineUser.role === "visitor" ? "only_me" : input.metadata?.editableBy ?? defaultSketchEditableBy,
     purpose: null,
     owned: true,
     isDraft: true,
@@ -968,7 +968,7 @@ async function openOnlineSketch(
       sketch.className = sharedMetadata.className;
       sketch.sectionId = sharedMetadata.sectionId;
       sketch.visibility = sharedMetadata.visibility;
-    } else {
+    } else if (sketch.editable) {
       roomClient.setMetadata({
         title: sketch.title,
         note: sketch.note,
@@ -1156,7 +1156,7 @@ function setupAdminForm(): void {
     const displayName = (document.getElementById("admin-display-name") as HTMLInputElement).value.trim();
     const password = (document.getElementById("admin-password") as HTMLInputElement).value;
     const sectionId = (document.getElementById("admin-section") as HTMLSelectElement).value;
-    const role = (document.getElementById("admin-role") as HTMLSelectElement).value as "student" | "admin";
+    const role = (document.getElementById("admin-role") as HTMLSelectElement).value as Online.OnlineUser["role"];
     errorEl.textContent = "Saving…";
     try {
       if (id) await Online.updateStudent(id, { username, displayName, password: password || undefined, role, sectionId: role === "student" ? sectionId : null });
@@ -1595,6 +1595,7 @@ function startCollaborativeRuntime(): void {
     });
   });
   stopMetadataObserver = collaboration.onMetadata(applyCollaborativeMetadata);
+  if (!runtimeSketch.editable) return;
   collaborationUniformTimer = window.setInterval(() => {
     if (!collaboration || !activeExperiment) return;
     let changed = false;
@@ -3232,7 +3233,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
           collaborative: () => !!runtimeSketch?.room && !runtimeSketch.historical,
           publicViewer: () => !!publicSlugFromLocation(),
-          isAdmin: () => onlineUser.role === "admin",
+          isAdmin: () => onlineUser.role !== "student",
           bindCollaborativeModel: (model, editor) => collaboration
             ? collaboration.bindModel(model, editor)
             : Promise.resolve(),
@@ -3246,7 +3247,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             className: runtimeSketch.className,
             editableBy: runtimeSketch.editableBy,
             purpose: runtimeSketch.purpose,
-            canSetEditableBy: runtimeSketch.manageable && (allowUsersToSetEditableBy || onlineUser.role === "admin"),
+            canSetEditableBy: runtimeSketch.manageable && (allowUsersToSetEditableBy || onlineUser.role !== "student"),
             sectionId: runtimeSketch.sectionId,
             visibility: runtimeSketch.visibility,
             userSectionId: onlineUser.sectionId,
@@ -3258,6 +3259,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             historical: runtimeSketch.historical,
             transient: runtimeSketch.transient !== undefined,
             isAdmin: onlineUser.role === "admin",
+            isVisitor: onlineUser.role === "visitor",
             sections: availableSections,
             categories: availableCategories,
             classes: availableClasses,
@@ -3284,6 +3286,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               historical: false,
               transient: false,
               isAdmin: onlineUser.role === "admin",
+              isVisitor: onlineUser.role === "visitor",
               sections: availableSections,
               categories: availableCategories,
               classes: availableClasses,

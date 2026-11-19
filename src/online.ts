@@ -7,7 +7,7 @@ export interface MultiuserRoomSummary {
 export interface OnlineUser {
   username: string;
   displayName: string;
-  role: "student" | "admin";
+  role: "student" | "admin" | "visitor";
   sectionId: string | null;
   sectionName: string | null;
   className: string;
@@ -274,7 +274,7 @@ export interface AdminUserRecord {
   id: string;
   username: string;
   display_name: string;
-  role: "student" | "admin";
+  role: "student" | "admin" | "visitor";
   section_id: string | null;
   section_name: string | null;
   class: string;
@@ -357,7 +357,7 @@ export async function createUser(input: {
   username: string;
   displayName: string;
   password: string;
-  role: "student" | "admin";
+  role: "student" | "admin" | "visitor";
   sectionId: string | null;
   className?: string;
 }): Promise<void> {
@@ -372,7 +372,7 @@ export async function updateStudent(id: string, input: {
   username: string;
   displayName: string;
   password?: string;
-  role: "student" | "admin";
+  role: "student" | "admin" | "visitor";
   sectionId: string | null;
   className?: string;
 }): Promise<void> {
