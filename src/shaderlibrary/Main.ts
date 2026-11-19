@@ -3222,7 +3222,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       panel?.classList.add("visible");
       handle?.classList.add("visible");
       if (panel && handle) {
-        panel.after(handle);
         setupCodePanelResize(panel, handle);
       }
     } else await setupCodePanel(
