@@ -745,7 +745,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       else demoHistory.replace(snapshot);
       lastSelectionHistory = JSON.stringify(snapshot.selection);
     }
-    dirty = unsaved || editing.dirty(demo) || invalidDefaultDuration !== null || invalidDurations.size > 0 || invalidFades.size > 0;
+    dirty = editing.dirty(demo) || invalidDefaultDuration !== null || invalidDurations.size > 0 || invalidFades.size > 0;
     if (recoveryReady && draftStore && canEditLocally) {
       if (!dirty) draftStore.clear();
       else if (!draftStore.write(historySnapshot(), demo.editVersion ?? 0)) status.textContent = "Local recovery storage is unavailable. Save your demo before leaving this page.";
@@ -2060,6 +2060,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       host.flushUniforms();
       syncDirty();
+      if (unsaved && !dirty) return;
       if (invalidDefaultDuration !== null) { status.textContent = "Invalid default demo duration"; return; }
       if (invalidDurations.size) {
         status.textContent = "Correct the invalid clip duration before saving";
