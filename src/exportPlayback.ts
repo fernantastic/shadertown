@@ -38,7 +38,8 @@ export function createExportPlayback(config: any, dependencies: any, gl: WebGL2R
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const value = audioRuntime.audioSettings(entry.audio);
-    const source = new audioRuntime.AudioTextureSource(name, value.source, 0, value, transport);
+    const url = value.source && value.source !== "microphone" ? new URL(value.source, document.baseURI).href : value.source;
+    const source = new audioRuntime.AudioTextureSource(name, url, 0, value, transport);
     source.setPlaybackGain(sketchPlaybackFade(time, settings));
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 512, 2, 0, gl.RGBA, gl.FLOAT, source.update(time, playing));

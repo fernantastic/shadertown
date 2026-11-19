@@ -538,7 +538,8 @@ function allowedRemoteMediaUrl(candidate: URL): boolean {
 }
 
 async function proxyTextureSource(request: Request): Promise<Response> {
-  const source = new URL(request.url).searchParams.get("url") ?? "";
+  const params = new URL(request.url).searchParams;
+  const source = params.get("url") ?? "";
   if (source.length > 4096) return error("URL is too long");
   let sourceUrl: URL;
   try {
@@ -561,6 +562,21 @@ async function proxyTextureSource(request: Request): Promise<Response> {
   if (request.method === "HEAD") return new Response(null, { headers: { "Content-Type": upstream.headers.get("content-type") ?? "application/octet-stream" } });
   let type = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
   const length = Number(upstream.headers.get("content-length") ?? 0);
+  if (params.get("export") === "1" && upstream.status === 200 &&
+      (/^(image|video)\//.test(type) || ["", "application/octet-stream", "application/ogg"].includes(type))) {
+    const headers = new Headers({
+      "Content-Type": type || "application/octet-stream",
+      "Content-Disposition": "attachment",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    for (const name of ["Content-Length", "Content-Encoding"]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    const init = { headers, encodeBody: "manual" as const };
+    return new Response(upstream.body, init);
+  }
   if (length > 20 * 1024 * 1024) return error("Source media exceeds the 20 MB limit", 413);
   const reader = upstream.body?.getReader();
   if (!reader) return error("Source returned no media", 422);

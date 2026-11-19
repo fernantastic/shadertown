@@ -2,6 +2,7 @@ import { guardExportNavigation } from "./exportNavigation";
 import { showExportResult } from "./exportStatus";
 import * as Online from "../online";
 import { galleryExportHtml, createSketchExporter } from "../exportHtml";
+import { ExportCancelled } from "../exportMedia";
 import { makeZip } from "../zip";
 import { readUserSettings, writeUserSettings } from "./downsampling";
 
@@ -30,7 +31,8 @@ async function exportAll(): Promise<void> {
       status.textContent = `Exported ${completed} of ${total} shaders (${total ? Math.floor(completed / total * 100) : 0}%)`;
     }
   }).then(warnings => { showExportResult(status, warnings); }).catch(cause => {
-    status.textContent = cause instanceof Error ? cause.message : String(cause);
+    if (cause instanceof ExportCancelled) status.hidden = true;
+    else status.textContent = cause instanceof Error ? cause.message : String(cause);
   }).finally(() => {
     releaseNavigationGuard();
     progress.hidden = true;

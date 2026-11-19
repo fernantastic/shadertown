@@ -61,6 +61,7 @@ import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import { makeZip } from "../zip";
 import { createSketchExporter } from "../exportHtml";
+import { ExportCancelled } from "../exportMedia";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
 
@@ -1349,6 +1350,8 @@ async function exportActiveSketch(): Promise<void> {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     if (warnings.length) document.getElementById("code-status")!.textContent = ["ZIP file ready", ...warnings].join("\n");
+  } catch (cause) {
+    if (!(cause instanceof ExportCancelled)) throw cause;
   } finally {
     releaseNavigationGuard();
   }

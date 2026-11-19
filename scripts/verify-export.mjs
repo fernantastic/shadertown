@@ -31,9 +31,24 @@ const exportedServer=createServer(async(request,response)=>{
   try {
     const file=resolve(output,`.${decodeURIComponent(new URL(request.url,'http://localhost').pathname)}`);
     assert(file.startsWith(output+sep));
-    const types={js:'text/javascript',css:'text/css',html:'text/html',png:'image/png',hdr:'application/octet-stream'};
+    const types={js:'text/javascript',css:'text/css',html:'text/html',png:'image/png',hdr:'application/octet-stream',gif:'image/gif',webm:'video/webm'};
     response.setHeader('Content-Type',types[file.split('.').at(-1)]??'application/octet-stream');
-    response.end(await readFile(file));
+    const data = await readFile(file);
+    const range = request.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+    response.setHeader('Accept-Ranges', 'bytes');
+    if (range) {
+      const start = Number(range[1]);
+      const end = range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
+      if (start > end) {
+        response.writeHead(416, {'Content-Range': `bytes */${data.length}`}).end();
+        return;
+      }
+      response.writeHead(206, {'Content-Range': `bytes ${start}-${end}/${data.length}`, 'Content-Length': end - start + 1});
+      response.end(data.subarray(start, end + 1));
+      return;
+    }
+    response.setHeader('Content-Length', data.length);
+    response.end(data);
   } catch {response.statusCode=404;response.end();}
 });
 await new Promise(resolve=>exportedServer.listen(0,'127.0.0.1',resolve));
@@ -102,28 +117,24 @@ async function bulk(buttonId, name) {
   await page.waitForFunction(id=>!document.querySelector(id).disabled,buttonId);
   return unpack(await readFile(path),name);
 }
-async function render(file, expected, offline = true, blockedURL = false) {
-  const p = await context.newPage(), failures = [], requests=[], warnings=[];
-  p.on('console',message=>{if(message.type()==='warning')warnings.push(message.text());});
+async function render(file, expected) {
+  const p = await context.newPage(), failures = [], requests=[];
   p.on('pageerror',e=>failures.push(e.message));
   p.on('request',r=>requests.push(r.url()));
   await p.addInitScript(()=>{
     const original=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(type,options){const gl=original.call(this,type,type==='webgl2'?{...options,preserveDrawingBuffer:true}:options);if(type==='webgl2')window.__exportGL=gl;return gl;};
   });
-  if(blockedURL)await p.route('**/fixture-url.png',route=>route.abort('blockedbyclient'));
-  if(offline) await p.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
-  const textureWarning=blockedURL?p.waitForEvent('console',{predicate:message=>message.type()==='warning'&&message.text().includes('continuing to render')}):null;
+  await p.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
   await p.goto(exportedUrl(file));
   await p.waitForFunction(expected=>{const gl=window.__exportGL;if(!gl)return false;const pixel=new Uint8Array(4);gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return expected.every((value,i)=>Math.abs(pixel[i]-value)<=2);},expected);
-  if(blockedURL){await textureWarning;assert(warnings.some(w=>w.includes('continuing to render')));assert.equal(await p.locator('canvas').count(),1);}
   const result=await p.evaluate(()=>{const gl=window.__exportGL,pixel=new Uint8Array(4);gl.readPixels(gl.drawingBufferWidth/2,gl.drawingBufferHeight/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);return {pixel:[...pixel],error:gl.getError(),width:gl.drawingBufferWidth,height:gl.drawingBufferHeight};});
   assert.deepEqual(failures,[]);
   assert.equal(result.error,0);
   expected.forEach((v,i)=>assert(Math.abs(result.pixel[i]-v)<=2,JSON.stringify(result)));
   assert.equal(result.width/result.height,2);
-  if(offline)assert.equal(requests.filter(url=>/^https?:/.test(url)&&new URL(url).origin!==exportedOrigin).length,0);
-  await p.screenshot({path:join(output,`${file.includes('URL')?'url':file.includes('export-b')?'shared-b':'library'}-${offline?'offline':'online'}.png`)});
+  assert.equal(requests.filter(url=>/^https?:/.test(url)&&new URL(url).origin!==exportedOrigin).length,0);
+  await p.screenshot({path:join(output,`${file.includes('URL')?'url':file.includes('export-b')?'shared-b':'library'}-offline.png`)});
   await p.close();return result;
 }
 try {
@@ -131,7 +142,9 @@ try {
   await page.locator('#library-export-all').waitFor();
   const archive=await bulk('#library-export-all','browse');
   assert.equal([...archive.files.keys()].filter(f=>f==='player.js').length,1);
-  assert.equal([...archive.files.keys()].filter(f=>f.startsWith('assets/')).length,1);
+  assert.equal([...archive.files.keys()].filter(f=>f.startsWith('assets/')).length,2);
+  const urlAsset = [...archive.files.keys()].find(f=>/^assets\/texture-[a-f0-9]+\.png$/.test(f));
+  assert.deepEqual(archive.files.get(urlAsset),blue);
   assert.equal(libraryFetches,1);
   assert.deepEqual(archive.files.get('assets/export-regression/gray.png'),gray);
   assert.equal([...archive.files.keys()].filter(file=>file.startsWith('assets/')&&file.endsWith('.js')).length,0);
@@ -223,14 +236,14 @@ try {
   console.log('standalone sliders update GPU float/int/vector uniforms and pixels; randomize, mutate, dock, float, minimize and responsive aspect passed');
 
   await render(join(archive.dir,'Same-title-export-b/index.html'),[28,28,191,255]);
-  await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255],false);
-  await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255],false,true);
-  console.log('CORS-blocked texture keeps the exported shader rendering with a placeholder');
+  await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255]);
+  console.log('Bundled URL texture renders with external requests blocked');
   console.log('browse ZIP, CRCs, original texture paths and bytes, shared assets, duplicate titles, local rendering, sRGB, saved float/int/vector values, aspect and URL textures passed',local);
   await page.locator('#header-signin').click();
   await page.locator('#user-popup[open]').waitFor();
   const userArchive=await bulk('#user-export-all','user');
-  assert.equal([...userArchive.files.keys()].filter(f=>f.startsWith('assets/')).length,1);
+  assert.equal([...userArchive.files.keys()].filter(f=>f.startsWith('assets/')).length,2);
+  assert.deepEqual(userArchive.files.get(urlAsset),blue);
   await render(join(userArchive.dir,'Same-title-export-a/index.html'),[28,28,191,255]);
   assert.equal(await page.locator('#user-export-status').isVisible(), true);
   assert.equal(await page.locator('#user-export-all .icon-label').count(), 1);
@@ -305,8 +318,10 @@ try {
     return bytes;
   };
   const audioShader='uniform sampler2D u_audio_music; uniform sampler2D u_tex; void main(){AudioHelper a=read_audio_data(u_audio_music);fragColor=vec4(a.duration,u_duration/24.0,texture(u_tex,vUV).b,1.0);}';
-  const audioSketch = (id,amplitude) => make(id,id,audioShader,{baseline:{aspect:2,duration:12,sketch:{Uniforms:{u_tex:textureKey,u_audio_music:{source:`data:audio/wav;base64,${audioBytes(amplitude).toString('base64')}`,bpm:90,bpm_samples_delay:2000,loop:false}}}},variations:{}});
-  sketches.splice(0,sketches.length,audioSketch('audio-a',4000),audioSketch('audio-b',20000));
+  const externalAudio = 'https://export-media.example/fixture.wav';
+  await context.route(externalAudio, route => route.fulfill({contentType:'audio/wav',body:audioBytes(20000),headers:{'Access-Control-Allow-Origin':'*'}}));
+  const audioSketch = (id,source) => make(id,id,audioShader,{baseline:{aspect:2,duration:12,sketch:{Uniforms:{u_tex:textureKey,u_audio_music:{source,bpm:90,bpm_samples_delay:2000,loop:false}}}},variations:{}});
+  sketches.splice(0,sketches.length,audioSketch('audio-a',`data:audio/wav;base64,${audioBytes(4000).toString('base64')}`),audioSketch('audio-b',externalAudio));
   await page.goto(`${base}/browse?list=my`);
   const audioArchive=await bulk('#library-export-all','audio-gallery');
   const audioAssets=[...audioArchive.files.keys()].filter(file=>/^assets\/audio-/.test(file));

@@ -7,6 +7,7 @@ import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import { makeZip } from "../zip";
 import { galleryExportHtml, createSketchExporter } from "../exportHtml";
+import { ExportCancelled } from "../exportMedia";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
 import browseSidesFrag from "../shaders/browse_sides.frag?raw";
@@ -221,7 +222,8 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
       }, 1000);
       showExportResult(exportStatus, warnings);
     } catch (cause) {
-      exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
+      if (cause instanceof ExportCancelled) exportStatus.hidden = true;
+      else exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
     } finally {
       releaseNavigationGuard();
       exportShader.disabled = false;
@@ -627,7 +629,8 @@ async function exportAll(): Promise<void> {
       status.textContent = `Exported ${completed} of ${total} shaders (${total ? Math.floor(completed / total * 100) : 0}%)`;
     }
   }).then(warnings => { showExportResult(status, warnings); }).catch(cause => {
-    status.textContent = cause instanceof Error ? cause.message : String(cause);
+    if (cause instanceof ExportCancelled) status.hidden = true;
+    else status.textContent = cause instanceof Error ? cause.message : String(cause);
   }).finally(() => {
     releaseNavigationGuard();
     progress.hidden = true;

@@ -1,4 +1,4 @@
-import { audioSourceUrl } from "./shaderlibrary/utils/audioSourceUrl";
+import { downloadExportMedia } from "./exportMedia";
 import viewerIcons from "./page/css/icons.css?raw";
 import { createAudioRuntime, audioSettings } from "./shaderlibrary/utils/audioTextures";
 import { createAudioWindow } from "./shaderlibrary/utils/audioWindow";
@@ -28,6 +28,8 @@ const includes: Record<string, string> = {};
 for (const [path, content] of Object.entries(includeSources)) {
   includes[path.split("/").pop()!] = content;
 }
+
+const externalMediaUrl = /^(https?:|\/\/)/i;
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -150,6 +152,7 @@ export function sketchExportHtml(title: string, shader: string, tweaks: unknown,
   const parser = new UniformParser(expandIncludes(shader));
   const controls = parser.metas.filter(meta => !meta.runtime);
   const saved = savedUniforms(expandIncludes(shader), payload);
+  for (const [name, entry] of Object.entries(textures)) saved[name] = entry.audio ?? entry.url;
   const audioCount = parser.textures.filter(texture => texture.name.startsWith("u_audio_") && audioSettings(textures[texture.name]?.audio ?? saved[texture.name]).source).length;
   const config = { controls, title, audioCount, playback: normalizeSketchPlayback(payload.baseline), duration: normalizeSketchPlayback(payload.baseline).duration, ...(externalIncludes ? { shaderPath: "shader.frag", includesPath: "includes/" } : { shader: expandIncludes(shader) }), saved, aspect: aspect ?? payload.baseline?.aspect ?? null, textures };
   const json = JSON.stringify(config).replace(/</g, "\\u003c");
@@ -175,6 +178,29 @@ export function sketchExportHtml(title: string, shader: string, tweaks: unknown,
 export function createSketchExporter(archive: Archive, liveValues = false, onWarning?: (warning: string) => void) {
   const warnings: string[] = [];
   const assets = new Map<string, Promise<{ url: string; colorSpace?: string; hdr?: boolean }>>();
+  const media = new Map<string, Promise<string>>();
+  const originalURLs: Record<string, string[]> = {};
+  const tweakSources: Record<string, Record<string, string>> = {};
+  function writeMetadata(): void {
+    archive["export-metadata.json"] = JSON.stringify({ originalURLs, tweakSources }, null, 2);
+  }
+  function packageMedia(source: string, audio: boolean): Promise<string> {
+    const key = `${audio ? "audio" : "texture"}:${source}`;
+    let asset = media.get(key);
+    if (!asset) {
+      asset = (async () => {
+        const { bytes, extension } = await downloadExportMedia(source, audio);
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+        const path = `assets/${audio ? "audio" : "texture"}-${hash}.${extension}`;
+        archive[path] = bytes;
+        if (externalMediaUrl.test(source)) (originalURLs[path] ??= []).push(source);
+        return path;
+      })();
+      media.set(key, asset);
+    }
+    return asset;
+  }
   archive["player.js"] = sketchExportRuntime();
   const selectors = ["#viewport-column", "#timecontrols-panel", "#timecontrols-panel > button", "#timecontrols-seek", ".playback-start", "#canvas:fullscreen"];
   const shared = `${viewerLayout}\n${viewerComponents}\n${viewerIcons}`.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g);
@@ -190,31 +216,30 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
       archive["export-warnings.txt"] = warnings.join("\n");
       onWarning?.(warning);
     }
-    const saved = savedUniforms(expandIncludes(shader), payload);
+    const expandedShader = expandIncludes(shader);
+    const saved = savedUniforms(expandedShader, payload);
+    const uniforms = new UniformParser(expandedShader).textures;
+    const uniformKinds = new Map(uniforms.map(({ folder, name }) => [`${folder} / ${name}`, name.startsWith("u_audio_")] as const));
     const textures: Record<string, { url: string; colorSpace?: string; hdr?: boolean; audio?: ReturnType<typeof audioSettings> }> = {};
     const usedAssets = new Set<string>();
-    for (const texture of new UniformParser(expandIncludes(shader)).textures) {
+    const prefix = folder ? "../" : "";
+    for (const texture of uniforms) {
       if (texture.name.startsWith("u_audio_")) {
         const audio = audioSettings(saved[texture.name]);
-        audio.source = audioSourceUrl(audio.source);
-        if (/^(data:|blob:)/i.test(audio.source)) {
-          const response = await fetch(audio.source);
-          if (!response.ok) throw new Error(`Unable to export audio ${texture.name}`);
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-          const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-          const path = `assets/audio-${hash}.bin`;
-          archive[path] = bytes;
-          audio.source = `${folder ? "../" : ""}${path}`;
+        const external = externalMediaUrl.test(audio.source);
+        if (external || /^(data:|blob:)/i.test(audio.source)) {
+          audio.source = prefix + await packageMedia(audio.source, true);
         }
+        if (external) usedAssets.add(audio.source);
         textures[texture.name] = { url: audio.source, audio };
         continue;
       }
       const key = saved[texture.name] as string;
-      usedAssets.add(key);
-      if (/^https?:/i.test(key)) {
-        textures[texture.name] = { url: key };
+      if (externalMediaUrl.test(key)) {
+        textures[texture.name] = { url: prefix + await packageMedia(key, false) };
+        usedAssets.add(textures[texture.name].url);
       } else {
+        usedAssets.add(key);
         let asset = assets.get(key);
         if (!asset) {
           asset = (async () => {
@@ -249,10 +274,39 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
       }
     };
     copyIncludes(`#include "common.frag"\n${shader}`);
-    const prefix = folder ? "../" : "";
     const html = sketchExportHtml(title, shader, payload, aspect, `${prefix}player.js`, textures, true);
+    const exportedTweaks = structuredClone(tweaks as TweaksFile);
+    const tweaksPath = `${folder}tweaks.json`;
+    const conversions: Record<string, string> = {};
+    const pointerPart = (key: string) => key.replace(/~/g, "~0").replace(/\//g, "~1");
+    async function rewriteSources(values: Record<string, unknown>, pointer: string, parent = ""): Promise<void> {
+      for (const [key, value] of Object.entries(values)) {
+        const uniformPath = parent ? `${parent} / ${key}` : key;
+        const valuePointer = `${pointer}/${pointerPart(key)}`;
+        const isAudio = uniformKinds.get(uniformPath);
+        if (isAudio === undefined) {
+          if (value && typeof value === "object" && !Array.isArray(value)) {
+            await rewriteSources(value as Record<string, unknown>, valuePointer, uniformPath);
+          }
+          continue;
+        }
+        const settings = isAudio && value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+        const source = settings ? settings.source : value;
+        if (typeof source !== "string" || !externalMediaUrl.test(source)) continue;
+        const local = prefix + await packageMedia(source, isAudio);
+        conversions[settings ? `${valuePointer}/source` : valuePointer] = source;
+        if (settings) settings.source = local;
+        else values[key] = local;
+      }
+    }
+    await rewriteSources(exportedTweaks.baseline?.sketch ?? {}, "/baseline/sketch");
+    for (const [name, variation] of Object.entries(exportedTweaks.variations ?? {})) {
+      await rewriteSources(variation.sketch ?? {}, `/variations/${pointerPart(name)}/sketch`);
+    }
+    if (Object.keys(conversions).length) tweakSources[tweaksPath] = conversions;
+    if (Object.keys(originalURLs).length) writeMetadata();
     archive[`${folder}shader.frag`] = shader;
-    archive[`${folder}tweaks.json`] = JSON.stringify(tweaks, null, 2);
+    archive[tweaksPath] = JSON.stringify(exportedTweaks, null, 2);
     archive[`${folder}index.html`] = html;
     const credits = [`Sketch: ${title}`, `Created by: ${creator}`, "", "Third party content:"];
     const packs = new Map<ReturnType<typeof getPack>, string[]>();
@@ -263,9 +317,7 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
       files.push(key);
       packs.set(pack, files);
     }
-    const externalAudio = Object.values(textures).filter(entry => entry.audio && /^https?:/i.test(entry.url));
-    for (const entry of externalAudio) credits.push(`Audio URL: ${entry.url}`);
-    if (!packs.size && !externalAudio.length) credits.push("None");
+    if (!packs.size) credits.push("None");
     for (const [pack, files] of packs) {
       if (pack) {
         const attribution = [pack.title, pack.author, `License ${pack.license || "unspecified"}`].filter(Boolean).join(", ");

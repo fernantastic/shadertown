@@ -628,7 +628,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.analysisOpen = null;
           if (!this.disposed) {
             this.metadataReady = true;
-            if (!this.settings.libraryItem) recentAudioUrls.remember(this.key);
+            if (rememberMaster && !this.settings.libraryItem) recentAudioUrls.remember(this.key);
           }
         }
       } catch (error) {
