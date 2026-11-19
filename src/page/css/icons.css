@@ -1354,6 +1354,28 @@ span[data-icon="symbol audio sound volume music down"] {
     -webkit-mask: url("/icons/public-domain-icons/dist/symbol%20audio%20sound%20volume%20music%20down.svg") center / contain no-repeat;
 }
 
+.master-volume > button[aria-pressed="true"] {
+    position: relative;
+}
+
+.master-volume > button[aria-pressed="true"]::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 1em;
+    height: 2px;
+    background-color: currentColor;
+    box-shadow: 0 1px var(--panel-color);
+    translate: -50% -50%;
+    rotate: -45deg;
+    pointer-events: none;
+}
+
+#demo-panel .demo-actions .master-volume > button > .icon,
+#demo-panel .demo-actions .master-volume > button[aria-pressed="true"]::after {
+    scale: 0.7;
+}
+
 span[data-icon="symbol audio sound volume music"] {
     background-color: currentColor;
     mask: url("/icons/public-domain-icons/dist/symbol%20audio%20sound%20volume%20music.svg") center / contain no-repeat;

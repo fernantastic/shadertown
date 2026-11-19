@@ -8,8 +8,9 @@ import { guardExportNavigation } from "./exportNavigation";
 import "../page/css/style.css";
 import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
+import { setupMasterVolume } from "./masterVolume";
 import { setupTimeControls } from "./timeControls";
-import { audioMuted, audioSettings, setAudioMuted } from "./utils/audioTextures";
+import { audioMuted, audioSettings, audioVolume } from "./utils/audioTextures";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
@@ -846,9 +847,9 @@ async function openTransientSketch(
   const sketch: Online.SketchPackage = {
     id,
     title: input.title,
-    visibility: input.metadata?.visibility ?? (defaultSketchVisibility === "professor" && onlineUser.role !== "admin" ? "private" : defaultSketchVisibility),
+    visibility: onlineUser.role === "visitor" ? "private" : input.metadata?.visibility ?? (defaultSketchVisibility === "professor" && onlineUser.role === "student" ? "private" : defaultSketchVisibility),
     className: input.metadata?.className ?? onlineUser.className,
-    editableBy: input.metadata?.editableBy ?? defaultSketchEditableBy,
+    editableBy: onlineUser.role === "visitor" ? "only_me" : input.metadata?.editableBy ?? defaultSketchEditableBy,
     purpose: null,
     owned: true,
     isDraft: true,
@@ -967,7 +968,7 @@ async function openOnlineSketch(
       sketch.className = sharedMetadata.className;
       sketch.sectionId = sharedMetadata.sectionId;
       sketch.visibility = sharedMetadata.visibility;
-    } else {
+    } else if (sketch.editable) {
       roomClient.setMetadata({
         title: sketch.title,
         note: sketch.note,
@@ -1073,7 +1074,9 @@ function showEditorPage(): void {
 
 async function openLibrary(list: Online.SketchList, shouldPushState = true): Promise<void> {
   if (shouldPushState) {
-    if (!await confirmUserNavigation()) return;
+    const confirmed = demoPlayback ? await demoPlayback.confirmDeparture("Leave Demo") : await confirmUserNavigation();
+    if (!confirmed) return;
+    demoPlayback?.setNavigatingAway();
     codePanel?.setNavigatingAway(true);
   }
   window.location.href = `/browse?list=${encodeURIComponent(list)}`;
@@ -1153,7 +1156,7 @@ function setupAdminForm(): void {
     const displayName = (document.getElementById("admin-display-name") as HTMLInputElement).value.trim();
     const password = (document.getElementById("admin-password") as HTMLInputElement).value;
     const sectionId = (document.getElementById("admin-section") as HTMLSelectElement).value;
-    const role = (document.getElementById("admin-role") as HTMLSelectElement).value as "student" | "admin";
+    const role = (document.getElementById("admin-role") as HTMLSelectElement).value as Online.OnlineUser["role"];
     errorEl.textContent = "Saving…";
     try {
       if (id) await Online.updateStudent(id, { username, displayName, password: password || undefined, role, sectionId: role === "student" ? sectionId : null });
@@ -1592,6 +1595,7 @@ function startCollaborativeRuntime(): void {
     });
   });
   stopMetadataObserver = collaboration.onMetadata(applyCollaborativeMetadata);
+  if (!runtimeSketch.editable) return;
   collaborationUniformTimer = window.setInterval(() => {
     if (!collaboration || !activeExperiment) return;
     let changed = false;
@@ -2859,7 +2863,7 @@ function loop(): void {
   shaderCanvas.audioPlaying = playbackPlaying();
   shaderCanvas.time = time;
   shaderCanvas.playbackFadeOverride = demoPlayback?.fade() ?? null;
-  if (audio.ready) audio.setVolume((audioMuted() ? 0 : 1) * shaderCanvas.playbackFade);
+  if (audio.ready) audio.setVolume((audioMuted() ? 0 : audioVolume()) * shaderCanvas.playbackFade);
   shaderCanvas.mouseX = input.pointer(0).pos.x;
   shaderCanvas.mouseY = input.pointer(0).pos.y;
   shaderCanvas.mouseButton = input.pointer(0).isDown ? 1 : 0;
@@ -3141,6 +3145,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   input = new Input(canvasEl);
   shaderCanvas.interaction = input.interaction;
   audio = new Audio();
+  const mute = document.querySelector<HTMLButtonElement>("#timecontrols-mute");
+  if (mute) setupMasterVolume(mute);
   syncTimeControls = setupTimeControls({
     audioKey: () => {
       if (demoPlayback) return document.body.classList.contains("demo-viewer") ? `demo:${location.pathname}` : null;
@@ -3160,12 +3166,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     fullscreen: isFullscreen,
     toggleFullscreen: () => { void toggleFullscreen(); },
     muted: audioMuted,
-    toggleMuted: () => {
-      const muted = !audioMuted();
-      setAudioMuted(muted);
-      audio.setVolume((muted ? 0 : 1) * shaderCanvas.playbackFade);
-      syncTimeControls();
-    },
     canFullscreen: canGoNativeFullscreen,
   });
   syncTimeControls();
@@ -3233,7 +3233,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
           collaborative: () => !!runtimeSketch?.room && !runtimeSketch.historical,
           publicViewer: () => !!publicSlugFromLocation(),
-          isAdmin: () => onlineUser.role === "admin",
+          isAdmin: () => onlineUser.role !== "student",
           bindCollaborativeModel: (model, editor) => collaboration
             ? collaboration.bindModel(model, editor)
             : Promise.resolve(),
@@ -3247,7 +3247,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             className: runtimeSketch.className,
             editableBy: runtimeSketch.editableBy,
             purpose: runtimeSketch.purpose,
-            canSetEditableBy: runtimeSketch.manageable && (allowUsersToSetEditableBy || onlineUser.role === "admin"),
+            canSetEditableBy: runtimeSketch.manageable && (allowUsersToSetEditableBy || onlineUser.role !== "student"),
             sectionId: runtimeSketch.sectionId,
             visibility: runtimeSketch.visibility,
             userSectionId: onlineUser.sectionId,
@@ -3259,6 +3259,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             historical: runtimeSketch.historical,
             transient: runtimeSketch.transient !== undefined,
             isAdmin: onlineUser.role === "admin",
+            isVisitor: onlineUser.role === "visitor",
             sections: availableSections,
             categories: availableCategories,
             classes: availableClasses,
@@ -3285,6 +3286,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
               historical: false,
               transient: false,
               isAdmin: onlineUser.role === "admin",
+              isVisitor: onlineUser.role === "visitor",
               sections: availableSections,
               categories: availableCategories,
               classes: availableClasses,
@@ -3694,8 +3696,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       await navigateAway(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
       return;
     }
-    if (!await confirmUserNavigation()) return;
+    const confirmed = demoPlayback ? await demoPlayback.confirmDeparture("Sign out") : await confirmUserNavigation();
+    if (!confirmed) return;
     await Online.logout();
+    demoPlayback?.setNavigatingAway();
     codePanel?.setNavigatingAway(true);
     window.location.reload();
   });

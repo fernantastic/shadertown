@@ -288,7 +288,7 @@ export async function initAdmin(): Promise<void> {
       username: (document.getElementById("admin-username") as HTMLInputElement).value.trim(),
       displayName: (document.getElementById("admin-display-name") as HTMLInputElement).value.trim(),
       password: (document.getElementById("admin-password") as HTMLInputElement).value,
-      role: (document.getElementById("admin-role") as HTMLSelectElement).value as "student" | "admin",
+      role: (document.getElementById("admin-role") as HTMLSelectElement).value as Online.OnlineUser["role"],
       sectionId: (document.getElementById("admin-section") as HTMLSelectElement).value || null,
       className: (document.getElementById("admin-class") as HTMLSelectElement).value,
     };

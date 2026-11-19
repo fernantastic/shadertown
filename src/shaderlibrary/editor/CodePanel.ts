@@ -138,6 +138,7 @@ export interface CodePanelHost {
     historical: boolean;
     transient: boolean;
     isAdmin: boolean;
+    isVisitor?: boolean;
     sections: Array<{ id: string; name: string }>;
     categories: Array<{ id: string; name: string }>;
     classes: string[];
@@ -1170,7 +1171,9 @@ export async function setupCodePanel(
     }
     syncSketchActions();
     if (moreButton && moreMenu && forkMenuButton && saveAsButton && captureButton && popOutButton && revisionsButton && exportButton) {
-      exportButton.hidden = !currentMetadata?.owned && !host.isAdmin();
+      const visitorViewingOtherWork = currentMetadata?.isVisitor && !currentMetadata.owned;
+      exportButton.hidden = !currentMetadata?.owned && (!host.isAdmin() || !!visitorViewingOtherWork);
+      captureButton.hidden = !!visitorViewingOtherWork;
       moreButton.hidden = publicViewer;
       if (publicViewer) moreMenu.hidden = true;
       forkMenuButton.hidden = publicViewer;
@@ -1287,12 +1290,13 @@ export async function setupCodePanel(
     captureEl.hidden = true;
     editorParentEl.hidden = false;
     active = file;
-    editor.updateOptions({ readOnly: file.kind === "include" || host.publicViewer() });
+    const metadata = host.onlineMetadata();
+    const visitorViewingOtherWork = metadata?.isVisitor && !metadata.owned;
+    editor.updateOptions({ readOnly: file.kind === "include" || host.publicViewer() || !!visitorViewingOtherWork });
     editor.setModel(file.model);
     renderTabs();
-    const metadata = host.onlineMetadata();
     const name = metadata?.title ?? host.sketchParams()?.name ?? host.activeExperimentId() ?? file.label;
-    setStatus(!canSaveOriginal() && !host.publicViewer() ? "Edits are local. Fork this shader to save them." : metadata?.historical ? `viewing historical revision of ${String(name)}` : "");
+    setStatus(!canSaveOriginal() && !host.publicViewer() && !visitorViewingOtherWork ? "Edits are local. Fork this shader to save them." : metadata?.historical ? `viewing historical revision of ${String(name)}` : "");
     if (pendingCompileError) setCompileError(pendingCompileError);
     setGraphCompileError(pendingGraphCompileError);
   };
@@ -1519,6 +1523,8 @@ export async function setupCodePanel(
   window.addEventListener("pointerup", () => (scrubbing = false));
 
   const openCaptureView = () => {
+    const metadata = host.onlineMetadata();
+    if (metadata?.isVisitor && !metadata.owned) return;
     const sketchId = host.activeExperimentId();
     if (!captureView) {
       previewPlaying = true;
@@ -2270,10 +2276,15 @@ export async function setupCodePanel(
     Object.keys(pendingParams).length > 0 ||
     Object.keys(pendingMetadata).length > 0;
 
+  const isDemoRoute = () =>
+    window.location.pathname === "/new-demo" || window.location.pathname.startsWith("/demo/");
+
   const hasUnsavedChanges = () =>
-    allFiles.some((file) => file.dirty) ||
-    host.hasUnsavedTweaks() ||
-    sketchDirty();
+    !isDemoRoute() && (
+      allFiles.some((file) => file.dirty) ||
+      host.hasUnsavedTweaks() ||
+      sketchDirty()
+    );
 
   let sketchSaving = false;
 
@@ -2988,7 +2999,7 @@ export async function setupCodePanel(
   };
 
   const refresh = async () => {
-    if (window.location.pathname === "/new-demo" || window.location.pathname.startsWith("/demo/")) {
+    if (isDemoRoute()) {
       setStatus("");
       return;
     }

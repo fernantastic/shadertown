@@ -33,16 +33,24 @@ interface DemoRow {
   updated_at: string;
 }
 
+function canEditDemo(row: DemoRow, user: AppUser): boolean {
+  return row.owner_id === user.id || (user.role !== "visitor" && row.editable_by === "everyone");
+}
+
+function canManageDemo(row: DemoRow, user: AppUser): boolean {
+  return row.owner_id === user.id || user.role === "admin";
+}
+
 function summary(row: DemoRow, user: AppUser) {
   return {
     id: row.id, shortId: row.short_id, title: row.title, note: row.note, category: row.category,
     visibility: row.visibility, editableBy: row.editable_by, className: row.class,
     sectionId: row.section_id, sectionName: row.section_name, ownerName: row.owner_name,
     owned: row.owner_id === user.id,
-    editable: row.owner_id === user.id || row.editable_by === "everyone",
-    manageable: row.owner_id === user.id || user.role === "admin",
+    editable: canEditDemo(row, user),
+    manageable: canManageDemo(row, user),
     hasPublicLink: !!row.public_slug,
-    publicLink: row.public_slug && (row.owner_id === user.id || user.role === "admin") ? sharePath("demo", row.short_id, row.public_slug) : null,
+    publicLink: row.public_slug && canManageDemo(row, user) ? sharePath("demo", row.short_id, row.public_slug) : null,
     editVersion: row.edit_version ?? 0,
     render: row.render_json ? JSON.parse(row.render_json) : { aspect: null, downsample: null, fixedResolution: null },
     sourceDemoId: row.source_demo_id,
@@ -177,7 +185,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     }
   }
   if (parts.length === 2 && parts[1] === "public-link") {
-    if (row.owner_id !== user.id && user.role !== "admin") return fail("Forbidden", 403);
+    if (!canManageDemo(row, user)) return fail("Forbidden", 403);
     if (request.method === "POST") {
       const sketchIds = [...new Set((JSON.parse(row.items_json) as Array<{ sketchId: string | null }>).flatMap(item => item.sketchId ? [item.sketchId] : []))];
       const allowed = await allowedDemoSketches(env.DB, row.owner_id, sketchIds);
@@ -192,7 +200,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
       return demoThumbnail(env, row.id);
     }
     if (request.method === "PUT") {
-      if (row.owner_id !== user.id && row.editable_by !== "everyone") return fail("Forbidden", 403);
+      if (!canEditDemo(row, user)) return fail("Forbidden", 403);
       const mime = request.headers.get("content-type") ?? "";
       if (!["image/jpeg", "image/png", "image/webp"].includes(mime)) return fail("Invalid thumbnail");
       const bytes = await request.arrayBuffer();
@@ -208,15 +216,15 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     if (!revisionId) return Response.json({ demo: summary(row, user) });
     const revision = await env.DB.prepare("SELECT data_json FROM demo_revisions WHERE id = ? AND demo_id = ?").bind(revisionId, row.id).first<{ data_json: string }>();
     if (!revision) return fail("Revision not found", 404);
-    return Response.json({ demo: { ...summary(row, user), extraAudio: [null, null], ...JSON.parse(revision.data_json), historical: true, revisionId, editable: false, canRestore: row.owner_id === user.id || row.editable_by === "everyone" } });
+    return Response.json({ demo: { ...summary(row, user), extraAudio: [null, null], ...JSON.parse(revision.data_json), historical: true, revisionId, editable: false, canRestore: canEditDemo(row, user) } });
   }
   if (request.method === "DELETE") {
-    if (row.owner_id !== user.id && user.role !== "admin") return fail("Forbidden", 403);
+    if (!canManageDemo(row, user)) return fail("Forbidden", 403);
     await env.DB.prepare("UPDATE demos SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(new Date().toISOString(), row.id).run();
     return Response.json({ ok: true });
   }
   if (!creating && request.method !== "PATCH") return fail("Method not allowed", 405);
-  if (row.owner_id !== user.id && row.editable_by !== "everyone") return fail("Forbidden", 403);
+  if (!canEditDemo(row, user)) return fail("Forbidden", 403);
   const body = creationBody ?? await request.json<Record<string, unknown>>();
   if (body.restoreRevisionId) {
     const revision = await env.DB.prepare("SELECT data_json FROM demo_revisions WHERE id = ? AND demo_id = ?").bind(body.restoreRevisionId, row.id).first<{ data_json: string }>();
@@ -224,7 +232,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     Object.assign(body, { extraAudio: [null, null] }, JSON.parse(revision.data_json));
   }
   if (!creating && (!Number.isSafeInteger(body.baseVersion) || body.baseVersion !== (row.edit_version ?? 0))) return fail("This demo changed or this tab is running an older version of the app. Your changes are still unsaved. Reload to review the saved version before trying again.", 409);
-  if (row.owner_id !== user.id && user.role !== "admin" && [
+  if (row.owner_id !== user.id && user.role === "student" && [
     ["visibility", row.visibility], ["editableBy", row.editable_by], ["sectionId", row.section_id], ["className", row.class],
   ].some(([key, value]) => body[key as string] !== undefined && body[key as string] !== value)) return fail("Only the owner or an admin can change demo permissions", 403);
   const duration = body.defaultDuration ?? row.default_duration;
@@ -290,7 +298,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   const visibility = body.visibility ?? row.visibility;
   const editableBy = body.editableBy ?? row.editable_by;
   if (!["private", "class", "professor"].includes(String(visibility)) || !["only_me", "everyone"].includes(String(editableBy))) return fail("Invalid permissions");
-  if (visibility === "professor" && row.visibility !== "professor" && user.role !== "admin") return fail("Only an admin can publish to Teacher's Demos", 403);
+  if (visibility === "professor" && row.visibility !== "professor" && user.role === "student") return fail("Only an admin can publish to Teacher's Demos", 403);
   let sectionId = row.section_id;
   let className = row.class;
   if (user.role === "admin") {
@@ -303,6 +311,9 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
       if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return fail("Class not found");
     }
   }
+  if (user.role === "visitor" && visibility !== "private" && (
+    visibility !== row.visibility || editableBy !== row.editable_by
+  )) return fail("Forbidden", 403);
   const category = String(body.category ?? row.category).trim().slice(0, 120);
   if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return fail("Category not found");
   const statement = env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ?, audio_json = ?, render_json = ?, extra_audio_json = ?, edit_version = edit_version + 1 WHERE id = ? AND edit_version = ?")

@@ -48,6 +48,7 @@ export interface SketchMetadata {
   publicLink: string | null;
   historical: boolean;
   isAdmin: boolean;
+  isVisitor?: boolean;
   sections: Array<{ id: string; name: string }>;
   categories: Array<{ id: string; name: string }>;
   classes: string[];
@@ -71,6 +72,7 @@ export function createSketchMetadataSettings(
   const root = document.createElement("div");
   root.className = "sketch-metadata-settings";
   const editable = metadata.editable && !metadata.historical;
+  const canEditVisitorPermissions = !metadata.isVisitor || (metadata.manageable && metadata.visibility === "private");
   let sectionControl: HTMLSelectElement | null = null;
   const row = (labelText: string, control: HTMLElement) => {
     const label = document.createElement(control.matches("input, textarea, select") ? "label" : "div");
@@ -122,7 +124,7 @@ export function createSketchMetadataSettings(
     if (onFork) {
       const fork = document.createElement("a");
       fork.href = "#fork";
-      fork.textContent = metadata.kind === "demo" ? "Fork this demo" : "Fork this shader";
+      fork.textContent = metadata.kind === "demo" ? "Use Save As to make your own version" : "Fork this shader";
       fork.addEventListener("click", (event) => {
         event.preventDefault();
         onFork();
@@ -145,9 +147,12 @@ export function createSketchMetadataSettings(
   } else {
   const visibilityValue = String(changes.visibility ?? metadata.visibility);
   const myList = metadata.kind === "demo" ? "My Demos" : "My Shaders";
-  const visibilityOptions: Array<[string, string]> = [["private", `Only in '${myList}'`], ["class", "Class Showcase"]];
+  const visibilityOptions: Array<[string, string]> = [["private", `Only in '${myList}'`]];
   const teacherList = metadata.kind === "demo" ? "Teacher's Demos" : "Teacher's Shaders";
-  if (metadata.isAdmin) visibilityOptions.push(["professor", teacherList]);
+  if (!metadata.isVisitor) {
+    visibilityOptions.push(["class", "Class Showcase"]);
+    if (metadata.isAdmin) visibilityOptions.push(["professor", teacherList]);
+  }
   const visibilityNote = document.createElement("small");
   const syncVisibilityNote = (value: string) => {
     visibilityNote.textContent = value === "private" ? `Shown only in ${myList}. Logged-in users with the link can view it.` : value === "class" ? "Shown in Class Showcase." : `Shown in ${teacherList}.`;
@@ -162,12 +167,25 @@ export function createSketchMetadataSettings(
   visibility.disabled ||= metadata.canSetPermissions === false;
   syncVisibilityNote(visibilityValue);
   row("", visibilityNote);
-  if (metadata.kind !== "demo" && metadata.canSetEditableBy) {
+  if (metadata.isVisitor && visibilityValue !== "private") {
+    const current = new Option(visibilityValue === "class" ? "Class Showcase" : teacherList, visibilityValue);
+    current.hidden = true;
+    current.disabled = true;
+    visibility.appendChild(current);
+    current.selected = true;
+  }
+  if (metadata.kind !== "demo" && metadata.canSetEditableBy && canEditVisitorPermissions && (!metadata.isVisitor || metadata.editableBy === "everyone")) {
     const editableByWarning = document.createElement("small");
-    const editableBy = select("editable by", String(changes.editableBy ?? metadata.editableBy), [["only_me", "Only me"], ["everyone", "Anyone"]], (value) => {
+    const editableOptions: Array<[string, string]> = [["only_me", "Only me"], ["everyone", "Anyone"]];
+    const editableBy = select("editable by", String(changes.editableBy ?? metadata.editableBy), editableOptions, (value) => {
       changes.editableBy = value as SketchMetadata["editableBy"];
       editableByWarning.hidden = value !== "everyone";
     });
+    if (metadata.isVisitor) {
+      const current = editableBy.options[1];
+      current.hidden = true;
+      current.disabled = true;
+    }
     editableByWarning.textContent = "Anyone who can open this shader can edit it.";
     editableByWarning.hidden = editableBy.value !== "everyone";
     row("", editableByWarning);

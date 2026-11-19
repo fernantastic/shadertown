@@ -270,7 +270,7 @@ export class DemoTimeline {
     if (event.code === "Space") {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !this.container.getClientRects().length || document.body.classList.contains("demo-viewer") || document.body.classList.contains("kiosk")) return;
       const target = event.target;
-      if (target instanceof Element && (target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor, dialog") || (target.closest("button, a, [role=button]") && !target.closest("#demo-panel")))) return;
+      if (target instanceof Element && (target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor, dialog, .master-volume") || (target.closest("button, a, [role=button]") && !target.closest("#demo-panel")))) return;
       event.preventDefault();
       event.stopPropagation();
       if (!this.spaceDown) { this.spaceDown = true; this.spaceStarted = performance.now(); this.spaceUsed = false; }

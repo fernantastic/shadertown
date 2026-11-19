@@ -155,6 +155,7 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
       editable: sketch.editable,
       historical: false,
       isAdmin: user?.role === "admin",
+      isVisitor: user?.role === "visitor",
       canSetEditableBy: true,
       sections,
       categories,
