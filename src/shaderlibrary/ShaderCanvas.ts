@@ -1239,6 +1239,22 @@ export class ShaderCanvas {
     return this.audioTransport.status;
   }
 
+  get demoAudioStalled(): boolean {
+    return this.audioTransport.demoStalled;
+  }
+
+  get demoAudioNeedsInteraction(): boolean {
+    return this.audioTransport.demoNeedsInteraction;
+  }
+
+  demoAudioReady(time: number, duration: number): boolean {
+    return this.audioTransport.demoReady(time, duration);
+  }
+
+  prepareDemoAudio(time: number, duration: number, signal: AbortSignal): Promise<void> {
+    return this.audioTransport.prepareDemoStart(time, duration, signal);
+  }
+
   seekAudioPlayback(time: number): void {
     this.audioTransport.seek(time);
   }

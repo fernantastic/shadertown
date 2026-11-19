@@ -18,6 +18,7 @@ interface AudioSelectorOptions {
   hideSummary?: boolean;
   sourceHeading?: string;
   showSourceStatus?: boolean;
+  sourceLoaded?: () => boolean;
   defaultSource?: "library" | "url";
 }
 
@@ -146,10 +147,11 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     if (!options.showSourceStatus) return;
     const source = options.read().source;
     const failed = !!getTextureUrlFailure(options.uniformName);
-    const loaded = !!source && audioSourceLoaded(options.uniformName) && !failed;
-    sourceIndicator.textContent = !source ? "Set an audio URL" : loaded ? "Audio loaded" : failed ? "The audio source could not be loaded." : "Loading audio...";
+    const loaded = !!source && (options.sourceLoaded?.() ?? audioSourceLoaded(options.uniformName)) && !failed;
+    const label = !source ? "Set an audio URL" : loaded ? "Audio loaded" : failed ? "The audio source could not be loaded." : "Loading audio...";
+    if (sourceIndicator.textContent !== label) sourceIndicator.textContent = label;
     sourceIndicator.classList.toggle("loaded", loaded);
-    if (source && !loaded && !failed && !indicatorTimer) {
+    if (source && (options.sourceLoaded || !loaded && !failed) && !indicatorTimer) {
       indicatorTimer = window.setTimeout(() => { indicatorTimer = 0; if (element.isConnected) updateIndicator(); }, 200);
     }
   };
@@ -178,6 +180,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
     urlArea.hidden = tab !== "url";
     microphone.hidden = tab !== "microphone";
     settings.hidden = !!options.inlineSettings;
+    status.hidden = !!options.sourceLoaded;
     status.textContent = getTextureUrlFailure(options.uniformName) ? "The audio source could not be loaded." : audioSourceStatus(options.uniformName);
     updateIndicator();
     recent.setAttribute("aria-pressed", String(recentOpen));

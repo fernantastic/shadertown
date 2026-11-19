@@ -1075,6 +1075,60 @@
     color: var(--border-color);
 }
 
+.demo-readiness,
+.demo-audio-load-state {
+    color: var(--muted-color);
+    font-size: var(--font-size-small);
+    white-space: nowrap;
+}
+
+.demo-readiness::before,
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+    content: "";
+    display: inline-block;
+    box-sizing: border-box;
+    width: 0.75em;
+    height: 0.75em;
+    margin-inline-end: calc(2 * var(--control-margin));
+    border-radius: 50%;
+    background: var(--accent-color);
+}
+
+.demo-readiness[data-state="ready"]::before {
+    background: var(--success-color);
+}
+
+.demo-readiness[data-state="error"]::before {
+    background: var(--error-color);
+}
+
+.demo-readiness[data-state="loading"]::before,
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+    background: transparent;
+    border: 1px solid var(--accent-color);
+    border-inline-end-color: transparent;
+    animation: demo-readiness-spin 0.8s linear infinite;
+}
+
+.demo-audio-state-overlay {
+    pointer-events: none;
+}
+
+.demo-audio-load-state[data-state="error"] {
+    color: var(--error-color);
+}
+
+@keyframes demo-readiness-spin {
+    to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .demo-readiness[data-state="loading"]::before,
+    .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+        animation: none;
+    }
+}
+
 .tl-track-label {
     font-size: var(--font-size-medium);
     color: var(--muted-color);
@@ -2677,6 +2731,10 @@ body.demo-editor.is-fullscreen #timecontrols-panel {
     background: var(--surface-color);
 }
 
+.demo-readiness-overlay button {
+    pointer-events: auto;
+}
+
 .library-card-demo-play {
     --button-accent-background: var(--demo-label-background);
     --button-accent-border: var(--demo-label-background);
@@ -3188,13 +3246,11 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     anchor-name: --master-volume-button;
 }
 
-#demo-panel .demo-actions .master-volume {
+#demo-panel .demo-transport .master-volume {
     align-items: center;
 }
 
-#demo-panel .demo-actions .master-volume::before,
-#demo-panel .demo-actions .master-volume::after {
-    content: "";
+#demo-panel .demo-transport > .demo-action-separator {
     width: 0.2em;
     aspect-ratio: 1;
     margin-inline: 10px;
@@ -3202,7 +3258,7 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     background-color: gray;
 }
 
-#demo-panel .demo-actions .master-volume > button {
+#demo-panel .demo-transport .master-volume > button {
     display: grid;
     place-items: center;
     border: 0;
