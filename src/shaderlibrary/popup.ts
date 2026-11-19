@@ -72,3 +72,61 @@ export function confirmPopup(title: string, message: string, confirmLabel: strin
     popup.showModal();
   });
 }
+
+
+export function confirmUnsavedChanges(options: {
+  kind: "shader" | "demo";
+  save?: () => Promise<boolean>;
+  saveError: () => string | null;
+  onDiscard?: () => void;
+  unsavableMessage?: string;
+}): Promise<boolean> {
+  const dialog = document.querySelector<HTMLDialogElement>("#unsaved-changes-popup")!;
+  if (dialog.open) return Promise.resolve(false);
+  const keep = dialog.querySelector<HTMLButtonElement>("#unsaved-changes-keep")!;
+  const save = dialog.querySelector<HTMLButtonElement>("#unsaved-changes-save")!;
+  const discard = dialog.querySelector<HTMLButtonElement>("#unsaved-changes-discard")!;
+  const status = dialog.querySelector<HTMLElement>("#unsaved-changes-status")!;
+  const buttons = [keep, save, discard];
+
+  dialog.querySelector("h2")!.textContent = `Unsaved ${options.kind} changes`;
+  dialog.querySelector("p")!.textContent = `You have unsaved ${options.kind} changes. If you leave this page, those changes will be lost.`;
+  save.hidden = !options.save;
+  status.textContent = options.save ? "" : options.unsavableMessage ?? "";
+  status.hidden = !status.textContent;
+  dialog.returnValue = "";
+
+  return new Promise(resolve => {
+    const onCancel = (event: Event) => {
+      if (save.disabled) event.preventDefault();
+    };
+    keep.onclick = () => dialog.close();
+    discard.onclick = () => {
+      options.onDiscard?.();
+      dialog.close("leave");
+    };
+    save.onclick = async () => {
+      for (const button of buttons) button.disabled = true;
+      status.hidden = false;
+      status.textContent = "Saving?";
+      try {
+        if (await options.save?.()) {
+          dialog.close("leave");
+          return;
+        }
+        status.textContent = options.saveError() || "Save failed. Your changes have not been discarded.";
+      } catch (cause) {
+        status.textContent = `Save failed: ${cause instanceof Error ? cause.message : String(cause)}`;
+      } finally {
+        for (const button of buttons) button.disabled = false;
+      }
+    };
+    dialog.addEventListener("cancel", onCancel);
+    dialog.addEventListener("close", () => {
+      dialog.removeEventListener("cancel", onCancel);
+      for (const button of buttons) button.onclick = null;
+      resolve(dialog.returnValue === "leave");
+    }, { once: true });
+    dialog.showModal();
+  });
+}

@@ -23,7 +23,7 @@ import type { DemoUniformEdit } from "./demoUniforms";
 import { sampleDemoUniform } from "./demoUniforms";
 import { DemoTimeline } from "./demoTimeline";
 import { randomUUID } from "../uuid";
-import { closePopupOnBackdrop, confirmPopup } from "./popup";
+import { closePopupOnBackdrop, confirmPopup, confirmUnsavedChanges } from "./popup";
 import { openVideoExport } from "./capture/videoExport";
 import { downloadBlob, type CaptureSettings, type CaptureAudioTrack } from "./capture/capture";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
@@ -53,7 +53,7 @@ export interface PreparedDemo {
 }
 
 export interface DemoPlayback {
-  confirmDeparture(label: string): Promise<boolean>;
+  confirmDeparture(): Promise<boolean>;
   setNavigatingAway(): void;
   status(): string;
   time(): number;
@@ -242,6 +242,8 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const invalidDurations = new Map<string, string>();
   const invalidFades = new Map<string, string>();
   let saving = false;
+  let pendingSave: Promise<void> | null = null;
+  let navigationConfirmation: Promise<boolean> | null = null;
   let buffer: PreparedDemo | null = null;
   const editing = new DemoEditing(demo);
   let readSelection: () => DemoSelectionState | null = () => null;
@@ -865,7 +867,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const frame = document.createElement("iframe");
     const picker = randomUUID();
     frame.title = "Select a sketch";
-    frame.src = `/browse?list=my&picker=${encodeURIComponent(picker)}`;
+    frame.src = `/browse?picker=${encodeURIComponent(picker)}`;
     close.onclick = () => dialog.close();
     const header = document.createElement("div");
     header.className = "popup-header";
@@ -1926,14 +1928,25 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   canvas?.addEventListener("click", toggleCanvasPlayback);
   window.addEventListener("pagehide", () => canvas?.removeEventListener("click", toggleCanvasPlayback), { once: true });
   host.playback({
-    confirmDeparture: async label => {
+    confirmDeparture: async () => {
+      await pendingSave;
       host.flushUniforms();
       syncDirty();
-      return !dirty || await confirmPopup(
-        "Unsaved demo changes",
-        "You have unsaved demo changes." + (demo.owned ? "" : " Use Save As to make your own version."),
-        label,
-      );
+      if (!dirty) return true;
+      if (navigationConfirmation) return navigationConfirmation;
+      navigationConfirmation = confirmUnsavedChanges({
+        kind: "demo",
+        save: readOnly ? undefined : async () => {
+          await saveDemo();
+          return !dirty;
+        },
+        saveError: () => status.textContent,
+        onDiscard: () => {
+          draftStore?.clear();
+          draftStore = null;
+        },
+      }).finally(() => { navigationConfirmation = null; });
+      return navigationConfirmation;
     },
     setNavigatingAway: () => { navigatingAway = true; },
     status: () => preparing ? status.textContent ?? "" : demoAudio.some(audio => audio.needsInteraction) ? "Tap to enable audio" : "",
@@ -2039,8 +2052,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   resizeHandle.onkeydown = event => { if (preparing) return; if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); resizePanel(panel.clientHeight + (event.key === "ArrowUp" ? 20 : -20)); } };
   window.addEventListener("resize", () => host.resize());
   window.addEventListener("pagehide", () => { stop(); for (const audio of demoAudio) audio.dispose(); buffer?.dispose(); timeline.destroy(); });
-  const saveDemo = async () => {
-    if (saving) return;
+  const performSaveDemo = async () => {
     if (readOnly) return;
     saving = true;
     syncDirty();
@@ -2119,6 +2131,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       syncDirty();
     }
   };
+  const saveDemo = () => pendingSave ??= performSaveDemo().finally(() => { pendingSave = null; });
   save.onclick = () => { void saveDemo(); };
   const saveShortcut = (event: KeyboardEvent) => {
     if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;

@@ -46,6 +46,7 @@ import {
   saveSettings,
   type CaptureSettings,
 } from "../capture/capture";
+import { confirmUnsavedChanges } from "../popup";
 import { createSketchMetadataSettings, sketchRenderWarnings, type SketchMetadataChanges, type SketchPlaybackSettings } from "../sketchSettings";
 import { readUserSettings } from "../downsampling";
 
@@ -2945,53 +2946,11 @@ export async function setupCodePanel(
   const confirmNavigation = async (): Promise<boolean> => {
     if (!hasUnsavedChanges()) return true;
     if (navigationConfirmation) return navigationConfirmation;
-    const dialog = document.getElementById("unsaved-changes-popup") as HTMLDialogElement;
-    const keep = document.getElementById("unsaved-changes-keep") as HTMLButtonElement;
-    const saveAndExit = document.getElementById("unsaved-changes-save") as HTMLButtonElement;
-    const discard = document.getElementById("unsaved-changes-discard") as HTMLButtonElement;
-    const status = document.getElementById("unsaved-changes-status") as HTMLElement;
-    const buttons = [keep, saveAndExit, discard];
-    saveAndExit.hidden = !canSaveOriginal();
-    status.hidden = canSaveOriginal();
-    status.textContent = canSaveOriginal() ? "" : "Fork this shader to save your edits before leaving.";
-    navigationConfirmation = new Promise<boolean>((resolve) => {
-      let settled = false;
-      let saving = false;
-      const onCancel = (event: Event) => {
-        event.preventDefault();
-        if (!saving) finish(false);
-      };
-      const finish = (proceed: boolean) => {
-        if (settled) return;
-        settled = true;
-        dialog.removeEventListener("cancel", onCancel);
-        dialog.close();
-        resolve(proceed);
-      };
-      keep.onclick = () => finish(false);
-      discard.onclick = () => finish(true);
-      saveAndExit.onclick = () => void (async () => {
-        saving = true;
-        for (const button of buttons) button.disabled = true;
-        status.hidden = false;
-        status.textContent = "Saving…";
-        try {
-          if (await saveSketch(false) && !hasUnsavedChanges()) {
-            finish(true);
-            return;
-          }
-          status.textContent = statusEl.classList.contains("error") && statusEl.textContent
-            ? statusEl.textContent
-            : "Save failed. Your changes have not been discarded.";
-        } catch (err) {
-          status.textContent = `Save failed: ${err instanceof Error ? err.message : String(err)}`;
-        } finally {
-          saving = false;
-          for (const button of buttons) button.disabled = false;
-        }
-      })();
-      dialog.addEventListener("cancel", onCancel);
-      dialog.showModal();
+    navigationConfirmation = confirmUnsavedChanges({
+      kind: "shader",
+      save: canSaveOriginal() ? async () => await saveSketch(false) && !hasUnsavedChanges() : undefined,
+      saveError: () => statusEl.classList.contains("error") ? statusEl.textContent : null,
+      unsavableMessage: "Fork this shader to save your edits before leaving.",
     });
     return navigationConfirmation.finally(() => {
       navigationConfirmation = null;
