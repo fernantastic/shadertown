@@ -1371,8 +1371,8 @@ span[data-icon="symbol audio sound volume music down"] {
     pointer-events: none;
 }
 
-#demo-panel .demo-actions .master-volume > button > .icon,
-#demo-panel .demo-actions .master-volume > button[aria-pressed="true"]::after {
+#demo-panel .demo-transport .master-volume > button > .icon,
+#demo-panel .demo-transport .master-volume > button[aria-pressed="true"]::after {
     scale: 0.7;
 }
 

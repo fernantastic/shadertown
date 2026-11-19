@@ -1594,7 +1594,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       sketch: (id, thumbnailUrl) => getReadonlySketch(env, id, thumbnailUrl),
       thumbnail: id => thumbnailResponse(env, id),
     });
-    if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") return proxyAudioSource(request);
+    if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") return proxyAudioSource(request, allowedRemoteMediaUrl);
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request);

@@ -122,6 +122,8 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private controller = new AbortController();
     private joining = new Set<AudioTextureSource>();
     private timer: ReturnType<typeof setInterval> | null = null;
+    private preparedStart: { time: number; duration: number; lead: number; tracks: Array<{ source: AudioTextureSource; loop: boolean; chunks: AudioChunk[] }> } | null = null;
+    private preparation = 0;
     private visibilityChange = () => {
       if (!this.context) return;
       if (document.hidden) void this.context.suspend().catch(() => {});
@@ -169,6 +171,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
     remove(source: AudioTextureSource): void {
       this.tracks.delete(source);
+      if (this.preparedStart?.tracks.some(track => track.source === source)) this.preparedStart = null;
       this.joining.delete(source);
       if (![...this.tracks].some(track => track.key)) {
         this.pause();
@@ -209,9 +212,9 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       return "";
     }
 
-    private wrap(time: number): number {
-      const wrapped = ((time % this.duration) + this.duration) % this.duration;
-      return wrapped < 0.0000001 || this.duration - wrapped < 0.0000001 ? 0 : wrapped;
+    private wrap(time: number, duration = this.duration): number {
+      const wrapped = ((time % duration) + duration) % duration;
+      return wrapped < 0.0000001 || duration - wrapped < 0.0000001 ? 0 : wrapped;
     }
 
     private position(clock = this.context?.currentTime ?? this.anchorClock): number {
@@ -273,19 +276,55 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       } else this.service();
     }
 
-    private async prepare(source: AudioTextureSource, position: number, duration: number, signal: AbortSignal): Promise<AudioChunk[] | null> {
+    private async prepare(source: AudioTextureSource, position: number, duration: number, signal: AbortSignal, clipDuration = this.duration): Promise<AudioChunk[] | null> {
       const result: AudioChunk[] = [];
       let offset = 0;
       while (offset < duration - 0.0000001) {
         signal.throwIfAborted();
-        const time = this.wrap(position + offset);
-        const length = Math.min(duration - offset, this.duration - time);
+        const time = this.wrap(position + offset, clipDuration);
+        const length = Math.min(duration - offset, clipDuration - time);
         const chunks = await source.preparePlayback(time, length, signal);
         if (!chunks) return null;
-        for (const chunk of chunks) result.push({ ...chunk, start: chunk.start + offset, fadeIn: chunk.fadeIn || time === 0 && chunk.start === 0, fadeOut: chunk.fadeOut || Math.abs(time + chunk.start + chunk.duration - this.duration) < 0.0001 });
+        for (const chunk of chunks) result.push({ ...chunk, start: chunk.start + offset, fadeIn: chunk.fadeIn || time === 0 && chunk.start === 0, fadeOut: chunk.fadeOut || Math.abs(time + chunk.start + chunk.duration - clipDuration) < 0.0001 });
         offset += length;
       }
       return result;
+    }
+
+    demoReady(time: number, duration: number): boolean {
+      const files = this.files();
+      const prepared = this.preparedStart;
+      return !files.length || !!prepared && prepared.duration === Math.max(0.01, duration)
+        && time >= prepared.time - 0.000001 && time - prepared.time <= 0.1
+        && time - prepared.time < prepared.lead
+        && files.length === prepared.tracks.length
+        && prepared.tracks.every(({ source, loop }) => files.includes(source) && source.settings.loop === loop);
+    }
+
+    get demoStalled(): boolean {
+      return this.requested && this.files().length > 0 && (!this.running || this.context?.state !== "running");
+    }
+
+    get demoNeedsInteraction(): boolean {
+      return this.files().length > 0 && this.context?.state === "suspended" && !navigator.userActivation.hasBeenActive;
+    }
+
+    async prepareDemoStart(time: number, duration: number, signal: AbortSignal): Promise<void> {
+      const files = this.files();
+      if (this.demoReady(time, duration)) return;
+      const preparation = ++this.preparation;
+      const clipDuration = Math.max(0.01, duration);
+      const lead = Math.min(3, clipDuration - this.wrap(time, clipDuration));
+      const tracks = await Promise.all(files.map(async source => {
+        await source.start();
+        signal.throwIfAborted();
+        const loop = source.settings.loop;
+        const chunks = await this.prepare(source, time, lead, signal, clipDuration);
+        if (!chunks) throw new Error(source.status || "Audio unavailable");
+        return { source, loop, chunks };
+      }));
+      signal.throwIfAborted();
+      if (preparation === this.preparation) this.preparedStart = { time, duration: clipDuration, lead, tracks };
     }
 
     private async join(source: AudioTextureSource): Promise<void> {
@@ -320,6 +359,18 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const signal = this.controller.signal;
       const starting = !this.running;
       const position = starting ? this.wrap(this.anchorTime) : this.position(this.scheduledUntil);
+      const prepared = this.preparedStart;
+      if (starting && prepared && this.demoReady(position, this.duration)) {
+        const skip = Math.max(0, position - prepared.time);
+        const start = now + 0.015;
+        this.preparedStart = null;
+        this.anchorTime = position;
+        this.anchorClock = start;
+        this.running = true;
+        this.scheduledUntil = start + prepared.lead - skip;
+        for (const { source, chunks } of prepared.tracks) source.schedule(chunks, start - skip, skip);
+        return;
+      }
       const duration = starting ? 5 : 1;
       const when = this.scheduledUntil;
       this.loading = true;

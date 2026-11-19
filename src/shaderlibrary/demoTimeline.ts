@@ -1,7 +1,7 @@
 import { renderClipFades } from "./demoClipFades";
 import type { DemoItem, DemoKeyframe, SketchSummary } from "../online";
 import { DEMO_AUDIO_TRACK_COUNT, DEMO_MIN_DURATION } from "./demoDefaults";
-import { demoWaveformPath, type DemoWaveform } from "./demoWaveform";
+import { demoWaveformPath, type ChunkedDemoWaveform, type DemoWaveform } from "./demoWaveform";
 
 interface FrameSelection { itemId: string; key: string; id: string; time: number; }
 
@@ -105,7 +105,9 @@ export class DemoTimeline {
     changeAudioFade(index: number, field: "fadeInDuration" | "fadeOutDuration", value: number): void;
     audioRange(index: number, total: number): { start: number; end: number; duration: number; sourceOffset?: number };
     resizeAudio(index: number, start: number, duration: number | null, sourceOffset?: number): void;
-    audioWaveform(index: number): DemoWaveform | null;
+    audioWaveform(index: number): DemoWaveform | ChunkedDemoWaveform | null;
+    requestAudioWaveform(index: number, start: number, end: number, loop: boolean): void;
+    audioStatus(index: number): "error" | "loading" | "waveform" | "";
     audioLoop(index: number): boolean;
     audioSelected(index: number): boolean;
     selectAudio(index: number): void;
@@ -786,7 +788,19 @@ export class DemoTimeline {
     this.waveformFrame = requestAnimationFrame(() => { this.waveformFrame = 0; this.paintWaveforms(); });
   }
 
+  refreshAudioStatus(): void {
+    const labels = { error: "Audio unavailable", loading: "Loading...", waveform: "Generating Waveform...", "": "" };
+    for (const label of this.svg.querySelectorAll<HTMLElement>(".demo-audio-load-state")) {
+      const state = this.options.audioStatus(Number(label.dataset.audioIndex));
+      if (label.dataset.state === state) continue;
+      label.dataset.state = state;
+      label.textContent = labels[state];
+      label.hidden = !state;
+    }
+  }
+
   private paintWaveforms(): void {
+    this.refreshAudioStatus();
     const left = this.scroll.scrollLeft;
     const right = Math.min(this.total * this.pixelsPerSecond, left + this.scroll.clientWidth);
     for (const row of this.svg.querySelectorAll<SVGGElement>(".demo-audio-row")) {
@@ -802,7 +816,12 @@ export class DemoTimeline {
         add.setAttribute("width", String(Math.max(0, end - start)));
       }
       const range = this.audioRange(index);
-      const data = waveform ? demoWaveformPath(waveform, Math.max(left, range.start * this.pixelsPerSecond), Math.min(right, range.end * this.pixelsPerSecond), this.pixelsPerSecond, Number(rect.getAttribute("y")), Number(rect.getAttribute("height")), this.options.audioLoop(index), range.start - (range.sourceOffset ?? 0)) : "";
+      const visibleStart = Math.max(left, range.start * this.pixelsPerSecond);
+      const visibleEnd = Math.min(right, range.end * this.pixelsPerSecond);
+      const offset = range.start - (range.sourceOffset ?? 0);
+      const loop = this.options.audioLoop(index);
+      this.options.requestAudioWaveform(index, Math.max(0, visibleStart / this.pixelsPerSecond - offset), visibleEnd / this.pixelsPerSecond - offset, loop);
+      const data = waveform ? demoWaveformPath(waveform, visibleStart, visibleEnd, this.pixelsPerSecond, Number(rect.getAttribute("y")), Number(rect.getAttribute("height")), loop, offset) : "";
       if (path.getAttribute("d") !== data) path.setAttribute("d", data);
     }
   }
@@ -1088,6 +1107,17 @@ export class DemoTimeline {
         }
         content.append(button);
         add.append(content);
+      } else if (assigned && this.options.audioSource(index)) {
+        const overlay = this.element("foreignObject", { x: audioX, y: audioTop + index * audioHeight, width: audioWidth, height: audioHeight, class: "demo-audio-state-overlay" }, audio);
+        const content = document.createElement("div");
+        content.className = "demo-track-add-content";
+        const label = document.createElement("span");
+        label.className = "demo-audio-load-state";
+        label.dataset.audioIndex = String(index);
+        label.setAttribute("role", "status");
+        label.hidden = true;
+        content.append(label);
+        overlay.append(content);
       }
       if (assigned && this.options.editable() && range.duration > 0) {
         const handleWidth = Math.min(audioWidth / 2, parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-resize-hit-width")));

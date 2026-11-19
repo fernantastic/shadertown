@@ -3085,6 +3085,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   replaceHistoryState(history.state ?? {}, window.location.href);
   document.body.classList.toggle("kiosk", Debug.isKiosk());
   const editingDemo = /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
+  const demoPlayer = editingDemo && (Debug.isKiosk() || new URLSearchParams(location.search).has("viewer") || document.body.classList.contains("demo-viewer"));
   document.body.classList.toggle("demo-editor", editingDemo);
   if (editingDemo) {
     document.getElementById("code-content")?.replaceChildren();
@@ -3092,7 +3093,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   }
   await loadFeatures();
   onlineUser = await requireOnlineUser();
-  if (!anonymousPublicViewer) {
+  if (!anonymousPublicViewer && !demoPlayer) {
     availableSections = await Online.sections();
     availableClasses = await Online.classes();
     availableCategories = await Online.categories();
@@ -4015,7 +4016,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             throw cause;
           }
         };
-        const activate = (index: number, time: number, duration: number, playing = false) => {
+        const activate = (index: number, time: number, duration: number, playing = false, prepareMedia = true) => {
           if (disposed) return;
           if (!capturing) poll();
           const entryIndex = indices[index];
@@ -4083,8 +4084,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             else shaderCanvas.pauseUrlMedia();
           }
           shaderCanvas.audioPlaybackTime(time, playing, duration, true);
-          if (!playing && !capturing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));
           entry.uniforms.apply(demoPlayback?.item(index) ?? demo.items[index], time);
+          if (prepareMedia && !playing && !capturing) void shaderCanvas.prepareUrlMedia(time).catch(cause => Debug.showError(String(cause)));
           setPreview({ time, length: duration, playing: false, fps: 60 });
           if (!rafId) rafId = requestAnimationFrame(loop);
         };
@@ -4202,7 +4203,21 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             const entry = entries[active];
             if (entry) demoUniformControls.get(entry.state.valuesGroup)?.randomize(mutate);
           };
-          return { activate, dispose, update, reset, has, record, uniformPreview, restoreUniformPreview, randomize };
+          const renderStart = async (index: number, time: number, duration: number, signal: AbortSignal) => {
+            signal.throwIfAborted();
+            activate(index, time, duration, false, false);
+            const entry = entries[indices[index]];
+            if (!entry) return;
+            entry.experiment.applyTweaks(0);
+            await entry.canvas.prepareUrlMedia(time);
+            signal.throwIfAborted();
+            entry.canvas.render();
+          };
+          const audioReady = (index: number, time: number, duration: number) => entries[indices[index]]?.canvas.demoAudioReady(time, duration) ?? true;
+          const audioStalled = (index: number) => entries[indices[index]]?.canvas.demoAudioStalled ?? false;
+          const audioNeedsInteraction = () => entries.some(entry => entry.canvas.demoAudioNeedsInteraction);
+          const prepareAudio = (index: number, time: number, duration: number, signal: AbortSignal) => entries[indices[index]]?.canvas.prepareDemoAudio(time, duration, signal) ?? Promise.resolve();
+          return { activate, dispose, update, reset, has, record, uniformPreview, restoreUniformPreview, randomize, renderStart, audioReady, audioStalled, audioNeedsInteraction, prepareAudio };
         } catch (cause) {
           dispose();
           throw cause;

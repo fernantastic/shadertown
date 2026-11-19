@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const source = await readFile(new URL("../src/shaderlibrary/demoWaveform.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } });
-const { buildDemoWaveform, buildDemoWaveformFromReader, loadDemoWaveform, demoWaveformPath } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const { buildDemoWaveform, buildDemoWaveformFromReader, loadDemoWaveform, demoWaveformPath, waveformChunkIndexes } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 const buffer = (...channels) => ({ duration: 1, length: channels[0].length, numberOfChannels: channels.length, getChannelData: index => channels[index] });
 
 test("stereo channels combine into one peak envelope without phase cancellation", async () => {
@@ -75,4 +75,31 @@ test("streamed waveform matches full-buffer peaks without full-file allocation",
   const full = await buildDemoWaveform({ duration, length: samples.length, numberOfChannels: 1, getChannelData: () => samples });
   assert.deepEqual(streamed, full);
   assert.ok(calls.length === 4 && calls.every(call => call.frames <= rate && !call.loop && call.outputRate === rate));
+});
+
+test("extending the visible audio adds only intersecting chunks and wraps looped audio", () => {
+  assert.deepEqual(waveformChunkIndexes(0, 8, 600, false), [0]);
+  assert.deepEqual(waveformChunkIndexes(0, 17, 600, false), [0, 1, 2]);
+  assert.deepEqual(waveformChunkIndexes(25, 35, 30, false), [3]);
+  assert.deepEqual(waveformChunkIndexes(25, 35, 30, true), [3, 0]);
+  assert.deepEqual(waveformChunkIndexes(32, 35, 30, false), []);
+});
+
+test("a visible waveform chunk reads only its source interval and leaves missing chunks blank", async () => {
+  const calls = [];
+  const reader = {
+    duration: 600,
+    nativeSampleRate: 1000,
+    async read(time, frames) {
+      calls.push([time, frames]);
+      return buffer(new Float32Array(frames).fill(0.5));
+    },
+  };
+  const chunk = await buildDemoWaveformFromReader(reader, 16, 18.25);
+  assert.equal(chunk.duration, 2.25);
+  assert.deepEqual(calls, [[16, 1000], [17, 1000], [18, 250]]);
+  const waveform = { duration: 18.25, chunks: new Map([[2, chunk]]) };
+  assert.equal(demoWaveformPath(waveform, 800, 1600, 100, 0, 24, false), "");
+  assert.match(demoWaveformPath(waveform, 1600, 1700, 100, 0, 24, false), /^M1600\.0,/);
+  assert.equal(demoWaveformPath(waveform, 1830, 1900, 100, 0, 24, false), "");
 });
