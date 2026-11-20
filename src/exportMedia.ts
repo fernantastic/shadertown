@@ -2,6 +2,24 @@ import { audioSourceUrl, demoAudioSourceUrl } from "./shaderlibrary/utils/audioS
 
 const largeDownload = 50_000_000;
 
+const audioExtensions: Record<string, string> = {
+  "application/ogg": "ogg",
+  "audio/aac": "aac",
+  "audio/aiff": "aiff",
+  "audio/flac": "flac",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+  "audio/opus": "opus",
+  "audio/wav": "wav",
+  "audio/wave": "wav",
+  "audio/webm": "webm",
+  "audio/x-aiff": "aiff",
+  "audio/x-flac": "flac",
+  "audio/x-m4a": "m4a",
+  "audio/x-wav": "wav",
+};
+
 export class ExportCancelled extends Error {}
 
 export type ExportAssetProgress = (downloading: boolean) => void;
@@ -105,12 +123,13 @@ export async function downloadExportMedia(source: string, audio: boolean, signal
     : signature.slice(4, 8) === "ftyp" ? "mp4"
     : bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3 ? "webm"
     : signature.startsWith("OggS") ? "ogv" : undefined;
-  const extension = audio ? "bin"
-    : mediaExtensions[type] ?? /^(?:image|video)\/([a-z0-9]{1,8})$/.exec(type)?.[1] ?? detectedExtension ?? pathExtension ?? originalExtension ?? "bin";
+  const extension = audio
+    ? originalExtension ?? audioExtensions[type] ?? "bin"
+    : cached?.headers.get("x-media-extension") ?? mediaExtensions[type] ?? /^(?:image|video)\/([a-z0-9]{1,8})$/.exec(type)?.[1] ?? detectedExtension ?? pathExtension ?? originalExtension ?? "bin";
   if (!cached && cache && response.headers.get("vary") !== "*") {
     await cache.put(cacheKey, new Response(buffer, {
       headers: { "Content-Type": type, "Content-Length": String(buffer.byteLength), "X-Media-Extension": extension },
     })).catch(() => undefined);
   }
-  return { bytes, extension: cached?.headers.get("x-media-extension") ?? extension };
+  return { bytes, extension };
 }
