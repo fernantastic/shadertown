@@ -233,6 +233,7 @@ function registerMediaSelector(type: string, selector: MediaSelector): void {
         if (!root) return;
         const options = {
           uniformName,
+          allowChannel: true,
           read: () => audioSettings(originalProp.value),
           change: (settings: ReturnType<typeof audioSettings>) => {
             originalProp.value = settings;
@@ -377,7 +378,7 @@ function registerMediaSelector(type: string, selector: MediaSelector): void {
         originalProp.value = settings;
         audioSettingsChanges.add(originalProp);
         GUI.requestRender();
-      });
+      }, true);
     }
     if (!selector.audio) {
       const actionSource = textureSource();

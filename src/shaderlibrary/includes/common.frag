@@ -327,6 +327,9 @@ void mix_passes(vec3 col_1, float depth_1, vec4 col_2, float depth_2, out vec3 c
 #endif
 
 uniform sampler2D u_audio_all;
+uniform sampler2D u_audio_ch1;
+uniform sampler2D u_audio_ch2;
+uniform sampler2D u_audio_ch3;
 
 struct AudioHelper {
     float volume;

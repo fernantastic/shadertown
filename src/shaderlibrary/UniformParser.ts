@@ -137,6 +137,9 @@ export const BUILTIN_UNIFORMS = [
   "u_sky1",
   "u_previous_frame",
   "u_audio_all",
+  "u_audio_ch1",
+  "u_audio_ch2",
+  "u_audio_ch3",
 ] as const;
 
 const BUILTINS = new Set<string>(BUILTIN_UNIFORMS);

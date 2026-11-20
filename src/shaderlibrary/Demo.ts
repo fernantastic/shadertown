@@ -75,6 +75,7 @@ export interface DemoPlayback {
   maxResolution(): number | null | undefined;
   fade(index?: number, localTime?: number): number;
   playing(): boolean;
+  audioMix: NonNullable<import("./ShaderCanvas").ShaderCanvas["demoAudioMix"]>;
   seek(time: number): void;
   setPlaying(playing: boolean): void;
   recordUniforms(index: number, edits: DemoUniformEdit[], autoAdd?: boolean): void;
@@ -2171,6 +2172,12 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       return clipFade * demoFade(localTime === undefined ? currentTime : offset + time, totalDuration(), demo.fadeInDuration, demo.fadeOutDuration);
     },
     playing: () => playing,
+    audioMix: channel => ({
+      sources: channel ? demoAudio.slice(channel - 1, channel) : demoAudio,
+      time: currentTime,
+      playing,
+      sampleRate: audioMix.sampleRate,
+    }),
     seek: time => { selectSketchAtTime(time); void seek(time); },
     setPlaying: active => { if (active !== playing || preparing || wantsPlayback && !playing) void togglePlaying(); },
     item: index => timeline.previewItem(demo.items[index]),
@@ -2477,7 +2484,10 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
           return await record(settings, progress, signal, async () => {
             const tracks: CaptureAudioTrack[] = [];
             try {
-              for (const audio of demoAudio) tracks.push(...await audio.capture(settings.length, signal));
+              for (const [index, audio] of demoAudio.entries()) {
+                const clips = await audio.capture(settings.length, signal);
+                tracks.push(...clips.map(clip => ({ ...clip, channel: index + 1 })));
+              }
               return tracks;
             } catch (cause) {
               for (const track of tracks) track.restore();

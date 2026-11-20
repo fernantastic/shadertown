@@ -5,7 +5,14 @@ import { createRecentUrls } from "./recentUrls";
 
 export const recentAudioUrls = createRecentUrls("restofus:recent-audio-urls");
 
+export const MIXED_AUDIO_UNIFORMS = ["u_audio_all", "u_audio_ch1", "u_audio_ch2", "u_audio_ch3"] as const;
+
+export interface AudioMixSource {
+  mixInto(waveform: Float32Array, raw: Float32Array): boolean;
+}
+
 export interface AudioSettings {
+  channel?: 1 | 2 | 3;
   source: string;
   libraryItem?: string;
   volume: number;
@@ -24,6 +31,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       bpm: typeof data.bpm === "number" && Number.isFinite(data.bpm) ? Math.min(1000, Math.max(1, data.bpm)) : 120,
       bpm_samples_delay: typeof data.bpm_samples_delay === "number" && Number.isFinite(data.bpm_samples_delay) ? Math.max(0, Math.round(data.bpm_samples_delay)) : 0,
       loop: data.loop !== false,
+      ...(data.channel === 1 || data.channel === 2 || data.channel === 3 ? { channel: data.channel } : {}),
     };
   }
 
@@ -407,7 +415,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
     }
 
-    update(position: number, settings: AudioSettings, rate: number, active: boolean, gain: number, playing: boolean, reset: boolean, delta: number, fileDuration = 0, minDecibels = -100, maxDecibels = -30): Float32Array {
+    update(position: number, settings: AudioSettings, rate: number, active: boolean, gain: number, playing: boolean, reset: boolean, delta: number, fileDuration = 0, minDecibels = -100, maxDecibels = -30, volumeLimit = 1): Float32Array {
       const decibelGain = gain > 0 ? 20 * Math.log10(gain) : -Infinity;
       const spectrum = (index: number) => {
         const decibels = this.magnitudes[index] + decibelGain;
@@ -427,7 +435,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           squares += sample * sample;
           peak = Math.max(peak, Math.abs(sample));
         }
-        volumeRaw = Math.min(1, Math.sqrt(squares / this.waveform.length));
+        volumeRaw = Math.min(volumeLimit, Math.sqrt(squares / this.waveform.length));
         peak = Math.min(1, peak * gain);
         const counts = [0, 0, 0];
         const bands = [0, 0, 0];
@@ -945,7 +953,15 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private lastTime: number | null = null;
     private lastUpdate = 0;
 
-    update(sources: Iterable<AudioTextureSource>, time: number, playing: boolean): Float32Array {
+    constructor(private readonly compressLevels = false) {}
+
+    private compressLevel(level: number): number {
+      const knee = 0.5;
+      const headroom = 1 - knee;
+      return level <= knee ? level : knee - headroom * Math.expm1(-(level - knee) / headroom);
+    }
+
+    update(sources: Iterable<AudioMixSource>, time: number, playing: boolean, sampleRate = 48000): Float32Array {
       const now = performance.now() / 1000;
       const delta = this.lastUpdate ? Math.max(0, now - this.lastUpdate) : 0;
       const jumped = this.lastTime !== null && (time < this.lastTime || Math.abs(time - this.lastTime) > Math.max(0.15, delta * 2));
@@ -956,7 +972,12 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const silent = this.analysis.waveform.every(sample => sample === 0);
       if (active && !silent) this.window.sample(512.5 / 48000, false, this.analysis.waveform, this.analysis.frequency, this.analysis.magnitudes, -100, -30);
       else this.analysis.magnitudes.fill(-Infinity);
-      const pixels = this.analysis.update(0, this.settings, 48000, active, 1, playing, !playing || jumped || silent, delta);
+      const volumeLimit = this.compressLevels ? Infinity : 1;
+      const pixels = this.analysis.update(0, this.settings, sampleRate, active, 1, playing, !playing || jumped || silent, delta, 0, -100, -30, volumeLimit);
+      if (this.compressLevels) {
+        pixels[1] = this.compressLevel(pixels[1]);
+        pixels[2] = this.compressLevel(pixels[2]);
+      }
       let squares = 0;
       for (const sample of this.raw) squares += sample * sample;
       pixels[19] = Math.min(1, Math.sqrt(squares / this.raw.length));

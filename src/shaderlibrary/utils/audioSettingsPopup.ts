@@ -8,10 +8,11 @@ export function createAudioSettingsFields(
   normalize = audioSettings,
   sampleRate = audioSampleRate,
   advancedBeatSettings = false,
+  allowChannel = false,
 ): HTMLElement {
     const settings = document.createElement("div");
     settings.className = "popup-settings";
-    const row = (caption: string, key: string, input: HTMLInputElement, secondInput?: HTMLInputElement) => {
+    const row = (caption: string, key: string, input: HTMLInputElement | HTMLSelectElement, secondInput?: HTMLInputElement) => {
       const label = document.createElement(secondInput ? "div" : "label");
       label.className = "code-sketch-row";
       label.dataset.audioSetting = key;
@@ -23,6 +24,17 @@ export function createAudioSettingsFields(
       settings.append(label);
     };
     const initial = read();
+    if (allowChannel) {
+      const channel = document.createElement("select");
+      channel.className = "code-sketch-input";
+      channel.setAttribute("aria-label", "Channel");
+      for (const [index, label] of ["None", "One", "Two", "Three"].entries()) {
+        channel.add(new Option(label, String(index)));
+      }
+      channel.value = String(initial.channel ?? 0);
+      channel.addEventListener("change", () => change(normalize({ ...read(), channel: Number(channel.value) })));
+      row("Channel", "channel", channel);
+    }
     const volume = document.createElement("input");
     volume.className = "code-sketch-input";
     volume.type = "number";
@@ -123,6 +135,7 @@ export function createAudioSettingsPopup(
     uniformName: string,
     read: () => AudioSettings,
     change: (settings: AudioSettings) => void,
+    allowChannel = false,
   ): void {
     const dialog = document.createElement("dialog");
     dialog.className = "popup sketch-settings-popup";
@@ -143,7 +156,7 @@ export function createAudioSettingsPopup(
     const form = document.createElement("form");
     const content = document.createElement("div");
     content.className = "popup-content";
-    const settings = createAudioSettingsFields(uniformName, read, change, audioSettings, audioSampleRate);
+    const settings = createAudioSettingsFields(uniformName, read, change, audioSettings, audioSampleRate, false, allowChannel);
     const name = document.createElement("strong");
     name.textContent = uniformName;
     settings.prepend(name);

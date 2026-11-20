@@ -11,7 +11,7 @@ import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
 import { setupMasterVolume } from "./masterVolume";
 import { setupKioskIdle, setupTimeControls } from "./timeControls";
-import { audioMuted, audioSettings, audioVolume } from "./utils/audioTextures";
+import { audioMuted, audioSettings, audioVolume, type AudioMixSource } from "./utils/audioTextures";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
@@ -3832,7 +3832,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
   const demoMatch = window.location.pathname.match(/^\/demo\/([^/]+)\/?$/);
   if (playbackOnly || demoMatch || window.location.pathname === "/new-demo") {
     document.body.classList.add("demo-editor");
-    const { initDemo } = await import("./Demo");
+    const [{ initDemo }, { sampleDemoAudioTrack }] = await Promise.all([import("./Demo"), import("./demoAudio")]);
     const packageForDemo = (source: Online.SketchPackage | null, demo: Online.DemoRecord): Online.SketchPackage => {
       return source ? {
           ...source, tweaks: { ...source.tweaks, baseline: source.tweaks.baseline ?? {} },
@@ -3855,6 +3855,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     const freshCanvas = () => {
       const canvas = new ShaderCanvas(canvasEl, { preserveDrawingBuffer: true, observeResize: false });
       canvas.audioPlaying = false;
+      canvas.demoAudioMix = channel => demoPlayback?.audioMix(channel);
       canvas.interaction = input.interaction;
       canvas.onRecompileSuccess = callbacks.success;
       canvas.onRecompileError = callbacks.error;
@@ -4107,6 +4108,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
           };
           const record = import.meta.env.MODE === "demo-archive" ? undefined : async (settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, soundtrack: () => Promise<CaptureAudioTrack[]>) => {
             const prepared: CaptureAudioTrack[] = [];
+            let soundtrackTracks: CaptureAudioTrack[] = [];
             const size = { width: settings.width, height: settings.height };
             const aspect = shaderCanvas.basePixelSize();
             const referenceAspect = aspect.width / aspect.height;
@@ -4129,8 +4131,9 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
                 effectiveSize: () => size,
                 audioFade: time => demoFade(time, settings.length, demo.fadeInDuration, demo.fadeOutDuration),
                 prepareAudio: async () => {
-                  prepared.push(...await soundtrack());
-                  const tracks: CaptureAudioTrack[] = prepared.map(source => ({ ...source, restore() {} }));
+                  soundtrackTracks = await soundtrack();
+                  prepared.push(...soundtrackTracks);
+                  const tracks: CaptureAudioTrack[] = soundtrackTracks.map(source => ({ ...source, restore() {} }));
                   const audioByEntry = new Map<number, CaptureAudioTrack[]>();
                   let offset = 0;
                   for (let index = 0; index < demo.items.length; index++) {
@@ -4177,7 +4180,24 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
                   activeExperiment?.applyTweaks(1 / settings.fps);
                   shaderCanvas.playbackFadeOverride = demoFade(seconds, settings.length, demo.fadeInDuration, demo.fadeOutDuration) * demoFade(localTime, duration, item.fadeInDuration, item.fadeOutDuration);
                   await shaderCanvas.prepareUrlMedia(localTime);
-                  shaderCanvas.render();
+                  const canvas = shaderCanvas;
+                  const liveMix = canvas.demoAudioMix;
+                  if (canvas.hasMixedAudio()) {
+                    const fade = demoFade(seconds, settings.length, demo.fadeInDuration, demo.fadeOutDuration);
+                    const samples = await Promise.all(soundtrackTracks.map(track => sampleDemoAudioTrack(track, seconds, fade)));
+                    canvas.demoAudioMix = channel => ({
+                      sources: samples.filter((sample, index): sample is AudioMixSource =>
+                        sample !== null && (!channel || soundtrackTracks[index].channel === channel)),
+                      time: seconds,
+                      playing: true,
+                      sampleRate: 48000,
+                    });
+                  }
+                  try {
+                    canvas.render();
+                  } finally {
+                    canvas.demoAudioMix = liveMix;
+                  }
                 },
                 onProgress,
               }, { ...settings, referenceAspect: demoRenderSettings?.aspect ?? referenceAspect }, signal);

@@ -1,4 +1,5 @@
-import { audioMuted, audioVolume, masterChanges, recentAudioUrls } from "./utils/audioTextures";
+import { audioMuted, audioVolume, masterChanges, recentAudioUrls, type AudioMixSource } from "./utils/audioTextures";
+import type { CaptureAudioTrack } from "./capture/capture";
 import { AudioReader } from "./utils/audioReader";
 import { audioSourceUrl, demoAudioSourceUrl } from "./utils/audioSourceUrl";
 import { demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
@@ -17,6 +18,10 @@ export class DemoAudioMix {
       this.output.gain.setTargetAtTime(audioMuted() ? 0 : audioVolume(), this.context.currentTime, 0.01);
     }
   };
+
+  get sampleRate(): number {
+    return this.context?.sampleRate ?? 48000;
+  }
 
   connect(media: HTMLAudioElement): { source: MediaElementAudioSourceNode; gain: GainNode } {
     if (!this.context) {
@@ -56,6 +61,9 @@ export class DemoAudio {
   private media: HTMLAudioElement | null = null;
   private node: MediaElementAudioSourceNode | null = null;
   private gain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private waveformSamples = new Float32Array(1024);
+  private analysisActive = false;
   private refresh = 0;
   private url = "";
   private sourceRequest: AbortController | null = null;
@@ -91,6 +99,9 @@ export class DemoAudio {
     const { source: node, gain } = this.mix.connect(media);
     this.node = node;
     this.gain = gain;
+    this.analyser = gain.context.createAnalyser();
+    this.analyser.fftSize = this.waveformSamples.length;
+    gain.connect(this.analyser);
     media.addEventListener("waiting", () => { if (this.media === media) this.waiting = true; });
     media.addEventListener("playing", () => { if (this.media === media) this.waiting = false; });
     let fallback = "";
@@ -192,6 +203,7 @@ export class DemoAudio {
     const gain = playing && time >= this.range.start && target !== null
       ? settings.volume * headroom * fade * (settings.fadeInOut ? demoFade(time - this.range.start, this.range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1)
       : 0;
+    this.analysisActive = gain > 0;
     if (this.gain && Math.abs(this.gain.gain.value - gain) > 0.001) this.gain.gain.setTargetAtTime(gain, this.gain.context.currentTime, 0.01);
     this.waveformAllowed = this.showWaveform && !playing && !buffering;
     if (this.waveformAllowed) this.queueWaveform();
@@ -362,6 +374,17 @@ export class DemoAudio {
     }
   }
 
+  mixInto(waveform: Float32Array, raw: Float32Array): boolean {
+    if (!this.analysisActive || !this.analyser || !this.running || this.waiting || this.failure
+      || this.media?.paused !== false || this.media.ended || this.media.seeking) return false;
+    this.analyser.getFloatTimeDomainData(this.waveformSamples);
+    for (let i = 0; i < waveform.length; i++) {
+      waveform[i] += this.waveformSamples[i];
+      raw[i] += this.waveformSamples[i];
+    }
+    return true;
+  }
+
   pause(): void {
     this.running = false;
     this.waiting = false;
@@ -411,6 +434,9 @@ export class DemoAudio {
     this.node = null;
     this.gain?.disconnect();
     this.gain = null;
+    this.analyser?.disconnect();
+    this.analyser = null;
+    this.analysisActive = false;
     this.url = "";
     this.failure = null;
     this.skipped = false;
@@ -420,4 +446,28 @@ export class DemoAudio {
     this.fullWaveformChecked = false;
     this.waveformChunks.clear();
   }
+}
+
+export async function sampleDemoAudioTrack(track: CaptureAudioTrack, time: number, fade: number): Promise<AudioMixSource | null> {
+  const sampleRate = 48000;
+  const size = 1024;
+  const localTime = time - (track.start ?? 0);
+  const duration = track.duration ?? Infinity;
+  if (localTime < 0 || localTime >= duration) return null;
+  const start = localTime - size / 2 / sampleRate;
+  const buffer = await track.read(start, size);
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
+  return {
+    mixInto(waveform, raw) {
+      for (let i = 0; i < size; i++) {
+        const position = start + i / sampleRate;
+        if (position < 0 || position >= duration) continue;
+        const sample = channels.reduce((sum, channel) => sum + channel[i], 0) / channels.length;
+        const value = sample * track.volume * (track.fade?.(position) ?? 1) * fade;
+        waveform[i] += value;
+        raw[i] += value;
+      }
+      return true;
+    },
+  };
 }
