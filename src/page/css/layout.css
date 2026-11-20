@@ -1909,6 +1909,10 @@ main {
     text-align: start;
 }
 
+.export-table .export-row-status {
+    min-width: 24ch;
+}
+
 .export-table img {
     display: block;
     width: var(--header-height);

@@ -1984,7 +1984,6 @@
 
 .export-row-status[data-state="warning"] {
     color: var(--accent-color);
-    white-space: normal;
 }
 
 .export-row-status[data-state="failed"] .icon-label {
