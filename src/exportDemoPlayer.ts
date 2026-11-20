@@ -64,6 +64,7 @@ class DemoPlayerElement extends HTMLElement {
       resolveMedia(demo.audio, demoUrl);
       resolveMedia(demo.extraAudio, demoUrl);
       for (const item of demo.items) {
+        resolveMedia(item.audioOverrides, demoUrl);
         resolveMedia(item.uniforms, demoUrl);
         resolveMedia(item.keyframes, demoUrl);
       }

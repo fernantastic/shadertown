@@ -372,7 +372,7 @@ export function estimateGifFrameSize(
   return Math.round(sampleSize * (width * height / (sampleWidth * sampleHeight)));
 }
 
-export type CaptureAudioTrack = Awaited<ReturnType<ShaderCanvas["prepareCaptureAudio"]>>[number] & {
+export type CaptureAudioTrack = Omit<Awaited<ReturnType<ShaderCanvas["prepareCaptureAudio"]>>[number], "uniformName"> & {
   start?: number;
   duration?: number;
   channel?: number;

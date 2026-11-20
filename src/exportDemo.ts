@@ -77,6 +77,10 @@ export async function packageDemo(
     track.source = await localMedia(track.source, true, `Audio track ${index + 1}`);
   }
   for (const item of demo.items) {
+    for (const [name, audio] of Object.entries(item.audioOverrides ?? {})) {
+      if (!audio.source || audio.source === "microphone") continue;
+      audio.source = await localMedia(audio.source, true, name);
+    }
     for (const [name, value] of Object.entries(item.uniforms ?? {})) {
       if (typeof value === "string" && /^(https?:|\/\/|data:|blob:)/i.test(value)) {
         item.uniforms![name] = await localMedia(value, name.split(" / ").at(-1)!.startsWith("u_audio_"), name);

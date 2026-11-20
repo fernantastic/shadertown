@@ -2604,8 +2604,34 @@ body.demo-editor #code-sketch-view hr,
 }
 
 #demo-panel .demo-track-row {
+    position: relative;
     display: flex;
     flex-direction: column;
+}
+
+.demo-track-label-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.demo-track-label-action {
+    flex: 0 0 var(--demo-keyframe-row-height);
+    height: var(--demo-keyframe-row-height);
+    display: grid;
+    place-items: center;
+}
+
+.demo-track-label-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -3px;
+    width: 6px;
+    z-index: 1;
+    touch-action: none;
 }
 
 #demo-panel .demo-track-toolbar {

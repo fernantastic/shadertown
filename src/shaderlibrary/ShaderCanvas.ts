@@ -1,3 +1,4 @@
+import type { DemoSketchAudioSettings } from "./demoAudioClip";
 import { removeUniformDeclarations, scanUniformDeclarations } from "./shaderDeclarations";
 import { normalizeSketchPlayback, sketchPlaybackFade } from "./sketchSettings";
 import type { Interaction } from "./Interaction";
@@ -269,6 +270,8 @@ export class ShaderCanvas {
   private audioTransport = new AudioTransport();
   private audioTextures = new Map<string, AudioTextureSource>();
   private combinedAudio = new Map<string, InstanceType<typeof CombinedAudioTexture>>();
+  private demoMutedAudio = new Set<string>();
+  demoAudioOverrides?: Readonly<Record<string, DemoSketchAudioSettings>>;
   demoAudioMix?: (channel: number) => { sources: Iterable<AudioMixSource>; time: number; playing: boolean; sampleRate: number } | undefined;
 
   private additionalTextures: Map<
@@ -1057,6 +1060,7 @@ export class ShaderCanvas {
     this.audioTextures.get(uniformName)?.dispose();
     const source = new AudioTextureSource(uniformName, key, refresh, settings, this.audioTransport);
     this.audioTextures.set(uniformName, source);
+    source.setClipMuted(this.demoMutedAudio.has(uniformName));
     setTextureUrlFailure(uniformName);
     const gl = this._gl;
     let entry = this.additionalTextures.get(uniformName);
@@ -1211,14 +1215,19 @@ export class ShaderCanvas {
     }
   }
 
+  setDemoAudioMuted(names: Iterable<string>): void {
+    this.demoMutedAudio = new Set(names);
+    for (const [name, source] of this.audioTextures) source.setClipMuted(this.demoMutedAudio.has(name));
+  }
+
   async prepareCaptureAudio(duration: number, signal?: { cancelled: boolean }) {
-    const prepared: Awaited<ReturnType<AudioTextureSource["captureAudio"]>>[] = [];
+    const prepared: (Awaited<ReturnType<AudioTextureSource["captureAudio"]>> & { uniformName: string })[] = [];
     let failed = false;
     let failure: unknown;
     const preparation = { get cancelled() { return failed || !!signal?.cancelled; } };
-    const results = await Promise.allSettled([...this.audioTextures.values()].filter(source => source.key).map(async source => {
+    const results = await Promise.allSettled([...this.audioTextures].filter(([, source]) => source.key).map(async ([uniformName, source]) => {
       try {
-        prepared.push(await source.captureAudio(duration, preparation));
+        prepared.push({ ...await source.captureAudio(duration, preparation), uniformName });
       } catch (error) {
         if (!failed) failure = error;
         failed = true;
@@ -2168,7 +2177,8 @@ export class ShaderCanvas {
       const texKey = `${t.folder} / ${t.name}`;
       if (group.nameSpace[texKey] === undefined) continue; // group not caught up
       if (t.name.startsWith("u_audio_")) {
-        const settings = audioSettings(group[texKey]);
+        const override = this.demoAudioOverrides?.[texKey];
+        const settings = audioSettings(override ?? group[texKey]);
         this._requestedTextures.add(t.name);
         this.setAudioTextureSource(t.name, settings.source, settings);
         continue;

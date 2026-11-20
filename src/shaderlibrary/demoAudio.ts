@@ -86,7 +86,7 @@ export class DemoAudio {
   private skipped = false;
   waveform: DemoWaveform | ChunkedDemoWaveform | null = null;
 
-  constructor(readonly uniformName: string, private readonly mix: DemoAudioMix, private readonly waveformChanged: () => void, private readonly showWaveform: boolean, private readonly resolveSource?: (url: string, signal: AbortSignal) => Promise<string | Blob>) {}
+  constructor(readonly uniformName: string, private readonly mix: DemoAudioMix | null, private readonly waveformChanged: () => void, private readonly showWaveform: boolean, private readonly resolveSource?: (url: string, signal: AbortSignal) => Promise<string | Blob>) {}
 
   get downloading(): boolean {
     return this.sourceRequest !== null;
@@ -94,14 +94,16 @@ export class DemoAudio {
 
   private load(source: string): void {
     const media = new Audio();
-    media.preload = "auto";
+    media.preload = this.mix ? "auto" : "metadata";
     this.media = media;
-    const { source: node, gain } = this.mix.connect(media);
-    this.node = node;
-    this.gain = gain;
-    this.analyser = gain.context.createAnalyser();
-    this.analyser.fftSize = this.waveformSamples.length;
-    gain.connect(this.analyser);
+    if (this.mix) {
+      const { source: node, gain } = this.mix.connect(media);
+      this.node = node;
+      this.gain = gain;
+      this.analyser = gain.context.createAnalyser();
+      this.analyser.fftSize = this.waveformSamples.length;
+      gain.connect(this.analyser);
+    }
     media.addEventListener("waiting", () => { if (this.media === media) this.waiting = true; });
     media.addEventListener("playing", () => { if (this.media === media) this.waiting = false; });
     let fallback = "";
@@ -114,10 +116,11 @@ export class DemoAudio {
         return;
       }
       this.failure = media.error;
-      setTextureUrlFailure(this.uniformName, source);
+      if (this.mix) setTextureUrlFailure(this.uniformName, source);
     });
     media.addEventListener("loadedmetadata", () => {
       if (this.media !== media) return;
+      if (!this.mix) { this.queueWaveform(); return; }
       setTextureUrlFailure(this.uniformName);
       if (!this.settings?.libraryItem) recentAudioUrls.remember(source);
       if (!this.running) this.prime(this.time);
@@ -148,11 +151,11 @@ export class DemoAudio {
         media.crossOrigin = "anonymous";
         fallback = proxied;
       }
-      setTextureUrlFailure(this.uniformName);
+      if (this.mix) setTextureUrlFailure(this.uniformName);
       media.src = this.url;
     } catch (cause) {
       this.failure = cause;
-      setTextureUrlFailure(this.uniformName, source);
+      if (this.mix) setTextureUrlFailure(this.uniformName, source);
     }
   }
 
@@ -188,6 +191,15 @@ export class DemoAudio {
     this.time = time;
     const media = this.media;
     if (!media || !settings) return;
+    if (this.mix) {
+      this.syncPlayback(media, settings, time, playing, fade, headroom);
+    }
+    this.waveformAllowed = this.showWaveform && !playing && !buffering;
+    if (this.waveformAllowed) this.queueWaveform();
+    else this.cancelWaveform();
+  }
+
+  private syncPlayback(media: HTMLAudioElement, settings: DemoAudioSettings, time: number, playing: boolean, fade: number, headroom: number): void {
     media.loop = settings.loop;
     const target = this.position(time);
     if (!playing || time < this.range.start || target === null) {
@@ -200,14 +212,11 @@ export class DemoAudio {
       const drift = target - media.currentTime;
       if (Math.abs(drift) < 1) media.playbackRate = Math.abs(drift) < 0.08 ? 1 : drift > 0 ? 1.03 : 0.97;
     }
-    const gain = playing && time >= this.range.start && target !== null
+    const gain = !settings.muted && playing && time >= this.range.start && target !== null
       ? settings.volume * headroom * fade * (settings.fadeInOut ? demoFade(time - this.range.start, this.range.duration, settings.fadeInDuration, settings.fadeOutDuration) : 1)
       : 0;
     this.analysisActive = gain > 0;
     if (this.gain && Math.abs(this.gain.gain.value - gain) > 0.001) this.gain.gain.setTargetAtTime(gain, this.gain.context.currentTime, 0.01);
-    this.waveformAllowed = this.showWaveform && !playing && !buffering;
-    if (this.waveformAllowed) this.queueWaveform();
-    else this.cancelWaveform();
   }
 
   private position(time: number): number | null {
@@ -302,11 +311,12 @@ export class DemoAudio {
   private queueWaveform(): void {
     if (!this.waveformAllowed || !this.waveformRange || this.waveformUnavailable || this.failure || !this.media
       || this.waveformRequest || this.waveformTimer !== undefined || this.waveform && "levels" in this.waveform) return;
+    if (!this.mix && this.media.readyState < HTMLMediaElement.HAVE_METADATA) return;
     if (Number.isFinite(this.media.duration) && !this.missingWaveformChunks(this.media.duration).length) return;
     this.waveformTimer = window.setTimeout(() => {
       this.waveformTimer = undefined;
       if (this.failure || !this.media) return;
-      if (this.media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && this.bufferFraction(this.time, DEMO_AUDIO_BUFFER) >= 1) void this.startWaveform(this.media.duration);
+      if (!this.mix || this.media.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && this.bufferFraction(this.time, DEMO_AUDIO_BUFFER) >= 1) void this.startWaveform(this.media.duration);
       else this.queueWaveform();
     }, 150);
   }
@@ -407,7 +417,7 @@ export class DemoAudio {
       check();
       return [{
         loop: settings.loop,
-        volume: settings.volume,
+        volume: settings.muted ? 0 : settings.volume,
         read: (time: number, frames: number) => reader.read(time + range.sourceOffset, frames, settings.loop, 48000),
         start: range.start,
         duration: range.duration,

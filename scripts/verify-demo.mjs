@@ -461,7 +461,7 @@ try {
     const second = item(blueSketch.id);
     const demo = await makeDemo("dragging", [first, second]);
     await openDemo(demo);
-    check("Keyframe rows are always expanded and Track 1 is a label", await page.locator(".demo-keyframe-labels > .demo-keyframe-label").count() === 1 && await button("Track 1").count() === 0);
+    check("Keyframe rows are always expanded and Sketch is a label", await page.locator(".demo-keyframe-labels > .demo-keyframe-label").count() === 1 && await button("Sketch").count() === 0);
     const marker = id => page.locator(`.demo-keyframe[data-keyframe-id="${id}"]`);
     const scale = () => page.locator(".demo-timeline").evaluate(svg => Number(svg.dataset.pixelsPerSecond));
     const drag = async (locator, delta, during) => {
@@ -593,7 +593,7 @@ try {
     });
     saved = await save(demo);
     check("Shift resizing scales every uniform including hidden keys", saved.items[0].duration === 8 && saved.items[0].keyframes[key][0].time === 5 && saved.items[0].keyframes[vector][2].time === 10);
-    check("Demo Fade is above Track 1, has no curve, and owns both white handles", await page.locator(".demo-fade-row polyline").count() === 0 && await page.locator(".demo-fade-row .demo-fade-handle").count() === 2 && await page.locator(".demo-fade-label").evaluate(label => label.getBoundingClientRect().bottom <= document.querySelector(".tl-track-label").getBoundingClientRect().top));
+    check("Demo Fade is above Sketch, has no curve, and owns both white handles", await page.locator(".demo-fade-row polyline").count() === 0 && await page.locator(".demo-fade-row .demo-fade-handle").count() === 2 && await page.locator(".demo-fade-label").evaluate(label => label.getBoundingClientRect().bottom <= document.querySelector(".tl-track-label").getBoundingClientRect().top));
     await drag(page.locator('.demo-fade-handle[data-fade="fadeInDuration"]'), 1);
     await drag(page.locator('.demo-fade-handle[data-fade="fadeOutDuration"]'), -0.5);
     saved = await save(demo);

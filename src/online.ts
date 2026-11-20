@@ -405,6 +405,8 @@ export interface DemoKeyframe {
 }
 
 export interface DemoItem {
+  mutedAudioUniforms?: string[];
+  audioOverrides?: Record<string, import("./shaderlibrary/demoAudioClip").DemoSketchAudioSettings>;
   maxResolution?: number | null;
   downsample?: number | null;
   uniforms?: Record<string, DemoUniformValue>;

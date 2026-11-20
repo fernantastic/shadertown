@@ -239,7 +239,9 @@ main.docs-page {
     --demo-interpolation-mixed-font-size: 28px;
     --demo-interpolation-endpoint-opacity: 0.25;
     --demo-interpolation-control-aspect-ratio: 1.25;
-    --demo-track-label-width: 80px;
+    --demo-track-label-width: 128px;
+    --demo-track-label-min-width: 80px;
+    --demo-track-label-max-width: 320px;
     --demo-track-actions-width: 0px;
     --demo-track-height: 117.6px;
     --demo-add-sketch-width: 88px;

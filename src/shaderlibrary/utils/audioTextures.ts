@@ -512,6 +512,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private sampledTime: number | null = null;
     private sampledLoop = false;
     private _settings: AudioSettings;
+    private clipMuted = false;
 
     constructor(private uniformName: string, readonly key: string, readonly refresh: number, settings: AudioSettings, private transport: AudioTransport) {
       this.transport.add(this);
@@ -536,7 +537,13 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
 
     setMuted(value: boolean): void {
-      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value ? 0 : volume * this.playbackGain * this.settings.volume, this.context.currentTime, 0.01);
+      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value || this.clipMuted ? 0 : volume * this.playbackGain * this.settings.volume, this.context.currentTime, 0.01);
+    }
+
+    setClipMuted(value: boolean): void {
+      if (this.clipMuted === value) return;
+      this.clipMuted = value;
+      this.setMuted(muted);
     }
 
     setPlaybackGain(value: number): void {
@@ -620,7 +627,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.context.createMediaStreamSource(stream).connect(this.analyser);
         } else {
           this.outputGain = this.context.createGain();
-          this.outputGain.gain.value = muted ? 0 : volume * this.playbackGain * this.settings.volume;
+          this.outputGain.gain.value = muted || this.clipMuted ? 0 : volume * this.playbackGain * this.settings.volume;
           this.analyser.connect(this.outputGain);
           this.outputGain.connect(this.context.destination);
         }
@@ -895,14 +902,14 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
         }
       }
       const fileDuration = this.key !== "microphone" && duration !== undefined && Number.isFinite(duration) && duration > 0 ? duration : 0;
-      this.analysis.update(position, this.settings, this.sampleRate ?? 48000, !!active, this.settings.volume * this.playbackGain, playing, !!sampled || jumped && playing, delta, fileDuration, this.analyser?.minDecibels, this.analyser?.maxDecibels);
+      this.analysis.update(position, this.settings, this.sampleRate ?? 48000, !!active && !this.clipMuted, this.settings.volume * this.playbackGain, playing, !!sampled || jumped && playing, delta, fileDuration, this.analyser?.minDecibels, this.analyser?.maxDecibels);
       this.lastTime = this.time;
       this.lastUpdate = now;
       return this.pixels;
     }
 
     mixInto(waveform: Float32Array, raw: Float32Array): boolean {
-      if (!this.pixels[10]) return false;
+      if (this.clipMuted || !this.pixels[10]) return false;
       const gain = this.settings.volume * this.playbackGain;
       for (let i = 0; i < this.waveform.length; i++) {
         waveform[i] += this.waveform[i] * gain;

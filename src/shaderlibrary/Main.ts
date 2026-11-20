@@ -3848,6 +3848,14 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
           room: null, thumbnailUrl: "", historical: false, provenance: [],
       };
     };
+    const demoSketchKey = (source: Online.SketchPackage, item?: Online.DemoItem) => {
+      const overrides = Object.entries(item?.audioOverrides ?? {}).map(([key, { muted, ...settings }]) => [key, settings]);
+      return JSON.stringify([source.id, source.revisionId, overrides]);
+    };
+    const mutedSketchAudio = (item?: Online.DemoItem) => new Set([
+      ...item?.mutedAudioUniforms ?? [],
+      ...Object.entries(item?.audioOverrides ?? {}).filter(([, settings]) => settings.muted).map(([key]) => key.slice(key.lastIndexOf(" / ") + 3)),
+    ]);
     const callbacks = {
       success: shaderCanvas.onRecompileSuccess,
       error: shaderCanvas.onRecompileError,
@@ -3888,7 +3896,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
         shaderCanvas.dispose();
         activeExperiment = null;
         activeExperimentId = null;
-        const entries: Array<{ canvas: ShaderCanvas; session: SketchRenderSession; experiment: Experiment; runtime: RuntimeSketch; state: Tweaking; source: Online.SketchPackage; uniforms: DemoUniforms }> = [];
+        const entries: Array<{ key: string; canvas: ShaderCanvas; session: SketchRenderSession; experiment: Experiment; runtime: RuntimeSketch; state: Tweaking; source: Online.SketchPackage; uniforms: DemoUniforms }> = [];
         const byId = new Map<string, number>();
         const indices: number[] = [];
         let active = -1;
@@ -3940,7 +3948,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             for (let index = 0; index < sources.length; index++) {
               signal.throwIfAborted();
               const source = packageForDemo(sources[index], demo);
-              const key = `${source.id}:${source.revisionId}`;
+              const key = demoSketchKey(source, demo.items[index]);
               let entryIndex = byId.get(key);
               if (entryIndex === undefined) {
                 progress(index + 0.05, sources.length);
@@ -3949,6 +3957,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
                 setPreview(null);
                 if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
                 shaderCanvas = freshCanvas();
+                shaderCanvas.demoAudioOverrides = structuredClone(demo.items[index]?.audioOverrides);
                 active = -1;
                 activeSlot = -1;
                 activeExperiment = null;
@@ -3961,7 +3970,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
                 for (const timeline of (activeExperiment as Experiment).snapshotTimelines) { timeline.stopPlay(); timeline.editorApplyOverride = false; }
                 (activeExperiment as Experiment).applyTweaks(0);
                 const uniforms = new DemoUniforms((activeExperiment as Experiment).tweakGroup!, (activeExperiment as Experiment).uniformParser!);
-                const entry = { uniforms, canvas: shaderCanvas, session: new SketchRenderSession(shaderCanvas), experiment: activeExperiment as Experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
+                const entry = { key, uniforms, canvas: shaderCanvas, session: new SketchRenderSession(shaderCanvas), experiment: activeExperiment as Experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
                 entries.push(entry);
                 entryIndex = entries.length - 1;
                 byId.set(key, entryIndex);
@@ -4001,14 +4010,14 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             }
             entries.splice(0, entries.length, ...retained);
             byId.clear();
-            entries.forEach((entry, index) => byId.set(`${entry.source.id}:${entry.source.revisionId}`, index));
+            entries.forEach((entry, index) => byId.set(entry.key, index));
             indices.splice(0, indices.length, ...nextIndices.map(index => remap.get(index)!));
             activeSlot = -1;
             if (added) rafId = 0;
           } catch (cause) {
             cancelAnimationFrame(rafId);
             for (const entry of entries.splice(initialCount)) {
-              byId.delete(`${entry.source.id}:${entry.source.revisionId}`);
+              byId.delete(entry.key);
               entry.experiment.destroy();
               entry.session.dispose();
             }
@@ -4076,7 +4085,11 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             });
           }
           const slotChanged = activeSlot !== index;
-          if (slotChanged) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
+          if (slotChanged) {
+            activeSlot = index;
+            shaderCanvas.setDemoAudioMuted(mutedSketchAudio(demoPlayback?.item(index) ?? demo.items[index]));
+            shaderCanvas.geoPass?.resetFeedback();
+          }
           const maxResolution = demoPlayback?.item(index)?.downsample != null ? demoPlayback.item(index)?.maxResolution : undefined;
           const baseline = (entry.source.tweaks as TweaksFile).baseline;
           shaderCanvas.maxResolution = maxResolution !== undefined ? maxResolution : baseline?.maxResolution === null ? null : baseline?.maxResolution ?? 1920;
@@ -4095,6 +4108,9 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
           setPreview({ time, length: duration, playing: false, fps: 60 });
           if (!rafId) rafId = requestAnimationFrame(loop);
         };
+        const updateAudioMute = (item: Online.DemoItem) => {
+          if (demo.items[activeSlot]?.id === item.id) shaderCanvas.setDemoAudioMuted(mutedSketchAudio(item));
+        };
         const reset = () => {
           activeSlot = -1;
           mediaPlaying = false;
@@ -4102,9 +4118,9 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
         };
         try {
           await update(sources, demo, progress, signal);
-          const has = (source: Online.SketchPackage | null) => {
+          const has = (source: Online.SketchPackage | null, item?: Online.DemoItem) => {
             const sketch = packageForDemo(source, demo);
-            return !disposed && byId.has(`${sketch.id}:${sketch.revisionId}`);
+            return !disposed && byId.has(demoSketchKey(sketch, item));
           };
           const record = import.meta.env.MODE === "demo-archive" ? undefined : async (settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, soundtrack: () => Promise<CaptureAudioTrack[]>) => {
             const prepared: CaptureAudioTrack[] = [];
@@ -4134,7 +4150,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
                   soundtrackTracks = await soundtrack();
                   prepared.push(...soundtrackTracks);
                   const tracks: CaptureAudioTrack[] = soundtrackTracks.map(source => ({ ...source, restore() {} }));
-                  const audioByEntry = new Map<number, CaptureAudioTrack[]>();
+                  const audioByEntry = new Map<number, Awaited<ReturnType<ShaderCanvas["prepareCaptureAudio"]>>>();
                   let offset = 0;
                   for (let index = 0; index < demo.items.length; index++) {
                     if (signal.cancelled) throw new DOMException("Export cancelled", "AbortError");
@@ -4148,7 +4164,10 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
                       prepared.push(...audio);
                       audioByEntry.set(entryIndex, audio);
                     }
-                    for (const source of audio) tracks.push({ ...source, start: offset, duration, fade: time => demoFade(time, duration, item.fadeInDuration, item.fadeOutDuration), restore() {} });
+                    const muted = mutedSketchAudio(item);
+                    for (const source of audio) {
+                      if (!muted.has(source.uniformName)) tracks.push({ ...source, start: offset, duration, fade: time => demoFade(time, duration, item.fadeInDuration, item.fadeOutDuration), restore() {} });
+                    }
                     offset += duration;
                   }
                   return tracks;
@@ -4241,7 +4260,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
           const audioStalled = (index: number) => entries[indices[index]]?.canvas.demoAudioStalled ?? false;
           const audioNeedsInteraction = () => entries.some(entry => entry.canvas.demoAudioNeedsInteraction);
           const prepareAudio = (index: number, time: number, duration: number, signal: AbortSignal) => entries[indices[index]]?.canvas.prepareDemoAudio(time, duration, signal) ?? Promise.resolve();
-          return { activate, dispose, update, reset, has, record, uniformPreview, restoreUniformPreview, randomize, renderStart, audioReady, audioStalled, audioNeedsInteraction, prepareAudio };
+          return { activate, dispose, update, reset, updateAudioMute, has, record, uniformPreview, restoreUniformPreview, randomize, renderStart, audioReady, audioStalled, audioNeedsInteraction, prepareAudio };
         } catch (cause) {
           dispose();
           throw cause;

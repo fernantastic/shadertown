@@ -2483,6 +2483,57 @@ button.icon-card:focus-visible {
     cursor: pointer;
 }
 
+#demo-panel .demo-track-row {
+    font-size: var(--font-size-small);
+    text-align: center;
+}
+
+#demo-panel .demo-track-row .tl-track-label {
+    font-size: inherit;
+    color: inherit;
+    cursor: inherit;
+}
+
+#demo-panel .demo-track-label-action .demo-track-mute {
+    --button-bright-background: transparent;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: none;
+}
+
+.demo-track-label-resize {
+    cursor: ew-resize;
+}
+
+.demo-track-label-resize::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 2px;
+    width: 2px;
+}
+
+.demo-track-label-resize:is(:hover, :focus-visible, .dragging)::after {
+    background-color: var(--accent-color);
+}
+
+[data-muted="true"] > .demo-audio-clip-content {
+    opacity: 0.15;
+}
+
+.demo-muted-label {
+    color: var(--text-color);
+    font-size: var(--font-size-small);
+    pointer-events: none;
+}
+
+.demo-sketch-audio-row {
+    cursor: pointer;
+}
+
 .demo-audio-waveform {
     fill: var(--text-color);
     pointer-events: none;
@@ -2507,10 +2558,6 @@ button.icon-card:focus-visible {
     color: var(--success-color);
 }
 
-.demo-audio-row[role="button"]:hover .demo-audio-clip {
-    stroke: var(--accent-color);
-}
-
 .demo-clip,
 .demo-fade-row {
     cursor: pointer;
@@ -2526,6 +2573,17 @@ button.icon-card:focus-visible {
     stroke: var(--accent-color);
 }
 
+.demo-keyframes-row[data-uniform]:hover > rect:first-child,
+.demo-master-fade-row:is(:hover, .is-hovered) > rect:first-child,
+:is(.demo-audio-row, .demo-sketch-audio-row):hover > .demo-audio-hover-outline {
+    stroke: var(--accent-color);
+}
+
+.demo-audio-hover-outline {
+    fill: none;
+    pointer-events: none;
+}
+
 .demo-selected-clip-overlay {
     fill: var(--demo-selected-color);
     fill-opacity: var(--demo-selected-fill-opacity);
@@ -2534,7 +2592,12 @@ button.icon-card:focus-visible {
     pointer-events: none;
 }
 
-.demo-clip-keyframes.active > .demo-keyframes-row > rect {
+.demo-sketch-audio-row[aria-pressed="true"] .demo-audio-clip-content > rect {
+    stroke: none;
+}
+
+.demo-clip-keyframes.active > .demo-keyframes-row > rect,
+.demo-clip-keyframes.active .demo-sketch-audio-row .demo-audio-clip-content > rect:first-child {
     fill: var(--demo-selected-keyframe-background);
 }
 
