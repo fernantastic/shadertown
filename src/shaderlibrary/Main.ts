@@ -3957,6 +3957,11 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
                 setPreview(null);
                 if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
                 shaderCanvas = freshCanvas();
+                if (ctx.demoSource) {
+                  shaderCanvas.onTextureLoadError = (name, url) => {
+                    demoPlayback?.reportError(`${source.title}: Unable to load texture ${name} (${url})`);
+                  };
+                }
                 shaderCanvas.demoAudioOverrides = structuredClone(demo.items[index]?.audioOverrides);
                 active = -1;
                 activeSlot = -1;
@@ -4283,6 +4288,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
         thumbnail.toBlob(resolve, "image/jpeg", 0.85);
       }),
     }, ctx.demoSource).catch(cause => {
+      if (ctx.demoSource) throw cause;
       document.getElementById("app-row")!.hidden = true;
       const status = document.createElement("p");
       status.setAttribute("role", "alert");

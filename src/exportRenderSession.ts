@@ -16,7 +16,7 @@ interface ExportRenderConfig {
 
 export async function createRenderSession(canvas: HTMLCanvasElement, config: ExportRenderConfig, shaderUrl: URL) {
   const read = async (url: URL) => {
-    const response = await fetch(url);
+    const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) throw new Error("Unable to load shader: " + url.href);
     return response.text();
   };
@@ -37,6 +37,7 @@ export async function createRenderSession(canvas: HTMLCanvasElement, config: Exp
   renderer.onRecompileError = error => console.error(error);
   renderer.loadShader(source);
   for (const [name, entry] of Object.entries(config.textures)) {
+    if (!entry.url) continue;
     if (entry.audio) renderer.setAudioTextureSource(name, entry.url, audioSettings(entry.audio));
     else if (!entry.hdr && /\.(gif|mp4|m4v|webm|ogv|ogg|mov|webp|apng)(?:[?#]|$)/i.test(entry.url)) {
       renderer.setTextureSource(name, entry.url, entry.colorSpace);

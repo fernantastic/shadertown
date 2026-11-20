@@ -26,6 +26,9 @@ function header(size: number): { bytes: Uint8Array; view: DataView } {
 }
 
 export function makeZip(files: Record<string, string | Uint8Array>): Blob {
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
   const local: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
@@ -37,6 +40,8 @@ export function makeZip(files: Record<string, string | Uint8Array>): Blob {
     localHeader.view.setUint32(0, 0x04034b50, true);
     localHeader.view.setUint16(4, 20, true);
     localHeader.view.setUint16(6, 0x0800, true);
+    localHeader.view.setUint16(10, dosTime, true);
+    localHeader.view.setUint16(12, dosDate, true);
     localHeader.view.setUint32(14, crc, true);
     localHeader.view.setUint32(18, data.length, true);
     localHeader.view.setUint32(22, data.length, true);
@@ -47,6 +52,8 @@ export function makeZip(files: Record<string, string | Uint8Array>): Blob {
     centralHeader.view.setUint16(4, 20, true);
     centralHeader.view.setUint16(6, 20, true);
     centralHeader.view.setUint16(8, 0x0800, true);
+    centralHeader.view.setUint16(12, dosTime, true);
+    centralHeader.view.setUint16(14, dosDate, true);
     centralHeader.view.setUint32(16, crc, true);
     centralHeader.view.setUint32(20, data.length, true);
     centralHeader.view.setUint32(24, data.length, true);

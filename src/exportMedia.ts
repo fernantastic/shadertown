@@ -24,6 +24,16 @@ export class ExportCancelled extends Error {}
 
 export type ExportAssetProgress = (downloading: boolean) => void;
 
+export function exportSourceExtension(source: string): string | undefined {
+  try {
+    const url = new URL(source, location.href);
+    if (!/^https?:$/.test(url.protocol)) return undefined;
+    return url.pathname.match(/\.([a-z0-9]{1,8})$/i)?.[1].toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
 export async function trackAssetDownload<T>(progress: ExportAssetProgress | undefined, download: () => Promise<T>): Promise<T> {
   progress?.(true);
   try {
@@ -44,7 +54,7 @@ export function createMediaPackager(archive: Record<string, string | Uint8Array>
         const { bytes, extension } = await trackAssetDownload(progress, () => downloadExportMedia(source, audio, signal));
         const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
         const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-        return { name: `${kind}-${hash}.${extension}`, bytes };
+        return { name: `${kind}-${hash}${extension ? `.${extension}` : ""}`, bytes };
       })();
       media.set(key, pending);
       void pending.catch(() => media.delete(key));
@@ -63,7 +73,7 @@ function confirmSize(size: number): void {
   }
 }
 
-export async function downloadExportMedia(source: string, audio: boolean, signal?: AbortSignal): Promise<{ bytes: Uint8Array<ArrayBuffer>; extension: string }> {
+export async function downloadExportMedia(source: string, audio: boolean, signal?: AbortSignal): Promise<{ bytes: Uint8Array<ArrayBuffer>; extension?: string }> {
   const original = new URL(source, location.href);
   const url = new URL(audio ? audioSourceUrl(source) : source, location.href);
   const remote = /^https?:$/.test(original.protocol) && original.origin !== location.origin;
@@ -101,8 +111,8 @@ export async function downloadExportMedia(source: string, audio: boolean, signal
   if (!confirmed) confirmSize(buffer.byteLength);
 
   const type = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
-  const pathExtension = new URL(response.url || url.href).pathname.match(/\.([a-z0-9]{1,8})$/i)?.[1].toLowerCase();
-  const originalExtension = original.pathname.match(/\.([a-z0-9]{1,8})$/i)?.[1].toLowerCase();
+  const pathExtension = exportSourceExtension(response.url || url.href);
+  const originalExtension = exportSourceExtension(original.href);
   const mediaExtensions: Record<string, string> = {
     "image/jpeg": "jpg",
     "image/svg+xml": "svg",
@@ -123,12 +133,23 @@ export async function downloadExportMedia(source: string, audio: boolean, signal
     : signature.slice(4, 8) === "ftyp" ? "mp4"
     : bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3 ? "webm"
     : signature.startsWith("OggS") ? "ogv" : undefined;
+  const detectedAudioExtension = signature.startsWith("OggS") ? "ogg"
+    : signature.startsWith("RIFF") && signature.slice(8, 12) === "WAVE" ? "wav"
+    : signature.startsWith("fLaC") ? "flac"
+    : signature.startsWith("ID3") ? "mp3"
+    : detectedExtension === "mp4" ? "m4a"
+    : detectedExtension === "webm" ? "webm" : undefined;
+  const cachedExtension = cached?.headers.get("x-media-extension");
+  const knownCachedExtension = cachedExtension && cachedExtension !== "bin" ? cachedExtension : undefined;
+  const imageOrVideoExtension = mediaExtensions[type] ?? /^(?:image|video)\/([a-z0-9]{1,8})$/.exec(type)?.[1];
+  const textureExtension = detectedExtension === "hdr" ? "hdr" : imageOrVideoExtension ?? detectedExtension;
+  const originalTextureExtension = originalExtension === "jpeg" && textureExtension === "jpg" ? originalExtension : undefined;
   const extension = audio
-    ? originalExtension ?? audioExtensions[type] ?? "bin"
-    : cached?.headers.get("x-media-extension") ?? mediaExtensions[type] ?? /^(?:image|video)\/([a-z0-9]{1,8})$/.exec(type)?.[1] ?? detectedExtension ?? pathExtension ?? originalExtension ?? "bin";
+    ? originalExtension ?? audioExtensions[type] ?? detectedAudioExtension ?? pathExtension ?? knownCachedExtension
+    : originalTextureExtension ?? textureExtension ?? pathExtension ?? originalExtension ?? knownCachedExtension;
   if (!cached && cache && response.headers.get("vary") !== "*") {
     await cache.put(cacheKey, new Response(buffer, {
-      headers: { "Content-Type": type, "Content-Length": String(buffer.byteLength), "X-Media-Extension": extension },
+      headers: { "Content-Type": type, "Content-Length": String(buffer.byteLength), ...(extension ? { "X-Media-Extension": extension } : {}) },
     })).catch(() => undefined);
   }
   return { bytes, extension };

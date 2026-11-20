@@ -1,4 +1,6 @@
-const renderModule = new URL("./render-session.js", document.currentScript.src);
+const playerUrl = new URL(document.currentScript.src);
+const renderModule = new URL("./render-session.js", playerUrl);
+renderModule.search = playerUrl.search;
 
 async function renderPlayer(host, config, shaderUrl) {
   const { createRenderSession, createExportPlayback } = await import(renderModule.href);
@@ -86,13 +88,15 @@ function startShaderPlayer() {
       if (!src) throw new Error("The shader-player element requires a src attribute.");
       const shaderUrl = new URL(src, this.baseURI);
       const tweaksUrl = new URL("tweaks.json", shaderUrl);
-      const response = await fetch(tweaksUrl);
+      const response = await fetch(tweaksUrl, { cache: "no-store" });
       if (!response.ok) throw new Error("Unable to load player settings: " + tweaksUrl.href);
       const { exportPlayer: config } = await response.json();
       if (!config) throw new Error("Missing exportPlayer settings: " + tweaksUrl.href);
       for (const entry of Object.values(config.textures)) {
         if (!entry.url || entry.url === "microphone") continue;
-        entry.url = new URL(entry.url, shaderUrl).href;
+        const url = new URL(entry.url, shaderUrl);
+        if (playerUrl.search && url.origin === playerUrl.origin) url.search = playerUrl.search;
+        entry.url = url.href;
         if (entry.audio) entry.audio.source = entry.url;
       }
       await renderPlayer(this, config, shaderUrl);

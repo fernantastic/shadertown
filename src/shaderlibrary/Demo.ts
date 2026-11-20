@@ -24,7 +24,7 @@ import type { DemoUniformEdit } from "./demoUniforms";
 import { sampleDemoUniform } from "./demoUniforms";
 import { DemoTimeline } from "./demoTimeline";
 import { randomUUID } from "../uuid";
-import { closePopupOnBackdrop, confirmPopup, confirmUnsavedChanges } from "./popup";
+import { closePopupOnBackdrop, confirmPopup, confirmUnsavedChanges, showDetailsPopup } from "./popup";
 import { openVideoExport } from "./capture/videoExport";
 import { downloadBlob, type CaptureSettings, type CaptureAudioTrack } from "./capture/capture";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
@@ -34,7 +34,7 @@ import { openExportPopup } from "./exportPopup";
 
 export interface DemoPlaybackSource {
   loadDemo(): Promise<Online.DemoRecord>;
-  loadSketch(id: string): Promise<Online.SketchPackage>;
+  loadSketch(id: string): Promise<Online.SketchPackage | null>;
   resolveAudio?(url: string, signal: AbortSignal): Promise<string | Blob>;
 }
 
@@ -69,6 +69,7 @@ export interface PreparedDemo {
 }
 
 export interface DemoPlayback {
+  reportError(message: string): void;
   confirmDeparture(): Promise<boolean>;
   setNavigatingAway(): void;
   status(): string;
@@ -510,8 +511,21 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   let playbackAudio: AbortController | null = null;
   let wantsPlayback = false;
   let shaderFailure: string | null = null;
+  const sketchLoadErrors = new Map<string, string>();
+  const renderErrors = new Set<string>();
+  const loadPlaybackSketch = async (id: string) => {
+    try {
+      const sketch = await loadSketch(id);
+      sketchLoadErrors.delete(id);
+      return sketch;
+    } catch (cause) {
+      if (offline) sketchLoadErrors.set(id, cause instanceof Error ? cause.message : String(cause));
+      return null;
+    }
+  };
   const playbackErrors = () => {
-    const errors = shaderFailure ? [shaderFailure] : [];
+    const errors = [...sketchLoadErrors.values(), ...renderErrors];
+    if (shaderFailure) errors.unshift(shaderFailure);
     for (const [index, audio] of demoAudio.entries()) {
       if (audio.errorMessage) errors.push(`Audio ${index + 1}: ${audio.errorMessage}`);
     }
@@ -519,29 +533,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   };
   const showPlaybackErrors = () => {
     const errors = playbackErrors();
-    if (!errors.length) return;
-    const dialog = document.createElement("dialog");
-    dialog.className = "popup";
-    dialog.setAttribute("aria-label", "Error");
-    const header = document.createElement("div");
-    header.className = "popup-header";
-    const title = document.createElement("h2");
-    title.textContent = "Error";
-    const close = document.createElement("button");
-    close.type = "button";
-    close.textContent = "Close";
-    close.onclick = () => dialog.close();
-    header.append(title, close);
-    dialog.append(header);
-    for (const message of errors) {
-      const detail = document.createElement("p");
-      detail.textContent = message;
-      dialog.append(detail);
-    }
-    closePopupOnBackdrop(dialog);
-    dialog.addEventListener("close", () => dialog.remove(), { once: true });
-    document.body.append(dialog);
-    dialog.showModal();
+    if (errors.length) void showDetailsPopup("Error", errors);
   };
   readiness.error.onclick = showPlaybackErrors;
   canvasReadiness.error.onclick = showPlaybackErrors;
@@ -592,7 +584,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     let state: DemoReadinessState = "loading";
     let label = "Loading shaders";
     const position = currentTime >= totalDuration() ? 0 : currentTime;
-    if (shaderFailure || demoAudio.some(audio => audio.errorMessage)) {
+    if (playbackErrors().length) {
       state = "error";
       label = "Error";
     } else if (preparing || loading) {
@@ -1000,7 +992,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       const sources: Array<Online.SketchPackage | null> = [];
       for (const item of demo.items) {
         abort.signal.throwIfAborted();
-        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await loadSketch(item.sketchId).catch(() => null));
+        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await loadPlaybackSketch(item.sketchId));
         sources.push(item.sketchId ? loadedSketches.get(item.sketchId) ?? null : null);
       }
       if (!sources.length) sources.push(null);
@@ -2327,6 +2319,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   canvas?.addEventListener("click", toggleCanvasPlayback);
   window.addEventListener("pagehide", () => canvas?.removeEventListener("click", toggleCanvasPlayback), { once: true });
   host.playback({
+    reportError: message => { renderErrors.add(message); },
     confirmDeparture: async () => {
       await pendingSave;
       host.flushUniforms();
@@ -2951,7 +2944,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   const sourceSignature = (source: Online.SketchPackage | null | undefined) => source ? JSON.stringify([source.revisionId, source.shader, source.tweaks, source.title, source.thumbnailUrl]) : "";
   const refreshSources = async (sketchId?: string) => {
     refreshTimer = 0;
-    if (refreshDisposed || document.hidden || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
+    if (offline || refreshDisposed || document.hidden || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
     if (!sourcesReady || refreshingSources || saving || exporting || preparing || loading || timeline.interacting || document.querySelector("dialog[open]")) {
       refreshTimer = window.setTimeout(() => { void refreshSources(sketchId).catch(report); }, 500);
       return;
@@ -2984,7 +2977,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     } finally { refreshingSources = false; }
   };
   const requestSourceRefresh = () => {
-    if (refreshDisposed || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
+    if (offline || refreshDisposed || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
     window.clearTimeout(refreshTimer);
     refreshTimer = window.setTimeout(() => { void refreshSources().catch(report); }, 150);
   };
@@ -3023,7 +3016,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   settings.click();
   sidebarMode = "intro";
   syncSidebar();
-  if (!new URLSearchParams(location.search).has("kiosk")) {
+  if (!kiosk) {
     try {
       const storedView = localStorage.getItem(viewStorageKey);
       const saved = JSON.parse(storedView ?? "null");
@@ -3053,7 +3046,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   syncSidebar();
   if (!player) await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   await Promise.all([...new Set(demo.items.map(item => item.sketchId).filter((id): id is string => !!id))].map(async id => {
-    const source = await loadSketch(id).catch(() => null);
+    const source = await loadPlaybackSketch(id);
     loadedSketches.set(id, source);
     if (!source) return;
     names.set(source.id, source.title);

@@ -167,8 +167,9 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
     const prepared: typeof rows = [];
     try {
       const archive: Record<string, string | Uint8Array> = {};
+      const version = `?v=${crypto.randomUUID()}`;
       const assetProgress = (downloading: boolean) => currentRow?.setStatus(downloading ? "downloading" : "exporting");
-      const addSketch = createSketchExporter(archive, warning => currentRow?.showDetail(warning, "warning"), signal, assetProgress);
+      const addSketch = createSketchExporter(archive, warning => currentRow?.showDetail(warning, "warning"), signal, version, assetProgress);
       const gallery: Array<{ title: string; folder: string; thumbnail: boolean; type?: "demo" }> = [];
       let demoStyles: string[] = [];
       progress.max = selected.length;
@@ -187,7 +188,7 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
             const demo = sketch.loadDemo ? await sketch.loadDemo(signal) : await Online.loadDemo(sketch.id, null, null, { signal });
             demoStyles = await packageDemo(archive, demo, folder, addSketch, signal,
               (context, cause) => row.showDetail(`${context}: ${errorMessage(cause)}`, "error"),
-              (context, cause) => row.showDetail(`${context}: ${errorMessage(cause)}`, "warning"), assetProgress);
+              (context, cause) => row.showDetail(`${context}: ${errorMessage(cause)}`, "warning"), version, assetProgress);
             thumbnailUrl = demo.thumbnailUrl || thumbnailUrl;
           } else {
             const pack: ExportPack = sketch.load ? await sketch.load(signal) : await Online.loadSketch(sketch.id, undefined, { signal });
@@ -232,8 +233,8 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
       const first = gallery[0];
       archive["index.html"] = single
         ? first.type === "demo"
-          ? demoExportHtml(first.title, `${encodeExportPath(first.folder)}/demo.json`, "", demoStyles)
-          : sketchExportHtml(first.title, `${encodeExportPath(first.folder)}/shader.frag`)
+          ? demoExportHtml(first.title, `${encodeExportPath(first.folder)}/demo.json`, "", demoStyles, version)
+          : sketchExportHtml(first.title, `${encodeExportPath(first.folder)}/shader.frag`, "", version)
         : galleryExportHtml(gallery);
       const zip = makeZip(archive);
       await yieldToPage();

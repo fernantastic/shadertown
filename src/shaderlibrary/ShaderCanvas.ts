@@ -814,6 +814,7 @@ export class ShaderCanvas {
    * The dev-panel Debug module hooks into this to surface errors in-viewport.
    */
   onRecompileError: ((message: string) => void) | null = null;
+  onTextureLoadError: ((uniformName: string, url: string) => void) | null = null;
 
   /**
    * When true (dev only — set by main.ts), {@link pollGlError} checks
@@ -1158,6 +1159,7 @@ export class ShaderCanvas {
       }).catch(() => {
         if (this._urlMediaGeneration.get(uniformName) === generation && this._textureSources.get(uniformName) === key) {
           setTextureUrlFailure(uniformName, key);
+          this.onTextureLoadError?.(uniformName, key);
         }
       }).finally(() => {
         if (this._urlMediaLoads.get(uniformName) === pending) this._urlMediaLoads.delete(uniformName);
@@ -1350,6 +1352,7 @@ export class ShaderCanvas {
     } catch {
       if (this._pendingTextureLoads.get(uniformName) === url) {
         this._pendingTextureLoads.delete(uniformName);
+        this.onTextureLoadError?.(uniformName, url);
       }
       // Warn once and give up on this URL rather than rethrowing. Callers use
       // `void this.setTexture(...)` from a per-frame loop, so a rejection here
@@ -1474,6 +1477,7 @@ export class ShaderCanvas {
     } catch {
       if (this._pendingTextureLoads.get(uniformName) === url) {
         this._pendingTextureLoads.delete(uniformName);
+        this.onTextureLoadError?.(uniformName, url);
       }
       this._failedTextureUrls.add(url);
       console.warn(

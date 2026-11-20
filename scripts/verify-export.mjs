@@ -72,7 +72,7 @@ sketches[2].tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-ur
 sketches[2].note = 'First line of shader notes.\nSecond line.';
 sketches[2].thumbnailUrl = `${base}/fixture-url.png`;
 let failTexture = false, failSketchId = "", slow = false, libraryFetches = 0;
-const browser = await chromium.launch({ headless: true }).catch(error=>{server?.close();exportedServer.close();throw error;});
+const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }).catch(error=>{server?.close();exportedServer.close();throw error;});
 const context = await browser.newContext({ viewport: { width: 640, height: 480 }, acceptDownloads: true });
 await context.route('**/*', async route => {
   const url = new URL(route.request().url());
@@ -90,7 +90,7 @@ await context.route('**/*', async route => {
   else if (url.pathname === '/api/categories') body = {categories:[]};
   else if (url.pathname === '/api/sections') body = {sections:[]};
   else if (url.pathname === '/api/classes') body = {classes:[]};
-  else if (url.pathname === '/api/library') body = {packs:[],textures:[{key:textureKey,category:'export-regression',format:'png',packId:'test',colorSpace:'srgb',tiling:true,variants:{png:`${base}/fixture-gray.png`}},{key:'export-regression/red.hdr',category:'export-regression',format:'hdr',packId:'test',colorSpace:'data',tiling:true,variants:{hdr:`${base}/fixture.hdr`}}]};
+  else if (url.pathname === '/api/library') body = {packs:[],textures:[{key:textureKey,category:'export-regression',format:'png',packId:'test',colorSpace:'srgb',tiling:true,variants:{png:`${base}/fixture-gray.png`}},{key:'export-regression/red.png',category:'export-regression',format:'hdr',packId:'test',colorSpace:'data',tiling:true,variants:{hdr:`${base}/fixture.hdr`}}]};
   else if (url.pathname === '/api/rooms') body = {rooms:[]};
   return route.fulfill({json:body});
 });
@@ -416,19 +416,23 @@ try {
   const singleRender=await render(join(singleArchive.dir,'index.html'),[28,28,191,255]);
   assert.deepEqual(singleRender.pixel,online.pixel);
   console.log('editor single export and online/exported pixel equivalence passed');
-  const hdrTweaks=structuredClone(tweaks);hdrTweaks.variations.chosen.sketch.Uniforms.u_tex='export-regression/red.hdr';
+  const hdrTweaks=structuredClone(tweaks);hdrTweaks.variations.chosen.sketch.Uniforms.u_tex='export-regression/red.png';
   const inputShader=`void main(){float inputState=u_time+u_resolution.x+u_aspect+u_pixelScale+u_mouse.x+u_mouseButton+u_drag.x+u_scroll.y+u_zoom_towards_mouse.z+u_keyboard[KEY_A].pressed+u_mouseButtons[MOUSE_LEFT].pressed;fragColor=vec4(fract(inputState),0.0,0.0,1.0);}`;
   sketches.splice(0,sketches.length,make('export-hdr','HDR',shader,hdrTweaks),make('export-input','Input',inputShader,{baseline:{aspect:2}}));
   await page.goto(`${base}/browse?list=my`);
   const extra=await bulk('#library-export-all','extra');
   assert.deepEqual(extra.files.get('assets/export-regression/red.hdr'),hdr);
+  assert(!extra.files.has('assets/export-regression/red.png'));
   await render(join(extra.dir,'shaders/HDR-export-hdr/index.html'),[128,0,191,255]);
   console.log('HDR texture packaged and rendered offline with half float data passed');
   const inputPage=await context.newPage();const inputErrors=[];inputPage.on('pageerror',e=>inputErrors.push(e.message));
   await observeUniforms(inputPage);
   await inputPage.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
   await inputPage.goto(exportedUrl(join(extra.dir,'shaders/Input-export-input/index.html')));
-  await inputPage.waitForTimeout(150);
+  await inputPage.waitForFunction(() => {
+    try { return window.__readExportUniform('u_time') > 0; }
+    catch { return false; }
+  });
   const uniform = name => inputPage.evaluate(name => window.__readExportUniform(name), name);
   assert(await uniform('u_time')>0);
   assert.equal(await uniform('u_aspect'),2);assert.equal(await uniform('u_pixelScale'),1);
@@ -485,27 +489,60 @@ try {
   sketches.splice(0, sketches.length, demoSketch);
   const items = [{id:'one',sketchId:demoSketch.id,duration:20},{id:'missing',sketchId:'unavailable',duration:2}];
   const soundtrack = {source:`data:audio/wav;base64,${audioBytes(4000).toString('base64')}`,volume:0.4,bpm:120,bpm_samples_delay:0,sourceOffset:0.45,loop:true};
-  demos.push({...make('demo-export','Demo export'),className:'',sectionId:null,sectionName:null,note:'Demo notes',defaultDuration:4,audio:soundtrack,items});
+  const missingAudio = 'https://export-media.example/missing.ogg';
+  await context.route(missingAudio, route => route.fulfill({status:404,headers:{'access-control-allow-origin':'*'}}));
+  await context.route(`${base}/api/audio-source?url=${encodeURIComponent(missingAudio)}`, route => route.fulfill({status:502}));
+  demos.push({...make('demo-export','Demo export'),className:'',sectionId:null,sectionName:null,note:'Demo notes',defaultDuration:4,audio:{...soundtrack,source:missingAudio},extraAudio:[soundtrack],items});
   await page.goto(`${base}/browse?list=my`);
   const demoArchive = await bulk('#library-export-all','demo-gallery');
   const demoFolder = 'demos/Demo-export-demo-export';
-  assert.match(demoArchive.status,/1 error/);
+  assert.match(demoArchive.status,/2 errors/);
   assert.match(demoArchive.errors,/unavailable/);
   assert(demoArchive.files.has('js/demoplayer.js'));
   assert(demoArchive.files.has(`${demoFolder}/shaders/Demo-shader-demo-shader/index.html`));
   assert(demoArchive.files.has('shaders/Demo-shader-demo-shader/index.html'));
-  assert.deepEqual(JSON.parse(demoArchive.files.get(`${demoFolder}/demo.json`)).demo.items,items);
+  const manifest = JSON.parse(demoArchive.files.get(`${demoFolder}/demo.json`));
+  assert.deepEqual(manifest.demo.items,items);
+  assert.equal(manifest.demo.audio.source,'');
+  assert.equal(manifest.sketches.unavailable,null);
+  assert.deepEqual(manifest.missingFiles.map(file=>file.source),[missingAudio,'unavailable']);
   assert.match(demoArchive.files.get(`${demoFolder}/credits.txt`).toString(),/Demo notes[\s\S]*Demo shader by Export Test/);
   assert.match(demoArchive.files.get('index.html').toString(),/<h2>Demos<\/h2>[\s\S]*<h2>Sketches<\/h2>/);
   const demoPage = await context.newPage();
+  const missingRequests = [];
+  let soundtrackRequested = false;
+  demoPage.on('request',request=>{
+    const path = new URL(request.url()).pathname;
+    if (/missing[.-]|^\/api\/sketches\//.test(path)) missingRequests.push(request.url());
+    if (path.includes('/assets/audio-')) soundtrackRequested = true;
+  });
   const soundtrackFallback = demoPage.waitForResponse(response=>response.url().includes('/assets/audio-') && response.request().headers().range === 'bytes=0-0');
   await demoPage.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
   await demoPage.goto(exportedUrl(join(demoArchive.dir,demoFolder,'index.html')));
+  const missingFiles = demoPage.getByRole('dialog',{name:'This demo contains missing files'});
+  await missingFiles.getByText(missingAudio,{exact:false}).waitFor();
+  await missingFiles.getByText('unavailable',{exact:false}).waitFor();
+  assert.equal(soundtrackRequested,false);
+  await missingFiles.getByRole('button',{name:'Close'}).click();
+  await missingFiles.waitFor({state:'hidden'});
   await demoPage.locator('#canvas').waitFor();
-  await demoPage.mouse.click(25,25);
+  assert.equal(Number(await demoPage.locator('#timecontrols-seek').inputValue()),0);
+  if (await demoPage.getByText('Click to start demo',{exact:true}).isVisible()) await demoPage.mouse.click(25,25);
   assert.equal((await soundtrackFallback).status(), 200);
   await demoPage.waitForFunction(()=>document.body.classList.contains('kiosk') && document.querySelector('#timecontrols-time')?.textContent.endsWith('0:22'));
   await demoPage.waitForFunction(()=>Number(document.querySelector('#timecontrols-seek')?.value)>0.15);
+  await demoPage.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await demoPage.waitForTimeout(500);
+  assert.deepEqual(missingRequests,[]);
+  assert.equal(await demoPage.getByRole('button',{name:'Error (click for details)'}).count(),0);
+  console.log('Missing demo files list their original references and playback continues with the bundled tracks.');
   await demoPage.close();
+  const brokenDemo = await context.newPage();
+  await brokenDemo.route('**/Demo-shader-demo-shader/shader.frag', route => route.fulfill({status:404}));
+  await brokenDemo.goto(exportedUrl(join(demoArchive.dir,demoFolder,'index.html')));
+  await brokenDemo.getByRole('dialog',{name:'This demo contains missing files'}).getByRole('button',{name:'Close'}).click();
+  await brokenDemo.getByRole('button',{name:'Error (click for details)'}).first().click();
+  await brokenDemo.getByRole('dialog',{name:'Error'}).getByText(/Unable to load .*shader\.frag \(404\)/).waitFor();
+  await brokenDemo.close();
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); server?.close();exportedServer.close(); }

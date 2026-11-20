@@ -13,7 +13,10 @@ export async function proxyAudioSource(request: Request, allowedRemoteMediaUrl: 
     else return new Response(null, { status: 400 });
   } catch { return new Response(null, { status: 400 }); }
   if (!allowed(url)) return new Response(null, { status: 400 });
-  const headers = new Headers({ Accept: "audio/*, application/octet-stream" });
+  const headers = new Headers({
+    Accept: "audio/*, application/octet-stream",
+    "User-Agent": "RestOfUsTool/1.0 (https://github.com/fernantastic/restofus-tool)",
+  });
   for (const name of ["Range", "If-Range"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);

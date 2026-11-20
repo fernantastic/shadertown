@@ -1,12 +1,13 @@
 import { createSketchExporter, encodeExportPath, escapeHtml, formatAssetCredits, packageSketchThumbnail } from "./exportHtml";
 import { createMediaPackager, ExportCancelled, trackAssetDownload, type ExportAssetProgress } from "./exportMedia";
+import { DEFAULT_TEXTURE_KEY } from "./shaderlibrary/utils/textures";
 import { loadSketch, type DemoRecord } from "./online";
 import type { DemoArchive } from "./exportDemoPlayer";
 
 type Archive = Record<string, string | Uint8Array>;
 type SketchExporter = ReturnType<typeof createSketchExporter>;
 
-export function demoExportHtml(title: string, source: string, prefix: string, styles: string[]): string {
+export function demoExportHtml(title: string, source: string, prefix: string, styles: string[], version: string): string {
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -14,9 +15,9 @@ export function demoExportHtml(title: string, source: string, prefix: string, st
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <title>${escapeHtml(title)}</title>
-${styles.map(style => `    <link rel="stylesheet" href="${prefix + encodeExportPath(style)}">`).join("\n")}
-    <script src="${prefix}js/decoders.js"></script>
-    <script src="${prefix}js/demoplayer.js" type="module"></script>
+${styles.map(style => `    <link rel="stylesheet" href="${prefix + encodeExportPath(style)}${version}">`).join("\n")}
+    <script src="${prefix}js/decoders.js${version}"></script>
+    <script src="${prefix}js/demoplayer.js${version}" type="module"></script>
   </head>
   <body>
     <demo-player src="${source}"></demo-player>
@@ -28,7 +29,7 @@ ${styles.map(style => `    <link rel="stylesheet" href="${prefix + encodeExportP
 export async function packageDemo(
   archive: Archive, record: DemoRecord, folder: string, addSketch: SketchExporter,
   signal: AbortSignal, onError: (context: string, cause: unknown) => void,
-  onWarning: (context: string, cause: unknown) => void, progress?: ExportAssetProgress,
+  onWarning: (context: string, cause: unknown) => void, version: string, progress?: ExportAssetProgress,
 ): Promise<string[]> {
   const { default: runtime } = await trackAssetDownload(progress, () => import("virtual:export-demo-runtime"));
   signal.throwIfAborted();
@@ -47,25 +48,26 @@ export async function packageDemo(
   const sketchCredits: string[] = [];
   const packageMedia = createMediaPackager(archive, signal, progress);
   const packagedSources = new Map<string, string>();
-  let missing = 0;
+  const missingFiles: NonNullable<DemoArchive["missingFiles"]> = [];
 
-  function dependencyError(context: string, cause: unknown): void {
+  function dependencyError(context: string, cause: unknown, source: string): void {
     if (signal.aborted || cause instanceof ExportCancelled) throw cause;
     onError(context, cause);
+    missingFiles.push({ context, source });
   }
 
   async function localMedia(source: string, audio: boolean, context: string): Promise<string> {
     const key = `${audio}:${source}`;
     const saved = packagedSources.get(key);
-    if (saved) return saved;
+    if (saved !== undefined) return saved;
     let local: string;
     try {
       const path = await packageMedia(source, audio, folder);
       local = "./" + encodeExportPath(path.slice(folder.length + 1));
       usedAssets.add(local);
     } catch (cause) {
-      dependencyError(context, cause);
-      local = `./assets/missing-${++missing}.bin`;
+      dependencyError(context, cause, source);
+      local = audio ? "" : DEFAULT_TEXTURE_KEY;
     }
     packagedSources.set(key, local);
     return local;
@@ -97,6 +99,7 @@ export async function packageDemo(
   const ids = new Set(demo.items.flatMap(item => item.sketchId ? [item.sketchId] : []));
   for (const id of ids) {
     signal.throwIfAborted();
+    sketches[id] = null;
     let context = `Sketch ${id}`;
     try {
       const pack = await loadSketch(id, undefined, { signal });
@@ -104,8 +107,12 @@ export async function packageDemo(
       sketchCredits.push(`${pack.title} by ${pack.ownerName}`);
       const relative = `shaders/${pack.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${id}`;
       const sketchFolder = `${folder}/${relative}`;
+      let missingInclude = false;
       const assets = await addSketch(pack.title, pack.shader, pack.tweaks, sketchFolder, null, pack.ownerName, pack.note, {
-        id, onError: cause => dependencyError(context, cause),
+        id, onError: (cause, source, include) => {
+          dependencyError(context, cause, source);
+          missingInclude ||= include === true;
+        },
       });
       for (const asset of assets) usedAssets.add(asset.startsWith("./") ? relative + asset.slice(1) : asset);
       let thumbnail = false;
@@ -120,20 +127,22 @@ export async function packageDemo(
         ...summary, publicLink: null, room: null, thumbnailUrl: thumbnail ? "thumbnail.jpg" : "",
       }, null, 2);
       const includesPrefix = `${sketchFolder}/includes/`;
-      sketches[id] = {
-        folder: encodeExportPath(relative) + "/",
-        includes: Object.keys(archive).filter(path => path.startsWith(includesPrefix)).map(path => path.slice(includesPrefix.length)),
-      };
+      if (!missingInclude) {
+        sketches[id] = {
+          folder: encodeExportPath(relative) + "/",
+          includes: Object.keys(archive).filter(path => path.startsWith(includesPrefix)).map(path => path.slice(includesPrefix.length)),
+        };
+      }
     } catch (cause) {
-      dependencyError(context, cause);
+      dependencyError(context, cause, id);
     }
   }
   const credits = [`Demo: ${demo.title}`, `Created by: ${demo.ownerName}`];
   if (demo.note.trim()) credits.push("", "Notes", demo.note.trim());
   credits.push("", "Sketches", ...sketchCredits, ...formatAssetCredits(usedAssets));
-  const manifest: DemoArchive = { demo, sketches };
+  const manifest: DemoArchive = { demo, sketches, ...(missingFiles.length ? { missingFiles } : {}) };
   archive[`${folder}/credits.txt`] = credits.join("\n") + "\n";
   archive[`${folder}/demo.json`] = JSON.stringify(manifest, null, 2);
-  archive[`${folder}/index.html`] = demoExportHtml(demo.title, "demo.json", "../../", runtime.styles);
+  archive[`${folder}/index.html`] = demoExportHtml(demo.title, "demo.json", "../../", runtime.styles, version);
   return runtime.styles;
 }

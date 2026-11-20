@@ -9,7 +9,7 @@ export function createDemoReadiness() {
   error.type = "button";
   error.className = "demo-readiness";
   error.dataset.state = "error";
-  error.textContent = "Error";
+  error.textContent = "Error (click for details)";
   error.setAttribute("aria-haspopup", "dialog");
   error.hidden = true;
   element.append(label, error);

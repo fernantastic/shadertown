@@ -6,6 +6,37 @@ export function closePopupOnBackdrop(dialog: HTMLDialogElement, close = () => di
   });
 }
 
+export function showDetailsPopup(title: string, messages: string[]): Promise<void> {
+  const dialog = document.createElement("dialog");
+  dialog.className = "popup";
+  dialog.setAttribute("aria-label", title);
+  const header = document.createElement("div");
+  header.className = "popup-header";
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Close";
+  close.onclick = () => dialog.close();
+  header.append(heading, close);
+  const details = document.createElement("ul");
+  for (const message of messages) {
+    const detail = document.createElement("li");
+    detail.textContent = message;
+    details.append(detail);
+  }
+  dialog.append(header, details);
+  closePopupOnBackdrop(dialog);
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve();
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 export function confirmPopup(title: string, message: string, confirmLabel: string): Promise<boolean> {
   let dialog = document.getElementById("unsaved-changes-popup") as HTMLDialogElement | null;
   const temporary = !dialog;
