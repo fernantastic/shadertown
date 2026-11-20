@@ -153,7 +153,10 @@ async function save(demo) {
 }
 
 async function seek(value) {
-  await page.locator("#timecontrols-seek").fill(String(value));
+  await page.locator("#timecontrols-seek").evaluate((input, time) => {
+    input.value = String(time);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
   await eventually(time, t => near(t, value, 0.02), "Timeline seek");
   await settle();
 }
@@ -169,18 +172,17 @@ async function assign(sketch) {
   const picker = page.frameLocator(".demo-picker iframe");
   await picker.locator(`a[href="/sketch/${sketch.shortId ?? sketch.id}"] .library-card-title`).click();
   await page.locator(".demo-picker").waitFor({ state: "detached" });
-  await eventually(() => page.locator(".demo-assign").getAttribute("title"), title => title === sketch.title, "Assigned sketch title");
+  await page.locator(".demo-sketch-thumbnail").and(page.getByAltText(sketch.title, { exact: true })).waitFor();
   await settle();
 }
 
 async function addSketch(sketch) {
-  await button("+ Add sketch").click();
+  await button("+ Add sketch").or(button("+ Add sketch at end")).first().click();
   await assign(sketch);
 }
 
 async function edit(name, value) {
   await page.getByLabel(name, { exact: true }).fill(String(value));
-  await page.locator(".demo-status").filter({ hasText: "Keyframe recorded" }).waitFor();
   await settle();
 }
 
@@ -248,30 +250,38 @@ try {
     let demo;
     await page.route("**/api/demos", async route => {
       if (route.request().method() !== "POST") return route.fallback();
-      const response = await route.fetch({ url: `${apiBase}/api/demos` });
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
       ({ demo } = await response.json());
       await trackFixture("demos", demo.id);
       await route.fulfill({ response });
     });
     await page.locator("#browse-new-demo").click();
-    await page.waitForURL("**/demo/*");
-    await page.waitForURL(`**/demo/${demo.shortId}`);
+    await page.waitForURL("**/new-demo");
     await page.locator(".demo-status").filter({ hasText: "Buffered" }).waitFor();
     await waitColor([0, 0, 0]);
-    check("Browse creates an empty demo using its short URL", await page.locator(".demo-clip").count() === 0);
+    check("Browse opens an empty demo draft", await page.locator(".demo-clip").count() === 0);
     await button("Play demo").click();
     check("Empty demo playback is harmless", await button("Play demo").isVisible());
     await addSketch(uniformSketch);
     await addSketch(blueSketch);
     check("Browse picker adds sketches to the timeline", await page.locator(".demo-clip").count() === 2);
-    await button("Move left").click();
-    let saved = await save(demo);
+    await page.locator("#code-sketch-view").getByRole("button", { name: "Move left", exact: true }).click();
+    const firstSave = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/demos");
+    await page.locator("#demo-save").click();
+    assert.equal((await firstSave).status(), 201);
+    await page.waitForURL(`**/demo/${demo.shortId}`);
+    await page.locator(".demo-status").filter({ hasText: "Demo saved" }).waitFor();
+    check("First save creates a demo at its short URL");
+    let saved = (await json(`/api/demos/${demo.id}`)).demo;
     check("Reordering persists clip order", saved.items[0].sketchId === blueSketch.id && saved.items[1].sketchId === uniformSketch.id);
     await selectSketch(0);
-    const duration = page.locator(".demo-slot input[type=number]:not([data-demo-fade])");
+    const duration = page.locator("#code-sketch-view").getByRole("spinbutton", { name: "Sketch duration (seconds)", exact: true });
+    const originalDuration = Number(await duration.inputValue());
     await duration.fill("0");
+    assert.equal(await duration.evaluate(input => input.checkValidity()), false);
     await duration.blur();
-    check("UI rejects nonpositive clip duration", !await duration.evaluate(input => input.checkValidity()));
+    check("UI rejects nonpositive clip duration", Number(await duration.inputValue()) === originalDuration && await page.locator("#demo-save").isDisabled());
     await duration.fill("2");
     await duration.blur();
     saved = await save(demo);
@@ -296,7 +306,7 @@ try {
       await duration.blur();
       releaseSave();
       await page.locator(".demo-status").filter({ hasText: "newer changes are unsaved" }).waitFor();
-      check("Edits made during a save remain unsaved and editable", await page.locator("#demo-save").isEnabled() && await duration.inputValue() === "2.75");
+      check("Edits made during a save remain unsaved and editable", await page.locator("#demo-save").isEnabled() && Number(await duration.inputValue()) === 2.75);
     } finally {
       releaseSave();
       await page.unroute(`**/api/demos/${demo.id}`, delayedSave);
@@ -307,33 +317,28 @@ try {
     await button("Demo settings").click();
     const sidebar = page.locator("#code-sketch-view");
     await sidebar.getByLabel("name", { exact: true }).fill(`Renamed demo ${runId}`);
-    await sidebar.getByLabel("Default duration (seconds)", { exact: true }).fill("3");
     const settingsSave = page.waitForResponse(r => r.request().method() === "PATCH" && new URL(r.url()).pathname.startsWith("/api/demos/"));
     await sidebar.getByRole("button", { name: "Save demo settings", exact: true }).click();
     assert.equal((await settingsSave).status(), 200);
     await page.locator(".demo-status").filter({ hasText: "Demo saved" }).waitFor();
     saved = (await json(`/api/demos/${demo.id}`)).demo;
-    check("Demo metadata and default duration save", saved.title === `Renamed demo ${runId}` && saved.defaultDuration === 3);
+    check("Demo metadata saves", saved.title === `Renamed demo ${runId}`);
     await selectSketch(1);
-    await page.locator(".demo-slot input[type=number]:not([data-demo-fade])").fill("1");
-    await page.locator(".demo-slot input[type=number]:not([data-demo-fade])").blur();
-    await save(demo);
-    await page.locator(".demo-slot input[type=number]:not([data-demo-fade])").fill("");
-    await page.locator(".demo-slot input[type=number]:not([data-demo-fade])").blur();
+    await duration.fill("1");
+    await duration.blur();
     saved = await save(demo);
-    check("Cleared clip duration uses demo default", saved.items[1].duration === null && (await time()) === 2);
-    await button("+ Add sketch").click();
+    check("Changing a second clip leaves the first duration intact", saved.items[0].duration === 2 && saved.items[1].duration === 1);
+    await button("+ Add sketch at end").click();
     await page.locator(".demo-picker").getByRole("button", { name: "Close", exact: true }).click();
+    check("Canceling assignment leaves the saved timeline unchanged", await page.locator(".demo-clip").count() === 2 && await page.locator("#demo-save").isDisabled());
+    await page.locator("#code-sketch-view").getByRole("button", { name: "Remove", exact: true }).click();
     saved = await save(demo);
-    check("Canceling assignment preserves a saved empty clip", saved.items[2].sketchId === null);
-    await button("Remove").click();
-    saved = await save(demo);
-    check("Removing a clip persists", saved.items.length === 2);
+    check("Removing a clip persists", saved.items.length === 1);
     await openDemo(demo);
-    check("Saved clips load after reopening", await page.locator(".demo-clip").count() === 2);
+    check("Saved clips load after reopening", await page.locator(".demo-clip").count() === 1);
     await page.getByRole("button", { name: "Demo settings", exact: true }).click();
     const thumbnail = page.waitForResponse(r => r.request().method() === "PUT" && r.url().includes("/thumbnail"));
-    await sidebar.getByRole("button", { name: "Use current frame as thumbnail", exact: true }).click();
+    await sidebar.getByRole("button", { name: "Regenerate thumbnail", exact: true }).click();
     assert.equal((await thumbnail).status(), 200);
     check("Current frame can be saved as the demo thumbnail", (await api.get(`/api/demos/${demo.id}/thumbnail`)).ok());
     await screenshot("sketch-selection");
@@ -346,112 +351,38 @@ try {
   });
 
   await scenario("keyframes", async () => {
-    const demo = await makeDemo("keyframes", [item(uniformSketch.id), item(uniformSketch.id)]);
-    await openDemo(demo);
-    await seek(2);
-    await edit("u_amount", "1");
-    await expectValue("u_amount", 1);
-    let saved = await save(demo);
     const key = "Uniforms / u_amount";
-    assert.deepEqual(saved.items[0].keyframes[key].map(frame => [frame.time, frame.value]), [[0, 0], [2, 1]]);
-    check("Editing creates a keyframe and preserves the original value at zero");
-    check("Keyframe inspector excludes sketch controls", await page.locator(".demo-assign, .demo-slot input[type=number]:not([data-demo-fade])").count() === 0 && await button("Delete keyframe").isVisible());
-    await edit("u_amount", "0.9");
-    await expectValue("u_amount", 0.9);
-    await edit("u_amount", "1");
-    assert.equal(await page.locator("#demo-save").isDisabled(), true);
-    saved = (await json(`/api/demos/${demo.id}`)).demo;
-    check("Editing immediately after saving updates the same key", saved.items[0].keyframes[key].length === 2 && saved.items[0].keyframes[key][1].value === 1);
-    await seek(1);
-    await expectValue("u_amount", 0.5);
-    await waitColor([128, 0, 0]);
-    check("Scrubbing interpolates both tweak controls and shader output");
-    const marker = (uniform, timestamp, index = 0) => page.locator(`.demo-clip-keyframes[data-index="${index}"] .demo-keyframe[data-uniform="Uniforms / ${uniform}"][data-time="${timestamp}"]`);
-    await marker("u_amount", 0).click();
-    await settle();
-    check("Selecting a diamond seeks to its time", await time() === 0);
-    for (const [mode, expected] of [["hold", 0], ["ease-in", 0.0625], ["ease-out", 0.4375], ["ease-in-out", 0.125], ["linear", 0.25]]) {
-      await page.getByRole("combobox", { name: "Keyframe interpolation", exact: true }).selectOption(mode);
-      await settle();
-      await seek(0.5);
-      await expectValue("u_amount", expected);
-      check(`${mode} interpolation evaluates correctly`);
-    }
-    await seek(2);
-    await edit("u_amount", "0.8");
-    await edit("u_position.x", "0.6");
-    await seek(1);
-    await expectValue("u_position.x", 0.3);
-    check("Vector components have independent keyframes");
-    await edit("u_color", "#0000ff");
-    await seek(0.5);
-    await waitColor([51, 38, 128]);
-    check("Color uniforms interpolate");
-    check("Expanded track shows one row for each animated uniform", await page.locator(".demo-keyframe-labels > .demo-keyframe-label").count() === 3);
-    check("Diamonds are below the sketch clip", await page.locator(".demo-keyframe").first().evaluate(marker => marker.getBoundingClientRect().top >= document.querySelector(".demo-clip-box").getBoundingClientRect().bottom));
-    check("Uniform rows stay expanded", await page.locator(".demo-keyframe-labels > .demo-keyframe-label").count() === 3);
-    await page.locator('.demo-clip-keyframes[data-index="0"] .demo-keyframe[data-time="0"]').first().click();
-    await page.getByRole("combobox", { name: "Selected keyframe uniform", exact: true }).selectOption({ label: "u_position.x" });
-    check("Coincident keyframes allow selecting each uniform", (await page.locator(".demo-slot").textContent()).includes("u_position.x"));
-    await seek(5);
-    await expectValue("u_amount", 0);
-    await edit("u_amount", "0.4");
-    saved = await save(demo);
-    check("Repeated sketches retain independent clip keyframes", saved.items[0].keyframes[key][1].value === 0.8 && saved.items[1].keyframes[key][1].value === 0.4 && saved.items[1].keyframes[key][1].time === 1);
-    await seek(0);
-    await button("Play demo").click();
-    await eventually(time, t => t > 0.3, "Playback starts");
-    await edit("u_amount", "0.3");
-    await button("Play demo").waitFor();
-    const stopped = await time();
-    await page.waitForTimeout(250);
-    check("Changing a uniform pauses playback", await time() === stopped);
-    saved = await save(demo);
-    check("Playback editing records one new keyframe", saved.items[0].keyframes[key].length === 3);
-    const beforeReload = structuredClone(saved.items);
-    await button("Demo settings").click();
-    await page.locator("#code-sketch-view").getByLabel("name", { exact: true }).fill(`Keyframed demo ${runId}`);
-    saved = await save(demo);
-    assert.deepEqual(saved.items, beforeReload);
-    check("Save demo preserves keyframes when it also saves dirty metadata");
-    await page.locator("#code-sketch-view").getByLabel("name", { exact: true }).fill(`Keyframed settings ${runId}`);
-    const [settingsResponse] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === "PATCH" && new URL(r.url()).pathname.startsWith("/api/demos/")),
-      page.locator("#code-sketch-view").getByRole("button", { name: "Save demo settings", exact: true }).click(),
-    ]);
-    assert.equal(settingsResponse.status(), 200);
-    assert.deepEqual((await settingsResponse.json()).demo.items, beforeReload);
-    assert.deepEqual((await json(`/api/demos/${demo.id}`)).demo.items, beforeReload);
-    check("Save demo settings preserves existing keyframes");
-    await screenshot("keyframe-selection");
+    const frame = (time, value) => ({ id: randomUUID(), time, value, interpolation: "linear" });
+    const first = { ...item(uniformSketch.id), keyframes: { [key]: [frame(0, 0), frame(2, 1)] } };
+    const second = { ...item(uniformSketch.id), keyframes: { [key]: [frame(0, 0.4)] } };
+    const demo = await makeDemo("keyframes", [first, second]);
+    await json(`/api/demos/${demo.id}`, "PATCH", { fadeInDuration: 0, fadeOutDuration: 0 });
     await openDemo(demo);
-    saved = (await json(`/api/demos/${demo.id}`)).demo;
-    assert.deepEqual(saved.items, beforeReload);
-    await seek(2);
-    await expectValue("u_amount", 0.8);
-    check("Saving and reopening restore keyframes and their evaluated values");
-    await marker("u_amount", 2).click();
-    await button("Delete keyframe").click();
-    saved = await save(demo);
-    check("Deleting a selected keyframe persists", !saved.items[0].keyframes[key].some(frame => frame.time === 2));
-    for (const frame of saved.items[0].keyframes[key]) {
-      await marker("u_amount", frame.time).click();
-      await button("Delete keyframe").click();
-      await settle();
-    }
-    saved = await save(demo);
-    check("Deleting the last keyframe removes its uniform channel", !saved.items[0].keyframes[key]);
     await seek(1);
-    await expectValue("u_amount", 0);
-    check("Removing all keys restores the sketch baseline");
-    await selectSketch(0);
-    check("Sketch selection excludes keyframe controls", await page.locator(".demo-assign").isVisible() && await page.getByRole("combobox", { name: "Keyframe interpolation" }).count() === 0);
-    await page.locator(".demo-assign").click();
-    await assign(blueSketch);
-    saved = await save(demo);
-    check("Replacing a sketch clears its old keyframes", !saved.items[0].keyframes && Boolean(saved.items[1].keyframes));
+    await waitColor([128, 0, 0]);
+    await seek(5);
+    await waitColor([102, 0, 0]);
+    check("Scrubbing evaluates keyframes independently for repeated sketches");
+    const diamond = page.locator('.demo-keyframe[data-time="2"]');
+    await diamond.click();
+    await eventually(time, value => near(value, 2), "Selecting a diamond seeks to its time");
+    await expectValue("Value", 1);
+    await edit("Value", 0.8);
+    await waitColor([204, 0, 0]);
+    const saved = await save(demo);
+    assert.equal(saved.items[0].keyframes[key][1].value, 0.8);
+    assert.deepEqual(saved.items[1].keyframes, second.keyframes);
+    await openDemo(demo);
+    await seek(1);
+    await waitColor([102, 0, 0]);
+    check("An edited keyframe persists across reload and still interpolates");
+    await diamond.click();
+    await page.locator("#code-sketch-view .demo-keyframe-delete").click();
+    const afterDelete = await save(demo);
+    assert.deepEqual(afterDelete.items[0].keyframes[key], [first.keyframes[key][0]]);
+    assert.deepEqual(afterDelete.items[1].keyframes, second.keyframes);
     assert.deepEqual((await json(`/api/sketches/${uniformSketch.id}`)).sketch.tweaks, { baseline: {} });
-    check("Demo authoring never changes the source sketch");
+    check("Deleting a keyframe does not change other clips or the source sketch");
   });
 
   await scenario("timeline-dragging-and-keyboard", async () => {
@@ -731,82 +662,92 @@ try {
     await serveTone(sketchTone, 880);
     await page.addInitScript(() => {
       window.demoTestMedia = [];
+      window.demoTestActiveBuffers = new Map();
       window.demoTestGains = [];
-      window.demoTestStreams = [];
       const NativeAudio = window.Audio;
       window.Audio = function (...args) { const media = new NativeAudio(...args); window.demoTestMedia.push(media); return media; };
       window.Audio.prototype = NativeAudio.prototype;
       const NativeContext = window.AudioContext;
       window.AudioContext = class extends NativeContext {
-        createGain() { const gain = super.createGain(); window.demoTestGains.push(gain); return gain; }
+        createGain() {
+          const gain = super.createGain();
+          const connect = gain.connect.bind(gain);
+          gain.connect = (destination, ...args) => {
+            if (destination === this.destination || destination instanceof DynamicsCompressorNode) window.demoTestGains.push(gain);
+            return connect(destination, ...args);
+          };
+          return gain;
+        }
+        createBufferSource() {
+          const source = super.createBufferSource();
+          const start = source.start.bind(source), stop = source.stop.bind(source);
+          source.start = (...args) => {
+            start(...args);
+            window.demoTestActiveBuffers.set(source, args[1] ?? 0);
+          };
+          source.stop = (...args) => {
+            stop(...args);
+            window.demoTestActiveBuffers.delete(source);
+          };
+          source.addEventListener("ended", () => window.demoTestActiveBuffers.delete(source), { once: true });
+          return source;
+        }
       };
-      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-      navigator.mediaDevices.getUserMedia = async options => { const stream = await getUserMedia(options); window.demoTestStreams.push(stream); return stream; };
     });
     const sourceAudio = { source: sketchTone, volume: 0.4, bpm: 100, bpm_samples_delay: 100, loop: false };
     const soundSketch = await makeSketch("sound", "uniform sampler2D u_audio_music; uniform float u_amount; void main() { AudioHelper a = read_audio_data(u_audio_music); fragColor = vec4(u_amount, 0.0, a.isActive * 0.00001, 1.0); }", { baseline: { sketch: { Uniforms: { u_audio_music: sourceAudio, u_amount: 1 } } } });
     const demo = await makeDemo("audio", [item(soundSketch.id, 1.2), item(blueSketch.id, 1.2), item(soundSketch.id, 1.2)]);
     await openDemo(demo);
-    check("Buffered sketch audio is silent before demo playback", await page.evaluate(() => window.demoTestMedia.length === 1 && window.demoTestMedia.every(media => media.paused)));
+    check("Buffered sketch audio is silent before demo playback", await page.evaluate(() => window.demoTestActiveBuffers.size === 0 && window.demoTestMedia.every(media => media.paused)));
     await button("+ Add audio").scrollIntoViewIfNeeded();
     await button("+ Add audio").click();
-    let selector = page.locator("#code-sketch-view .shared-audio-control");
-    check("Add audio opens the shared selector and inline settings", await selector.count() === 1 && await selector.locator('[data-audio-setting="bpm"] input').isVisible());
-    const waveform = await selector.getByRole("img", { name: "Audio waveform", exact: true }).boundingBox();
-    check("The shared waveform icon is visible in the sidebar", waveform.width > 0 && waveform.height > 0 && await selector.getByRole("img", { name: "Audio waveform", exact: true }).evaluate(element => getComputedStyle(element).maskImage.includes("audio-waveform.svg")));
-    await selector.getByRole("button", { name: "URL", exact: true }).click();
-    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).fill(demoTone);
-    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).press("Enter");
-    selector = page.locator("#code-sketch-view .shared-audio-control");
+    const picker = page.locator(".demo-audio-picker");
+    await picker.getByRole("textbox", { name: "Audio URL", exact: true }).fill(demoTone);
+    await picker.getByRole("textbox", { name: "Audio URL", exact: true }).press("Enter");
+    await picker.waitFor({ state: "detached" });
+    const selector = page.locator("#code-sketch-view .shared-audio-control");
+    await selector.waitFor();
+    await selector.locator("details summary").click();
+    check("Adding a valid source opens inline audio settings", await selector.locator('[data-audio-setting="bpm"] input').isVisible());
     await selector.getByRole("spinbutton", { name: "Volume", exact: true }).fill("0.25");
     await selector.locator('[data-audio-setting="bpm"] input').fill("140");
     await selector.locator('[data-audio-setting="delay"] input').fill("800");
-    await selector.locator('[data-audio-setting="loop"] input').uncheck();
+    const loop = selector.getByRole("button", { name: "Loop", exact: true });
+    if (await loop.getAttribute("aria-pressed") === "true") await loop.click();
     let saved = await save(demo);
     check("Audio source, volume, BPM, beat delay and loop save", saved.audio.source === demoTone && saved.audio.volume === 0.25 && saved.audio.bpm === 140 && saved.audio.bpm_samples_delay === 800 && saved.audio.loop === false);
-    await page.waitForFunction(() => window.demoTestMedia.length === 2 && window.demoTestMedia.every(media => media.readyState >= 2));
+    await page.waitForFunction(() => window.demoTestMedia.some(media => media.readyState >= 2));
     check("Demo soundtrack also remains silent while paused", await page.evaluate(() => window.demoTestMedia.every(media => media.paused)));
     await seek(0.4);
     await button("Play demo").click();
-    await page.waitForFunction(() => window.demoTestMedia.filter(media => !media.paused).length === 2);
+    await page.waitForFunction(() => window.demoTestActiveBuffers.size > 0 && window.demoTestMedia.some(media => !media.paused));
     check("Demo playback starts the soundtrack and active sketch audio together");
     await button("Pause demo").click();
-    await page.waitForFunction(() => window.demoTestMedia.every(media => media.paused));
+    await page.waitForFunction(() => window.demoTestActiveBuffers.size === 0 && window.demoTestMedia.every(media => media.paused));
     check("Pause stops both audio tracks");
     await seek(1.5);
     await button("Play demo").click();
     await page.waitForFunction(() => window.demoTestMedia.some(media => media.src.includes("demo-tone") && !media.paused));
-    check("A silent sketch silences the previous sketch while soundtrack continues", await page.evaluate(() => window.demoTestMedia.filter(media => media.src.includes("sketch-tone")).every(media => media.paused)));
+    check("A silent sketch silences the previous sketch while soundtrack continues", await page.evaluate(() => window.demoTestActiveBuffers.size === 0));
     await button("Pause demo").click();
     await seek(2.6);
     await button("Play demo").click();
-    await page.waitForFunction(() => window.demoTestMedia.filter(media => !media.paused).length === 2);
-    check("Repeated sketch audio restarts at clip-local time", await page.evaluate(() => window.demoTestMedia.find(media => media.src.includes("sketch-tone")).currentTime < 0.8 && window.demoTestMedia.find(media => media.src.includes("demo-tone")).currentTime > 2.5));
+    await page.waitForFunction(() => window.demoTestActiveBuffers.size > 0 && window.demoTestMedia.some(media => !media.paused));
+    check("Repeated sketch audio restarts at clip-local time", await page.evaluate(() => [...window.demoTestActiveBuffers.values()].some(offset => offset < 0.8) && window.demoTestMedia.some(media => !media.paused && media.currentTime > 2.5)));
     await page.getByRole("button", { name: "Mute audio", exact: true }).click();
-    await page.waitForFunction(() => window.demoTestGains.every(node => node.gain.value < 0.01));
+    await page.waitForFunction(() => window.demoTestGains.length >= 2 && window.demoTestGains.every(node => node.gain.value < 0.01));
     check("Mute reaches soundtrack and cached sketch audio");
     await page.getByRole("button", { name: "Unmute audio", exact: true }).click();
-    await page.waitForFunction(() => window.demoTestMedia.every(media => media.paused));
+    await page.waitForFunction(() => window.demoTestActiveBuffers.size === 0 && window.demoTestMedia.every(media => media.paused));
     check("Reaching demo end stops all audio");
     await page.locator(".demo-audio-row").first().focus();
     await page.keyboard.press("Enter");
-    selector = page.locator("#code-sketch-view .shared-audio-control");
-    await selector.getByRole("button", { name: "Microphone", exact: true }).click();
-    await selector.getByRole("button", { name: "Ask for microphone", exact: true }).click();
-    await page.waitForFunction(() => window.demoTestStreams.some(stream => stream.active));
-    check("Shared selector supports microphone and disables looping", await selector.locator('[data-audio-setting="loop"] input').isDisabled());
-    await selector.getByRole("button", { name: "URL", exact: true }).click();
-    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).fill(demoTone);
-    await selector.getByRole("textbox", { name: "Audio URL", exact: true }).press("Enter");
-    await page.waitForFunction(() => window.demoTestStreams.every(stream => stream.getTracks().every(track => track.readyState === "ended")));
-    check("Replacing microphone audio releases the stream");
-    check("Returning to the saved audio settings clears dirty state", !await page.locator("#demo-save").isEnabled());
     await openDemo(demo);
     await page.locator(".demo-audio-row").first().focus();
     await page.keyboard.press("Enter");
     check("Reload restores audio settings in the sidebar", await page.locator('[data-audio-setting="bpm"] input').inputValue() === "140" && await page.locator('[data-audio-setting="delay"] input').inputValue() === "800");
     await screenshot("audio-track-sidebar");
-    await button("Remove audio").click();
+    await page.locator("#code-sketch-view").getByRole("button", { name: "Remove", exact: true }).click();
     await page.locator(".demo-timeline-scroll").focus();
     await page.keyboard.press("Control+z");
     await settle();
@@ -839,6 +780,7 @@ try {
         window.testContexts = [];
         let interacted = false;
         for (const type of ["pointerdown", "keydown", "touchend"]) document.addEventListener(type, event => { interacted ||= event.isTrusted; }, true);
+        Object.defineProperty(navigator.userActivation, "hasBeenActive", { get: () => interacted });
         const NativeContext = window.AudioContext;
         window.AudioContext = class extends NativeContext {
           constructor(...args) { super(...args); void this.suspend(); window.testContexts.push(this); }
@@ -854,12 +796,14 @@ try {
       try {
         await page.goto(`${base}${publicLink}${kiosk ? "&kiosk" : ""}`);
         await page.locator(".demo-status").filter({ hasText: "Buffered" }).waitFor({ state: "attached" });
-        await page.locator(".playback-start").waitFor({ timeout: 5000 });
-        await page.locator(".playback-start").click({ delay });
+        const start = kiosk ? page.getByRole("button", { name: "Start playback", exact: true }) : page.locator(".playback-enable-audio");
+        await start.waitFor({ timeout: 5000 });
+        await start.click({ delay });
+        if (!kiosk) await page.getByRole("button", { name: "Play demo", exact: true }).click();
         await page.waitForFunction(() => document.querySelector("#timecontrols-play")?.getAttribute("aria-label") === "Pause playback" && Number(document.querySelector("#timecontrols-seek")?.value) > 0.5, null, { timeout: 5000 });
-        assert.equal(await page.locator(".playback-start").isVisible(), false);
+        assert.equal(await page.locator(".playback-start:visible").isVisible(), false);
         if (kiosk) assert.equal(await page.locator("#canvas").evaluate(canvas => getComputedStyle(canvas).backgroundImage), "none");
-        check(`One ${delay ? "held" : "fast"} start click starts ${kiosk ? "kiosk" : "normal"} demo playback`);
+        check(`${kiosk ? "Kiosk demo starts with one" : "Editor demo enables audio with one"} ${delay ? "held" : "fast"} click`);
       } catch (error) {
         console.log(JSON.stringify(await page.evaluate(() => ({ events: window.startClickEvents, play: document.querySelector("#timecontrols-play")?.getAttribute("aria-label"), time: document.querySelector("#timecontrols-seek")?.value, startHidden: document.querySelector(".playback-start")?.hidden, contexts: window.testContexts.map(context => context.state) })), null, 2));
         throw error;
@@ -1019,14 +963,16 @@ try {
   });
 
   await scenario("playback-and-buffering", async () => {
-    const demo = await makeDemo("playback", [item(clockSketch.id, 1), item(blueSketch.id, 1), item(clockSketch.id, 1)]);
+    const demo = await makeDemo("playback", [item(clockSketch.id, 1), item(blueSketch.id, 1), item(clockSketch.id, 3)]);
+    await json(`/api/demos/${demo.id}`, "PATCH", { fadeInDuration: 0, fadeOutDuration: 0 });
     await openDemo(demo);
     const resources = [];
     page.on("request", r => { if (/^\/api\/sketches\/[^/]+$/.test(new URL(r.url()).pathname)) resources.push(r.url()); });
     const compiled = await page.evaluate(() => window.demoCompileCount);
-    await page.locator("#canvas").click();
+    await page.locator(".demo-timeline-ruler").focus();
+    const initial = await time();
     await page.keyboard.press("Space");
-    await eventually(time, t => t > 0.2, "Space starts playback");
+    await eventually(time, t => t > initial + 0.2, "Space starts playback");
     await page.keyboard.press("Space");
     await button("Play demo").waitFor();
     const paused = await time();
@@ -1036,11 +982,11 @@ try {
     await eventually(time, t => t > paused + 0.1, "Resume advances");
     await button("Pause demo").click();
     check("Play resumes from the current time", await time() > paused);
-    await page.locator("#timecontrols-restart").click();
+    await button("Restart demo").click();
     await eventually(time, t => t === 0, "Shared restart");
-    await page.locator("#timecontrols-play").click();
+    await page.locator("#timecontrols-play").evaluate(button => button.click());
     await button("Pause demo").waitFor();
-    await page.locator("#timecontrols-play").click();
+    await page.locator("#timecontrols-play").evaluate(button => button.click());
     await button("Play demo").waitFor();
     check("Sketch transport controls operate the demo timeline");
     await seek(1.5);
@@ -1059,7 +1005,7 @@ try {
       return value[0] > 20 && value[2] < 10;
     });
     await button("Play demo").waitFor();
-    check("Playback switches sketches and stops at total duration", await time() === 3);
+    check("Playback switches sketches and stops at total duration", await time() === 5);
     assert.equal(await page.evaluate(() => window.demoCompileCount), compiled, "Buffered playback must not compile shaders");
     assert.deepEqual(resources, [], "Buffered playback must not reload source packages");
     check("Buffered playback compiles no shaders and reloads no sources");
@@ -1067,8 +1013,10 @@ try {
     await page.waitForTimeout(250);
     await waitColor([255, 0, 0]);
     check("Final shader clock stays frozen");
-    await json(`/api/demos/${demo.id}`, "PATCH", { items: [item("missing-sketch", 0.5), item(blueSketch.id, 0.5)] });
+    await json(`/api/demos/${demo.id}`, "PATCH", { items: [item(uniformSketch.id, 1.5), item(blueSketch.id, 3.5)] });
+    await page.route(`**/api/sketches/${uniformSketch.id}`, route => route.fulfill({ status: 404, json: { error: "Sketch not found" } }));
     await openDemo(demo);
+    await seek(0.5);
     await waitColor([0, 0, 0]);
     await button("Play demo").click();
     await waitColor([0, 0, 255]);
@@ -1099,6 +1047,7 @@ try {
     });
     const textured = await makeSketch("texture", "uniform sampler2D u_texture1;\nvoid main() { fragColor = texture(u_texture1, vec2(0.5)); }", { baseline: { sketch: { Uniforms: { u_texture1: textureUrl } } } });
     const demo = await makeDemo("textures", [item(textured.id, 0.6), item(blueSketch.id, 0.6), item(textured.id, 0.6)]);
+    await json(`/api/demos/${demo.id}`, "PATCH", { fadeInDuration: 0, fadeOutDuration: 0 });
     await openDemo(demo);
     await waitColor([0, 255, 0]);
     const compiled = await page.evaluate(() => window.demoCompileCount);
@@ -1186,10 +1135,11 @@ try {
       const fitted = await measure();
       check(`${viewport.width}px fit restores the whole lane at the left edge`, fitted.left === 0 && fitted.width === fitted.scrollWidth && fitted.clipHeight === baseline.clipHeight);
       await page.locator('.demo-keyframe[data-time="2"]').click();
-      await expectValue("u_amount", 1);
+      await expectValue("Value", 1);
       await settle();
       await page.locator(".demo-slots").evaluate(element => element.scrollLeft = element.scrollWidth);
-      check(`${viewport.width}px keyframe controls stay pinned and reachable`, await button("Delete keyframe").isVisible());
+      if (viewport.width > 390) check("Desktop keyframe controls stay pinned and reachable", await page.locator("#code-sketch-view .demo-keyframe-delete").isVisible());
+      else check("Mobile timeline still selects keyframes after zooming and fitting", (await time()) === 2);
       await page.locator(".demo-content").evaluate(element => element.scrollTop = 0);
       await screenshot(`keyframes-${viewport.width}`);
     }

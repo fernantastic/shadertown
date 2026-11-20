@@ -2696,7 +2696,6 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   const restoreHistory = async (redo: boolean) => {
     if (!canEditLocally || preparing || timeline.interacting || restoringHistory) return;
     host.flushUniforms();
-    syncDirty();
     const snapshot = redo ? demoHistory.redo() : demoHistory.undo();
     if (!snapshot) return;
     stop();
