@@ -4,7 +4,7 @@ import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow, revisionActionLabel } from "./revisionView";
 import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
 import { sketchFrameSize } from "./utils/sketchFraming";
-import { guardExportNavigation } from "./exportNavigation";
+import { openExportPopup } from "./exportPopup";
 import "../page/css/style.css";
 import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
@@ -59,9 +59,6 @@ import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
-import { makeZip } from "../zip";
-import { createSketchExporter, packageSketchThumbnail } from "../exportHtml";
-import { ExportCancelled } from "../exportMedia";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
 
@@ -1323,34 +1320,36 @@ async function restoreCurrentRevision(): Promise<void> {
   }
 }
 
-async function exportActiveSketch(): Promise<void> {
+function exportActiveSketch(): void {
   if (!activeExperimentId || (!runtimeSketch?.owned && onlineUser.role !== "admin")) return;
-  const releaseNavigationGuard = guardExportNavigation();
-  try {
-    const payload = tweaks.filePayload();
-    const files = await codePanel?.snapshotFiles() ?? {};
-    let shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
-    if (!shader) {
-      const project = projects.find((candidate) => Object.keys(candidate.sourceLoaders).some((path) => path.endsWith(`/${activeExperimentId}/shader.frag`)));
-      const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(`/${activeExperimentId}/shader.frag`));
-      shader = entry ? await entry[1]() : "";
-    }
-    const archive: Record<string, string | Uint8Array> = {};
-    const warnings: string[] = [];
-    await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect, runtimeSketch?.ownerName ?? "Unknown", runtimeSketch?.note);
-    await packageSketchThumbnail(archive, await thumbnailUrlFor(activeExperimentId));
-    const blob = makeZip(archive);
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `${(runtimeSketch?.title ?? activeExperimentId).replace(/[^a-z0-9._-]+/gi, "-")}.zip`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    if (warnings.length) document.getElementById("code-status")!.textContent = ["ZIP file ready", ...warnings].join("\n");
-  } catch (cause) {
-    if (!(cause instanceof ExportCancelled)) throw cause;
-  } finally {
-    releaseNavigationGuard();
-  }
+  const id = activeExperimentId;
+  const sketch = runtimeSketch;
+  openExportPopup({
+    single: {
+      id,
+      title: sketch?.title ?? id,
+      thumbnailUrl: sketch?.thumbnailUrl ?? cachedThumbnailUrls.get(id),
+      async load() {
+        const payload = tweaks.filePayload();
+        const files = await codePanel?.snapshotFiles() ?? {};
+        let shader = files["shader.frag"] ?? sketch?.shaderSource;
+        if (!shader) {
+          const suffix = `/${id}/shader.frag`;
+          const project = projects.find(candidate => Object.keys(candidate.sourceLoaders).some(path => path.endsWith(suffix)));
+          const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(suffix));
+          shader = entry ? await entry[1]() : "";
+        }
+        return {
+          shader,
+          tweaks: { ...payload, main: "" },
+          aspect: tweaks.sketchAspect,
+          ownerName: sketch?.ownerName ?? "Unknown",
+          note: sketch?.note,
+          thumbnailUrl: await thumbnailUrlFor(id),
+        };
+      },
+    },
+  });
 }
 
 async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void> {
@@ -3338,7 +3337,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             window.location.href = "/browse?list=my";
           },
           openRevisions: () => void showRevisions(),
-          exportSketch: () => void exportActiveSketch().catch(cause => window.alert(cause instanceof Error ? cause.message : String(cause))),
+          exportSketch: exportActiveSketch,
           forkSketch: (changes) => {
             if (anonymousPublicViewer) {
               window.location.href = `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;

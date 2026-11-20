@@ -341,9 +341,7 @@ async function renderPlayer(host, config, shaderUrl) {
   });
   requestAnimationFrame(frame);
 }
-function startShaderPlayer(settings) {
-  const archiveRoot = new URL("../", document.currentScript.src);
-  const sketches = new Map(Object.entries(settings).map(([path, config]) => [new URL(path, archiveRoot).href, config]));
+function startShaderPlayer() {
   customElements.define("shader-player", class extends HTMLElement {
     connectedCallback() {
       if (this.loading) return;
@@ -353,9 +351,11 @@ function startShaderPlayer(settings) {
       const src = this.getAttribute("src");
       if (!src) throw new Error("The shader-player element requires a src attribute.");
       const shaderUrl = new URL(src, this.baseURI);
-      const settings2 = sketches.get(shaderUrl.href);
-      if (!settings2) throw new Error("Unable to find player settings: " + shaderUrl.href);
-      const config = structuredClone(settings2);
+      const tweaksUrl = new URL("tweaks.json", shaderUrl);
+      const response = await fetch(tweaksUrl);
+      if (!response.ok) throw new Error("Unable to load player settings: " + tweaksUrl.href);
+      const { exportPlayer: config } = await response.json();
+      if (!config) throw new Error("Missing exportPlayer settings: " + tweaksUrl.href);
       for (const entry of Object.values(config.textures)) {
         if (!entry.url || entry.url === "microphone") continue;
         entry.url = new URL(entry.url, shaderUrl).href;

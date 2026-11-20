@@ -102,7 +102,7 @@ export default defineConfig({
       const workerPath = path.join(here, "src/shaderlibrary/utils/audioDecodeWorker.ts");
       this.addWatchFile(workerPath);
       const worker = id === "\0virtual:export-audio-reader" || id === "\0virtual:audio-decoder-worker"
-        ? await bundleExportRuntime({ entryPoints: [workerPath], bundle: true, write: false, format: "iife", platform: "browser", minify: true }) : null;
+        ? await bundleExportRuntime({ entryPoints: [workerPath], bundle: true, write: false, format: "iife", platform: "browser", minify: id === "\0virtual:audio-decoder-worker" }) : null;
       if (id === "\0virtual:audio-decoder-worker") return `export default ${JSON.stringify(worker!.outputFiles[0].text)};`;
       const audio = id === "\0virtual:export-audio-reader";
       if (audio) {
@@ -115,13 +115,16 @@ export default defineConfig({
         write: false,
         format: "iife",
         globalName: audio ? "restofusAudioReader" : "restofusGifCodec",
-        minify: true,
         plugins: audio ? [{ name: "audio-decoder-worker", setup(build) {
           build.onResolve({ filter: /^virtual:audio-decoder-worker$/ }, () => ({ path: "audio-decoder-worker", namespace: "audio-decoder-worker" }));
-          build.onLoad({ filter: /.*/, namespace: "audio-decoder-worker" }, () => ({ contents: `export default ${JSON.stringify(worker!.outputFiles[0].text)};`, loader: "js" }));
+          build.onLoad({ filter: /.*/, namespace: "audio-decoder-worker" }, () => ({ contents: "export default restofusAudioWorkerSource;", loader: "js" }));
         } }] : [],
       });
-      return `export default ${JSON.stringify(result.outputFiles[0].text)};`;
+      const workerSource = worker?.outputFiles[0].text.replace(/[\\`]|\$\{/g, "\\$&");
+      const source = workerSource
+        ? `const restofusAudioWorkerSource = \`\n${workerSource}\`;\n\n${result.outputFiles[0].text}`
+        : result.outputFiles[0].text;
+      return `export default ${JSON.stringify(source)};`;
     },
   }],
   // Merged with the plugin's own aliases rather than replacing them — it adds

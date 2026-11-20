@@ -1,14 +1,9 @@
 import { openExportPopup } from "./exportPopup";
-import { guardExportNavigation } from "./exportNavigation";
-import { showExportResult } from "./exportStatus";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
-import { makeZip } from "../zip";
-import { createSketchExporter, packageSketchThumbnail } from "../exportHtml";
-import { ExportCancelled } from "../exportMedia";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
 import browseSidesFrag from "../shaders/browse_sides.frag?raw";
@@ -200,36 +195,8 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
       sync();
     }
   });
-  exportShader.addEventListener("click", async () => {
-    if (!sketch.owned && user?.role !== "admin") return;
-    exportShader.disabled = true;
-    exportStatus.hidden = false;
-    exportStatus.textContent = "Preparing ZIP file...";
-    const releaseNavigationGuard = guardExportNavigation();
-    try {
-      const pack = await Online.loadSketch(sketch.id);
-      const archive: Record<string, string | Uint8Array> = {};
-      const warnings: string[] = [];
-      await createSketchExporter(archive, false, warning => warnings.push(warning))(sketch.title, pack.shader, pack.tweaks, "", null, pack.ownerName, pack.note);
-      await packageSketchThumbnail(archive, sketch.thumbnailUrl);
-      const url = URL.createObjectURL(makeZip(archive));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}.zip`;
-      document.body.appendChild(link);
-      link.click();
-      window.setTimeout(() => {
-        link.remove();
-        URL.revokeObjectURL(url);
-      }, 1000);
-      showExportResult(exportStatus, warnings);
-    } catch (cause) {
-      if (cause instanceof ExportCancelled) exportStatus.hidden = true;
-      else exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
-    } finally {
-      releaseNavigationGuard();
-      exportShader.disabled = false;
-    }
+  exportShader.addEventListener("click", () => {
+    if (kind === "sketch" && (sketch.owned || user?.role === "admin")) openExportPopup({ single: sketch });
   });
   remove.addEventListener("click", async () => {
     if (!window.confirm(`Delete “${sketch.title}”? This cannot be undone.`)) return;
@@ -911,7 +878,7 @@ export async function initBrowse(): Promise<void> {
   document.querySelector("shader-library")?.removeAttribute("hidden");
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("browse-user-name")!.textContent = user.displayName;
-  document.getElementById("library-export-all")!.addEventListener("click", openExportPopup);
+  document.getElementById("library-export-all")!.addEventListener("click", () => openExportPopup());
   document.getElementById("header-admin")!.hidden = user.role !== "admin";
   document.getElementById("header-library")!.hidden = user.role !== "admin";
   document.getElementById("browse-new-room")!.hidden = user.role !== "admin";

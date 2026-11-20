@@ -57,7 +57,7 @@ export async function verifyExportMedia({ context, page, base, sketches, make, b
       return gl;
     };
   });
-  await mediaPage.goto(exportedUrl(join(archive.dir, 'Animated-URL-sources-export-media/index.html')));
+  await mediaPage.goto(exportedUrl(join(archive.dir, 'shaders/Animated-URL-sources-export-media/index.html')));
   const samples = await mediaPage.evaluate(async () => {
     const samples = [], start = performance.now();
     while (performance.now() - start < 3600) {

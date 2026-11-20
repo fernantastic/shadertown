@@ -36,7 +36,7 @@ export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
     await Online.logout();
     window.location.href = "/login";
   };
-  document.getElementById("user-export-all")!.onclick = openExportPopup;
+  document.getElementById("user-export-all")!.onclick = () => openExportPopup();
   form.onsubmit = async (event) => {
     event.preventDefault();
     status.textContent = "Saving…";

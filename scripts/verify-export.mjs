@@ -69,7 +69,7 @@ sketches[2].tweaks = structuredClone(sketches[2].tweaks);
 sketches[2].tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-url.png`;
 sketches[2].note = 'First line of shader notes.\nSecond line.';
 sketches[2].thumbnailUrl = `${base}/fixture-url.png`;
-let failTexture = false, slow = false, libraryFetches = 0;
+let failTexture = false, failSketchId = "", slow = false, libraryFetches = 0;
 const browser = await chromium.launch({ headless: true }).catch(error=>{server?.close();exportedServer.close();throw error;});
 const context = await browser.newContext({ viewport: { width: 640, height: 480 }, acceptDownloads: true });
 await context.route('**/*', async route => {
@@ -81,8 +81,11 @@ await context.route('**/*', async route => {
   let body = {};
   if (url.pathname === '/api/auth/me') body = {user:{username:'export-test',displayName:'Export Test',role:'student',className:'',sectionId:null}};
   else if (url.pathname === '/api/sketches') body = { sketches };
+  else if (failSketchId && url.pathname === `/api/sketches/${failSketchId}`) return route.fulfill({status:503,json:{error:'Sketch unavailable'}});
   else if (url.pathname.startsWith('/api/sketches/')) { if (slow) await new Promise(r=>setTimeout(r,300)); body = {sketch:sketches.find(s=>s.id === url.pathname.split('/').at(-1))}; }
   else if (url.pathname === '/api/categories') body = {categories:[]};
+  else if (url.pathname === '/api/sections') body = {sections:[]};
+  else if (url.pathname === '/api/classes') body = {classes:[]};
   else if (url.pathname === '/api/library') body = {packs:[],textures:[{key:textureKey,category:'export-regression',format:'png',packId:'test',colorSpace:'srgb',tiling:true,variants:{png:`${base}/fixture-gray.png`}},{key:'export-regression/red.hdr',category:'export-regression',format:'hdr',packId:'test',colorSpace:'data',tiling:true,variants:{hdr:`${base}/fixture.hdr`}}]};
   else if (url.pathname === '/api/rooms') body = {rooms:[]};
   return route.fulfill({json:body});
@@ -131,11 +134,8 @@ async function bulk(buttonId, name, selectedShader) {
   await page.locator('#export-close').click();
   return { ...(await unpack(await readFile(path),name)), status, errors };
 }
-function playerSettings(archive) {
-  const player = archive.files.get('js/player.js').toString();
-  const settings = player.match(/\nstartShaderPlayer\(([\s\S]+)\);\n\}\)\(\);\n$/);
-  assert(settings);
-  return JSON.parse(settings[1]);
+function playerSettings(archive, folder) {
+  return JSON.parse(archive.files.get(`${folder}/tweaks.json`).toString()).exportPlayer;
 }
 async function render(file, expected) {
   const p = await context.newPage(), failures = [], requests=[];
@@ -167,10 +167,10 @@ try {
   assert.equal([...archive.files.keys()].filter(f=>f.startsWith('assets/')).length,2);
   const urlAsset = [...archive.files.keys()].find(f=>/^assets\/texture-[a-f0-9]+\.png$/.test(f));
   assert.deepEqual(archive.files.get(urlAsset),blue);
-  const urlFolder = 'URL-texture-export-url';
+  const urlFolder = 'shaders/URL-texture-export-url';
   const exportedTweaks = JSON.parse(archive.files.get(`${urlFolder}/tweaks.json`).toString());
-  assert.equal(exportedTweaks.baseline.sketch.Uniforms.u_tex, `../${urlAsset}`);
-  assert.equal(exportedTweaks.variations.chosen.sketch.Uniforms.u_tex, `../${urlAsset}`);
+  assert.equal(exportedTweaks.baseline.sketch.Uniforms.u_tex, `../../${urlAsset}`);
+  assert.equal(exportedTweaks.variations.chosen.sketch.Uniforms.u_tex, `../../${urlAsset}`);
   const metadata = JSON.parse(archive.files.get(`${urlFolder}/export-metadata.json`).toString());
   assert.deepEqual(metadata.originalURLs[urlAsset], [`${base}/fixture-url.png`]);
   assert.equal(metadata.tweakSources[`${urlFolder}/tweaks.json`]['/variations/chosen/sketch/Uniforms/u_tex'], `${base}/fixture-url.png`);
@@ -183,22 +183,22 @@ try {
   assert.equal(libraryFetches,1);
   assert.deepEqual(archive.files.get('assets/export-regression/gray.png'),gray);
   assert.equal([...archive.files.keys()].filter(file=>file.startsWith('assets/')&&file.endsWith('.js')).length,0);
-  const config=playerSettings(archive)['Same-title-export-a/shader.frag'];
+  const config=playerSettings(archive,'shaders/Same-title-export-a');
   assert(![...archive.files.keys()].some(file=>file.endsWith('/player.json')));
   assert.deepEqual(config.saved.u_col,[64/255,128/255,1]);
   assert.equal(config.shader, undefined);
-  assert.match(archive.files.get('Same-title-export-a/index.html').toString(), /<shader-player src="shader\.frag"><\/shader-player>/);
-  assert.equal(archive.files.get('Same-title-export-a/includes/noise.frag').toString(), await readFile('src/shaderlibrary/includes/noise.frag', 'utf8'));
-  assert.equal(archive.files.get('Same-title-export-a/includes/common.frag').toString(), await readFile('src/shaderlibrary/includes/common.frag', 'utf8'));
-  assert(!archive.files.has('Same-title-export-a/includes/sdf3D.frag'));
-  assert.match(archive.files.get('Same-title-export-a/shader.frag').toString(), /#include "noise.frag"/);
+  assert.match(archive.files.get('shaders/Same-title-export-a/index.html').toString(), /<shader-player src="shader\.frag"><\/shader-player>/);
+  assert.equal(archive.files.get('shaders/Same-title-export-a/includes/noise.frag').toString(), await readFile('src/shaderlibrary/includes/noise.frag', 'utf8'));
+  assert.equal(archive.files.get('shaders/Same-title-export-a/includes/common.frag').toString(), await readFile('src/shaderlibrary/includes/common.frag', 'utf8'));
+  assert(!archive.files.has('shaders/Same-title-export-a/includes/sdf3D.frag'));
+  assert.match(archive.files.get('shaders/Same-title-export-a/shader.frag').toString(), /#include "noise.frag"/);
   const gallery=await context.newPage();await gallery.goto(pathToFileURL(join(archive.dir,'index.html')).href);
   assert.equal(await gallery.locator('a').count(),3);assert.equal(await gallery.locator('a strong').count(),3);
   await gallery.screenshot({path:join(output,'gallery.png')});await gallery.close();
   assert.equal([...archive.files.keys()].filter(f=>f.endsWith('/index.html')).length,3);
-  const local=await render(join(archive.dir,'Same-title-export-a/index.html'),[28,28,191,255]);
+  const local=await render(join(archive.dir,'shaders/Same-title-export-a/index.html'),[28,28,191,255]);
   const controlsPage = await context.newPage();
-  const playerFile = join(archive.dir, 'Same-title-export-a/index.html');
+  const playerFile = join(archive.dir, 'shaders/Same-title-export-a/index.html');
   await controlsPage.goto(exportedUrl(playerFile));
   const transport = controlsPage.locator('#timecontrols-panel');
   await transport.waitFor();
@@ -220,8 +220,8 @@ try {
   await volume.press('ArrowLeft');
   assert(Number(await volume.inputValue()) < 100);
   await controlsPage.close();
-  const customPlayerFile = join(archive.dir, 'Same-title-export-a/hidden-controls.html');
-  await writeFile(customPlayerFile, archive.files.get('Same-title-export-a/index.html').toString().replace('<shader-player ', '<shader-player show-controls="false" show-tweaks="false" '));
+  const customPlayerFile = join(archive.dir, 'shaders/Same-title-export-a/hidden-controls.html');
+  await writeFile(customPlayerFile, archive.files.get('shaders/Same-title-export-a/index.html').toString().replace('<shader-player ', '<shader-player show-controls="false" show-tweaks="false" '));
   const hiddenControlsPage = await context.newPage();
   await hiddenControlsPage.goto(exportedUrl(customPlayerFile));
   await hiddenControlsPage.locator('#canvas').waitFor();
@@ -240,7 +240,7 @@ try {
     };
     Math.random = () => 0.75;
   });
-  await panelPage.goto(exportedUrl(join(archive.dir, 'Same-title-export-a/index.html')));
+  await panelPage.goto(exportedUrl(join(archive.dir, 'shaders/Same-title-export-a/index.html')));
   await panelPage.mouse.move(1, 1);
   await panelPage.getByRole('button', {name:'Restore tweaks', exact:true}).click();
   assert.equal(await panelPage.locator('#viewer-panel h2').count(),0);
@@ -302,8 +302,26 @@ try {
   await panelPage.close();
   console.log('standalone sliders update GPU float/int/vector uniforms and pixels; randomize, mutate, dock, float, minimize and responsive aspect passed');
 
-  await render(join(archive.dir,'Same-title-export-b/index.html'),[28,28,191,255]);
-  await render(join(archive.dir,'URL-texture-export-url/index.html'),[0,0,191,255]);
+  await render(join(archive.dir,'shaders/Same-title-export-b/index.html'),[28,28,191,255]);
+  await render(join(archive.dir,'shaders/URL-texture-export-url/index.html'),[0,0,191,255]);
+  const urlCard = page.locator('.library-card').filter({has:page.getByText('URL texture',{exact:true})});
+  await urlCard.getByRole('button',{name:'Settings'}).click();
+  const sketchSettings = page.locator('.sketch-settings-popup');
+  const browseExport = sketchSettings.getByRole('button',{name:'Export Shader'});
+  const [browseDownload] = await Promise.all([page.waitForEvent('download'), browseExport.click()]);
+  const browseSingle = await unpack(await readFile(await browseDownload.path()),'browse-single');
+  assert.equal(await page.locator('#export-popup').isVisible(), false);
+  assert.match(browseSingle.files.get('index.html').toString(), /<shader-player src="shaders\/URL-texture-export-url\/shader\.frag">/);
+  assert(browseSingle.files.has('shaders/URL-texture-export-url/index.html'));
+  assert(!browseSingle.files.has('shaders/Same-title-export-a/index.html'));
+  failSketchId = 'export-url';
+  await browseExport.click();
+  const failure = page.locator('#export-popup');
+  await failure.waitFor();
+  assert.match(await failure.locator('.export-row-detail:visible').innerText(), /Sketch unavailable/);
+  await failure.locator('#export-close').click();
+  failSketchId = "";
+  await sketchSettings.getByRole('button',{name:'Close',exact:true}).click();
   console.log('Bundled URL texture renders with external requests blocked');
   console.log('browse ZIP, CRCs, original texture paths and bytes, shared assets, duplicate titles, local rendering, sRGB, saved float/int/vector values, aspect and URL textures passed',local);
   await page.locator('#header-signin').click();
@@ -311,15 +329,16 @@ try {
   const userArchive=await bulk('#user-export-all','user');
   assert.equal([...userArchive.files.keys()].filter(f=>f.startsWith('assets/')).length,2);
   assert.deepEqual(userArchive.files.get(urlAsset),blue);
-  await render(join(userArchive.dir,'Same-title-export-a/index.html'),[28,28,191,255]);
+  await render(join(userArchive.dir,'shaders/Same-title-export-a/index.html'),[28,28,191,255]);
   assert.match(userArchive.status,/ZIP file ready/);
   assert.equal(await page.locator('#user-export-all .icon-label').count(), 1);
   console.log('user popup export passed');
   await page.locator('#user-close').click();
   const selectedArchive = await bulk('#library-export-all','selected','URL texture');
+  assert.deepEqual(selectedArchive.files.get('js/player.js'), archive.files.get('js/player.js'));
   assert.match(selectedArchive.status,/Exported 1 of 1 shaders/);
-  assert(selectedArchive.files.has('URL-texture-export-url/index.html'));
-  assert(!selectedArchive.files.has('Same-title-export-a/index.html'));
+  assert(selectedArchive.files.has('shaders/URL-texture-export-url/index.html'));
+  assert(!selectedArchive.files.has('shaders/Same-title-export-a/index.html'));
   slow = true;
   let canceledDownload = false;
   const onCanceledDownload = () => { canceledDownload = true; };
@@ -343,11 +362,11 @@ try {
   const partial = await bulk('#library-export-all','partial');
   assert.match(partial.errors,/Unable to export texture/);
   assert.match(partial.status,/Exported 2 of 4 shaders/);
-  assert(!partial.files.has('Same-title-export-a/index.html'));
-  assert(!partial.files.has('Same-title-export-b/index.html'));
-  assert(partial.files.has('URL-texture-export-url/index.html'));
-  assert.equal(JSON.parse(partial.files.get('Inline-image-inline/tweaks.json')).baseline.sketch.Uniforms.u_tex, `../${urlAsset}`);
-  await render(join(partial.dir,'Inline-image-inline/index.html'),[0,0,191,255]);
+  assert(!partial.files.has('shaders/Same-title-export-a/index.html'));
+  assert(!partial.files.has('shaders/Same-title-export-b/index.html'));
+  assert(partial.files.has('shaders/URL-texture-export-url/index.html'));
+  assert.equal(JSON.parse(partial.files.get('shaders/Inline-image-inline/tweaks.json')).baseline.sketch.Uniforms.u_tex, `../../${urlAsset}`);
+  await render(join(partial.dir,'shaders/Inline-image-inline/index.html'),[0,0,191,255]);
   sketches.pop();
   failTexture = false;
   console.log('texture download failure feedback and recovery passed');
@@ -363,7 +382,10 @@ try {
   const singleDownload=page.waitForEvent('download');
   await page.locator('#code-export').click();
   const single=await singleDownload;const singlePath=join(output,'single-download.zip');await single.saveAs(singlePath);
+  assert.equal(await page.locator('#export-popup').isVisible(), false);
   const singleArchive=await unpack(await readFile(singlePath),'single');
+  assert.match(singleArchive.files.get('index.html').toString(), /<shader-player src="shaders\/Same-title-export-a\/shader\.frag">/);
+  assert(singleArchive.files.has('shaders/Same-title-export-a/index.html'));
   const singleRender=await render(join(singleArchive.dir,'index.html'),[28,28,191,255]);
   assert.deepEqual(singleRender.pixel,online.pixel);
   console.log('editor single export and online/exported pixel equivalence passed');
@@ -373,12 +395,12 @@ try {
   await page.goto(`${base}/browse?list=my`);
   const extra=await bulk('#library-export-all','extra');
   assert.deepEqual(extra.files.get('assets/export-regression/red.hdr'),hdr);
-  await render(join(extra.dir,'HDR-export-hdr/index.html'),[128,0,191,255]);
+  await render(join(extra.dir,'shaders/HDR-export-hdr/index.html'),[128,0,191,255]);
   console.log('HDR texture packaged and rendered offline with half float data passed');
   const inputPage=await context.newPage();const inputErrors=[];inputPage.on('pageerror',e=>inputErrors.push(e.message));
   await inputPage.addInitScript(()=>{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,options){const gl=original.call(this,type,options);if(type==='webgl2')window.__exportGL=gl;return gl;};});
   await inputPage.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
-  await inputPage.goto(exportedUrl(join(extra.dir,'Input-export-input/index.html')));
+  await inputPage.goto(exportedUrl(join(extra.dir,'shaders/Input-export-input/index.html')));
   await inputPage.waitForTimeout(150);
   const uniform=name=>inputPage.evaluate(name=>{const gl=window.__exportGL;return gl.getUniform(gl.getParameter(gl.CURRENT_PROGRAM),gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM),name));},name);
   assert(await uniform('u_time')>0);
@@ -396,15 +418,15 @@ try {
   sketches.splice(0,sketches.length,make('unsupported','Unsupported',shader,{baseline:{twoPass:true,frameFeedback:true}}),make('supported','Supported',shader,tweaks));
   await page.goto(`${base}/browse?list=my`);
   const warned=await bulk('#library-export-all','warnings');
-  assert(warned.files.has('Unsupported-unsupported/index.html'));
-  assert(warned.files.has('Supported-supported/index.html'));
+  assert(warned.files.has('shaders/Unsupported-unsupported/index.html'));
+  assert(warned.files.has('shaders/Supported-supported/index.html'));
   assert.match(warned.files.get('export-warnings.txt').toString(),/Unsupported:.*may look different/);
   assert.match(warned.status,/ZIP file ready/);
   assert.match(warned.errors,/Unsupported:/);
-  await render(join(warned.dir,'Supported-supported/index.html'),[28,28,191,255]);
+  await render(join(warned.dir,'shaders/Supported-supported/index.html'),[28,28,191,255]);
   await page.locator('#header-signin').click();
   const userWarned=await bulk('#user-export-all','user-warnings');
-  assert(userWarned.files.has('Unsupported-unsupported/index.html'));
+  assert(userWarned.files.has('shaders/Unsupported-unsupported/index.html'));
   assert.match(userWarned.status,/ZIP file ready/);
   assert.match(userWarned.errors,/Unsupported:/);
   await page.locator('#user-close').click();
@@ -426,11 +448,10 @@ try {
   const audioAssets=[...audioArchive.files.keys()].filter(file=>/^assets\/audio-/.test(file));
   assert.equal(audioAssets.length,2);
   assert(audioAssets.some(file=>audioArchive.files.get(file).equals(audioBytes(4000))));assert(audioAssets.some(file=>audioArchive.files.get(file).equals(audioBytes(20000))));
-  const audioSettings = playerSettings(audioArchive);
   for(const id of ['audio-a','audio-b']){
-    const config=audioSettings[`${id}-${id}/shader.frag`];
+    const config=playerSettings(audioArchive,`shaders/${id}-${id}`);
     assert.equal(config.textures.u_audio_music.audio.bpm,90);assert.equal(config.textures.u_audio_music.audio.bpm_samples_delay,2000);assert.equal(config.textures.u_audio_music.audio.loop,false);
-    await render(join(audioArchive.dir,`${id}-${id}/index.html`),[255,128,55,255]);
+    await render(join(audioArchive.dir,`shaders/${id}-${id}/index.html`),[255,128,55,255]);
   }
   console.log('gallery audio exports preserve settings, package distinct same-uniform files without collisions and render AudioHelper with textures offline');
   assert.deepEqual(errors,[]);

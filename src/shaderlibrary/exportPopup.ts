@@ -1,10 +1,24 @@
-import { createSketchExporter, galleryExportHtml, packageSketchThumbnail } from "../exportHtml";
+import { createSketchExporter, encodeExportPath, galleryExportHtml, packageSketchThumbnail, sketchExportHtml } from "../exportHtml";
 import { ExportCancelled } from "../exportMedia";
 import * as Online from "../online";
 import { makeZip } from "../zip";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import { guardExportNavigation } from "./exportNavigation";
 import { closePopupOnBackdrop } from "./popup";
+
+type ExportPack = Pick<Online.SketchPackage, "shader" | "ownerName"> & {
+  tweaks: unknown;
+  note?: string;
+  aspect?: number | null;
+  thumbnailUrl?: string | null;
+};
+
+interface ExportSketch {
+  id: string;
+  title: string;
+  thumbnailUrl?: string | null;
+  load?(signal: AbortSignal): Promise<ExportPack>;
+}
 
 function errorMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause);
@@ -23,7 +37,7 @@ const rowStatus = {
   failed: { label: "Failed", icon: "symbol cross delete remove multiply" },
 };
 
-function createSketchRow(sketch: Online.SketchSummary, body: HTMLTableSectionElement) {
+function createSketchRow(sketch: ExportSketch, body: HTMLTableSectionElement) {
   const row = body.insertRow();
   row.className = "export-sketch-row";
   const selected = document.createElement("input");
@@ -86,7 +100,7 @@ function createSketchRow(sketch: Online.SketchSummary, body: HTMLTableSectionEle
   };
 }
 
-function setupExportPopup(dialog: HTMLDialogElement): () => void {
+function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) => void {
   const initiate = dialog.querySelector<HTMLButtonElement>("#export-initiate")!;
   const status = dialog.querySelector<HTMLElement>("#export-status")!;
   const progress = dialog.querySelector<HTMLProgressElement>("#export-progress")!;
@@ -96,6 +110,8 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
   let rows: ReturnType<typeof createSketchRow>[] = [];
   let loading: AbortController | undefined;
   let active: AbortController | undefined;
+  let single: ExportSketch | undefined;
+  let reloadWhenIdle = false;
 
   const syncSelection = () => {
     const count = rows.filter(row => row.selected.checked).length;
@@ -122,7 +138,7 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
     close();
   });
   closePopupOnBackdrop(dialog, close);
-  initiate.onclick = async () => {
+  const runExport = async () => {
     const selected = rows.filter(row => row.selected.checked);
     if (active || loading || !selected.length) return;
     const controller = new AbortController();
@@ -139,9 +155,10 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
     for (const row of rows) row.reset();
     let currentRow: (typeof rows)[number] | undefined;
     const prepared: typeof rows = [];
+    let failed = false;
     try {
       const archive: Record<string, string | Uint8Array> = {};
-      const addSketch = createSketchExporter(archive, false, warning => currentRow?.showDetail(warning, "warning"), signal);
+      const addSketch = createSketchExporter(archive, warning => currentRow?.showDetail(warning, "warning"), signal);
       const gallery: Array<{ title: string; folder: string; thumbnail: boolean }> = [];
       progress.max = selected.length;
       progress.value = 0;
@@ -151,11 +168,13 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
         const { sketch } = row;
         row.setStatus("exporting");
         status.textContent = `Processing shader ${index + 1} of ${selected.length}…`;
-        const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}`;
+        const folder = `shaders/${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}`;
         let exported: (typeof gallery)[number] | undefined;
+        let thumbnailUrl = sketch.thumbnailUrl;
         try {
-          const pack = await Online.loadSketch(sketch.id, undefined, { signal });
-          await addSketch(sketch.title, pack.shader, pack.tweaks, `${folder}/`, null, pack.ownerName, pack.note);
+          const pack: ExportPack = sketch.load ? await sketch.load(signal) : await Online.loadSketch(sketch.id, undefined, { signal });
+          await addSketch(sketch.title, pack.shader, pack.tweaks, folder, pack.aspect, pack.ownerName, pack.note);
+          thumbnailUrl = pack.thumbnailUrl ?? thumbnailUrl;
           exported = { title: sketch.title, folder, thumbnail: false };
           gallery.push(exported);
         } catch (cause) {
@@ -168,7 +187,7 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
         }
         if (exported) {
           try {
-            exported.thumbnail = await packageSketchThumbnail(archive, sketch.thumbnailUrl, `${folder}/`, signal);
+            exported.thumbnail = await packageSketchThumbnail(archive, thumbnailUrl, folder, signal);
           } catch (cause) {
             signal.throwIfAborted();
             row.showDetail(errorMessage(cause), "warning");
@@ -181,6 +200,7 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
       }
       signal.throwIfAborted();
       if (!gallery.length) {
+        failed = true;
         status.textContent = "No shaders could be exported.";
         return;
       }
@@ -188,14 +208,17 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
       progress.removeAttribute("value");
       await yieldToPage();
       signal.throwIfAborted();
-      archive["index.html"] = galleryExportHtml(gallery);
+      const first = gallery[0];
+      archive["index.html"] = single
+        ? sketchExportHtml(first.title, `${encodeExportPath(first.folder)}/shader.frag`)
+        : galleryExportHtml(gallery);
       const zip = makeZip(archive);
       await yieldToPage();
       signal.throwIfAborted();
       const url = URL.createObjectURL(zip);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "my-shaders.zip";
+      link.download = single ? `${single.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}.zip` : "my-shaders.zip";
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       status.textContent = `ZIP file ready. Exported ${gallery.length} of ${selected.length} shaders.`;
@@ -205,6 +228,7 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
         currentRow?.reset();
         status.textContent = "Export canceled.";
       } else {
+        failed = true;
         status.textContent = "Export failed.";
         error.textContent = errorMessage(cause);
         error.hidden = false;
@@ -215,16 +239,31 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
       progress.hidden = true;
       active = undefined;
       syncSelection();
+      const reload = reloadWhenIdle;
+      reloadWhenIdle = false;
+      if (reload && dialog.open) loadRows();
+      else if (single && failed && !dialog.open) dialog.showModal();
     }
   };
-  return () => {
-    if (active) return;
+  initiate.onclick = runExport;
+  const loadRows = (target?: ExportSketch) => {
+    if (active) {
+      if (!target) reloadWhenIdle = true;
+      return;
+    }
     loading?.abort();
+    single = target;
+    body.replaceChildren();
+    error.hidden = true;
+    if (target) {
+      loading = undefined;
+      rows = [createSketchRow(target, body)];
+      void runExport();
+      return;
+    }
     const controller = new AbortController();
     loading = controller;
     rows = [];
-    body.replaceChildren();
-    error.hidden = true;
     status.hidden = false;
     status.textContent = "Loading shader list…";
     syncSelection();
@@ -244,18 +283,19 @@ function setupExportPopup(dialog: HTMLDialogElement): () => void {
       syncSelection();
     });
   };
+  return loadRows;
 }
 
 let initializedDialog: HTMLDialogElement | undefined;
-let loadSketchRows: (() => void) | undefined;
+let loadSketchRows: ((single?: ExportSketch) => void) | undefined;
 
-export function openExportPopup(): void {
+export function openExportPopup({ single }: { single?: ExportSketch } = {}): void {
   const dialog = document.querySelector<HTMLDialogElement>("#export-popup")!;
   if (initializedDialog !== dialog) {
     loadSketchRows = setupExportPopup(dialog);
     initializedDialog = dialog;
   }
   if (dialog.open) return;
-  dialog.showModal();
-  loadSketchRows?.();
+  if (!single) dialog.showModal();
+  loadSketchRows?.(single);
 }

@@ -63,7 +63,7 @@ try {
   const port = server.address().port;
   const exported = await context.newPage();
   await exported.setViewportSize({ width: 640, height: 310 });
-  await exported.goto(`http://localhost:${port}/${id}/index.html`, { waitUntil: "networkidle" });
+  await exported.goto(`http://localhost:${port}/shaders/${id}-${id}/index.html`, { waitUntil: "networkidle" });
   await exported.waitForTimeout(1000);
   await exported.locator("canvas").screenshot({ path: join(temp, "exported.png") });
   const result = await exec("magick", ["compare", "-metric", "AE", join(temp, "normal.png"), join(temp, "exported.png"), "NULL:"]).catch((error) => error);
