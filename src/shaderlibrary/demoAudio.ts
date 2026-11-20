@@ -58,6 +58,8 @@ export class DemoAudio {
   private gain: GainNode | null = null;
   private refresh = 0;
   private url = "";
+  private sourceRequest: AbortController | null = null;
+  private sourceBlobUrl = "";
   private settings: DemoAudioSettings | null = null;
   private range = demoAudioRange(null, 0);
   private time = 0;
@@ -76,7 +78,11 @@ export class DemoAudio {
   private skipped = false;
   waveform: DemoWaveform | ChunkedDemoWaveform | null = null;
 
-  constructor(readonly uniformName: string, private readonly mix: DemoAudioMix, private readonly waveformChanged: () => void, private readonly showWaveform: boolean) {}
+  constructor(readonly uniformName: string, private readonly mix: DemoAudioMix, private readonly waveformChanged: () => void, private readonly showWaveform: boolean, private readonly resolveSource?: (url: string, signal: AbortSignal) => Promise<string | Blob>) {}
+
+  get downloading(): boolean {
+    return this.sourceRequest !== null;
+  }
 
   private load(source: string): void {
     const media = new Audio();
@@ -105,6 +111,24 @@ export class DemoAudio {
       if (!this.settings?.libraryItem) recentAudioUrls.remember(source);
       if (!this.running) this.prime(this.time);
     });
+    if (this.resolveSource) {
+      const request = new AbortController();
+      this.sourceRequest = request;
+      void this.resolveSource(source, request.signal).then(resolved => {
+        if (request.signal.aborted) return;
+        if (typeof resolved !== "string") this.sourceBlobUrl = URL.createObjectURL(resolved);
+        this.url = typeof resolved === "string" ? resolved : this.sourceBlobUrl;
+        setTextureUrlFailure(this.uniformName);
+        media.src = this.url;
+      }).catch(cause => {
+        if (request.signal.aborted) return;
+        this.failure = cause;
+        setTextureUrlFailure(this.uniformName, source);
+      }).finally(() => {
+        if (this.sourceRequest === request) this.sourceRequest = null;
+      });
+      return;
+    }
     try {
       const direct = new URL(audioSourceUrl(source), location.href);
       const proxied = demoAudioSourceUrl(source);
@@ -233,6 +257,12 @@ export class DemoAudio {
     this.skipped = skipFailed && !!this.failure;
     if (!this.failure) return;
     if (!skipFailed) {
+      if (this.resolveSource && !this.url && this.settings?.source) {
+        const { source } = this.settings;
+        this.dispose();
+        this.load(source);
+        return;
+      }
       this.failure = null;
       this.media?.load();
     }
@@ -369,10 +399,14 @@ export class DemoAudio {
 
   dispose(): void {
     this.cancelWaveform();
+    this.sourceRequest?.abort();
+    this.sourceRequest = null;
     this.pause();
     this.media?.removeAttribute("src");
     this.media?.load();
     this.media = null;
+    if (this.sourceBlobUrl) URL.revokeObjectURL(this.sourceBlobUrl);
+    this.sourceBlobUrl = "";
     this.node?.disconnect();
     this.node = null;
     this.gain?.disconnect();

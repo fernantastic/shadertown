@@ -105,11 +105,11 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
   revert.textContent = "REVERT SETTINGS";
   const exportShader = document.createElement("button");
   exportShader.type = "button";
-  exportShader.hidden = kind === "demo" || (!sketch.owned && user?.role !== "admin");
+  exportShader.hidden = !sketch.owned && user?.role !== "admin";
   const exportIcon = document.createElement("span");
   exportIcon.className = "icon-label";
   exportIcon.dataset.icon = "symbol download enter emergency";
-  exportShader.append(exportIcon, "EXPORT SHADER");
+  exportShader.append(exportIcon, kind === "demo" ? "EXPORT DEMO" : "EXPORT SHADER");
   const exportStatus = document.createElement("p");
   exportStatus.setAttribute("role", "status");
   exportStatus.hidden = true;
@@ -196,7 +196,9 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
     }
   });
   exportShader.addEventListener("click", () => {
-    if (kind === "sketch" && (sketch.owned || user?.role === "admin")) openExportPopup({ single: sketch });
+    if (sketch.owned || user?.role === "admin") {
+      openExportPopup({ single: kind === "demo" ? { ...sketch, type: "demo" } : sketch });
+    }
   });
   remove.addEventListener("click", async () => {
     if (!window.confirm(`Delete “${sketch.title}”? This cannot be undone.`)) return;

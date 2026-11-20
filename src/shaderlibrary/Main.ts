@@ -5,6 +5,7 @@ import { createRevisionRow, revisionActionLabel } from "./revisionView";
 import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
 import { sketchFrameSize } from "./utils/sketchFraming";
 import { openExportPopup } from "./exportPopup";
+import type { DemoPlaybackSource } from "./Demo";
 import "../page/css/style.css";
 import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
@@ -190,6 +191,7 @@ async function loadFeatures(): Promise<void> {
  *  this module is the reusable "library" half and shouldn't know about
  *  index.html's element ids directly. */
 export interface MainAppContext {
+  demoSource?: DemoPlaybackSource;
   canvasEl: HTMLCanvasElement;
   headerMenu: HTMLButtonElement;
   menuBtn: HTMLButtonElement;
@@ -3069,15 +3071,20 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   historyPosition = typeof initialHistoryPosition === "number" ? initialHistoryPosition : 0;
   replaceHistoryState(history.state ?? {}, window.location.href);
   document.body.classList.toggle("kiosk", Debug.isKiosk());
-  const editingDemo = /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
+  const editingDemo = Boolean(ctx.demoSource) || /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
   const demoPlayer = editingDemo && (Debug.isKiosk() || new URLSearchParams(location.search).has("viewer") || document.body.classList.contains("demo-viewer"));
   document.body.classList.toggle("demo-editor", editingDemo);
   if (editingDemo) {
     document.getElementById("code-content")?.replaceChildren();
     document.getElementById("code-editor-row")?.remove();
   }
-  await loadFeatures();
-  onlineUser = await requireOnlineUser();
+  if (ctx.demoSource) {
+    anonymousPublicViewer = true;
+    onlineUser = { username: "", displayName: "", role: "student", sectionId: null, sectionName: null, className: "" };
+  } else {
+    await loadFeatures();
+    onlineUser = await requireOnlineUser();
+  }
   if (!anonymousPublicViewer && !demoPlayer) {
     availableSections = await Online.sections();
     availableClasses = await Online.classes();
@@ -3809,7 +3816,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     ? experiments.find((def) => def.id === initialExpId)
     : undefined;
   const demoMatch = window.location.pathname.match(/^\/demo\/([^/]+)\/?$/);
-  if (demoMatch || window.location.pathname === "/new-demo") {
+  if (ctx.demoSource || demoMatch || window.location.pathname === "/new-demo") {
     document.body.classList.add("demo-editor");
     const { initDemo } = await import("./Demo");
     const packageForDemo = (source: Online.SketchPackage | null, demo: Online.DemoRecord): Online.SketchPackage => {
@@ -4223,7 +4230,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
         context.drawImage(source, (source.width - width) / 2, (source.height - height) / 2, width, height, 0, 0, thumbnail.width, thumbnail.height);
         thumbnail.toBlob(resolve, "image/jpeg", 0.85);
       }),
-    }).catch(cause => {
+    }, ctx.demoSource).catch(cause => {
       document.getElementById("app-row")!.hidden = true;
       const status = document.createElement("p");
       status.setAttribute("role", "alert");

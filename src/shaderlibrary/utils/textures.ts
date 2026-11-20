@@ -132,6 +132,8 @@ export function getTexturePreviewOverride(uniformName: string): string | undefin
 export function getAsset(key: string): TextureAsset | undefined { return assets.get(key)?.asset; }
 export function getPack(key: string): TexturePack | undefined { const entry = assets.get(key); return entry && (depotPacks[entry.asset.pack] ?? manifests.find((m) => m.assets[key])?.packs[entry.asset.pack]); }
 export function previewUrl(key: string): string {
+  const packaged = packagedTextures.get(key);
+  if (packaged) return packaged.url;
   if (/^(https?:|data:|blob:)/i.test(key)) return key;
   if (key === UPLOAD_TEXTURE_KEY) return urlByKey[DEFAULT_TEXTURE_KEY];
   if (key === WEBCAM_TEXTURE_KEY) return NO_WEBCAM_URL;
@@ -156,6 +158,13 @@ export function notices(): string[] {
 
 const urlByKey: Record<string, string> = { [DEFAULT_TEXTURE_KEY]: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4/58BAAT/Af9dfQKHAAAAAElFTkSuQmCC" };
 const loaderByKey: Record<string, () => Promise<string>> = {};
+const packagedTextures = new Map<string, { url: string; colorSpace?: TextureAsset["colorSpace"] }>();
+export function registerPackagedTexture(key: string, texture: { url: string; colorSpace?: TextureAsset["colorSpace"] }): void {
+  packagedTextures.set(key, texture);
+}
+export function textureColorSpace(key: string): TextureAsset["colorSpace"] | undefined {
+  return packagedTextures.get(key)?.colorSpace ?? getAsset(key)?.colorSpace;
+}
 function candidates(key: string): string[] { const normalized = key.replace(/\.(webp|avif|jpe?g)$/i, ".png"); return [normalized, normalized.endsWith(".png") ? normalized : `${normalized}.png`]; }
-export async function splatSpriteUrl(key: string, minWidth = Infinity): Promise<string> { if (/^(https?:|data:|blob:)/i.test(key)) return key; if (key === UPLOAD_TEXTURE_KEY) return urlByKey[DEFAULT_TEXTURE_KEY]; if (key === WEBCAM_TEXTURE_KEY) return NO_WEBCAM_URL; for (const candidate of candidates(key)) { if (urlByKey[candidate]) return urlByKey[candidate]; const entry = assets.get(candidate); if (entry) { const path = textureVariantUrl(entry.asset.variants, minWidth); if (path) return textureAssetUrl(entry.baseUrl, path); } if (loaderByKey[candidate]) return loaderByKey[candidate](); } return urlByKey[DEFAULT_TEXTURE_KEY]; }
+export async function splatSpriteUrl(key: string, minWidth = Infinity): Promise<string> { const packaged = packagedTextures.get(key); if (packaged) return packaged.url; if (/^(https?:|data:|blob:)/i.test(key)) return key; if (key === UPLOAD_TEXTURE_KEY) return urlByKey[DEFAULT_TEXTURE_KEY]; if (key === WEBCAM_TEXTURE_KEY) return NO_WEBCAM_URL; for (const candidate of candidates(key)) { if (urlByKey[candidate]) return urlByKey[candidate]; const entry = assets.get(candidate); if (entry) { const path = textureVariantUrl(entry.asset.variants, minWidth); if (path) return textureAssetUrl(entry.baseUrl, path); } if (loaderByKey[candidate]) return loaderByKey[candidate](); } return urlByKey[DEFAULT_TEXTURE_KEY]; }
 export async function resolvePrecise(key: string): Promise<string | null> { const entry = assets.get(candidates(key)[0]); const png = entry?.asset.variants.png; if (!entry || !png?.length) return splatSpriteUrl(key); return textureAssetUrl(entry.baseUrl, [...png].sort((a, b) => b.w - a.w)[0].path); }

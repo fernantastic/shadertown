@@ -29,6 +29,13 @@ import { openVideoExport } from "./capture/videoExport";
 import { downloadBlob, type CaptureSettings, type CaptureAudioTrack } from "./capture/capture";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 import type { TweaksFile } from "./tweaking/utils";
+import { openExportPopup } from "./exportPopup";
+
+export interface DemoPlaybackSource {
+  loadDemo(): Promise<Online.DemoRecord>;
+  loadSketch(id: string): Promise<Online.SketchPackage>;
+  resolveAudio?(url: string, signal: AbortSignal): Promise<string | Blob>;
+}
 
 interface DemoSelectionState {
   clipId: string | null;
@@ -89,20 +96,23 @@ interface DemoHost {
   visuals(settings: Online.DemoRecord["render"]): void;
 }
 
-export async function initDemo(id: string | null, host: DemoHost): Promise<void> {
+export async function initDemo(id: string | null, host: DemoHost, offline?: DemoPlaybackSource): Promise<void> {
   const params = new URLSearchParams(window.location.search);
-  const publicToken = id === null ? null : params.get("public");
+  const publicToken = id === null || offline ? null : params.get("public");
   const revisionId = params.get("revision");
-  const player = params.has("kiosk") || params.has("viewer") || document.body.classList.contains("demo-viewer");
+  const kiosk = Boolean(offline) || params.has("kiosk");
+  const player = kiosk || params.has("viewer") || document.body.classList.contains("demo-viewer");
+  const loadSketch = (sketchId: string) => offline ? offline.loadSketch(sketchId)
+    : publicToken ? Online.loadDemoSketch(publicToken, sketchId) : Online.loadSketch(sketchId);
   const canvasReadiness = createDemoReadiness();
   const overlay = document.createElement("div");
   overlay.className = "demo-buffering demo-readiness-overlay";
   overlay.append(canvasReadiness.element);
   document.getElementById("canvas-parent")!.append(overlay);
-  let unsaved = id === null;
+  let unsaved = id === null && !offline;
   const newUser = unsaved ? await Online.me() : null;
   if (unsaved && !newUser) { location.href = "/login?return=%2Fnew-demo"; return; }
-  let demo: Online.DemoRecord = id === null ? {
+  let demo: Online.DemoRecord = offline ? await offline.loadDemo().catch(cause => { overlay.remove(); throw cause; }) : id === null ? {
     id: "new-demo", title: "Untitled Demo", note: "", category: "",
     visibility: "private", editableBy: "only_me", className: newUser!.className,
     sectionId: newUser!.sectionId, sectionName: newUser!.sectionName, ownerName: newUser!.displayName,
@@ -119,16 +129,16 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       localStorage.setItem(key, JSON.stringify([demo.id, ...recent].slice(0, 50)));
     } catch {}
   };
-  if (!unsaved) rememberDemo();
+  if (!unsaved && !offline) rememberDemo();
   const readOnly = !demo.editable || !!demo.historical;
   const canEditLocally = !readOnly;
-  if (demo.shortId) {
+  if (demo.shortId && !offline) {
     const url = new URL(window.location.href);
     url.pathname = `/demo/${encodeURIComponent(demo.shortId)}`;
     history.replaceState(history.state, "", url);
   }
   const audioMix = new DemoAudioMix();
-  const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`, audioMix, () => { if (!player) timeline.refreshWaveforms(); }, !player));
+  const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`, audioMix, () => { if (!player) timeline.refreshWaveforms(); }, !player, offline?.resolveAudio));
   let selectedAudio = 0;
   const readAudio = (index = selectedAudio) => index === 0 ? demo.audio ?? null : demo.extraAudio?.[index - 1] ?? null;
   if (player) {
@@ -229,6 +239,9 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   sidebarSettings.onclick = () => settings.click();
   const more = document.getElementById("code-more") as HTMLButtonElement;
   const moreMenu = document.getElementById("code-more-menu")!;
+  const menuIcons = new Map([...moreMenu.querySelectorAll<HTMLButtonElement>("button[id]")].map(button => [
+    button.id, button.querySelector(".icon-label"),
+  ] as const));
   const settingsRow = document.getElementById("code-settings-row")!;
   const sidebarSave = document.createElement("button");
   sidebarSave.id = "demo-sidebar-save";
@@ -306,7 +319,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const button = document.createElement("button");
     button.className = "code-tab";
     button.textContent = title;
-    const icon = sketchAction ? document.getElementById(sketchAction)?.querySelector(".icon-label") : null;
+    const icon = sketchAction ? menuIcons.get(sketchAction) : null;
     if (icon) button.prepend(icon.cloneNode(true));
     button.hidden = hidden;
     button.onclick = () => { closeMore(); action(); };
@@ -417,6 +430,10 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     menuAction("get video", () => exportVideo.click(), !canExport, "code-capture"),
     menuAction("Revisions", () => { void showRevisions(); }, !demo.owned || !!publicToken || unsaved, "code-revisions"),
     menuAction("pop out", () => { openPlaybackWindow(); }, false, "code-pop-out"),
+    menuAction("export zip", () => {
+      host.flushUniforms();
+      openExportPopup({ single: { ...demo, type: "demo", loadDemo: async () => structuredClone(demo) } });
+    }, player || (!demo.owned && user?.role !== "admin"), "code-export"),
     menuAction("Export JSON", exportJSON, true, "code-export"),
     menuAction("Import JSON", importJSON, true, "code-save-as"),
   );
@@ -895,7 +912,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       const sources: Array<Online.SketchPackage | null> = [];
       for (const item of demo.items) {
         abort.signal.throwIfAborted();
-        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await (publicToken ? Online.loadDemoSketch(publicToken, item.sketchId) : Online.loadSketch(item.sketchId)).catch(() => null));
+        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await loadSketch(item.sketchId).catch(() => null));
         sources.push(item.sketchId ? loadedSketches.get(item.sketchId) ?? null : null);
       }
       if (!sources.length) sources.push(null);
@@ -1998,6 +2015,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         best = progress;
         lastProgress = now;
       }
+      if (demoAudio.some(audio => audio.downloading)) lastProgress = now;
       if (now - lastProgress > 20000) {
         demoAudio.forEach(audio => audio.markUnavailable(time, lead));
         throw new Error("Audio unavailable");
@@ -2829,7 +2847,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   syncSidebar();
   if (!player) await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   await Promise.all([...new Set(demo.items.map(item => item.sketchId).filter((id): id is string => !!id))].map(async id => {
-    const source = await (publicToken ? Online.loadDemoSketch(publicToken, id) : Online.loadSketch(id)).catch(() => null);
+    const source = await loadSketch(id).catch(() => null);
     loadedSketches.set(id, source);
     if (!source) return;
     names.set(source.id, source.title);
@@ -2858,7 +2876,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     syncDirty();
     renderSlots();
   }
-  if (!new URLSearchParams(location.search).has("kiosk")) {
+  if (!kiosk) {
     if (restoredTimeline) timeline.restoreView(restoredTimeline);
     zoom.value = String(timeline.viewState().scale);
     viewReady = true;
@@ -2868,6 +2886,6 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   lastSelectionHistory = JSON.stringify(readSelection());
   selectionHistoryReady = true;
   sourcesReady = true;
-  if (new URLSearchParams(location.search).has("kiosk")) await togglePlaying();
+  if (kiosk) await togglePlaying();
   if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }

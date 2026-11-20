@@ -35,6 +35,71 @@ CSS instructions
 - When a new style is unavoidable, first reuse or extend an existing class and keep the change minimal so the established visual language remains consistent.
 
 
+## Sketch ZIP exports
+
+Use the same packaging path for single and bulk exports. Follow this archive
+layout for new sketch exporters and changes to existing ones.
+
+```text
+index.html
+README.txt
+export-warnings.txt                  (when applicable)
+js/
+  player.js
+  decoders.js
+css/
+  viewer.css
+  icons/
+assets/                              (shared texture library files)
+shaders/
+  <sketch-title>-<sketch-id>/
+    index.html
+    shader.frag
+    tweaks.json
+    thumbnail.jpg                   (when available)
+    credits.txt
+    export-metadata.json            (when external URLs are bundled)
+    assets/                         (external and inline sketch media)
+    includes/
+demos/
+  <demo-title>-<demo-id>/
+    index.html
+    demo.json
+    credits.txt
+    thumbnail.jpg                   (when available)
+    assets/                         (demo-level media)
+    shaders/                        (the demo's own exported sketch folders)
+```
+
+- Keep the per-sketch player page in the sketch folder in every ZIP. Bulk
+  exports use the root `index.html` as a gallery. Single exports use it as
+  another copy of the sketch player page, with paths relative to the root.
+  A bulk export filtered to one sketch still opens the gallery.
+- Keep player pages readable and use a `<shader-player src="shader.frag">`
+  element in the sketch folder. Build the canvas and controls in `player.js`.
+  Keep the player reusable across ZIPs and read the `exportPlayer` section
+  from the `tweaks.json` beside the shader. Keep both generated JavaScript
+  files readable and include the generated-code header.
+- Share the runtime, decoders, styles, icons, and library textures at the ZIP
+  root. Bundle external and inline media in the consuming sketch or demo's
+  `assets/` directory. Resolve paths relative to the consuming file so
+  exports play offline when served over HTTP.
+- Keep original external URLs in each sketch's `export-metadata.json` for
+  conversions. The exported uniform values point to bundled files. Keep
+  attribution and the sketch's saved notes in that sketch's `credits.txt`.
+- Use the shared selection popup for bulk export. Single exports open the
+  popup with one row and start immediately. Hide the initiate button and
+  keep the close-to-cancel flow available. In bulk, continue past individual
+  failures, report them by sketch, and include the sketches that succeeded.
+- List demos before sketches in the export dialog and bulk gallery. Use
+  `<demo-player>` with the shared kiosk playback implementation and generated
+  `js/demoplayer.js`. Keep each demo's original timeline if dependencies
+  are missing, include the files available, and mark the demo Failed with
+  the error count. Demo credits include its notes, sketch authors, and the
+  combined asset credits. Keep the demo's own player page when the root
+  `index.html` opens a single demo directly.
+
+
 ## Local browser testing
 
 The authentication steps in this section apply only to the local development server backed by the local D1 database. The disposable user must be created in that same local D1 database and must not be created in, or used to authenticate against, a remote testing or production deployment. Keep Wrangler's local persistence directory consistent between database setup and the running Pages backend so they use the same local database.

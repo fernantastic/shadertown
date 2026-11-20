@@ -1084,7 +1084,7 @@
 
 .demo-readiness::before,
 .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
-.export-row-status[data-state="exporting"]::before {
+.export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
     content: "";
     display: inline-block;
     box-sizing: border-box;
@@ -1105,7 +1105,7 @@
 
 .demo-readiness[data-state="loading"]::before,
 .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
-.export-row-status[data-state="exporting"]::before {
+.export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
     background: transparent;
     border: 1px solid var(--accent-color);
     border-inline-end-color: transparent;
@@ -1127,7 +1127,7 @@
 @media (prefers-reduced-motion: reduce) {
     .demo-readiness[data-state="loading"]::before,
     .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
-    .export-row-status[data-state="exporting"]::before {
+    .export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
         animation: none;
     }
 }

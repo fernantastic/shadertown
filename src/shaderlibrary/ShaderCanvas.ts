@@ -7,7 +7,7 @@ import { pointCoordinateSource, pointMarkers, type PointReference } from "./edit
 import {
   getTexturePreviewOverride,
   getTextureUrlRefresh,
-  getAsset,
+  textureColorSpace,
   previewUrl,
   rememberRecentTextureUrl,
   NO_WEBCAM_URL,
@@ -1169,8 +1169,7 @@ export class ShaderCanvas {
     this.webcam.deactivate(uniformName);
     void splatSpriteUrl(key).then(async (url) => {
       if (this._textureSources.get(uniformName) !== key) return;
-      const asset = getAsset(key);
-      const colorSpace = asset?.colorSpace;
+      const colorSpace = textureColorSpace(key);
       const thumbnail = previewUrl(key);
       if (thumbnail !== url) {
         await this.setTexture(uniformName, thumbnail, colorSpace);

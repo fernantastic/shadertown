@@ -4,6 +4,41 @@ const largeDownload = 50_000_000;
 
 export class ExportCancelled extends Error {}
 
+export type ExportAssetProgress = (downloading: boolean) => void;
+
+export async function trackAssetDownload<T>(progress: ExportAssetProgress | undefined, download: () => Promise<T>): Promise<T> {
+  progress?.(true);
+  try {
+    return await download();
+  } finally {
+    progress?.(false);
+  }
+}
+
+export function createMediaPackager(archive: Record<string, string | Uint8Array>, signal: AbortSignal, progress?: ExportAssetProgress) {
+  const media = new Map<string, Promise<{ name: string; bytes: Uint8Array }>>();
+  return async (source: string, audio: boolean, folder: string): Promise<string> => {
+    const kind = audio ? "audio" : "texture";
+    const key = `${kind}:${source}`;
+    let pending = media.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const { bytes, extension } = await trackAssetDownload(progress, () => downloadExportMedia(source, audio, signal));
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+        return { name: `${kind}-${hash}.${extension}`, bytes };
+      })();
+      media.set(key, pending);
+      void pending.catch(() => media.delete(key));
+    }
+    const { name, bytes } = await pending;
+    signal.throwIfAborted();
+    const path = `${folder}/assets/${name}`;
+    archive[path] = bytes;
+    return path;
+  };
+}
+
 function confirmSize(size: number): void {
   if (size > largeDownload && !window.confirm(`The export contains a ${(size / 1_000_000).toFixed(2)} MB download. Continue?`)) {
     throw new ExportCancelled();

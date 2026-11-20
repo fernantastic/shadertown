@@ -34,8 +34,9 @@ const exportedServer=createServer(async(request,response)=>{
     const types={js:'text/javascript',css:'text/css',html:'text/html',json:'application/json',png:'image/png',svg:'image/svg+xml',hdr:'application/octet-stream',gif:'image/gif',webm:'video/webm'};
     response.setHeader('Content-Type',types[file.split('.').at(-1)]??'application/octet-stream');
     const data = await readFile(file);
-    const range = request.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
-    response.setHeader('Accept-Ranges', 'bytes');
+    const supportsRanges = !/\/demo-gallery\/demos\/[^/]+\/assets\/audio-/.test(file.replaceAll('\\','/'));
+    const range = supportsRanges && request.headers.range?.match(/^bytes=(\d+)-(\d*)$/);
+    if (supportsRanges) response.setHeader('Accept-Ranges', 'bytes');
     if (range) {
       const start = Number(range[1]);
       const end = range[2] ? Math.min(Number(range[2]), data.length - 1) : data.length - 1;
@@ -65,6 +66,7 @@ const tweaks = { main: 'chosen', baseline: { aspect: 2, sketch: { Uniforms: { u_
 tweaks.variations.chosen.sketch.Uniforms = { ...tweaks.baseline.sketch.Uniforms, ...tweaks.variations.chosen.sketch.Uniforms };
 const make = (id, title, source = shader, settings = tweaks) => ({ id, title, shader: source, tweaks: settings, owned: true, editable: true, manageable: true, ownerName: 'Export Test', category: '', visibility: 'private', editableBy: 'only_me', purpose: null, room: null, isDraft: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), savedAt: new Date().toISOString(), thumbnailUrl: '', provenance: [] });
 const sketches = [make('export-a', 'Same title'), make('export-b', 'Same title'), make('export-url', 'URL texture', shader, { ...tweaks, baseline: { ...tweaks.baseline, sketch: { Uniforms: { ...tweaks.baseline.sketch.Uniforms, u_tex: `${base}/fixture-url.png` } } } })];
+const demos = [];
 sketches[2].tweaks = structuredClone(sketches[2].tweaks);
 sketches[2].tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-url.png`;
 sketches[2].note = 'First line of shader notes.\nSecond line.';
@@ -81,7 +83,9 @@ await context.route('**/*', async route => {
   let body = {};
   if (url.pathname === '/api/auth/me') body = {user:{username:'export-test',displayName:'Export Test',role:'student',className:'',sectionId:null}};
   else if (url.pathname === '/api/sketches') body = { sketches };
-  else if (failSketchId && url.pathname === `/api/sketches/${failSketchId}`) return route.fulfill({status:503,json:{error:'Sketch unavailable'}});
+  else if (url.pathname === '/api/demos') body = { demos };
+  else if (url.pathname.startsWith('/api/demos/')) body = {demo:demos.find(demo=>demo.id === url.pathname.split('/').at(-1))};
+  else if (url.pathname === '/api/sketches/unavailable' || failSketchId && url.pathname === `/api/sketches/${failSketchId}`) return route.fulfill({status:503,json:{error:'Sketch unavailable'}});
   else if (url.pathname.startsWith('/api/sketches/')) { if (slow) await new Promise(r=>setTimeout(r,300)); body = {sketch:sketches.find(s=>s.id === url.pathname.split('/').at(-1))}; }
   else if (url.pathname === '/api/categories') body = {categories:[]};
   else if (url.pathname === '/api/sections') body = {sections:[]};
@@ -116,7 +120,8 @@ async function bulk(buttonId, name, selectedShader) {
   const initiate = page.locator('#export-initiate');
   await initiate.waitFor();
   if (selectedShader) {
-    const selectAll = page.getByRole('checkbox', {name:'Select all shaders'});
+    const selectAll = page.getByRole('checkbox', {name:'Select all exports'});
+    await page.waitForFunction(()=>document.querySelector('#export-select-all')?.checked);
     await selectAll.uncheck();
     assert(await initiate.isDisabled());
     await page.getByRole('checkbox', {name:`Select ${selectedShader}`,exact:true}).check();
@@ -164,13 +169,14 @@ try {
   assert.equal([...archive.files.keys()].filter(f=>f==='js/player.js').length,1);
   assert(archive.files.has('js/decoders.js'));
   assert(archive.files.has('css/viewer.css'));
-  assert.equal([...archive.files.keys()].filter(f=>f.startsWith('assets/')).length,2);
-  const urlAsset = [...archive.files.keys()].find(f=>/^assets\/texture-[a-f0-9]+\.png$/.test(f));
+  assert.equal([...archive.files.keys()].filter(f=>f.startsWith('assets/')).length,1);
+  const urlAsset = [...archive.files.keys()].find(f=>/^shaders\/URL-texture-export-url\/assets\/texture-[a-f0-9]+\.png$/.test(f));
   assert.deepEqual(archive.files.get(urlAsset),blue);
   const urlFolder = 'shaders/URL-texture-export-url';
   const exportedTweaks = JSON.parse(archive.files.get(`${urlFolder}/tweaks.json`).toString());
-  assert.equal(exportedTweaks.baseline.sketch.Uniforms.u_tex, `../../${urlAsset}`);
-  assert.equal(exportedTweaks.variations.chosen.sketch.Uniforms.u_tex, `../../${urlAsset}`);
+  const localTexture = `./assets/${urlAsset.split('/').at(-1)}`;
+  assert.equal(exportedTweaks.baseline.sketch.Uniforms.u_tex, localTexture);
+  assert.equal(exportedTweaks.variations.chosen.sketch.Uniforms.u_tex, localTexture);
   const metadata = JSON.parse(archive.files.get(`${urlFolder}/export-metadata.json`).toString());
   assert.deepEqual(metadata.originalURLs[urlAsset], [`${base}/fixture-url.png`]);
   assert.equal(metadata.tweakSources[`${urlFolder}/tweaks.json`]['/variations/chosen/sketch/Uniforms/u_tex'], `${base}/fixture-url.png`);
@@ -310,10 +316,13 @@ try {
   const browseExport = sketchSettings.getByRole('button',{name:'Export Shader'});
   const [browseDownload] = await Promise.all([page.waitForEvent('download'), browseExport.click()]);
   const browseSingle = await unpack(await readFile(await browseDownload.path()),'browse-single');
-  assert.equal(await page.locator('#export-popup').isVisible(), false);
+  assert.equal(await page.locator('#export-popup').isVisible(), true);
+  assert.equal(await page.locator('#export-initiate').isVisible(), false);
+  assert.equal(await page.locator('.export-sketch-row').count(), 1);
   assert.match(browseSingle.files.get('index.html').toString(), /<shader-player src="shaders\/URL-texture-export-url\/shader\.frag">/);
   assert(browseSingle.files.has('shaders/URL-texture-export-url/index.html'));
   assert(!browseSingle.files.has('shaders/Same-title-export-a/index.html'));
+  await page.locator('#export-close').click();
   failSketchId = 'export-url';
   await browseExport.click();
   const failure = page.locator('#export-popup');
@@ -321,13 +330,13 @@ try {
   assert.match(await failure.locator('.export-row-detail:visible').innerText(), /Sketch unavailable/);
   await failure.locator('#export-close').click();
   failSketchId = "";
-  await sketchSettings.getByRole('button',{name:'Close',exact:true}).click();
+  await sketchSettings.getByRole('button',{name:'CLOSE',exact:true}).click();
   console.log('Bundled URL texture renders with external requests blocked');
   console.log('browse ZIP, CRCs, original texture paths and bytes, shared assets, duplicate titles, local rendering, sRGB, saved float/int/vector values, aspect and URL textures passed',local);
   await page.locator('#header-signin').click();
   await page.locator('#user-popup[open]').waitFor();
   const userArchive=await bulk('#user-export-all','user');
-  assert.equal([...userArchive.files.keys()].filter(f=>f.startsWith('assets/')).length,2);
+  assert.equal([...userArchive.files.keys()].filter(f=>f.startsWith('assets/')).length,1);
   assert.deepEqual(userArchive.files.get(urlAsset),blue);
   await render(join(userArchive.dir,'shaders/Same-title-export-a/index.html'),[28,28,191,255]);
   assert.match(userArchive.status,/ZIP file ready/);
@@ -365,7 +374,7 @@ try {
   assert(!partial.files.has('shaders/Same-title-export-a/index.html'));
   assert(!partial.files.has('shaders/Same-title-export-b/index.html'));
   assert(partial.files.has('shaders/URL-texture-export-url/index.html'));
-  assert.equal(JSON.parse(partial.files.get('shaders/Inline-image-inline/tweaks.json')).baseline.sketch.Uniforms.u_tex, `../../${urlAsset}`);
+  assert.equal(JSON.parse(partial.files.get('shaders/Inline-image-inline/tweaks.json')).baseline.sketch.Uniforms.u_tex, localTexture);
   await render(join(partial.dir,'shaders/Inline-image-inline/index.html'),[0,0,191,255]);
   sketches.pop();
   failTexture = false;
@@ -382,7 +391,8 @@ try {
   const singleDownload=page.waitForEvent('download');
   await page.locator('#code-export').click();
   const single=await singleDownload;const singlePath=join(output,'single-download.zip');await single.saveAs(singlePath);
-  assert.equal(await page.locator('#export-popup').isVisible(), false);
+  assert.equal(await page.locator('#export-popup').isVisible(), true);
+  assert.equal(await page.locator('#export-initiate').isVisible(), false);
   const singleArchive=await unpack(await readFile(singlePath),'single');
   assert.match(singleArchive.files.get('index.html').toString(), /<shader-player src="shaders\/Same-title-export-a\/shader\.frag">/);
   assert(singleArchive.files.has('shaders/Same-title-export-a/index.html'));
@@ -445,7 +455,7 @@ try {
   sketches.splice(0,sketches.length,audioSketch('audio-a',`data:audio/wav;base64,${audioBytes(4000).toString('base64')}`),audioSketch('audio-b',externalAudio));
   await page.goto(`${base}/browse?list=my`);
   const audioArchive=await bulk('#library-export-all','audio-gallery');
-  const audioAssets=[...audioArchive.files.keys()].filter(file=>/^assets\/audio-/.test(file));
+  const audioAssets=[...audioArchive.files.keys()].filter(file=>/^shaders\/[^/]+\/assets\/audio-/.test(file));
   assert.equal(audioAssets.length,2);
   assert(audioAssets.some(file=>audioArchive.files.get(file).equals(audioBytes(4000))));assert(audioAssets.some(file=>audioArchive.files.get(file).equals(audioBytes(20000))));
   for(const id of ['audio-a','audio-b']){
@@ -454,5 +464,31 @@ try {
     await render(join(audioArchive.dir,`shaders/${id}-${id}/index.html`),[255,128,55,255]);
   }
   console.log('gallery audio exports preserve settings, package distinct same-uniform files without collisions and render AudioHelper with textures offline');
+  const demoSketch = make('demo-shader', 'Demo shader', 'void main(){fragColor=vec4(1.,0.,0.,1.);}', {baseline:{}});
+  sketches.splice(0, sketches.length, demoSketch);
+  const items = [{id:'one',sketchId:demoSketch.id,duration:20},{id:'missing',sketchId:'unavailable',duration:2}];
+  const soundtrack = {source:`data:audio/wav;base64,${audioBytes(4000).toString('base64')}`,volume:0.4,bpm:120,bpm_samples_delay:0,sourceOffset:0.45,loop:true};
+  demos.push({...make('demo-export','Demo export'),className:'',sectionId:null,sectionName:null,note:'Demo notes',defaultDuration:4,audio:soundtrack,items});
+  await page.goto(`${base}/browse?list=my`);
+  const demoArchive = await bulk('#library-export-all','demo-gallery');
+  const demoFolder = 'demos/Demo-export-demo-export';
+  assert.match(demoArchive.status,/1 error/);
+  assert.match(demoArchive.errors,/unavailable/);
+  assert(demoArchive.files.has('js/demoplayer.js'));
+  assert(demoArchive.files.has(`${demoFolder}/shaders/Demo-shader-demo-shader/index.html`));
+  assert(demoArchive.files.has('shaders/Demo-shader-demo-shader/index.html'));
+  assert.deepEqual(JSON.parse(demoArchive.files.get(`${demoFolder}/demo.json`)).demo.items,items);
+  assert.match(demoArchive.files.get(`${demoFolder}/credits.txt`).toString(),/Demo notes[\s\S]*Demo shader by Export Test/);
+  assert.match(demoArchive.files.get('index.html').toString(),/<h2>Demos<\/h2>[\s\S]*<h2>Sketches<\/h2>/);
+  const demoPage = await context.newPage();
+  const soundtrackFallback = demoPage.waitForResponse(response=>response.url().includes('/assets/audio-') && response.request().headers().range === 'bytes=0-0');
+  await demoPage.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
+  await demoPage.goto(exportedUrl(join(demoArchive.dir,demoFolder,'index.html')));
+  await demoPage.locator('#canvas').waitFor();
+  await demoPage.mouse.click(25,25);
+  assert.equal((await soundtrackFallback).status(), 200);
+  await demoPage.waitForFunction(()=>document.body.classList.contains('kiosk') && document.querySelector('#timecontrols-time')?.textContent.endsWith('0:22'));
+  await demoPage.waitForFunction(()=>Number(document.querySelector('#timecontrols-seek')?.value)>0.15);
+  await demoPage.close();
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); server?.close();exportedServer.close(); }

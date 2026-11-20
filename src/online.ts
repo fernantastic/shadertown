@@ -453,13 +453,13 @@ export interface DemoRecord {
   thumbnailUrl: string;
 }
 
-export async function listDemos(): Promise<DemoRecord[]> {
-  return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos"))).demos;
+export async function listDemos(options?: RequestInit): Promise<DemoRecord[]> {
+  return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos", options))).demos;
 }
 
-export async function loadDemo(id: string, token?: string | null, revisionId?: string | null): Promise<DemoRecord> {
+export async function loadDemo(id: string, token?: string | null, revisionId?: string | null, options?: RequestInit): Promise<DemoRecord> {
   const path = token ? `/api/public-demos/${encodeURIComponent(token)}` : `/api/demos/${encodeURIComponent(id)}${revisionId ? `?revision=${encodeURIComponent(revisionId)}` : ""}`;
-  return (await responseJson<{ demo: DemoRecord }>(await fetch(path))).demo;
+  return (await responseJson<{ demo: DemoRecord }>(await fetch(path, options))).demo;
 }
 
 export async function loadDemoSketch(token: string, id: string): Promise<SketchPackage> {
