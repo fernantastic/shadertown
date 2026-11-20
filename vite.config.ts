@@ -1,7 +1,9 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { defineConfig } from "vite";
-import { build as bundleExportRuntime } from "esbuild";
+import { build as bundleExportRuntime, transform } from "esbuild";
+import ts from "typescript";
 
 // The plugin owns everything the shader library needs: discovering the
 // sketches under src/projects, the dev-server endpoints the tweaks panel
@@ -26,6 +28,40 @@ import { build as bundleExportRuntime } from "esbuild";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const localLib = path.resolve(here, "src/shaderlibrary");
 const apiTarget = process.env.DEV_API_TARGET ?? "http://127.0.0.1:8788";
+const exportPlayerHelpers = {
+  "exportGif.ts": ["createExportGif"],
+  "exportPanel.ts": ["createExportPanel"],
+  "exportPlayback.ts": ["createExportPlayback"],
+  "shaderlibrary/Interaction.ts": ["KEY_CODES", "createInteraction"],
+  "shaderlibrary/masterVolume.ts": ["configureMasterVolume"],
+  "shaderlibrary/sketchSettings.ts": ["normalizeSketchPlayback", "sketchPlaybackFade"],
+  "shaderlibrary/timeControls.ts": ["setupKioskIdle", "configureTimeControls"],
+  "shaderlibrary/utils/audioTextures.ts": ["createAudioRuntime"],
+  "shaderlibrary/utils/audioWindow.ts": ["createAudioWindow"],
+  "shaderlibrary/utils/sketchFraming.ts": ["sketchFrameSize"],
+};
+
+async function exportPlayerSource(watch: (file: string) => void): Promise<string> {
+  const helpers = await Promise.all(Object.entries(exportPlayerHelpers).map(async ([filename, names]) => {
+    const file = path.join(here, "src", filename);
+    watch(file);
+    const source = ts.createSourceFile(file, await readFile(file, "utf8"), ts.ScriptTarget.Latest);
+    const wanted = new Set(names);
+    const declarations: string[] = [];
+    for (const statement of source.statements) {
+      const name = ts.isFunctionDeclaration(statement) ? statement.name?.getText(source)
+        : ts.isVariableStatement(statement) ? statement.declarationList.declarations[0]?.name.getText(source)
+        : undefined;
+      if (name && wanted.delete(name)) declarations.push(statement.getText(source).replace(/^export\s+/, ""));
+    }
+    if (wanted.size) throw new Error(`Missing standalone player helpers in ${filename}: ${[...wanted].join(", ")}`);
+    return declarations.join("\n\n");
+  }));
+  const player = path.join(here, "src/exportPlayer.js");
+  watch(player);
+  const source = [await readFile(player, "utf8"), ...helpers].join("\n\n");
+  return (await transform(source, { loader: "ts", target: "es2023" })).code.replace(/\/\* @__PURE__ \*\/ /g, "");
+}
 
 // A static import would resolve through node_modules before any of the above
 // could run, so the plugin is pulled in dynamically to honour the same choice.
@@ -56,9 +92,12 @@ const localAliases = [
 export default defineConfig({
   // Texture URLs come from the repository manifests and their external R2 base URL.
   plugins: [shaderLibrary(), {
-    name: "standalone-media-decoders",
-    resolveId(id) { if (id === "virtual:export-gif-decoder" || id === "virtual:export-audio-reader" || id === "virtual:audio-decoder-worker") return `\0${id}`; },
+    name: "standalone-player",
+    resolveId(id) { if (id === "virtual:export-player" || id === "virtual:export-gif-decoder" || id === "virtual:export-audio-reader" || id === "virtual:audio-decoder-worker") return `\0${id}`; },
     async load(id) {
+      if (id === "\0virtual:export-player") {
+        return `export default ${JSON.stringify(await exportPlayerSource(file => this.addWatchFile(file)))};`;
+      }
       if (id !== "\0virtual:export-gif-decoder" && id !== "\0virtual:export-audio-reader" && id !== "\0virtual:audio-decoder-worker") return;
       const workerPath = path.join(here, "src/shaderlibrary/utils/audioDecodeWorker.ts");
       this.addWatchFile(workerPath);

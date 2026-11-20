@@ -14,7 +14,7 @@ export interface AudioSettings {
   loop: boolean;
 }
 
-export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFailure: (uniformName: string, url?: string) => void, Reader: typeof AudioReader, rememberMaster = false) {
+export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFailure: (uniformName: string, url?: string) => void, Reader: typeof AudioReader, rememberMaster = false, rememberSource?: (url: string) => void) {
   function audioSettings(value: unknown): AudioSettings {
     const data = value && typeof value === "object" ? value as Partial<AudioSettings> : {};
     return {
@@ -628,7 +628,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.analysisOpen = null;
           if (!this.disposed) {
             this.metadataReady = true;
-            if (rememberMaster && !this.settings.libraryItem) recentAudioUrls.remember(this.key);
+            if (!this.settings.libraryItem) rememberSource?.(this.key);
           }
         }
       } catch (error) {
@@ -972,6 +972,6 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
   return { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, audioVolume, setAudioVolume, masterChanges, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources };
 }
 
-const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader, true);
+const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader, true, url => recentAudioUrls.remember(url));
 export const { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, audioVolume, setAudioVolume, masterChanges, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources } = runtime;
 export type AudioTextureSource = InstanceType<typeof runtime.AudioTextureSource>;

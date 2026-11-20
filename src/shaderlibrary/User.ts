@@ -1,7 +1,7 @@
 import { guardExportNavigation } from "./exportNavigation";
 import { showExportResult } from "./exportStatus";
 import * as Online from "../online";
-import { galleryExportHtml, createSketchExporter } from "../exportHtml";
+import { galleryExportHtml, createSketchExporter, packageSketchThumbnail } from "../exportHtml";
 import { ExportCancelled } from "../exportMedia";
 import { makeZip } from "../zip";
 import { readUserSettings, writeUserSettings } from "./downsampling";
@@ -55,12 +55,9 @@ async function prepareExport(onProgress: (completed: number, total: number, crea
   for (const sketch of sketches) {
     const pack = await Online.loadSketch(sketch.id);
     const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}`;
-    gallery.push({ title: sketch.title, folder, thumbnail: !!sketch.thumbnailUrl });
-    await addSketch(sketch.title, pack.shader, pack.tweaks, `${folder}/`, null, pack.ownerName);
-    if (sketch.thumbnailUrl) {
-      const response = await fetch(sketch.thumbnailUrl);
-      if (response.ok) archive[`${folder}/thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
-    }
+    await addSketch(sketch.title, pack.shader, pack.tweaks, `${folder}/`, null, pack.ownerName, pack.note);
+    const thumbnail = await packageSketchThumbnail(archive, sketch.thumbnailUrl, `${folder}/`);
+    gallery.push({ title: sketch.title, folder, thumbnail });
     onProgress(++completed, sketches.length);
   }
   onProgress(completed, sketches.length, true);

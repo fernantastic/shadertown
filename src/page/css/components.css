@@ -2354,6 +2354,9 @@ button.icon-card:focus-visible {
   #viewer-panel input { background:var(--viewer-control); color:var(--viewer-text); border:0; border-radius:var(--viewer-radius); height:var(--viewer-row); padding:var(--viewer-padding); font:inherit; }
   #viewer-panel input[type=number] { font-family:var(--viewer-mono); appearance:textfield; }
   #viewer-panel input::-webkit-inner-spin-button { appearance:none; }
+  .export-gallery { background:var(--surface-color); color:var(--bright-color); font:var(--font-size-main) system-ui, sans-serif; }
+  .export-gallery a { color:inherit; text-decoration:none; background:var(--panel-color); }
+  .export-gallery a > div { background:var(--page-background); }
 }
 
 .monaco-editor .code-folding-hidden {
@@ -2604,6 +2607,11 @@ input[type="range"],
     background: transparent;
     color: var(--text-color, var(--viewer-text));
     cursor: pointer;
+}
+
+.export-viewer #timecontrols-panel {
+    --viewer-control: var(--panel-color);
+    --viewer-text: var(--text-color);
 }
 
 .demo-keyframe-selection {
@@ -3277,6 +3285,7 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     margin: 0;
     padding: 0;
     border: 0;
+    overflow: clip;
     background: transparent;
     width: var(--header-height, var(--viewer-row));
     height: calc(var(--header-height, var(--viewer-row)) * 4);

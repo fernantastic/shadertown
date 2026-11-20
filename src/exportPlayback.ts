@@ -1,5 +1,5 @@
-export function createExportPlayback(config: any, dependencies: any, gl: WebGL2RenderingContext, uniform: (name: string, value: any) => void) {
-  const { audioRuntime, setupTimeControls, normalizeSketchPlayback, sketchPlaybackFade, usesCombinedAudio } = dependencies;
+export function createExportPlayback(config: any, dependencies: any, gl: WebGL2RenderingContext, uniform: (name: string, value: any) => void, host: HTMLElement) {
+  const { audioRuntime, setupTimeControls, setupMasterVolume, setupKioskIdle, normalizeSketchPlayback, sketchPlaybackFade, usesCombinedAudio } = dependencies;
   const settings = normalizeSketchPlayback(config.playback ?? { duration: config.duration });
   const transport = new audioRuntime.AudioTransport();
   let time = 0;
@@ -21,7 +21,10 @@ export function createExportPlayback(config: any, dependencies: any, gl: WebGL2R
   }
   const combined = combinedTexture ? { name: "u_audio_all", texture: combinedTexture, unit: combinedUnit } : null;
   let sync = () => {};
-  const fullscreen = () => !!document.fullscreenElement;
+  const viewport = host.querySelector<HTMLElement>("#viewport-column")!;
+  const fullscreen = () => document.fullscreenElement === viewport;
+  setupKioskIdle();
+  setupMasterVolume(host.querySelector<HTMLButtonElement>("#timecontrols-mute")!, audioRuntime);
   const seek = (value: number) => {
     time = Math.max(0, Math.min(settings.duration, value));
     start = performance.now() - time * 1000;
@@ -50,7 +53,6 @@ export function createExportPlayback(config: any, dependencies: any, gl: WebGL2R
     return item;
   };
   sync = setupTimeControls({
-    icons: false,
     audioKey: () => config.audioCount ? "audio" : null,
     time: () => time,
     duration: () => settings.duration,
@@ -69,13 +71,11 @@ export function createExportPlayback(config: any, dependencies: any, gl: WebGL2R
     },
     fullscreen,
     toggleFullscreen: () => {
-      const result = fullscreen() ? document.exitFullscreen() : document.getElementById("canvas")!.requestFullscreen();
+      const result = fullscreen() ? document.exitFullscreen() : viewport.requestFullscreen();
       void result.catch(() => {});
     },
-    canFullscreen: () => typeof document.getElementById("canvas")!.requestFullscreen === "function",
-    muted: audioRuntime.audioMuted,
-    toggleMuted: () => { audioRuntime.setAudioMuted(!audioRuntime.audioMuted()); sync(); },
-  });
+    canFullscreen: () => typeof viewport.requestFullscreen === "function" && document.fullscreenEnabled,
+  }, audioRuntime.resumeAudioSources, host);
   sync();
   window.addEventListener("pagehide", () => { for (const item of audio.values()) item.source.dispose(); }, { once: true });
   return {

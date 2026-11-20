@@ -6,7 +6,7 @@ import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import { makeZip } from "../zip";
-import { galleryExportHtml, createSketchExporter } from "../exportHtml";
+import { galleryExportHtml, createSketchExporter, packageSketchThumbnail } from "../exportHtml";
 import { ExportCancelled } from "../exportMedia";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
@@ -209,7 +209,8 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
       const pack = await Online.loadSketch(sketch.id);
       const archive: Record<string, string | Uint8Array> = {};
       const warnings: string[] = [];
-      await createSketchExporter(archive, false, warning => warnings.push(warning))(sketch.title, pack.shader, pack.tweaks, "", null, pack.ownerName);
+      await createSketchExporter(archive, false, warning => warnings.push(warning))(sketch.title, pack.shader, pack.tweaks, "", null, pack.ownerName, pack.note);
+      await packageSketchThumbnail(archive, sketch.thumbnailUrl);
       const url = URL.createObjectURL(makeZip(archive));
       const link = document.createElement("a");
       link.href = url;
@@ -653,12 +654,9 @@ async function prepareExport(onProgress: (completed: number, total: number, crea
   for (const sketch of sketches) {
     const pack = await Online.loadSketch(sketch.id);
     const folder = `${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}/`;
-    gallery.push({ title: sketch.title, folder: folder.slice(0, -1), thumbnail: !!sketch.thumbnailUrl });
-    await addSketch(sketch.title, pack.shader, pack.tweaks, folder, null, pack.ownerName);
-    if (sketch.thumbnailUrl) {
-      const response = await fetch(sketch.thumbnailUrl);
-      if (response.ok) archive[`${folder}thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
-    }
+    await addSketch(sketch.title, pack.shader, pack.tweaks, folder, null, pack.ownerName, pack.note);
+    const thumbnail = await packageSketchThumbnail(archive, sketch.thumbnailUrl, folder);
+    gallery.push({ title: sketch.title, folder: folder.slice(0, -1), thumbnail });
     onProgress(++completed, sketches.length);
   }
   onProgress(completed, sketches.length, true);

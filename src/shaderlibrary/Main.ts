@@ -9,7 +9,7 @@ import "../page/css/style.css";
 import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
 import { setupMasterVolume } from "./masterVolume";
-import { setupTimeControls } from "./timeControls";
+import { setupKioskIdle, setupTimeControls } from "./timeControls";
 import { audioMuted, audioSettings, audioVolume } from "./utils/audioTextures";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
@@ -60,7 +60,7 @@ import defaultTweaks from "./assets/default/tweaks.json";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
 import { makeZip } from "../zip";
-import { createSketchExporter } from "../exportHtml";
+import { createSketchExporter, packageSketchThumbnail } from "../exportHtml";
 import { ExportCancelled } from "../exportMedia";
 import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
 import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
@@ -1337,12 +1337,8 @@ async function exportActiveSketch(): Promise<void> {
     }
     const archive: Record<string, string | Uint8Array> = {};
     const warnings: string[] = [];
-    await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect, runtimeSketch?.ownerName ?? "Unknown");
-    const thumbnail = await thumbnailUrlFor(activeExperimentId);
-    if (thumbnail) {
-      const response = await fetch(thumbnail);
-      if (response.ok) archive["thumbnail.jpg"] = new Uint8Array(await response.arrayBuffer());
-    }
+    await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect, runtimeSketch?.ownerName ?? "Unknown", runtimeSketch?.note);
+    await packageSketchThumbnail(archive, await thumbnailUrlFor(activeExperimentId));
     const blob = makeZip(archive);
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
@@ -2594,19 +2590,6 @@ function onFullscreenChange(): void {
   shaderCanvas.resize();
 }
 
-function setupKioskGui(): void {
-  if (!Debug.isKiosk()) return;
-  let idleTimer = 0;
-  const show = () => {
-    document.body.classList.remove("kiosk-idle");
-    window.clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(() => document.body.classList.add("kiosk-idle"), 2000);
-  };
-  window.addEventListener("pointermove", show);
-  window.addEventListener("pointerleave", () => document.body.classList.add("kiosk-idle"));
-  show();
-}
-
 /**
  * Collapse the editing panels so the canvas has the viewport to itself.
  *
@@ -3170,7 +3153,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
     fullscreen: isFullscreen,
     toggleFullscreen: () => { void toggleFullscreen(); },
-    muted: audioMuted,
     canFullscreen: canGoNativeFullscreen,
   });
   syncTimeControls();
@@ -3720,7 +3702,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   });
   menuFullscreenSquare.addEventListener("click", () => void toggleFullscreen());
   document.getElementById("kiosk-fullscreen")?.addEventListener("click", () => void toggleFullscreen());
-  setupKioskGui();
+  if (Debug.isKiosk()) setupKioskIdle();
   menuTimeline.addEventListener("click", () => {
     setMenuOpen(false);
     setTimelineCollapsed(!isTimelineCollapsed());
