@@ -1083,7 +1083,8 @@
 }
 
 .demo-readiness::before,
-.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+.export-row-status[data-state="exporting"]::before {
     content: "";
     display: inline-block;
     box-sizing: border-box;
@@ -1103,7 +1104,8 @@
 }
 
 .demo-readiness[data-state="loading"]::before,
-.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+.export-row-status[data-state="exporting"]::before {
     background: transparent;
     border: 1px solid var(--accent-color);
     border-inline-end-color: transparent;
@@ -1124,7 +1126,8 @@
 
 @media (prefers-reduced-motion: reduce) {
     .demo-readiness[data-state="loading"]::before,
-    .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+    .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+    .export-row-status[data-state="exporting"]::before {
         animation: none;
     }
 }
@@ -1912,6 +1915,80 @@
 
 .user-popup-content {
     overflow: auto;
+}
+
+#export-initiate {
+    font-size: var(--font-size-large);
+    padding: var(--component-padding) var(--page-padding);
+}
+
+#export-error,
+.export-row-detail[data-severity="error"] td {
+    color: var(--error-color);
+    background: var(--error-background);
+    padding: var(--control-padding);
+    overflow-wrap: anywhere;
+}
+
+.export-row-detail[data-severity="warning"] td {
+    color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+}
+
+.export-table-scroll {
+    border: 1px solid var(--border-color);
+}
+
+.export-table :is(th, td) {
+    padding: var(--control-padding);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.export-table th {
+    background: var(--panel-color);
+}
+
+.export-table td {
+    overflow-wrap: anywhere;
+}
+
+.export-sketch-row:has(input:enabled) {
+    cursor: pointer;
+}
+
+.export-sketch-row:has(input:checked) {
+    background-color: color-mix(in srgb, var(--success-color) 12%, transparent);
+}
+
+.export-sketch-row:hover:has(input:enabled) {
+    background-color: var(--surface-color);
+}
+
+.export-sketch-row:hover:has(input:checked:enabled) {
+    background-color: color-mix(in srgb, var(--success-color) 22%, transparent);
+}
+
+.export-row-detail ul {
+    margin: var(--control-padding);
+    padding: 0;
+    list-style: none;
+}
+
+.export-row-status {
+    white-space: nowrap;
+}
+
+.export-row-status[data-state="done"] .icon-label {
+    color: var(--success-color);
+}
+
+.export-row-status[data-state="warning"] {
+    color: var(--accent-color);
+    white-space: normal;
+}
+
+.export-row-status[data-state="failed"] .icon-label {
+    color: var(--error-color);
 }
 
 .library-card img,

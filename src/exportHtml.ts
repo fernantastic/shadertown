@@ -31,6 +31,7 @@ for (const [path, content] of Object.entries(includeSources)) {
 }
 
 const externalMediaUrl = /^(https?:|\/\/)/i;
+const inlineMediaUrl = /^(data:|blob:)/i;
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -142,7 +143,7 @@ function sketchExportHtml(title: string, shaderPath: string, sharedPrefix: strin
 `;
 }
 
-export function createSketchExporter(archive: Archive, liveValues = false, onWarning?: (warning: string) => void) {
+export function createSketchExporter(archive: Archive, liveValues = false, onWarning?: (warning: string) => void, signal?: AbortSignal) {
   const warnings: string[] = [];
   const assets = new Map<string, Promise<{ url: string; colorSpace?: string; hdr?: boolean }>>();
   const media = new Map<string, Promise<string>>();
@@ -151,7 +152,7 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
     let asset = media.get(key);
     if (!asset) {
       asset = (async () => {
-        const { bytes, extension } = await downloadExportMedia(source, audio);
+        const { bytes, extension } = await downloadExportMedia(source, audio, signal);
         const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
         const hash = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
         const path = `assets/${audio ? "audio" : "texture"}-${hash}.${extension}`;
@@ -159,6 +160,7 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
         return path;
       })();
       media.set(key, asset);
+      void asset.catch(() => media.delete(key));
     }
     return asset;
   }
@@ -174,19 +176,18 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
   let viewerIconsReady: Promise<void[]> | undefined;
   archive["README.txt"] = "Serve this folder with a local web server, for example: python -m http.server 8000\nThen open http://localhost:8000 in your browser.\n";
   return async (title: string, shader: string, tweaks: unknown, folder = "", aspect: number | null = null, creator = "Unknown", note = ""): Promise<void> => {
+    signal?.throwIfAborted();
     await (viewerIconsReady ??= Promise.all([...iconPaths].map(async path => {
-      const response = await fetch(path);
+      const response = await fetch(path, { signal });
       if (!response.ok) throw new Error(`Unable to export playback icon: ${path}`);
       archive[`css/${decodeURIComponent(path.slice(1))}`] = new Uint8Array(await response.arrayBuffer());
-    })));
+    })).catch(cause => {
+      viewerIconsReady = undefined;
+      throw cause;
+    }));
     await loadDepotTextures();
+    signal?.throwIfAborted();
     const payload = liveValues ? { ...(tweaks as TweaksFile), main: "" } : tweaks as TweaksFile;
-    if (payload.baseline?.twoPass || payload.baseline?.frameFeedback) {
-      const warning = `${title}: standalone export does not support second-pass or previous-frame feedback yet. The sketch is included, but may look different.`;
-      warnings.push(warning);
-      archive["export-warnings.txt"] = warnings.join("\n");
-      onWarning?.(warning);
-    }
     const parser = new UniformParser(expandIncludes(shader));
     const saved = savedUniforms(parser, payload);
     const uniforms = parser.textures;
@@ -208,7 +209,7 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
       if (texture.name.startsWith("u_audio_")) {
         const audio = audioSettings(saved[texture.name]);
         const external = externalMediaUrl.test(audio.source);
-        if (external || /^(data:|blob:)/i.test(audio.source)) {
+        if (external || inlineMediaUrl.test(audio.source)) {
           audio.source = await packageSketchMedia(audio.source, true);
         }
         if (external) usedAssets.add(audio.source);
@@ -216,7 +217,7 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
         continue;
       }
       const key = saved[texture.name] as string;
-      if (externalMediaUrl.test(key)) {
+      if (externalMediaUrl.test(key) || inlineMediaUrl.test(key)) {
         textures[texture.name] = { url: await packageSketchMedia(key, false) };
         usedAssets.add(textures[texture.name].url);
       } else {
@@ -224,17 +225,18 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
         let asset = assets.get(key);
         if (!asset) {
           asset = (async () => {
-            const url = await resolvePrecise(key);
-            if (!url) throw new Error(`Unable to resolve texture ${key}`);
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(`Unable to export texture ${key}: ${response.status}`);
             const parts = key.replace(/\\/g, "/").split("/");
             if (parts.some(part => !part || part === "." || part === "..") || /^[a-z]+:/i.test(key)) throw new Error(`Invalid library texture path: ${key}`);
+            const url = await resolvePrecise(key);
+            if (!url) throw new Error(`Unable to resolve texture ${key}`);
+            const response = await fetch(url, { signal });
+            if (!response.ok) throw new Error(`Unable to export texture ${key}: ${response.status}`);
             const path = `assets/${parts.join("/")}`;
             archive[path] = new Uint8Array(await response.arrayBuffer());
             return { url: path, colorSpace: getAsset(key)?.colorSpace ?? "data", hdr: /\.hdr(?:[?#]|$)/i.test(url) };
           })();
           assets.set(key, asset);
+          void asset.catch(() => assets.delete(key));
         }
         const entry = await asset;
         textures[texture.name] = { ...entry, url: assetPrefix + entry.url.split("/").map(encodeURIComponent).join("/") };
@@ -284,9 +286,9 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
         }
         const settings = isAudio && value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
         const source = settings ? settings.source : value;
-        if (typeof source !== "string" || !externalMediaUrl.test(source)) continue;
+        if (typeof source !== "string" || !(externalMediaUrl.test(source) || inlineMediaUrl.test(source))) continue;
         const local = await packageSketchMedia(source, isAudio);
-        conversions[settings ? `${valuePointer}/source` : valuePointer] = source;
+        if (externalMediaUrl.test(source)) conversions[settings ? `${valuePointer}/source` : valuePointer] = source;
         if (settings) settings.source = local;
         else values[key] = local;
       }
@@ -295,14 +297,13 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
     for (const [name, variation] of Object.entries(exportedTweaks.variations ?? {})) {
       await rewriteSources(variation.sketch ?? {}, `/variations/${pointerPart(name)}/sketch`);
     }
+    signal?.throwIfAborted();
     if (Object.keys(originalURLs).length) {
       const tweakSources = Object.keys(conversions).length ? { [tweaksPath]: conversions } : {};
       archive[`${shaderFolder}export-metadata.json`] = JSON.stringify({ originalURLs, tweakSources }, null, 2);
     }
     const shaderPath = `${shaderFolder}shader.frag`;
     archive[shaderPath] = shader;
-    playerSettings[shaderPath] = config;
-    writePlayer();
     archive[tweaksPath] = JSON.stringify(exportedTweaks, null, 2);
     archive[`${folder}index.html`] = sketchExportHtml(title, folder ? "shader.frag" : "shader/shader.frag", folder ? "../" : "");
     const credits = [`Sketch: ${title}`, `Created by: ${creator}`];
@@ -326,13 +327,26 @@ export function createSketchExporter(archive: Archive, liveValues = false, onWar
       credits.push("  Files:", ...files.map(file => `  - ${file}`));
     }
     archive[`${shaderFolder}credits.txt`] = `${credits.join("\n")}\n`;
+    playerSettings[shaderPath] = config;
+    writePlayer();
+    if (payload.baseline?.twoPass || payload.baseline?.frameFeedback) {
+      const warning = `${title}: standalone export does not support second-pass or previous-frame feedback yet. The sketch is included, but may look different.`;
+      warnings.push(warning);
+      archive["export-warnings.txt"] = warnings.join("\n");
+      onWarning?.(warning);
+    }
   };
 }
 
-export async function packageSketchThumbnail(archive: Archive, url: string | null | undefined, folder = ""): Promise<boolean> {
+export async function packageSketchThumbnail(archive: Archive, url: string | null | undefined, folder = "", signal?: AbortSignal): Promise<boolean> {
   if (!url) return false;
-  const response = await fetch(url).catch(() => undefined);
-  if (!response?.ok) return false;
+  const response = await fetch(url, { signal }).catch(cause => {
+    if (signal) throw cause;
+  });
+  if (!response?.ok) {
+    if (signal) throw new Error(`Unable to export thumbnail: ${response?.status}`);
+    return false;
+  }
   archive[`${folder || "shader/"}thumbnail.jpg`] = new Uint8Array(await response.arrayBuffer());
   return true;
 }

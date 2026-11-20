@@ -151,9 +151,9 @@ export async function updateProfile(displayName: string): Promise<OnlineUser> {
   return (await responseJson<{ user: OnlineUser }>(response)).user;
 }
 
-export async function listSketches(list: SketchList): Promise<SketchSummary[]> {
+export async function listSketches(list: SketchList, options?: RequestInit): Promise<SketchSummary[]> {
   if (list === "rooms") return listRooms();
-  const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`);
+  const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`, options);
   return (await responseJson<{ sketches: SketchSummary[] }>(response)).sketches;
 }
 

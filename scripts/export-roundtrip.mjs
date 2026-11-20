@@ -50,6 +50,7 @@ try {
   await page.goto(`${baseUrl}/browse?list=my`, { waitUntil: "networkidle" });
   await page.waitForSelector("#library-header:not([hidden])");
   await page.getByRole("button", { name: /export all/i }).click();
+  await page.getByRole("button", { name: "Initiate Export" }).click();
   const download = await downloadPromise;
   const zipPath = join(temp, "export.zip");
   await download.saveAs(zipPath);

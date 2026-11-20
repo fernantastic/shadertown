@@ -10,7 +10,7 @@ function confirmSize(size: number): void {
   }
 }
 
-export async function downloadExportMedia(source: string, audio: boolean): Promise<{ bytes: Uint8Array; extension: string }> {
+export async function downloadExportMedia(source: string, audio: boolean, signal?: AbortSignal): Promise<{ bytes: Uint8Array; extension: string }> {
   const original = new URL(source, location.href);
   const url = new URL(audio ? audioSourceUrl(source) : source, location.href);
   const remote = /^https?:$/.test(original.protocol) && original.origin !== location.origin;
@@ -19,10 +19,12 @@ export async function downloadExportMedia(source: string, audio: boolean): Promi
   cacheKey.searchParams.set("url", url.href);
   cacheKey.searchParams.set("kind", audio ? "audio" : "texture");
   const cached = await cache?.match(cacheKey).catch(() => undefined);
-  let response = cached ?? await fetch(url, { credentials: "same-origin" }).catch(() => undefined);
+  signal?.throwIfAborted();
+  let response = cached ?? await fetch(url, { credentials: "same-origin", signal }).catch(() => undefined);
+  signal?.throwIfAborted();
   if (remote && url.origin !== location.origin && (response?.status !== 200 || response.headers.get("content-type")?.startsWith("text/html"))) {
     await response?.body?.cancel();
-    response = await fetch(audio ? demoAudioSourceUrl(source) : `/api/texture-source?export=1&url=${encodeURIComponent(url.href)}`);
+    response = await fetch(audio ? demoAudioSourceUrl(source) : `/api/texture-source?export=1&url=${encodeURIComponent(url.href)}`, { signal });
   }
   if (response?.status !== 200 || response.headers.get("content-type")?.startsWith("text/html")) {
     await response?.body?.cancel();
@@ -42,6 +44,7 @@ export async function downloadExportMedia(source: string, audio: boolean): Promi
     }
   }
   const buffer = await response.arrayBuffer();
+  signal?.throwIfAborted();
   if (!confirmed) confirmSize(buffer.byteLength);
 
   const type = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";

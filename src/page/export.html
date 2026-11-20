@@ -1,0 +1,26 @@
+<dialog id="export-popup" class="popup user-popup" aria-labelledby="export-title">
+  <div class="popup-header">
+    <h2 id="export-title">Export</h2>
+    <div class="popup-header-actions">
+      <button id="export-close" type="button"><span class="icon-label" data-icon="symbol cross delete remove multiply"></span>CLOSE</button>
+    </div>
+  </div>
+  <div class="user-popup-content">
+    <button id="export-initiate" class="button-accent" type="button" disabled>Initiate Export</button>
+    <progress id="export-progress" aria-label="Shader export progress" aria-describedby="export-status" hidden></progress>
+    <p id="export-status" role="status" hidden></p>
+    <p id="export-error" role="alert" hidden></p>
+    <div class="export-table-scroll">
+      <table class="export-table" aria-label="Shaders to export">
+        <thead>
+          <tr>
+            <th scope="col"><input id="export-select-all" type="checkbox" aria-label="Select all shaders" disabled></th>
+            <th scope="col" colspan="2">Shader</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody id="export-shaders"></tbody>
+      </table>
+    </div>
+  </div>
+</dialog>

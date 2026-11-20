@@ -1861,8 +1861,59 @@ main {
     gap: 1rem;
 }
 
-#user-export-progress {
+#export-popup {
+    width: min(44rem, calc(100% - 2 * var(--page-padding)));
+    height: calc(100% - 2 * var(--page-padding));
+    max-height: calc(100% - 2 * var(--page-padding));
+}
+
+#export-popup[open],
+#export-popup .user-popup-content {
+    display: flex;
+    flex-direction: column;
+}
+
+#export-popup .user-popup-content {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+#export-initiate {
+    display: grid;
+    place-items: center;
+    align-self: center;
+    flex: none;
+    margin-block: var(--page-padding);
+}
+
+#export-progress {
     width: 100%;
+}
+
+.export-table-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.export-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.export-table th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    text-align: start;
+}
+
+.export-table img {
+    display: block;
+    width: var(--header-height);
+    height: var(--header-height);
+    object-fit: cover;
 }
 
 #user-status {

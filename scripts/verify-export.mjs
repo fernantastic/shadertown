@@ -107,17 +107,29 @@ async function unpack(bytes, name) {
   await writeFile(join(output,`${name}.zip`),bytes);
   return {files,dir};
 }
-async function bulk(buttonId, name) {
+async function bulk(buttonId, name, selectedShader) {
   slow = true;
-  const download = page.waitForEvent('download');
   await page.locator(buttonId).click();
-  assert.equal(await page.locator(buttonId).isDisabled(),true);
-  assert.match(await page.locator(buttonId).innerText(),/Preparing ZIP/);
+  const initiate = page.locator('#export-initiate');
+  await initiate.waitFor();
+  if (selectedShader) {
+    const selectAll = page.getByRole('checkbox', {name:'Select all shaders'});
+    await selectAll.uncheck();
+    assert(await initiate.isDisabled());
+    await page.getByRole('checkbox', {name:`Select ${selectedShader}`,exact:true}).check();
+    assert(await selectAll.evaluate(checkbox=>checkbox.indeterminate));
+  }
+  const download = page.waitForEvent('download');
+  await initiate.click();
+  assert.equal(await initiate.isDisabled(),true);
   const item = await download;
   slow = false;
   const path = join(output,`${name}-download.zip`);await item.saveAs(path);
-  await page.waitForFunction(id=>!document.querySelector(id).disabled,buttonId);
-  return unpack(await readFile(path),name);
+  await page.waitForFunction(()=>!document.querySelector('#export-initiate').disabled);
+  const status = await page.locator('#export-status').innerText();
+  const errors = (await page.locator('.export-row-detail:visible').allTextContents()).join('\n');
+  await page.locator('#export-close').click();
+  return { ...(await unpack(await readFile(path),name)), status, errors };
 }
 function playerSettings(archive) {
   const player = archive.files.get('js/player.js').toString();
@@ -300,14 +312,43 @@ try {
   assert.equal([...userArchive.files.keys()].filter(f=>f.startsWith('assets/')).length,2);
   assert.deepEqual(userArchive.files.get(urlAsset),blue);
   await render(join(userArchive.dir,'Same-title-export-a/index.html'),[28,28,191,255]);
-  assert.equal(await page.locator('#user-export-status').isVisible(), true);
+  assert.match(userArchive.status,/ZIP file ready/);
   assert.equal(await page.locator('#user-export-all .icon-label').count(), 1);
   console.log('user popup export passed');
   await page.locator('#user-close').click();
-  failTexture = true;
+  const selectedArchive = await bulk('#library-export-all','selected','URL texture');
+  assert.match(selectedArchive.status,/Exported 1 of 1 shaders/);
+  assert(selectedArchive.files.has('URL-texture-export-url/index.html'));
+  assert(!selectedArchive.files.has('Same-title-export-a/index.html'));
+  slow = true;
+  let canceledDownload = false;
+  const onCanceledDownload = () => { canceledDownload = true; };
+  page.on('download', onCanceledDownload);
   await page.locator('#library-export-all').click();
-  await page.waitForFunction(()=>document.querySelector('#library-status').textContent.includes('Unable to export texture'));
-  assert.equal(await page.locator('#library-export-all').isDisabled(), false);
+  await page.locator('#export-initiate').click();
+  const confirmation = page.waitForEvent('dialog').then(async dialog => {
+    assert.match(dialog.message(), /will cancel the export/);
+    await dialog.accept();
+  });
+  await Promise.all([confirmation, page.locator('#export-close').click()]);
+  await page.locator('#export-popup').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>!document.querySelector('#export-initiate').disabled);
+  page.off('download', onCanceledDownload);
+  assert.equal(canceledDownload, false);
+  slow = false;
+  failTexture = true;
+  const inline = structuredClone(sketches[2].tweaks);
+  inline.baseline.sketch.Uniforms.u_tex = inline.variations.chosen.sketch.Uniforms.u_tex = `data:image/png;base64,${blue.toString('base64')}`;
+  sketches.push(make('inline', 'Inline image', shader, inline));
+  const partial = await bulk('#library-export-all','partial');
+  assert.match(partial.errors,/Unable to export texture/);
+  assert.match(partial.status,/Exported 2 of 4 shaders/);
+  assert(!partial.files.has('Same-title-export-a/index.html'));
+  assert(!partial.files.has('Same-title-export-b/index.html'));
+  assert(partial.files.has('URL-texture-export-url/index.html'));
+  assert.equal(JSON.parse(partial.files.get('Inline-image-inline/tweaks.json')).baseline.sketch.Uniforms.u_tex, `../${urlAsset}`);
+  await render(join(partial.dir,'Inline-image-inline/index.html'),[0,0,191,255]);
+  sketches.pop();
   failTexture = false;
   console.log('texture download failure feedback and recovery passed');
   sketches[0].shader = sketches[0].shader.replace('uniform int u_mode', 'uniform float u_mode');
@@ -358,12 +399,15 @@ try {
   assert(warned.files.has('Unsupported-unsupported/index.html'));
   assert(warned.files.has('Supported-supported/index.html'));
   assert.match(warned.files.get('export-warnings.txt').toString(),/Unsupported:.*may look different/);
-  assert.match(await page.locator('#library-status').innerText(),/ZIP file ready.*Unsupported:/s);
+  assert.match(warned.status,/ZIP file ready/);
+  assert.match(warned.errors,/Unsupported:/);
   await render(join(warned.dir,'Supported-supported/index.html'),[28,28,191,255]);
   await page.locator('#header-signin').click();
   const userWarned=await bulk('#user-export-all','user-warnings');
   assert(userWarned.files.has('Unsupported-unsupported/index.html'));
-  assert.match(await page.locator('#user-export-status').innerText(),/ZIP file ready.*Unsupported:/s);
+  assert.match(userWarned.status,/ZIP file ready/);
+  assert.match(userWarned.errors,/Unsupported:/);
+  await page.locator('#user-close').click();
   console.log('unsupported features report warnings while both bulk exports include every sketch');
   await verifyExportMedia({ context, page, base, sketches, make, bulk, exportedUrl, output });
   const audioBytes = amplitude => {
