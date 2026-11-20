@@ -2,7 +2,7 @@ import type { ParsedFrame } from "gifuct-js";
 
 export interface UrlMedia {
   frame: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement;
-  update(time: number): boolean;
+  update(time: number, playing?: boolean): boolean;
   seek?(time: number): Promise<void>;
   resume?(): void;
   pause?(): void;
@@ -144,8 +144,16 @@ function video(url: string, objectUrl?: string, signal?: AbortSignal): Promise<U
       let lastTime = -1;
       resolve({
         frame: element,
-        update: () => {
+        update: (time, playing) => {
           if (element.error) throw new Error("The video could not be decoded.");
+          if (playing !== undefined) {
+            if (!element.seeking && Number.isFinite(element.duration) && element.duration > 0) {
+              const target = time % element.duration;
+              if (Math.abs(element.currentTime - target) > (playing ? 0.1 : 0.01)) element.currentTime = target;
+            }
+            if (playing && element.paused) void element.play().catch(() => undefined);
+            else if (!playing && !element.paused) element.pause();
+          }
           if (element.readyState < 2 || element.currentTime === lastTime) return false;
           lastTime = element.currentTime;
           return true;

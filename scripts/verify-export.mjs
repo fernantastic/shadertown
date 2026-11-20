@@ -142,6 +142,32 @@ async function bulk(buttonId, name, selectedShader) {
 function playerSettings(archive, folder) {
   return JSON.parse(archive.files.get(`${folder}/tweaks.json`).toString()).exportPlayer;
 }
+async function observeUniforms(page) {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    const useProgram = WebGL2RenderingContext.prototype.useProgram;
+    const programs = new Set();
+    HTMLCanvasElement.prototype.getContext = function(type, options) {
+      const gl = getContext.call(this, type, options);
+      if (type === 'webgl2') window.__exportGL = gl;
+      return gl;
+    };
+    WebGL2RenderingContext.prototype.useProgram = function(program) {
+      if (program && this === window.__exportGL) programs.add(program);
+      useProgram.call(this, program);
+    };
+    window.__readExportUniform = name => {
+      const gl = window.__exportGL;
+      for (const program of programs) {
+        const location = gl.getUniformLocation(program, name);
+        if (!location) continue;
+        const value = gl.getUniform(program, location);
+        return ArrayBuffer.isView(value) ? [...value] : value;
+      }
+      throw new Error(`Exported sketch uniform not found: ${name}`);
+    };
+  });
+}
 async function render(file, expected) {
   const p = await context.newPage(), failures = [], requests=[];
   p.on('pageerror',e=>failures.push(e.message));
@@ -168,6 +194,8 @@ try {
   const archive=await bulk('#library-export-all','browse');
   assert.equal([...archive.files.keys()].filter(f=>f==='js/player.js').length,1);
   assert(archive.files.has('js/decoders.js'));
+  assert(archive.files.has('js/render-session.js'));
+  assert(!archive.files.has('js/demoplayer.js'));
   assert(archive.files.has('css/viewer.css'));
   assert.equal([...archive.files.keys()].filter(f=>f.startsWith('assets/')).length,1);
   const urlAsset = [...archive.files.keys()].find(f=>/^shaders\/URL-texture-export-url\/assets\/texture-[a-f0-9]+\.png$/.test(f));
@@ -237,15 +265,8 @@ try {
   const panelPage = await context.newPage();
   const panelErrors = [];
   panelPage.on('pageerror', error => panelErrors.push(error.message));
-  await panelPage.addInitScript(() => {
-    const original = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = function(type, options) {
-      const gl = original.call(this, type, type === 'webgl2' ? { ...options, preserveDrawingBuffer: true } : options);
-      if (type === 'webgl2') window.__exportGL = gl;
-      return gl;
-    };
-    Math.random = () => 0.75;
-  });
+  await observeUniforms(panelPage);
+  await panelPage.addInitScript(() => { Math.random = () => 0.75; });
   await panelPage.goto(exportedUrl(join(archive.dir, 'shaders/Same-title-export-a/index.html')));
   await panelPage.mouse.move(1, 1);
   await panelPage.getByRole('button', {name:'Restore tweaks', exact:true}).click();
@@ -253,11 +274,7 @@ try {
   assert.equal(await panelPage.getByRole('button',{name:'Start playback',exact:true}).isVisible(),false);
   assert.equal(await panelPage.locator('#viewer-panel').getByRole('slider').count(), 7);
   assert.equal(await panelPage.getByRole('slider', {name:'u_tex', exact:true}).count(), 0);
-  const readUniform = name => panelPage.evaluate(name => {
-    const gl = window.__exportGL, program = gl.getParameter(gl.CURRENT_PROGRAM);
-    const value = gl.getUniform(program, gl.getUniformLocation(program, name));
-    return ArrayBuffer.isView(value) ? [...value] : value;
-  }, name);
+  const readUniform = name => panelPage.evaluate(name => window.__readExportUniform(name), name);
   const changeSlider = async (name, value) => {
     await panelPage.getByRole('slider', {name, exact:true}).evaluate((input, value) => {
       input.value = String(value);
@@ -408,11 +425,11 @@ try {
   await render(join(extra.dir,'shaders/HDR-export-hdr/index.html'),[128,0,191,255]);
   console.log('HDR texture packaged and rendered offline with half float data passed');
   const inputPage=await context.newPage();const inputErrors=[];inputPage.on('pageerror',e=>inputErrors.push(e.message));
-  await inputPage.addInitScript(()=>{const original=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,options){const gl=original.call(this,type,options);if(type==='webgl2')window.__exportGL=gl;return gl;};});
+  await observeUniforms(inputPage);
   await inputPage.route(/^https?:/,route=>new URL(route.request().url()).origin===exportedOrigin?route.continue():route.abort());
   await inputPage.goto(exportedUrl(join(extra.dir,'shaders/Input-export-input/index.html')));
   await inputPage.waitForTimeout(150);
-  const uniform=name=>inputPage.evaluate(name=>{const gl=window.__exportGL;return gl.getUniform(gl.getParameter(gl.CURRENT_PROGRAM),gl.getUniformLocation(gl.getParameter(gl.CURRENT_PROGRAM),name));},name);
+  const uniform = name => inputPage.evaluate(name => window.__readExportUniform(name), name);
   assert(await uniform('u_time')>0);
   assert.equal(await uniform('u_aspect'),2);assert.equal(await uniform('u_pixelScale'),1);
   assert.deepEqual(Object.values(await uniform('u_resolution')),[640,320]);

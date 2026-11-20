@@ -1,4 +1,4 @@
-import type { MainAppContext } from "./Main";
+import { addDemoKioskPanel, createMainAppContext } from "./appShell";
 import "../page/css/style.css";
 import editHtml from "../page/edit.html?raw";
 import kioskHtml from "../page/kiosk.html?raw";
@@ -41,11 +41,7 @@ class ShaderLibrary extends HTMLElement {
     const pageWithPopups = `${page}${helpHtml}${userHtml}${exportHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     if (kiosk && /^\/demo\/[^/]+\/?$/.test(window.location.pathname)) {
-      const template = document.createElement("template");
-      template.innerHTML = editHtml;
-      const panel = template.content.querySelector<HTMLElement>("#code-panel")!;
-      panel.hidden = true;
-      this.querySelector("#app-row")!.prepend(panel);
+      addDemoKioskPanel(this, editHtml);
     }
     this.hidden = browsing;
     const helpSections: Record<string, string> = {
@@ -118,30 +114,15 @@ class ShaderLibrary extends HTMLElement {
     }
     const { loadDepotTextures } = await import("./utils/textures");
     await loadDepotTextures();
-    const getElementByIdOrThrow = <T extends HTMLElement>(
-      id: string,
-    ): T => {
-      const el = this.querySelector(`#${id}`);
-      if (!el) throw new Error(`Missing required element #${id} in <shader-library>`);
-      return el as T;
-    };
-
-    const ctx: MainAppContext = {
-      canvasEl: getElementByIdOrThrow<HTMLCanvasElement>("canvas"),
-      menuBtn: getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
-      menuScrim: getElementByIdOrThrow<HTMLDivElement>("menu-scrim"),
-      menuFullscreen: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen"),
-      menuFullscreenSquare: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen-square"),
-      menuPanels: getElementByIdOrThrow<HTMLButtonElement>("menu-panels"),
-      menuTimeline: getElementByIdOrThrow<HTMLButtonElement>("menu-timeline"),
-      menuSketches: getElementByIdOrThrow<HTMLDivElement>("menu-sketches"),
-      menuClose: getElementByIdOrThrow<HTMLButtonElement>("menu-close"),
-      pauseBtn: getElementByIdOrThrow<HTMLButtonElement>("pause-btn"),
-      headerMenu: this.querySelector<HTMLButtonElement>("#header-menu") ?? getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
-    };
-
-    const { initApp } = await import("./Main");
-    await initApp(ctx);
+    const ctx = createMainAppContext(this);
+    const { initApp, initDemoPlayback } = await import("./Main");
+    const demo = /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
+    const params = new URLSearchParams(window.location.search);
+    if (demo && (params.has("kiosk") || params.has("viewer") || document.body.classList.contains("demo-viewer"))) {
+      await initDemoPlayback(ctx);
+    } else {
+      await initApp(ctx);
+    }
   }
 }
 

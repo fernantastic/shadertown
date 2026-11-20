@@ -1,6 +1,7 @@
 import kioskHtml from "./page/kiosk.html?raw";
 import editHtml from "./page/edit.html?raw";
-import { initApp } from "./shaderlibrary/Main";
+import { initDemoPlayback } from "./shaderlibrary/Main";
+import { addDemoKioskPanel, createMainAppContext } from "./shaderlibrary/appShell";
 import { registerSketchIncludes } from "./shaderlibrary/ShaderCanvas";
 import { registerPackagedTexture, type TextureAsset } from "./shaderlibrary/utils/textures";
 import type { DemoRecord, SketchPackage } from "./online";
@@ -94,25 +95,10 @@ class DemoPlayerElement extends HTMLElement {
       return { ...source, shader, tweaks, thumbnailUrl: source.thumbnailUrl ? new URL(source.thumbnailUrl, base).href : "" };
     };
     this.innerHTML = kioskHtml;
-    const editor = document.createElement("template");
-    editor.innerHTML = editHtml;
-    const code = editor.content.querySelector<HTMLElement>("#code-panel")!;
-    code.hidden = true;
-    this.querySelector("#app-row")!.prepend(code);
-    const element = <T extends HTMLElement>(id: string): T => this.querySelector<T>(`#${id}`)!;
-    await initApp({
+    addDemoKioskPanel(this, editHtml);
+    await initDemoPlayback({
+      ...createMainAppContext(this),
       demoSource: { loadDemo, loadSketch, resolveAudio },
-      canvasEl: element("canvas"),
-      headerMenu: element("menu-btn"),
-      menuBtn: element("menu-btn"),
-      menuScrim: element("menu-scrim"),
-      menuFullscreen: element("menu-fullscreen"),
-      menuFullscreenSquare: element("menu-fullscreen-square"),
-      menuPanels: element("menu-panels"),
-      menuTimeline: element("menu-timeline"),
-      menuSketches: element("menu-sketches"),
-      menuClose: element("menu-close"),
-      pauseBtn: element("pause-btn"),
     });
   }
 }

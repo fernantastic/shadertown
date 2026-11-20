@@ -78,8 +78,10 @@ demos/
 - Keep player pages readable and use a `<shader-player src="shader.frag">`
   element in the sketch folder. Build the canvas and controls in `player.js`.
   Keep the player reusable across ZIPs and read the `exportPlayer` section
-  from the `tweaks.json` beside the shader. Keep both generated JavaScript
-  files readable and include the generated-code header.
+  from the `tweaks.json` beside the shader. Both players use the shared sketch
+  renderer. Package the standalone entry as `js/render-session.js` and include
+  the runtime chunks it imports. Keep generated entry files readable and include
+  the generated-code header.
 - Share the runtime, decoders, styles, icons, and library textures at the ZIP
   root. Bundle external and inline media in the consuming sketch or demo's
   `assets/` directory. Resolve paths relative to the consuming file so

@@ -264,6 +264,7 @@ export class ShaderCanvas {
   resolvedSource = "";
 
   audioPlaying = true;
+  followVideoClock = false;
 
   private audioTransport = new AudioTransport();
   private audioTextures = new Map<string, AudioTextureSource>();
@@ -271,7 +272,7 @@ export class ShaderCanvas {
 
   private additionalTextures: Map<
     string,
-    { texture: WebGLTexture; unit: number; url: string }
+    { texture: WebGLTexture; unit: number; url: string; colorSpace?: "srgb" | "data" }
   > = new Map();
   /** In-flight setTexture() loads: sampler name → the url currently loading.
    *  Backs setTexture()'s dedup + last-request-wins supersession. */
@@ -1045,7 +1046,7 @@ export class ShaderCanvas {
     this.externalCubeTextures.set(uniformName, { texture, unit });
   }
 
-  private setAudioTextureSource(uniformName: string, key: string, settings: AudioSettings): void {
+  setAudioTextureSource(uniformName: string, key: string, settings: AudioSettings): void {
     const refresh = getTextureUrlRefresh(uniformName);
     const existing = this.audioTextures.get(uniformName);
     if (existing?.key === key && existing.refresh === refresh) {
@@ -1074,7 +1075,7 @@ export class ShaderCanvas {
     if (key && key !== "microphone") void source.start();
   }
 
-  setTextureSource(uniformName: string, key: string): void {
+  setTextureSource(uniformName: string, key: string, colorSpace?: "srgb" | "data"): void {
     if (uniformName === "u_audio_all") return;
     if (uniformName.startsWith("u_audio_")) {
       this.setAudioTextureSource(uniformName, key, audioSettings(key));
@@ -1101,7 +1102,7 @@ export class ShaderCanvas {
     setTextureUrlFailure(uniformName);
     if (isUrl && /\.hdr(?:$|[?#])/i.test(key)) {
       this.webcam.deactivate(uniformName);
-      void this.setTexture(uniformName, key);
+      void this.setTexture(uniformName, key, colorSpace);
       return;
     }
     if (isUrl) {
@@ -1130,7 +1131,7 @@ export class ShaderCanvas {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         gl.bindTexture(gl.TEXTURE_2D, texture);
         try {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
+          gl.texImage2D(gl.TEXTURE_2D, 0, colorSpace === "srgb" ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
@@ -1145,7 +1146,7 @@ export class ShaderCanvas {
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY);
         }
         if (existing) gl.deleteTexture(existing.texture);
-        this.additionalTextures.set(uniformName, { texture, unit: existing ? existing.unit : this.nextTextureUnit++, url: key });
+        this.additionalTextures.set(uniformName, { texture, unit: existing ? existing.unit : this.nextTextureUnit++, url: key, colorSpace });
         this._urlMedia.set(uniformName, media);
         rememberRecentTextureUrl(key);
         syncUrlMediaPreview(uniformName, media.frame, true);
@@ -1169,13 +1170,13 @@ export class ShaderCanvas {
     this.webcam.deactivate(uniformName);
     void splatSpriteUrl(key).then(async (url) => {
       if (this._textureSources.get(uniformName) !== key) return;
-      const colorSpace = textureColorSpace(key);
+      const libraryColorSpace = textureColorSpace(key);
       const thumbnail = previewUrl(key);
       if (thumbnail !== url) {
-        await this.setTexture(uniformName, thumbnail, colorSpace);
+        await this.setTexture(uniformName, thumbnail, libraryColorSpace);
         if (this._textureSources.get(uniformName) !== key) return;
       }
-      await this.setTexture(uniformName, url, colorSpace);
+      await this.setTexture(uniformName, url, libraryColorSpace);
     });
   }
 
@@ -1184,7 +1185,7 @@ export class ShaderCanvas {
     if (!entry || this._gl.isContextLost()) return;
     let changed: boolean;
     try {
-      changed = media.update(this.time);
+      changed = media.update(this.time, this.followVideoClock ? this.audioPlaying : undefined);
       syncUrlMediaPreview(uniformName, media.frame, changed);
     } catch {
       media.dispose();
@@ -1198,7 +1199,7 @@ export class ShaderCanvas {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.bindTexture(gl.TEXTURE_2D, entry.texture);
     try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
+      gl.texImage2D(gl.TEXTURE_2D, 0, entry.colorSpace === "srgb" ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
       gl.generateMipmap(gl.TEXTURE_2D);
     } catch {
       media.dispose();
@@ -3524,6 +3525,25 @@ void main() {
     }
   }
 
+  private scalarUniformTypes = new WeakMap<WebGLProgram, Map<string, number>>();
+
+  private scalarUniformType(name: string): number | undefined {
+    const program = this.program;
+    if (!program) return;
+    let types = this.scalarUniformTypes.get(program);
+    if (!types) {
+      const gl = this._gl;
+      types = new Map();
+      const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < count; i++) {
+        const uniform = gl.getActiveUniform(program, i);
+        if (uniform) types.set(uniform.name, uniform.type);
+      }
+      this.scalarUniformTypes.set(program, types);
+    }
+    return types.get(name);
+  }
+
   private applyUniform(name: string, values: number[]): void {
     // Remember what every uniform was last set to. Built-ins like
     // u_resolution and u_time are driven from here each frame and exist
@@ -3540,9 +3560,13 @@ void main() {
 
     const gl = this._gl;
     switch (values.length) {
-      case 1:
-        gl.uniform1f(loc, values[0]);
+      case 1: {
+        const type = this.scalarUniformType(name);
+        if (type === gl.INT || type === gl.BOOL) gl.uniform1i(loc, values[0]);
+        else if (type === gl.UNSIGNED_INT) gl.uniform1ui(loc, values[0]);
+        else gl.uniform1f(loc, values[0]);
         break;
+      }
       case 2:
         gl.uniform2f(loc, values[0], values[1]);
         break;

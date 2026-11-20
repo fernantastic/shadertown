@@ -62,7 +62,7 @@ export interface PreparedDemo {
   renderStart(index: number, time: number, duration: number, signal: AbortSignal): Promise<void>;
   activate(index: number, time: number, duration: number, playing?: boolean): void;
   dispose(): void;
-  record(settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, audio: () => Promise<CaptureAudioTrack[]>): Promise<Blob>;
+  record?(settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, audio: () => Promise<CaptureAudioTrack[]>): Promise<Blob>;
 }
 
 export interface DemoPlayback {
@@ -380,6 +380,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     } catch (cause) { list.textContent = cause instanceof Error ? cause.message : String(cause); }
   };
   const exportJSON = () => {
+    if (import.meta.env.MODE === "demo-archive") return;
     if (!canExport) return;
     host.flushUniforms();
     if (invalidDefaultDuration !== null || invalidDurations.size || invalidFades.size) { status.textContent = "Correct invalid values before exporting"; return; }
@@ -2454,6 +2455,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     syncDirty();
   };
   exportVideo.onclick = () => {
+    if (import.meta.env.MODE === "demo-archive") return;
     if (!canExport) return;
     host.flushUniforms();
     stop();
@@ -2470,7 +2472,9 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
         try {
           await ensureBuffered();
           if (signal.cancelled) throw new DOMException("Export cancelled", "AbortError");
-          return await buffer!.record(settings, progress, signal, async () => {
+          const record = buffer?.record;
+          if (!record) throw new DOMException("Export unavailable", "NotSupportedError");
+          return await record(settings, progress, signal, async () => {
             const tracks: CaptureAudioTrack[] = [];
             try {
               for (const audio of demoAudio) tracks.push(...await audio.capture(settings.length, signal));
