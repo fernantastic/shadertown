@@ -193,7 +193,7 @@ export function createSketchExporter(archive: Archive, onWarning: (warning: stri
     const parser = new UniformParser(expandIncludes(shader));
     const saved = savedUniforms(parser, payload);
     const uniforms = parser.textures;
-    const uniformKinds = new Map(uniforms.map(({ folder, name }) => [`${folder} / ${name}`, name.startsWith("u_audio_")] as const));
+    const uniformKinds = new Map<string, boolean>(uniforms.map(({ folder, name }) => [`${folder} / ${name}`, name.startsWith("u_audio_")] as const));
     const textures: Record<string, { url: string; colorSpace?: string; hdr?: boolean; audio?: ReturnType<typeof audioSettings> }> = {};
     const usedAssets = new Set<string>();
     const shaderFolder = `${folder}/`;

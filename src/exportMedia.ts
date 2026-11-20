@@ -10,7 +10,7 @@ function confirmSize(size: number): void {
   }
 }
 
-export async function downloadExportMedia(source: string, audio: boolean, signal?: AbortSignal): Promise<{ bytes: Uint8Array; extension: string }> {
+export async function downloadExportMedia(source: string, audio: boolean, signal?: AbortSignal): Promise<{ bytes: Uint8Array<ArrayBuffer>; extension: string }> {
   const original = new URL(source, location.href);
   const url = new URL(audio ? audioSourceUrl(source) : source, location.href);
   const remote = /^https?:$/.test(original.protocol) && original.origin !== location.origin;

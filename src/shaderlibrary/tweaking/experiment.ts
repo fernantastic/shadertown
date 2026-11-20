@@ -174,7 +174,28 @@ export async function configureUniformGroup(
   tweaks.watchState = {};
   for (const key of tweaks.watchedKeys) tweaks.watchState[key] = true;
   for (const m of parser.runtimeMetas()) addRuntimeUniform(tweaks, m);
-  if (preserveExisting) restoreGroupState(tweaks.valuesGroup, previous);
+  if (preserveExisting) {
+    const activeAudioKeys = new Set(parser.textures
+      .filter(texture => texture.name.startsWith("u_audio_"))
+      .map(texture => `${texture.folder} / ${texture.name}`));
+    for (const texture of sketch.uniformParser?.textures ?? []) {
+      if (!texture.name.startsWith("u_audio_")) continue;
+      const key = `${texture.folder} / ${texture.name}`;
+      if (!activeAudioKeys.has(key) && previous[key]) {
+        tweaks.inactiveAudioUniforms.set(key, { ...previous[key], variation: tweaks.presetVersion });
+      }
+    }
+
+    for (const key of activeAudioKeys) {
+      if (previous[key]) continue;
+      const inactive = tweaks.inactiveAudioUniforms.get(key);
+      if (inactive?.value !== undefined) {
+        previous[key] = { value: inactive.value, saved: inactive.saved ?? inactive.value };
+      }
+      tweaks.inactiveAudioUniforms.delete(key);
+    }
+    restoreGroupState(tweaks.valuesGroup, previous);
+  }
 
   tweaks.debugFunctions = parser.debugFunctions;
   tweaks.debugFuncTargets.clear();
@@ -189,6 +210,8 @@ export async function configureUniformGroup(
   // only tweakables are annotated uniforms never binds, so every one of them
   // sits at 0 no matter what default it declared.
   const hasCustomTweaks =
+    !!sketch.uniformParser ||
+    parser.textures.some(texture => texture.name.startsWith("u_audio_")) ||
     parser.metas.some((m) => m.annotated) ||
     file !== null ||
     !!sketch.tweaks ||
@@ -206,6 +229,7 @@ export async function launchExperiment(
   tweaks.sketch = sketch;
   tweaks.canvas = canvas;
   tweaks.experimentId = experimentId;
+  tweaks.inactiveAudioUniforms.clear();
 
   await configureUniformGroup(tweaks, false);
 

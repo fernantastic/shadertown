@@ -1,3 +1,4 @@
+import { scanShaderComments, scanUniformDeclarations } from "./shaderDeclarations";
 import { Float, Int, TweakRegister } from "./thirdparty/tweaks/tweaks/tweaks";
 import type { TweakSchema } from "./tweaking/Tweaking";
 import { AudioTexture, Color, Texture } from "./utils/tweakTypes";
@@ -262,35 +263,34 @@ export class UniformParser {
   private folderMarkers: Array<{ index: number; label: string | null }> = [];
 
   private parse(source: string): void {
-    this.parseFolderMarkers(source);
+    const scanned = scanShaderComments(source);
+    this.parseFolderMarkers(scanned.lineComments);
 
-    const regex =
-      /uniform\s+(float|int|vec[234])\s+(\w+)\s*;\s*(?:\/\/\s*\(?([\d.,\s-]+)?\)?\s*(?:\[([\d.-]+)\s*,\s*([\d.-]+)\s*\])?)?/gm;
+    for (const declaration of scanUniformDeclarations(source, scanned)) {
+      const { name, type, start, comment = "" } = declaration;
+      if (declaration.array || BUILTINS.has(name)) continue;
+      const folder = this.charToFolder(start) ?? UniformParser.DEFAULT_FOLDER;
+      const isDynamic = /no-?edit/.test(comment);
 
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(source)) !== null) {
-      const type = match[1] as UniformType;
-      const name = match[2];
-      if (BUILTINS.has(name)) continue;
+      if (type === "sampler2D") {
+        if (isDynamic || name.startsWith("u_pass_")) continue;
+        const defaultMatch = comment.match(
+          new RegExp(`//\\s*(${WEBCAM_TEXTURE_KEY}|[\\w][\\w./-]*\\.\\w+)`),
+        );
+        this.textures.push({ name, folder, defaultKey: defaultMatch?.[1] });
+        continue;
+      }
+      if (type !== "float" && type !== "int" && type !== "vec2" && type !== "vec3" && type !== "vec4") continue;
 
-      const lineEnd = source.indexOf("\n", match.index);
-      const lineRest = source.slice(
-        match.index + match[0].length,
-        lineEnd >= 0 ? lineEnd : undefined,
-      );
-      const isDynamic =
-        match[0].includes("no-edit") ||
-        match[0].includes("noedit") ||
-        lineRest.includes("no-edit");
-
+      const annotation = comment.match(/^\/\/\s*\(?([\d.,\s-]+)?\)?\s*(?:\[([\d.-]+)\s*,\s*([\d.-]+)\s*\])?/);
       const numComps = componentCount(type);
-      const min = match[4] !== undefined ? parseFloat(match[4]) : 0;
-      const max = match[5] !== undefined ? parseFloat(match[5]) : 1;
-      const annotated = match[3] !== undefined || match[4] !== undefined;
+      const min = annotation?.[2] !== undefined ? parseFloat(annotation[2]) : 0;
+      const max = annotation?.[3] !== undefined ? parseFloat(annotation[3]) : 1;
+      const annotated = annotation?.[1] !== undefined || annotation?.[2] !== undefined;
 
       let defaultValue: number[];
-      if (match[3]) {
-        const parts = match[3].split(",").map((s) => parseFloat(s.trim()));
+      if (annotation?.[1]) {
+        const parts = annotation[1].split(",").map((s) => parseFloat(s.trim()));
         defaultValue =
           parts.length >= numComps
             ? parts.slice(0, numComps)
@@ -306,7 +306,7 @@ export class UniformParser {
         defaultValue,
         min,
         max,
-        folder: this.charToFolder(match.index) ?? UniformParser.DEFAULT_FOLDER,
+        folder,
         isColor: isColorUniform(name, type),
         annotated,
       };
@@ -315,14 +315,13 @@ export class UniformParser {
       // still surfaced (with their parsed default) so consumers like
       // ParticleSystem can bind a wrapper. `plot` also flags them for debug.
       if (isDynamic) {
-        this.dynamic.push({ ...meta, plot: lineRest.includes("plot") });
+        this.dynamic.push({ ...meta, plot: comment.includes("plot") });
         continue;
       }
       this.metas.push(meta);
     }
 
     this.parseDebugFunctions(source);
-    this.parseTextures(source);
   }
 
   private parseDebugFunctions(source: string): void {
@@ -336,34 +335,11 @@ export class UniformParser {
     }
   }
 
-  private parseTextures(source: string): void {
-    const regex = /uniform\s+sampler2D\s+(\w+)\s*;/gm;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(source)) !== null) {
-      const name = match[1];
-      if (BUILTINS.has(name) || name.startsWith("u_pass_")) continue;
-      const lineEnd = source.indexOf("\n", match.index);
-      const lineRest = source.slice(match.index + match[0].length, lineEnd);
-      if (lineRest.includes("no-edit") || lineRest.includes("noedit")) continue;
-      // Optional default texture key from a trailing comment, e.g.
-      //   uniform sampler2D u_sparks_tex1; // sprites/sparks.png
-      const defaultMatch = lineRest.match(
-        new RegExp(`//\\s*(${WEBCAM_TEXTURE_KEY}|[\\w][\\w./-]*\\.\\w+)`),
-      );
-      this.textures.push({
-        name,
-        folder: this.charToFolder(match.index) ?? UniformParser.DEFAULT_FOLDER,
-        defaultKey: defaultMatch ? defaultMatch[1] : undefined,
-      });
-    }
-  }
-
-  private parseFolderMarkers(source: string): void {
-    const folderRegex = /\/\/\s*folder\s+(\S+).*?$|\/\/\s*endfolder/gm;
+  private parseFolderMarkers(comments: Map<number, string>): void {
     this.folderMarkers = [];
-    let m: RegExpExecArray | null;
-    while ((m = folderRegex.exec(source)) !== null) {
-      this.folderMarkers.push({ index: m.index, label: m[1] ?? null });
+    for (const [index, comment] of comments) {
+      const marker = comment.match(/^\/\/\s*(?:folder\s+(\S+)|endfolder\b)/);
+      if (marker) this.folderMarkers.push({ index, label: marker[1] ?? null });
     }
   }
 

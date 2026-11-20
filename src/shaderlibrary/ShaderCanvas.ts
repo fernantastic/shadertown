@@ -1,3 +1,4 @@
+import { removeUniformDeclarations, scanUniformDeclarations } from "./shaderDeclarations";
 import { normalizeSketchPlayback, sketchPlaybackFade } from "./sketchSettings";
 import type { Interaction } from "./Interaction";
 import { RenderTexture } from "./ShaderPass";
@@ -1642,18 +1643,15 @@ export class ShaderCanvas {
    */
   private chainParseSource(specs: ChainPassSpec[]): string {
     const declared = new Set<string>();
-    const out: string[] = [];
-    for (const spec of specs) {
-      for (const line of this.preprocessShader(spec.source).split("\n")) {
-        const m = line.match(/^\s*uniform\s+\w+\s+(\w+)/);
-        if (m) {
-          if (declared.has(m[1])) continue;
-          declared.add(m[1]);
-        }
-        out.push(line);
-      }
-    }
-    return out.join("\n");
+    return specs.map(spec => {
+      const source = this.preprocessShader(spec.source);
+      const duplicates = scanUniformDeclarations(source).filter(({ name }) => {
+        if (declared.has(name)) return true;
+        declared.add(name);
+        return false;
+      });
+      return removeUniformDeclarations(source, duplicates);
+    }).join("\n");
   }
 
   /**
