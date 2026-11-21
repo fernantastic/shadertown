@@ -4,6 +4,8 @@ the branch online is the one we deploy to production, manually.
 the branch testing is where sometimes we make changes to test. we can deploy to testing.restofus-tool.pages.dev from here, with a script.
 
 
+When promoting all of `testing` to `online`, fast-forward `online` if possible. If a merge commit is needed, fast-forward `testing` to that commit afterward so both branches share the same starting point for the next release.
+
 never deploy, commit, or push without direct instruction
 
 don't add comments
