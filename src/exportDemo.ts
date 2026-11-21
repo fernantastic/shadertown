@@ -1,10 +1,10 @@
+import { ExportMemoryLimit, type ExportArchive } from "./zip";
 import { createSketchExporter, encodeExportPath, escapeHtml, formatAssetCredits, packageSketchThumbnail } from "./exportHtml";
 import { createMediaPackager, ExportCancelled, trackAssetDownload, type ExportAssetProgress } from "./exportMedia";
 import { DEFAULT_TEXTURE_KEY } from "./shaderlibrary/utils/textures";
 import { loadSketch, type DemoRecord } from "./online";
 import type { DemoArchive } from "./exportDemoPlayer";
 
-type Archive = Record<string, string | Uint8Array>;
 type SketchExporter = ReturnType<typeof createSketchExporter>;
 
 export function demoExportHtml(title: string, source: string, prefix: string, styles: string[], version: string): string {
@@ -27,10 +27,11 @@ ${styles.map(style => `    <link rel="stylesheet" href="${prefix + encodeExportP
 }
 
 export async function packageDemo(
-  archive: Archive, record: DemoRecord, folder: string, addSketch: SketchExporter,
+  zip: ExportArchive, record: DemoRecord, folder: string, addSketch: SketchExporter,
   signal: AbortSignal, onError: (context: string, cause: unknown) => void,
   onWarning: (context: string, cause: unknown) => void, version: string, progress?: ExportAssetProgress,
 ): Promise<string[]> {
+  const archive = zip.files;
   const { default: runtime } = await trackAssetDownload(progress, () => import("virtual:export-demo-runtime"));
   signal.throwIfAborted();
   for (const [path, file] of Object.entries(runtime.files)) {
@@ -46,12 +47,12 @@ export async function packageDemo(
   const sketches: DemoArchive["sketches"] = Object.create(null);
   const usedAssets = new Set<string>();
   const sketchCredits: string[] = [];
-  const packageMedia = createMediaPackager(archive, signal, progress);
+  const packageMedia = createMediaPackager(zip, signal, progress);
   const packagedSources = new Map<string, string>();
   const missingFiles: NonNullable<DemoArchive["missingFiles"]> = [];
 
   function dependencyError(context: string, cause: unknown, source: string): void {
-    if (signal.aborted || cause instanceof ExportCancelled) throw cause;
+    if (signal.aborted || cause instanceof ExportCancelled || cause instanceof ExportMemoryLimit) throw cause;
     onError(context, cause);
     missingFiles.push({ context, source });
   }
@@ -117,9 +118,10 @@ export async function packageDemo(
       for (const asset of assets) usedAssets.add(asset.startsWith("./") ? relative + asset.slice(1) : asset);
       let thumbnail = false;
       try {
-        thumbnail = await packageSketchThumbnail(archive, pack.thumbnailUrl, sketchFolder, signal, progress);
+        thumbnail = await packageSketchThumbnail(zip, pack.thumbnailUrl, sketchFolder, signal, progress);
       } catch (cause) {
         signal.throwIfAborted();
+        if (cause instanceof ExportMemoryLimit || cause instanceof ExportCancelled) throw cause;
         onWarning(context, cause);
       }
       const { shader, tweaks, ...summary } = pack;

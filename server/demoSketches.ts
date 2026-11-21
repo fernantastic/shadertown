@@ -1,4 +1,8 @@
-export const demoSketchWhere = "(k.owner_id = ? OR (k.editable_by != 'everyone' AND (k.visibility = 'professor' OR (k.visibility = 'class' AND k.section_id = (SELECT section_id FROM users WHERE id = ?)))))";
+export function demoSketchCondition(owner: string): string {
+  return `(k.owner_id = ${owner} OR (k.editable_by != 'everyone' AND (k.visibility = 'professor' OR (k.visibility = 'class' AND k.section_id = (SELECT section_id FROM users WHERE id = ${owner})))))`;
+}
+
+export const demoSketchWhere = demoSketchCondition("?");
 
 export async function allowedDemoSketches(db: D1Database, userId: string, ids: string[]): Promise<Set<string>> {
   const allowed = new Set<string>();

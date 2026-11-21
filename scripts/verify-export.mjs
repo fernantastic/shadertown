@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { verifyExportMedia } from './verify-export-media.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
@@ -14,6 +15,23 @@ if (!process.env.BASE_URL) {
   server = createServer(async (request,response) => {
     try {
       const pathname=decodeURIComponent(new URL(request.url,'http://localhost').pathname);
+      if (pathname === '/fixture-large.png') {
+        response.setHeader('Content-Type', 'image/png');
+        response.write(gray);
+        const chunk = Buffer.alloc(1024 * 1024);
+        for (let i = 0; i < 257 && !response.destroyed; i++) {
+          if (!response.write(chunk)) {
+            const drain = new AbortController();
+            const stop = () => drain.abort();
+            response.once('close', stop);
+            try { await once(response, 'drain', { signal: drain.signal }); }
+            catch (cause) { if (!response.destroyed) throw cause; }
+            finally { response.off('close', stop); }
+          }
+        }
+        response.end();
+        return;
+      }
       const file=pathname.includes('.')?resolve(dist,`.${pathname}`):join(dist,'index.html');
       assert(file.startsWith(dist));
       const types={js:'text/javascript',css:'text/css',html:'text/html',png:'image/png',jpg:'image/jpeg',woff2:'font/woff2',wasm:'application/wasm'};
@@ -71,13 +89,18 @@ sketches[2].tweaks = structuredClone(sketches[2].tweaks);
 sketches[2].tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-url.png`;
 sketches[2].note = 'First line of shader notes.\nSecond line.';
 sketches[2].thumbnailUrl = `${base}/fixture-url.png`;
+const streamSketch = structuredClone(sketches[2]);
 let failTexture = false, failSketchId = "", slow = false, libraryFetches = 0;
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }).catch(error=>{server?.close();exportedServer.close();throw error;});
 const context = await browser.newContext({ viewport: { width: 640, height: 480 }, acceptDownloads: true });
+await context.addInitScript(() => { Object.defineProperty(window, "showSaveFilePicker", { value: undefined, configurable: true }); });
 await context.route('**/*', async route => {
   const url = new URL(route.request().url());
-  if (url.pathname === '/fixture-gray.png') { libraryFetches++; return failTexture ? route.fulfill({status:503,body:'Unavailable'}) : route.fulfill({contentType:'image/png',body:gray}); }
+  if (url.pathname === '/fixture-gray.png') { if (route.request().method() === 'GET') libraryFetches++; return failTexture ? route.fulfill({status:503,body:'Unavailable'}) : route.fulfill({contentType:'image/png',body:gray}); }
   if (url.pathname === '/fixture.hdr') return route.fulfill({contentType:'application/octet-stream',body:hdr});
+  if (url.pathname === '/fixture-sized.png' && route.request().method() === 'HEAD') {
+    return route.fulfill({ contentType: 'image/png', headers: { 'content-length': String(80_000_000) } });
+  }
   if (url.pathname === '/fixture-url.png') return route.fulfill({contentType:'image/png',body:blue,headers:{'access-control-allow-origin':'*'}});
   if (!url.pathname.startsWith('/api/')) return route.continue();
   let body = {};
@@ -544,5 +567,80 @@ try {
   await brokenDemo.getByRole('button',{name:'Error (click for details)'}).first().click();
   await brokenDemo.getByRole('dialog',{name:'Error'}).getByText(/Unable to load .*shader\.frag \(404\)/).waitFor();
   await brokenDemo.close();
+  if (server) {
+    const sized = structuredClone(streamSketch);
+    Object.assign(sized, { id: 'size-estimate', title: 'Size estimate', thumbnailUrl: '' });
+    sized.tweaks.baseline.sketch.Uniforms.u_tex = `${base}/fixture-sized.png`;
+    sized.tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-sized.png`;
+    sketches.splice(0, sketches.length, streamSketch, sized);
+    demos.length = 0;
+    await page.goto(`${base}/browse`);
+    await page.locator('#library-export-all').click();
+    const estimate = page.locator('#export-size');
+    const estimatedMb = async () => Number((await estimate.innerText()).replace(/^Size: ~/,'').replace(/mb$/,'').replaceAll(',',''));
+    const largeRow = page.getByRole('checkbox', { name: 'Select Size estimate', exact: true });
+    await page.getByText(/^Size: ~[\d.,]+mb$/).waitFor();
+    const both = await estimatedMb();
+    assert(both >= 80 && both < 100);
+    await largeRow.uncheck();
+    await page.getByText(/^Size: ~[\d.,]+mb$/).waitFor();
+    const small = await estimatedMb();
+    assert(small > 0 && small < 20);
+    assert(Math.abs(both - small - 80) < 1);
+    await page.getByRole('checkbox', { name: 'Select URL texture', exact: true }).uncheck();
+    await estimate.waitFor({ state: 'hidden' });
+    await page.locator('#export-close').click();
+    sketches.pop();
+    console.log('ZIP size estimate uses media headers, updates when the selection changes, and hides for an empty selection.');
+    const openExport = async title => {
+      await page.locator('#library-export-all').click();
+      const all = page.getByRole('checkbox', {name:'Select all exports'});
+      await all.uncheck();
+      await page.getByRole('checkbox', {name:`Select ${title}`,exact:true}).check();
+      await page.locator('#export-initiate').click();
+    };
+    const saveToTestFile = () => page.evaluate(() => {
+      Object.defineProperty(window, 'showSaveFilePicker', {
+        configurable: true,
+        value: async ({ suggestedName }) => (await navigator.storage.getDirectory()).getFileHandle(suggestedName, { create: true }),
+      });
+    });
+    await saveToTestFile();
+    await openExport('URL texture');
+    await page.getByText(/ZIP file ready/).waitFor();
+    const diskBytes = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const file = await (await root.getFileHandle('my-shaders.zip')).getFile();
+      return Array.from(new Uint8Array(await file.arrayBuffer()));
+    });
+    const streamed = await unpack(Buffer.from(diskBytes), 'streamed');
+    const streamedTexture = [...streamed.files].find(([path]) => path.startsWith('shaders/URL-texture-export-url/assets/'));
+    assert.deepEqual(streamedTexture?.[1], blue);
+    await page.locator('#export-close').click();
+
+    const large = structuredClone(streamSketch);
+    Object.assign(large, { id: 'large-export', title: 'Large export', thumbnailUrl: '' });
+    large.tweaks.baseline.sketch.Uniforms.u_tex = `${base}/fixture-large.png`;
+    large.tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-large.png`;
+    sketches.push(large);
+    const acceptLargeMedia = dialog => dialog.accept();
+    page.on('dialog', acceptLargeMedia);
+    await openExport('Large export');
+    await page.getByText(/ZIP file ready/).waitFor({ timeout: 60_000 });
+    const diskSize = await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      return (await (await root.getFileHandle('my-shaders.zip')).getFile()).size;
+    });
+    assert(diskSize > 257 * 1024 * 1024);
+    await page.locator('#export-close').click();
+    await page.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); });
+    await openExport('Large export');
+    await page.getByText(/exceeds the browser download limit/).waitFor({ timeout: 60_000 });
+    assert(await page.getByRole('checkbox', {name:'Select Large export',exact:true}).isChecked());
+    assert(await page.locator('#export-initiate').isEnabled());
+    await page.locator('#export-close').click();
+    page.off('dialog', acceptLargeMedia);
+    console.log('Disk ZIP passed CRC checks and streamed a 257 MiB chunked asset; fallback stopped at its limit and kept the selection.');
+  }
   assert.deepEqual(errors,[]);
 } finally { await browser.close(); server?.close();exportedServer.close(); }

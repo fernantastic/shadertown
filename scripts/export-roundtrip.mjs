@@ -19,6 +19,7 @@ const context = await browser.newContext({
   acceptDownloads: true,
   ...(process.env.STORAGE_STATE ? { storageState: process.env.STORAGE_STATE } : {}),
 });
+await context.addInitScript(() => { Object.defineProperty(window, "showSaveFilePicker", { value: undefined }); });
 const page = await context.newPage();
 const temp = await mkdtemp(join(tmpdir(), "shader-export-roundtrip-"));
 let server;

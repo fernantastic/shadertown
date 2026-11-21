@@ -65,6 +65,7 @@
     "wrangler": "^4.131.2"
   },
   "dependencies": {
+    "@noble/hashes": "2.2.0",
     "apng-js": "^1.1.5",
     "delaunator": "^5.1.0",
     "gifenc": "^1.0.3",
