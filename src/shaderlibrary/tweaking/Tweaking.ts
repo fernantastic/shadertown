@@ -43,6 +43,7 @@ export class Tweaking {
   readonly WATCHED_KEY = "gui_watched";
 
   valuesGroup!: TweakGroup;
+  inactiveAudioUniforms = new Map<string, { value: unknown; saved: unknown; variation: string }>();
   passesGroup!: TweakGroup;
   valueFolders: string[] = [];
   passFolders: string[] = [];

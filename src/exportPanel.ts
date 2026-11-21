@@ -1,13 +1,14 @@
 import type { UniformMeta } from "./shaderlibrary/UniformParser";
 
-export function createExportPanel(config: { controls: UniformMeta[]; saved: Record<string, unknown>; title: string }, resize: () => void): void {
+export function createExportPanel(config: { controls: UniformMeta[]; saved: Record<string, unknown>; title: string }, resize: () => void, host: HTMLElement): void {
   const { controls, saved } = config;
   if (!controls.length) return;
   const panel = document.createElement("aside");
   panel.id = "viewer-panel";
+  panel.classList.add("collapsed");
   panel.setAttribute("aria-label", "Shader tweaks");
-  panel.innerHTML = `<header><button type="button" aria-label="Minimize tweaks" aria-expanded="true">&#9652;</button><button type="button" aria-label="Float tweaks" aria-pressed="false">&#10697;</button></header><section><div class="viewer-actions"><button type="button">&#10227; Randomize</button><button type="button">&#9776; Mutate</button></div><div class="viewer-folders"></div></section>`;
-  document.body.append(panel);
+  panel.innerHTML = `<header><button type="button" aria-label="Restore tweaks" aria-expanded="false">&#9662;</button><button type="button" aria-label="Float tweaks" aria-pressed="false">&#10697;</button></header><section><div class="viewer-actions"><button type="button">&#10227; Randomize</button><button type="button">&#9776; Mutate</button></div><div class="viewer-folders"></div></section>`;
+  host.append(panel);
   const buttons = panel.querySelectorAll("button");
   buttons[0].onclick = () => {
     const collapsed = panel.classList.toggle("collapsed");

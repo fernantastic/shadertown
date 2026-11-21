@@ -1,6 +1,25 @@
 # Audio
 
-## Adding an audio track
+## Reading audio data
+
+Use `u_audio_all` to read all audio output combined. This is useful if the shader will be in a demo.
+
+```glsl
+AudioHelper audio = read_audio_data(u_audio_all);
+float strength = audio.volume;
+```
+
+## Reading audio in demos
+
+Use `u_audio_ch1`, `u_audio_ch2` or `u_audio_ch3` to read each of the demo's three audio tracks. 
+
+```glsl
+AudioHelper audio1 = read_audio_data(u_audio_ch1);
+AudioHelper audio2 = read_audio_data(u_audio_ch2);
+AudioHelper audio3 = read_audio_data(u_audio_ch3);
+```
+
+## Adding an audio track to an individual sketch
 
 Add a `sampler2D` with a name starting with `u_audio_`:
 
@@ -9,21 +28,6 @@ uniform sampler2D u_audio_music;
 ```
 
 Choose a source from the burger menu in the Values panel.
-
-## Reading audio in your shader
-
-Use `u_audio_all` to read all audio output combined. This is better if the shader will be in a demo.
-
-```glsl
-AudioHelper audio = read_audio_data(u_audio_all);
-float strength = audio.volume;
-```
-
-Or read a specific audio uniform's data.
-
-```glsl
-AudioHelper music = read_audio_data(u_audio_music);
-```
 
 ## Available audio data
 

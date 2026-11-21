@@ -16,7 +16,7 @@
 
 /** True when the URL asks for the sketch alone, with no editing UI. */
 export function isKiosk(): boolean {
-  return new URLSearchParams(window.location.search).has("kiosk");
+  return new URLSearchParams(window.location.search).has("kiosk") || document.querySelector("demo-player") !== null;
 }
 
 /** True when the editing environment should be built — the default. */

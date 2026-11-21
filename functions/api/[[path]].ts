@@ -1,5 +1,5 @@
 import { proxyAudioSource } from "../../server/audioSource";
-import { demoSketchWhere } from "../../server/demoSketches";
+import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
 import { createPublicLink as createSharedPublicLink, revokePublicLink as revokeSharedPublicLink } from "../../server/publicLinks";
 import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
@@ -537,8 +537,36 @@ function allowedRemoteMediaUrl(candidate: URL): boolean {
     && !(a === 198 && (b === 18 || b === 19));
 }
 
+async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<boolean> {
+  const demo = url.searchParams.get("demo");
+  const sketch = url.searchParams.get("sketch");
+  if (!source || source.length > 4096 || Boolean(demo) === Boolean(sketch)) return false;
+  if (sketch) {
+    return Boolean(await env.DB.prepare(`
+      SELECT 1 FROM sketches k JOIN sketch_revisions r ON r.id = k.saved_revision_id
+      WHERE k.public_slug = ? AND k.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
+    `).bind(sketch, source).first());
+  }
+  return Boolean(await env.DB.prepare(`
+    SELECT 1 FROM demos d WHERE d.public_slug = ? AND d.deleted_at IS NULL AND (
+      EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json), json(d.items_json)))
+              WHERE type = 'text' AND atom = ?)
+      OR EXISTS (
+        SELECT 1 FROM json_each(d.items_json) item
+        JOIN sketches k ON k.id = json_extract(item.value, '$.sketchId')
+        JOIN sketch_revisions r ON r.id = k.saved_revision_id
+        WHERE k.deleted_at IS NULL AND ${demoSketchCondition("d.owner_id")}
+          AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
+      )
+    )
+  `).bind(demo, source, source).first());
+}
+
 async function proxyTextureSource(request: Request): Promise<Response> {
-  const source = new URL(request.url).searchParams.get("url") ?? "";
+  const params = new URL(request.url).searchParams;
+  const source = params.get("url") ?? "";
+  const exporting = params.get("export") === "1";
   if (source.length > 4096) return error("URL is too long");
   let sourceUrl: URL;
   try {
@@ -549,9 +577,21 @@ async function proxyTextureSource(request: Request): Promise<Response> {
   if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
   let upstream: Response | undefined;
   for (let redirects = 0; redirects <= 4; redirects++) {
-    upstream = await fetch(sourceUrl, { method: request.method, redirect: "manual", headers: { Accept: "image/*, video/*, audio/*" }, signal: AbortSignal.timeout(30000) });
+    const timeout = new AbortController();
+    const timer = exporting ? setTimeout(() => timeout.abort(), 30000) : undefined;
+    try {
+      upstream = await fetch(sourceUrl, {
+        method: request.method,
+        redirect: "manual",
+        headers: { Accept: "image/*, video/*, audio/*" },
+        signal: AbortSignal.any([request.signal, exporting ? timeout.signal : AbortSignal.timeout(30000)]),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     if (upstream.status < 300 || upstream.status >= 400) break;
     const location = upstream.headers.get("location");
+    await upstream.body?.cancel();
     if (!location) break;
     sourceUrl = new URL(location, sourceUrl);
     if (!allowedRemoteMediaUrl(sourceUrl)) return error("Redirect URL is not allowed");
@@ -561,6 +601,21 @@ async function proxyTextureSource(request: Request): Promise<Response> {
   if (request.method === "HEAD") return new Response(null, { headers: { "Content-Type": upstream.headers.get("content-type") ?? "application/octet-stream" } });
   let type = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
   const length = Number(upstream.headers.get("content-length") ?? 0);
+  if (exporting && upstream.status === 200 &&
+      (/^(image|video)\//.test(type) || ["", "application/octet-stream", "application/ogg"].includes(type))) {
+    const headers = new Headers({
+      "Content-Type": type || "application/octet-stream",
+      "Content-Disposition": "attachment",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    for (const name of ["Content-Length", "Content-Encoding"]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    const init = { headers, encodeBody: "manual" as const };
+    return new Response(upstream.body, init);
+  }
   if (length > 20 * 1024 * 1024) return error("Source media exceeds the 20 MB limit", 413);
   const reader = upstream.body?.getReader();
   if (!reader) return error("Source returned no media", 422);
@@ -1594,7 +1649,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       sketch: (id, thumbnailUrl) => getReadonlySketch(env, id, thumbnailUrl),
       thumbnail: id => thumbnailResponse(env, id),
     });
-    if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") return proxyAudioSource(request);
+    if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") {
+      const source = url.searchParams.get("url");
+      if (source !== null && !await currentUser(request, env) && !await canProxyPublicAudio(env, url, source)) {
+        return error("Authentication required", 401);
+      }
+      return proxyAudioSource(request, allowedRemoteMediaUrl);
+    }
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request);

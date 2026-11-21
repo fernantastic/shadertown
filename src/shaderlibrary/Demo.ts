@@ -3,16 +3,17 @@ import { createValueControl, updateValueControls } from "./valueControl";
 import { createToggleControl } from "./toggleControl";
 import { createAspectControl } from "./aspectControl";
 import { createClipFadeControls, updateClipFadeControls } from "./demoClipFades";
-import { DemoAudio } from "./demoAudio";
+import { DEMO_AUDIO_BUFFER, DemoAudio, DemoAudioMix } from "./demoAudio";
+import { createDemoReadiness, type DemoReadinessState } from "./demoReadiness";
 import { GUI } from "./thirdparty/tweaks/tweaks/gui";
-import { demoAudioFades, demoAudioRange, type DemoAudioSettings } from "./demoAudioClip";
+import { demoAudioFades, demoAudioRange, type DemoAudioSettings, type DemoSketchAudioSettings } from "./demoAudioClip";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_MIN_DURATION, DEMO_SKETCH_DEFAULT_FADE, DEMO_DEFAULT_INTERPOLATION, DEMO_AUDIO_TRACK_COUNT, DEMO_AUDIO_DEFAULT_FADE_IN, DEMO_AUDIO_DEFAULT_FADE_OUT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "./demoDefaults";
 import { createVisualSettings } from "./visualSettings";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow } from "./revisionView";
-import { audioSettings } from "./utils/audioTextures";
+import { audioSettings, type AudioSettings } from "./utils/audioTextures";
 import { createAudioSelector } from "./utils/audioSelector";
-import { audioSourceUrl } from "./utils/audioSourceUrl";
+import { audioSourceUrl, demoAudioSourceUrl } from "./utils/audioSourceUrl";
 import { demoFade } from "./demoFades";
 import { DemoEditing, demoDraft } from "./demoEditing";
 import { readDemoFile, writeDemoFile } from "./demoFile";
@@ -23,11 +24,19 @@ import type { DemoUniformEdit } from "./demoUniforms";
 import { sampleDemoUniform } from "./demoUniforms";
 import { DemoTimeline } from "./demoTimeline";
 import { randomUUID } from "../uuid";
-import { closePopupOnBackdrop, confirmPopup, confirmUnsavedChanges } from "./popup";
+import { closePopupOnBackdrop, confirmPopup, confirmUnsavedChanges, showDetailsPopup } from "./popup";
 import { openVideoExport } from "./capture/videoExport";
 import { downloadBlob, type CaptureSettings, type CaptureAudioTrack } from "./capture/capture";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
-import type { TweaksFile } from "./tweaking/utils";
+import { flattenNested, type TweaksFile } from "./tweaking/utils";
+import { UniformParser } from "./UniformParser";
+import { openExportPopup } from "./exportPopup";
+
+export interface DemoPlaybackSource {
+  loadDemo(): Promise<Online.DemoRecord>;
+  loadSketch(id: string): Promise<Online.SketchPackage | null>;
+  resolveAudio?(url: string, signal: AbortSignal): Promise<string | Blob>;
+}
 
 interface DemoSelectionState {
   clipId: string | null;
@@ -36,7 +45,8 @@ interface DemoSelectionState {
   keyframe: { itemId: string; key: string; id: string } | null;
   keyframeIds: string[];
   audio: number;
-  sidebar: "intro" | "demo" | "selection" | "audio";
+  sketchAudioKey?: string | null;
+  sidebar: "intro" | "demo" | "selection" | "audio" | "sketch-audio";
   cleared: boolean;
 }
 
@@ -46,13 +56,20 @@ export interface PreparedDemo {
   restoreUniformPreview(index: number, edits: DemoUniformEdit[]): void;
   update(sources: Array<Online.SketchPackage | null>, demo: Online.DemoRecord, progress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<void>;
   reset(): void;
-  has(source: Online.SketchPackage | null): boolean;
+  updateAudioMute(item: Online.DemoItem): void;
+  has(source: Online.SketchPackage | null, item?: Online.DemoItem): boolean;
+  audioReady(index: number, time: number, duration: number): boolean;
+  audioStalled(index: number): boolean;
+  audioNeedsInteraction(): boolean;
+  prepareAudio(index: number, time: number, duration: number, signal: AbortSignal): Promise<void>;
+  renderStart(index: number, time: number, duration: number, signal: AbortSignal): Promise<void>;
   activate(index: number, time: number, duration: number, playing?: boolean): void;
   dispose(): void;
-  record(settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, audio: () => Promise<CaptureAudioTrack[]>): Promise<Blob>;
+  record?(settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, audio: () => Promise<CaptureAudioTrack[]>): Promise<Blob>;
 }
 
 export interface DemoPlayback {
+  reportError(message: string): void;
   confirmDeparture(): Promise<boolean>;
   setNavigatingAway(): void;
   status(): string;
@@ -62,6 +79,7 @@ export interface DemoPlayback {
   maxResolution(): number | null | undefined;
   fade(index?: number, localTime?: number): number;
   playing(): boolean;
+  audioMix: NonNullable<import("./ShaderCanvas").ShaderCanvas["demoAudioMix"]>;
   seek(time: number): void;
   setPlaying(playing: boolean): void;
   recordUniforms(index: number, edits: DemoUniformEdit[], autoAdd?: boolean): void;
@@ -83,18 +101,23 @@ interface DemoHost {
   visuals(settings: Online.DemoRecord["render"]): void;
 }
 
-export async function initDemo(id: string | null, host: DemoHost): Promise<void> {
-  const publicToken = id === null ? null : new URLSearchParams(window.location.search).get("public");
-  const revisionId = new URLSearchParams(window.location.search).get("revision");
-  const buffering = document.createElement("p");
-  buffering.className = "demo-buffering";
-  buffering.textContent = "Buffering... 0%";
-  buffering.setAttribute("role", "status");
-  document.getElementById("canvas-parent")!.append(buffering);
-  let unsaved = id === null;
+export async function initDemo(id: string | null, host: DemoHost, offline?: DemoPlaybackSource): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const publicToken = id === null || offline ? null : params.get("public");
+  const revisionId = params.get("revision");
+  const kiosk = Boolean(offline) || params.has("kiosk");
+  const player = kiosk || params.has("viewer") || document.body.classList.contains("demo-viewer");
+  const loadSketch = (sketchId: string) => offline ? offline.loadSketch(sketchId)
+    : publicToken ? Online.loadDemoSketch(publicToken, sketchId) : Online.loadSketch(sketchId);
+  const canvasReadiness = createDemoReadiness();
+  const overlay = document.createElement("div");
+  overlay.className = "demo-buffering demo-readiness-overlay";
+  overlay.append(canvasReadiness.element);
+  document.getElementById("canvas-parent")!.append(overlay);
+  let unsaved = id === null && !offline;
   const newUser = unsaved ? await Online.me() : null;
   if (unsaved && !newUser) { location.href = "/login?return=%2Fnew-demo"; return; }
-  let demo: Online.DemoRecord = id === null ? {
+  let demo: Online.DemoRecord = offline ? await offline.loadDemo().catch(cause => { overlay.remove(); throw cause; }) : id === null ? {
     id: "new-demo", title: "Untitled Demo", note: "", category: "",
     visibility: "private", editableBy: "only_me", className: newUser!.className,
     sectionId: newUser!.sectionId, sectionName: newUser!.sectionName, ownerName: newUser!.displayName,
@@ -102,7 +125,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     fadeInDuration: DEMO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_DEFAULT_FADE_OUT,
     render: { aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null },
     items: [], createdAt: "", updatedAt: "", savedAt: "", thumbnailUrl: "",
-  } : await Online.loadDemo(id, publicToken, revisionId).catch(cause => { buffering.remove(); throw cause; });
+  } : await Online.loadDemo(id, publicToken, revisionId).catch(cause => { overlay.remove(); throw cause; });
   const rememberDemo = () => {
     try {
       const key = "shaderlibrary-recent-demos";
@@ -111,22 +134,27 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       localStorage.setItem(key, JSON.stringify([demo.id, ...recent].slice(0, 50)));
     } catch {}
   };
-  if (!unsaved) rememberDemo();
+  if (!unsaved && !offline) rememberDemo();
   const readOnly = !demo.editable || !!demo.historical;
   const canEditLocally = !readOnly;
-  if (demo.shortId) {
+  if (demo.shortId && !offline) {
     const url = new URL(window.location.href);
     url.pathname = `/demo/${encodeURIComponent(demo.shortId)}`;
     history.replaceState(history.state, "", url);
   }
-  const [user, sections, categories, classes] = publicToken ? [await Online.me().catch(() => null), [], [], []] as const : await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
+  const audioMix = new DemoAudioMix();
+  const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`, audioMix, () => { if (!player) timeline.refreshWaveforms(); }, !player, offline?.resolveAudio));
+  let selectedAudio = 0;
+  const readAudio = (index = selectedAudio) => index === 0 ? demo.audio ?? null : demo.extraAudio?.[index - 1] ?? null;
+  if (player) {
+    const total = Math.max(DEMO_MIN_DURATION, demo.items.reduce((sum, item) => sum + (item.duration ?? demo.defaultDuration), 0));
+    demoAudio.forEach((audio, index) => audio.sync(readAudio(index), 0, false, 0, total, 1, true));
+  }
+  const [user, sections, categories, classes] = player ? [null, [], [], []] as const : publicToken ? [await Online.me().catch(() => null), [], [], []] as const : await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
   const canExport = user?.role !== "visitor" || demo.owned;
   let draftStore = !readOnly && host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
   const pendingDraft = draftStore?.read();
   let recoveryReady = false;
-  const demoAudio = Array.from({ length: DEMO_AUDIO_TRACK_COUNT }, (_, index) => new DemoAudio(`demo_audio_${demo.id.replaceAll("-", "_")}${index ? `_${index + 1}` : ""}`, () => timeline.refreshWaveforms()));
-  let selectedAudio = 0;
-  const readAudio = (index = selectedAudio) => index === 0 ? demo.audio ?? null : demo.extraAudio?.[index - 1] ?? null;
   const writeAudio = (settings: DemoAudioSettings | null, index = selectedAudio) => {
     if (index === 0) demo.audio = settings;
     else {
@@ -205,7 +233,8 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   selectionDetails.className = "demo-selection-details";
   selectionDetails.hidden = true;
   sidebar.append(demoOverview, demoIntro, demoSettings, selectionDetails);
-  let sidebarMode: "intro" | "demo" | "selection" | "audio" = "intro";
+  let sidebarMode: DemoSelectionState["sidebar"] = "intro";
+  let selectedSketchAudioKey: string | null = null;
   let sidebarSelectionKey = "";
   let sidebarItem: Online.DemoItem | null = null;
   let multipleKeyframeRefresh: (() => void) | null = null;
@@ -216,6 +245,9 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   sidebarSettings.onclick = () => settings.click();
   const more = document.getElementById("code-more") as HTMLButtonElement;
   const moreMenu = document.getElementById("code-more-menu")!;
+  const menuIcons = new Map([...moreMenu.querySelectorAll<HTMLButtonElement>("button[id]")].map(button => [
+    button.id, button.querySelector(".icon-label"),
+  ] as const));
   const settingsRow = document.getElementById("code-settings-row")!;
   const sidebarSave = document.createElement("button");
   sidebarSave.id = "demo-sidebar-save";
@@ -293,7 +325,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const button = document.createElement("button");
     button.className = "code-tab";
     button.textContent = title;
-    const icon = sketchAction ? document.getElementById(sketchAction)?.querySelector(".icon-label") : null;
+    const icon = sketchAction ? menuIcons.get(sketchAction) : null;
     if (icon) button.prepend(icon.cloneNode(true));
     button.hidden = hidden;
     button.onclick = () => { closeMore(); action(); };
@@ -354,6 +386,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     } catch (cause) { list.textContent = cause instanceof Error ? cause.message : String(cause); }
   };
   const exportJSON = () => {
+    if (import.meta.env.MODE === "demo-archive") return;
     if (!canExport) return;
     host.flushUniforms();
     if (invalidDefaultDuration !== null || invalidDurations.size || invalidFades.size) { status.textContent = "Correct invalid values before exporting"; return; }
@@ -404,12 +437,17 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     menuAction("get video", () => exportVideo.click(), !canExport, "code-capture"),
     menuAction("Revisions", () => { void showRevisions(); }, !demo.owned || !!publicToken || unsaved, "code-revisions"),
     menuAction("pop out", () => { openPlaybackWindow(); }, false, "code-pop-out"),
+    menuAction("export zip", () => {
+      host.flushUniforms();
+      openExportPopup({ single: { ...demo, type: "demo", loadDemo: async () => structuredClone(demo) } });
+    }, player || (!demo.owned && user?.role !== "admin"), "code-export"),
     menuAction("Export JSON", exportJSON, true, "code-export"),
     menuAction("Import JSON", importJSON, true, "code-save-as"),
   );
   renderMoreMenu();
   const timeDisplay = document.createElement("output");
   timeDisplay.className = "tl-time";
+  const readiness = createDemoReadiness();
   const fit = document.createElement("button");
   fit.textContent = "Zoom All";
   fit.onclick = () => timeline.fit();
@@ -432,10 +470,13 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   muteIcon.className = "icon";
   muteIcon.setAttribute("aria-hidden", "true");
   mute.append(muteIcon);
-  transport.append(restart, play);
   const actions = document.createElement("div");
   actions.className = "demo-actions";
-  actions.append(timeDisplay, mute, save, settings, exportVideo);
+  const separator = document.createElement("span");
+  separator.className = "demo-action-separator";
+  separator.setAttribute("aria-hidden", "true");
+  transport.append(restart, play, separator, mute, separator.cloneNode(), readiness.element, separator.cloneNode());
+  actions.append(timeDisplay, save, settings, exportVideo);
   setupMasterVolume(mute);
   const timelineControls = document.createElement("div");
   timelineControls.className = "demo-timeline-controls";
@@ -466,11 +507,108 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   let loading = false;
   let exporting = false;
   let preparing: AbortController | null = null;
+  let audioBuffering: AbortController | null = null;
+  let playbackAudio: AbortController | null = null;
+  let wantsPlayback = false;
+  let shaderFailure: string | null = null;
+  const sketchLoadErrors = new Map<string, string>();
+  const renderErrors = new Set<string>();
+  const loadPlaybackSketch = async (id: string) => {
+    try {
+      const sketch = await loadSketch(id);
+      sketchLoadErrors.delete(id);
+      return sketch;
+    } catch (cause) {
+      if (offline) sketchLoadErrors.set(id, cause instanceof Error ? cause.message : String(cause));
+      return null;
+    }
+  };
+  const playbackErrors = () => {
+    const errors = [...sketchLoadErrors.values(), ...renderErrors];
+    if (shaderFailure) errors.unshift(shaderFailure);
+    for (const [index, audio] of demoAudio.entries()) {
+      if (audio.errorMessage) errors.push(`Audio ${index + 1}: ${audio.errorMessage}`);
+    }
+    return errors;
+  };
+  const showPlaybackErrors = () => {
+    const errors = playbackErrors();
+    if (errors.length) void showDetailsPopup("Error", errors);
+  };
+  readiness.error.onclick = showPlaybackErrors;
+  canvasReadiness.error.onclick = showPlaybackErrors;
   const loadedSketches = new Map<string, Online.SketchPackage | null>();
+  const sketchAudioSettings = new WeakMap<Online.SketchPackage, { key: string; name: string; settings: AudioSettings }[]>();
+  const sketchAudioRows = new Map<string, { key: string; name: string; audio: DemoAudio; base: AudioSettings; settings: DemoSketchAudioSettings }[]>();
+
+  function syncSketchAudioRows(): void {
+    if (player) return;
+    const previous = new Map(sketchAudioRows);
+    sketchAudioRows.clear();
+    for (const item of demo.items) {
+      const source = item.sketchId ? loadedSketches.get(item.sketchId) : null;
+      if (!source) continue;
+      let uniforms = sketchAudioSettings.get(source);
+      if (!uniforms) {
+        const tweaks = source.tweaks as Partial<TweaksFile>;
+        const variations = tweaks.variations ?? {};
+        const remembered = sessionStorage.getItem(`tweaks_selected:${source.id}`) ?? "";
+        const variation = variations[remembered] ?? variations[tweaks.main ?? ""] ?? Object.values(variations)[0];
+        const values = flattenNested(variation?.sketch ?? tweaks.baseline?.sketch ?? {});
+        uniforms = new UniformParser(source.shader).textures.filter(texture => texture.name.startsWith("u_audio_")).map(texture => ({
+          key: `${texture.folder} / ${texture.name}`,
+          name: texture.name,
+          settings: audioSettings(values[`${texture.folder} / ${texture.name}`] ?? texture.defaultKey),
+        }));
+        sketchAudioSettings.set(source, uniforms);
+      }
+      if (!uniforms.length) continue;
+      const oldRows = previous.get(item.id) ?? [];
+      const rows = uniforms.map(({ key, name, settings: base }) => {
+        const settings = item.audioOverrides?.[key] ?? base;
+        const existing = oldRows.find(row => row.key === key && row.settings.source === settings.source);
+        const audio = existing?.audio ?? new DemoAudio(`demo_sketch_audio:${item.id}:${name}`, null, () => timeline.refreshWaveforms(), true);
+        return { key, name, audio, base, settings };
+      });
+      for (const row of oldRows) if (!rows.some(next => next.audio === row.audio)) row.audio.dispose();
+      previous.delete(item.id);
+      sketchAudioRows.set(item.id, rows);
+    }
+    for (const rows of previous.values()) for (const { audio } of rows) audio.dispose();
+  }
   let currentTime = 0;
   let playbackFrame = 0;
   let seekQueue = Promise.resolve();
   const totalDuration = () => Math.max(DEMO_MIN_DURATION, demo.items.reduce((sum, item) => sum + duration(item), 0));
+  const updateReadiness = () => {
+    let state: DemoReadinessState = "loading";
+    let label = "Loading shaders";
+    const position = currentTime >= totalDuration() ? 0 : currentTime;
+    if (playbackErrors().length) {
+      state = "error";
+      label = "Error";
+    } else if (preparing || loading) {
+      label = "Loading shaders";
+    } else if (!demo.items.length) {
+      state = "idle";
+      label = "No clips";
+    } else if (audioBuffering) {
+      label = "Buffering";
+    } else if (!playing && demoAudio.some(audio => audio.bufferFraction(position, DEMO_AUDIO_BUFFER) < 1)) {
+      label = "Loading audio";
+    } else if (buffer) {
+      state = "ready";
+      label = "Ready";
+    }
+    readiness.update(state, label);
+    canvasReadiness.update(state, label);
+    const hidden = player
+      ? state === "ready" || state === "idle" || label === "Loading audio" && audioMix.needsInteraction
+      : !(preparing || loading || audioBuffering);
+    if (overlay.hidden !== hidden) overlay.hidden = hidden;
+  };
+  const readinessTimer = window.setInterval(() => { updateReadiness(); timeline.refreshAudioStatus(); }, 150);
+  window.addEventListener("pagehide", () => window.clearInterval(readinessTimer), { once: true });
   const timeline = new DemoTimeline({
     items: () => demo.items,
     duration: item => duration(item),
@@ -487,6 +625,14 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     selectedKeyframe: () => selectedKeyframe?.id ?? null,
     audioSource: index => readAudio(index)?.source ?? null,
     audioClip: index => readAudio(index) !== null,
+    sidebarResized: () => scheduleViewSave(),
+    audioMuted: index => !!readAudio(index)?.muted,
+    toggleAudioMute: index => {
+      const settings = readAudio(index);
+      if (!settings || !canEditLocally || preparing || loading || exporting) return;
+      writeAudio({ ...settings, muted: settings.muted ? undefined : true }, index);
+      recordMuteChange();
+    },
     audioRange: (index, total) => demoAudioRange(readAudio(index), total),
     audioFade: (index, field) => demoAudioFades(readAudio(index))[field],
     changeAudioFade: (index, field, value) => {
@@ -506,7 +652,36 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       markDirty();
     },
     addSketch: () => add.click(),
+    sketchAudioLabelItem: () => selectedClipId ?? demo.items[selected]?.id ?? null,
+    sketchAudioRows: item => (sketchAudioRows.get(item.id) ?? []).map(({ key, name, audio, settings }) => ({
+      name,
+      selected: sidebarMode === "sketch-audio" && selectedClipId === item.id && selectedSketchAudioKey === key,
+      select: () => openSketchAudioClip(item, key),
+      loop: settings.loop,
+      muted: !!settings.muted || !!item.mutedAudioUniforms?.includes(name),
+      toggleMute: () => {
+        if (!canEditLocally || preparing || loading || exporting) return;
+        const muted = new Set(item.mutedAudioUniforms);
+        if (settings.muted || muted.has(name)) {
+          muted.delete(name);
+          if (settings.muted && item.audioOverrides) delete item.audioOverrides[key].muted;
+        } else {
+          muted.add(name);
+        }
+        if (muted.size) item.mutedAudioUniforms = [...muted];
+        else delete item.mutedAudioUniforms;
+        buffer?.updateAudioMute(item);
+        recordMuteChange();
+      },
+      waveform: () => audio.waveform,
+      request: (start, end) => {
+        if (end > start) audio.sync(settings, 0, playing, 0, 0, 1, sketchWaveformsSuspended());
+        audio.requestWaveform(start, end, settings.loop);
+      },
+    })),
     audioWaveform: index => demoAudio[index].waveform,
+    requestAudioWaveform: (index, start, end, loop) => demoAudio[index].requestWaveform(start, end, loop),
+    audioStatus: index => demoAudio[index].clipStatus,
     audioLoop: index => readAudio(index)?.loop ?? false,
     audioSelected: index => sidebarMode === "audio" && selectedAudio === index,
     selectAudio: index => openAudioClip(index),
@@ -693,6 +868,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       keyframe: selectedKeyframe,
       keyframeIds,
       audio: selectedAudio,
+      sketchAudioKey: sidebarMode === "sketch-audio" ? selectedSketchAudioKey : null,
       sidebar: sidebarMode,
       cleared: selectionCleared,
     };
@@ -710,7 +886,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const saveView = () => {
     if (!viewReady) return;
     try {
-      localStorage.setItem(viewStorageKey, JSON.stringify({ time: currentTime, timeline: timeline.viewState(), selectedClipId, selectedKeyframe, selectedAudio, sidebarMode, selectionCleared }));
+      localStorage.setItem(viewStorageKey, JSON.stringify({ time: currentTime, timeline: timeline.viewState(), selectedClipId, selectedKeyframe, selectedAudio, selectedSketchAudioKey, sidebarMode, selectionCleared }));
     } catch { }
   };
   const scheduleViewSave = () => {
@@ -725,10 +901,24 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   panel.addEventListener("wheel", event => {
     if (event.ctrlKey) timeline.zoomWheel(event);
   }, { capture: true, passive: false });
+  const sketchWaveformsSuspended = () => wantsPlayback || playing || exporting || loading || !!preparing;
+  let sketchWaveformsWereSuspended = false;
   const updateTime = (time: number) => {
+    const suspended = sketchWaveformsSuspended();
+    if (suspended !== sketchWaveformsWereSuspended) {
+      sketchWaveformsWereSuspended = suspended;
+      if (sketchAudioRows.size) timeline.refreshWaveforms();
+    }
     currentTime = Math.max(0, Math.min(totalDuration(), time));
     timeline.update(currentTime);
-    demoAudio.forEach((audio, index) => audio.sync(readAudio(index), currentTime, playing, demoFade(currentTime, totalDuration(), demo.fadeInDuration, demo.fadeOutDuration), totalDuration()));
+    const activeVolume = demoAudio.reduce((sum, _, index) => {
+      const settings = readAudio(index);
+      const range = demoAudioRange(settings, totalDuration());
+      return sum + (settings?.source && !settings.muted && currentTime >= range.start && currentTime < range.end ? settings.volume : 0);
+    }, 0);
+    const headroom = 0.94 / Math.max(1, activeVolume);
+    const fade = demoFade(currentTime, totalDuration(), demo.fadeInDuration, demo.fadeOutDuration);
+    demoAudio.forEach((audio, index) => audio.sync(readAudio(index), currentTime, playing, fade, totalDuration(), headroom, wantsPlayback || exporting || loading || !!preparing));
     timeDisplay.textContent = `${currentTime.toFixed(3)} / ${totalDuration().toFixed(3)} s`;
     syncSidebar();
     if (!playing) scheduleViewSave();
@@ -745,7 +935,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       else demoHistory.replace(snapshot);
       lastSelectionHistory = JSON.stringify(snapshot.selection);
     }
-    dirty = unsaved || editing.dirty(demo) || invalidDefaultDuration !== null || invalidDurations.size > 0 || invalidFades.size > 0;
+    dirty = editing.dirty(demo) || invalidDefaultDuration !== null || invalidDurations.size > 0 || invalidFades.size > 0;
     if (recoveryReady && draftStore && canEditLocally) {
       if (!dirty) draftStore.clear();
       else if (!draftStore.write(historySnapshot(), demo.editVersion ?? 0)) status.textContent = "Local recovery storage is unavailable. Save your demo before leaving this page.";
@@ -760,11 +950,20 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     const id = timeline.keyframeAtTime(index, key, currentTime);
     return demo.items[index]?.keyframes?.[key]?.find(frame => frame.id === id);
   };
+  const recordMuteChange = () => { syncDirty(); renderSlots(); GUI.requestRender(); };
   const markDirty = () => { stop(); syncDirty(); renderSlots(); GUI.requestRender(); };
-  const report = (cause: unknown) => { buffering.hidden = true; status.textContent = cause instanceof Error ? cause.message : String(cause); };
+  const report = (cause: unknown) => { status.textContent = cause instanceof Error ? cause.message : String(cause); };
   const stop = () => {
     generation++;
     playing = false;
+    wantsPlayback = false;
+    playbackAudio?.abort();
+    playbackAudio = null;
+    if (audioBuffering) {
+      audioBuffering.abort();
+      audioBuffering = null;
+      status.textContent = "Buffering cancelled";
+    }
     preparing?.abort();
     cancelAnimationFrame(playbackFrame);
     host.pause();
@@ -773,16 +972,15 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   };
   const duration = (item: Online.DemoItem) => item.duration ?? demo.defaultDuration;
   const ensureBuffered = async () => {
+    shaderFailure = null;
     const knownSources = demo.items.length
       ? demo.items.map(item => item.sketchId ? loadedSketches.get(item.sketchId) : null)
       : [null];
-    if (buffer && knownSources.every(source => source !== undefined && buffer!.has(source)) && demoAudio.every(audio => audio.ready)) {
+    if (buffer && knownSources.every((source, index) => source !== undefined && buffer!.has(source, demo.items[index]))) {
       await buffer.update(knownSources as Array<Online.SketchPackage | null>, demo, () => {}, new AbortController().signal);
       return;
     }
     const abort = new AbortController();
-    buffering.textContent = "Buffering... 0%";
-    buffering.hidden = false;
     preparing = abort;
     panel.setAttribute("aria-busy", "true");
     updatePlay(false, true);
@@ -792,27 +990,21 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     renderSlots();
     try {
       const sources: Array<Online.SketchPackage | null> = [];
-      const updateProgress = (fraction: number) => { buffering.textContent = `Buffering... ${Math.min(100, Math.max(0, Math.round(fraction * 100)))}%`; };
       for (const item of demo.items) {
         abort.signal.throwIfAborted();
-        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await (publicToken ? Online.loadDemoSketch(publicToken, item.sketchId) : Online.loadSketch(item.sketchId)).catch(() => null));
+        if (item.sketchId && !loadedSketches.has(item.sketchId)) loadedSketches.set(item.sketchId, await loadPlaybackSketch(item.sketchId));
         sources.push(item.sketchId ? loadedSketches.get(item.sketchId) ?? null : null);
-        updateProgress(0.2 * sources.length / Math.max(1, demo.items.length));
       }
       if (!sources.length) sources.push(null);
       for (const source of sources) if (source) { names.set(source.id, source.title); sketchSummaries.set(source.id, source); }
       abort.signal.throwIfAborted();
-      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; updateProgress(0.2 + 0.65 * (total > 0 ? loaded / total : 0)); }, abort.signal, buffer);
-      abort.signal.throwIfAborted();
-      const audioProgress = demoAudio.map(() => 0);
-      await Promise.all(demoAudio.map((audio, index) => audio.prepare(abort.signal, fraction => {
-        audioProgress[index] = fraction;
-        updateProgress(0.85 + 0.15 * audioProgress.reduce((sum, value) => sum + value, 0) / audioProgress.length);
-      })));
+      buffer = await host.prepare(sources, demo, (loaded, total) => { status.textContent = `Buffering ${loaded} / ${total}`; }, abort.signal, buffer);
       abort.signal.throwIfAborted();
       status.textContent = "Buffered";
+    } catch (cause) {
+      if (!abort.signal.aborted) shaderFailure = cause instanceof Error ? cause.message : String(cause);
+      throw cause;
     } finally {
-      buffering.hidden = true;
       if (preparing === abort) preparing = null;
       panel.removeAttribute("aria-busy");
       updatePlay(false);
@@ -829,7 +1021,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     try {
       await ensureBuffered();
       if (token === generation) buffer!.activate(Math.max(0, index), time, item ? duration(item) : demo.defaultDuration);
-    } finally { buffering.hidden = true; loading = false; renderSlots(); }
+    } finally { loading = false; renderSlots(); }
   };
 
   const seek = (time: number, clipIndex?: number): Promise<void> => {
@@ -890,7 +1082,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         }
         if (adding) demo.items.push(item);
         loadedSketches.set(sketch.id, sketch);
-        if (item.sketchId !== sketch.id) { delete item.keyframes; selectedKeyframe = null; }
+        if (item.sketchId !== sketch.id) { delete item.keyframes; delete item.audioOverrides; delete item.mutedAudioUniforms; selectedKeyframe = null; }
         sidebarMode = "selection";
         item.sketchId = sketch.id;
         selectClip(item);
@@ -943,16 +1135,17 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     label.append("Duration (s) ", input);
     return label;
   }
-  function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void, adding = false, chooseSource?: () => void) {
+  function audioClipControls(uniformName: string, read: () => DemoAudioSettings | null, write: (settings: DemoAudioSettings | null) => void, changed: () => void, adding = false, chooseSource?: () => void, sourceLoaded?: () => boolean, sketchAudio?: { name: string; editable: boolean; overridden: boolean }) {
+    const editable = sketchAudio?.editable ?? canEditLocally;
     const heading = document.createElement("h2");
-    heading.textContent = "Audio Clip";
+    heading.textContent = sketchAudio ? "Audio from the Sketch" : "Audio Clip";
     heading.hidden = adding;
     const selector = createAudioSelector({
       uniformName,
       label: "Audio",
       read: () => audioSettings(read()),
-      change: settings => { if (!canEditLocally) return; write({ ...read(), ...settings }); changed(); },
-      disabled: !canEditLocally,
+      change: settings => { if (!editable) return; write({ ...read(), ...settings }); changed(); },
+      disabled: !editable,
       inlineSettings: true,
       expanded: true,
       collapsible: false,
@@ -960,6 +1153,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       advancedBeatSettings: true,
       hideSummary: true,
       showSourceStatus: !adding,
+      sourceLoaded,
       defaultSource: "url",
     });
 
@@ -975,13 +1169,20 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       const shortName = name.length > 25 ? `${name.slice(0, 24)}…` : name;
       sourceName.textContent = `Source (${settings?.libraryItem ? "Library" : "via URL"}): ${shortName}`;
       sourceName.title = name;
-      const selectSource = document.createElement("button");
-      selectSource.type = "button";
-      selectSource.className = "demo-select-audio-source";
-      selectSource.textContent = "Choose another sound file";
-      selectSource.disabled = !canEditLocally;
-      selectSource.onclick = () => chooseSource?.();
-      selector.element.querySelector(".texture_browser")?.replaceWith(sourceHeading, sourceName, selectSource);
+      const browser = selector.element.querySelector(".texture_browser");
+      if (sketchAudio) {
+        const uniform = document.createElement("h3");
+        uniform.textContent = sketchAudio.name;
+        browser?.replaceWith(uniform, sourceHeading, sourceName);
+      } else {
+        const selectSource = document.createElement("button");
+        selectSource.type = "button";
+        selectSource.className = "demo-select-audio-source";
+        selectSource.textContent = "Choose another sound file";
+        selectSource.disabled = !editable;
+        selectSource.onclick = () => chooseSource?.();
+        browser?.replaceWith(sourceHeading, sourceName, selectSource);
+      }
     }
 
     const audioSettingsHeading = document.createElement("h3");
@@ -991,7 +1192,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     settingsFields.hidden = adding;
     const advanced = selector.element.querySelector("details")!;
     advanced.hidden = adding;
-    const fades = createClipFadeControls({
+    const fades = sketchAudio ? null : createClipFadeControls({
       storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:audio:${adding ? uniformName : selectedAudio}`,
       label: "Audio",
       defaults: { fadeInDuration: DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_AUDIO_DEFAULT_FADE_OUT },
@@ -1009,25 +1210,32 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         if (!adding) void previewTime();
       },
     });
-    fades.hidden = adding;
+    if (fades) fades.hidden = adding;
     if (!adding) {
       const loopRow = selector.element.querySelector('[data-audio-setting="loop"]')!;
       const loop = createToggleControl(loopRow.querySelector("input")!, "Loop", "loop");
       const controlsRow = document.createElement("div");
       controlsRow.className = "demo-settings-controls";
-      controlsRow.append(loop, fades);
+      controlsRow.append(loop);
+      if (fades) controlsRow.append(fades);
       loopRow.after(controlsRow);
     }
-    const audioDuration = clipDurationControl("Audio", () => demoAudioRange(read(), totalDuration()).duration, value => {
-      const settings = read();
-      if (!settings) return;
-      write({ ...settings, duration: value });
-      changed();
-    });
-    advanced.append(audioDuration);
+    if (!sketchAudio) {
+      const audioDuration = clipDurationControl("Audio", () => demoAudioRange(read(), totalDuration()).duration, value => {
+        const settings = read();
+        if (!settings) return;
+        write({ ...settings, duration: value });
+        changed();
+      });
+      advanced.append(audioDuration);
+    }
     const remove = document.createElement("button");
-    remove.textContent = "Remove";
-    remove.hidden = !canEditLocally || !read();
+    remove.textContent = sketchAudio ? "Reset to sketch settings" : "Remove";
+    remove.hidden = sketchAudio ? !canEditLocally : !editable || !read();
+    if (sketchAudio) {
+      remove.className = "demo-reset-sketch-audio";
+      remove.disabled = !editable || !sketchAudio.overridden;
+    }
     remove.onclick = () => { write(null); sidebarSelectionKey = ""; changed(); };
     const separator = document.createElement("hr");
     separator.hidden = remove.hidden;
@@ -1039,13 +1247,26 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   }
   function addAudioClip(index: number, replacing = false) {
     if (!canEditLocally || loading || preparing || exporting || (replacing ? !readAudio(index) : readAudio(index))) return;
+    const initial = replacing ? { ...readAudio(index)! } : { ...audioSettings(null), volume: 0.85, duration: null, fadeInOut: true, fadeInDuration: DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_AUDIO_DEFAULT_FADE_OUT };
+    openAudioSourcePicker(initial, replacing, draft => {
+      const current = readAudio(index);
+      if (replacing ? !current : current) return false;
+      writeAudio(replacing ? { ...current!, source: draft.source, libraryItem: draft.libraryItem } : draft, index);
+      sidebarSelectionKey = "";
+      markDirty();
+      openAudioClip(index);
+      return true;
+    });
+  }
+
+  function openAudioSourcePicker(initial: DemoAudioSettings, replacing: boolean, apply: (settings: DemoAudioSettings) => boolean) {
     stop();
     const dialog = document.createElement("dialog");
     dialog.className = "popup demo-audio-picker";
     const close = document.createElement("button");
     close.textContent = "Close";
     close.onclick = () => dialog.close();
-    let draft: DemoAudioSettings | null = replacing ? { ...readAudio(index)! } : { ...audioSettings(null), volume: 0.85, duration: null, fadeInOut: true, fadeInDuration: DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_AUDIO_DEFAULT_FADE_OUT };
+    let draft: DemoAudioSettings | null = initial;
     let validation: AbortController | null = null;
     const sourceStatus = document.createElement("p");
     sourceStatus.className = "audio-source-status";
@@ -1060,21 +1281,16 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       sourceStatus.textContent = "Validating...";
       controls.action.disabled = true;
       try {
-        const resolvedSource = audioSourceUrl(source);
-        const url = new URL(resolvedSource, location.href);
-        const target = /^https?:$/.test(url.protocol) && url.origin !== location.origin ? `/api/texture-source?url=${encodeURIComponent(resolvedSource)}` : resolvedSource;
-        let response: Response | undefined;
-        try { response = await fetch(resolvedSource, { method: "HEAD", signal: controller.signal }); } catch {}
-        if ((!response || !response.ok) && target !== resolvedSource && !controller.signal.aborted) response = await fetch(target, { method: "HEAD", signal: controller.signal });
+        const target = new URL(audioSourceUrl(source), location.href).href;
+        const proxy = demoAudioSourceUrl(source);
+        const head = (url: string) => fetch(url, { method: "HEAD", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]) });
+        let response = await head(target).catch(() => undefined);
+        if (!response?.ok && proxy !== target && !controller.signal.aborted) response = await head(proxy);
         if (!response?.ok) throw new Error("The audio URL could not be reached.");
         const type = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
         if (type && !type.startsWith("audio/") && !["application/octet-stream", "video/mp4", "application/ogg"].includes(type)) throw new Error("The URL does not point to audio.");
-        if (controller.signal.aborted || !dialog.open || !canEditLocally || (replacing ? !readAudio(index) : readAudio(index)) || draft?.source !== source) return;
-        writeAudio(replacing ? { ...readAudio(index)!, source, libraryItem: draft?.libraryItem } : draft, index);
-        sidebarSelectionKey = "";
-        markDirty();
-        dialog.close();
-        openAudioClip(index);
+        if (controller.signal.aborted || !dialog.open || !canEditLocally || !draft || draft.source !== source) return;
+        if (apply(draft)) dialog.close();
       } catch (cause) {
         if (!controller.signal.aborted) sourceStatus.textContent = cause instanceof Error ? cause.message : String(cause);
       } finally {
@@ -1110,9 +1326,88 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     stop();
     renderSlots();
   }
+  function openSketchAudioClip(item: Online.DemoItem, key: string): void {
+    if (loading || preparing || exporting || !demo.items.includes(item)) return;
+    stop();
+    if (!readOnly) selectClip(item);
+    else { selectedClipId = item.id; selectionCleared = false; }
+    selectedSketchAudioKey = key;
+    sidebarMode = "sketch-audio";
+    renderSlots();
+  }
+
+  function renderSketchAudioPanel(item: Online.DemoItem, row: NonNullable<ReturnType<typeof sketchAudioRows.get>>[number]): void {
+    demoSettings.hidden = true;
+    selectionDetails.hidden = false;
+    selectionDetails.classList.remove("demo-sketch-selected");
+    const editable = canEditLocally && !playing && !loading && !preparing && !exporting;
+    const read = () => item.audioOverrides?.[row.key] ?? row.base;
+    const signature = JSON.stringify(["sketch-audio", item.id, row.key, editable, row.base, read().source, read().libraryItem]);
+    if (sidebarSelectionKey === signature) {
+      audioSelector?.update();
+      const reset = selectionDetails.querySelector<HTMLButtonElement>(".demo-reset-sketch-audio");
+      if (reset) reset.disabled = !editable || !item.audioOverrides?.[row.key];
+      return;
+    }
+    sidebarSelectionKey = signature;
+    let previewTimer = 0;
+    let pendingPreview = false;
+    const previewAfterEdit = () => {
+      pendingPreview = false;
+      window.clearTimeout(previewTimer);
+      previewTimer = window.setTimeout(() => {
+        if (sidebarMode === "sketch-audio" && selectedClipId === item.id && selectedSketchAudioKey === row.key && !wantsPlayback && !playing && !loading && !preparing && !exporting) void previewTime();
+      }, 150);
+    };
+    const canChange = () => canEditLocally && !playing && !loading && !preparing && !exporting && demo.items.includes(item);
+    const change = (settings: DemoSketchAudioSettings | null) => {
+      if (!canChange()) return;
+      if (settings && JSON.stringify(settings) === JSON.stringify(read())) {
+        timeline.refreshWaveforms();
+        return;
+      }
+      if (settings) (item.audioOverrides ??= {})[row.key] = { ...audioSettings(settings), ...(settings.muted ? { muted: true } : {}) };
+      else if (item.audioOverrides) {
+        delete item.audioOverrides[row.key];
+        if (!Object.keys(item.audioOverrides).length) delete item.audioOverrides;
+        sidebarSelectionKey = "";
+      }
+      markDirty();
+      const focused = document.activeElement;
+      if (settings && focused instanceof HTMLInputElement &&
+          selectionDetails.contains(focused) && (focused.type === "number" || focused.type === "range")) {
+        window.clearTimeout(previewTimer);
+        pendingPreview = true;
+      } else {
+        previewAfterEdit();
+      }
+    };
+    const controls = audioClipControls(
+      row.audio.uniformName, read, change, () => {}, false, undefined,
+      () => sketchAudioRows.get(item.id)?.find(audio => audio.key === row.key)?.audio.loaded ?? false,
+      { name: row.name, editable, overridden: !!item.audioOverrides?.[row.key] },
+    );
+    const selector = controls.selector;
+    selector.element.addEventListener("focusout", event => {
+      if (pendingPreview && !(event.relatedTarget instanceof Node && selector.element.contains(event.relatedTarget))) previewAfterEdit();
+    });
+    audioSelector = selector;
+    selectionDetails.replaceChildren(...controls.element);
+  }
+
   function syncSidebar() {
     updateClipFadeControls(demoSettings);
     demoOverview.hidden = true;
+    if (sidebarMode === "sketch-audio") {
+      const item = demo.items.find(clip => clip.id === selectedClipId);
+      const row = item && sketchAudioRows.get(item.id)?.find(audio => audio.key === selectedSketchAudioKey);
+      if (item && row) {
+        demoIntro.hidden = true;
+        renderSketchAudioPanel(item, row);
+        return;
+      }
+      if (!item || item.sketchId && loadedSketches.has(item.sketchId)) sidebarMode = item ? "selection" : "intro";
+    }
     if (sidebarMode === "selection" && !demo.items.some(item => item.id === (selectedKeyframe?.itemId ?? selectedClipId))) sidebarMode = "intro";
     demoIntro.hidden = sidebarMode !== "intro";
     if (sidebarMode === "intro") {
@@ -1128,7 +1423,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       const signature = `audio:${index}:${readAudio(index)?.source ?? ""}:${readAudio(index)?.libraryItem ?? ""}:${readAudio(index) !== null}`;
       if (sidebarSelectionKey === signature) { audioSelector?.update(); updateClipFadeControls(selectionDetails); return; }
       sidebarSelectionKey = signature;
-      const controls = audioClipControls(demoAudio[index].uniformName, () => readAudio(index), settings => writeAudio(settings, index), markDirty, false, () => addAudioClip(index, true));
+      const controls = audioClipControls(demoAudio[index].uniformName, () => readAudio(index), settings => writeAudio(settings, index), markDirty, false, () => addAudioClip(index, true), () => demoAudio[index].loaded);
       audioSelector = controls.selector;
       selectionDetails.replaceChildren(...controls.element);
       return;
@@ -1830,6 +2125,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   }
   function renderSlots() {
     slots.replaceChildren();
+    syncSketchAudioRows();
     timeline.render();
     const selectionSignature = JSON.stringify(readSelection());
     if (selectionHistoryReady && !restoringHistory && selectionSignature !== lastSelectionHistory) {
@@ -1879,46 +2175,141 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     if (slot.childNodes.length) slots.append(slot);
   }
   const previewTime = () => seek(currentTime, selected >= 0 ? selected : undefined);
-  const togglePlaying = async () => {
-    if (playing || preparing) { stop(); renderSlots(); return; }
-    if (loading || !demo.items.length) return;
-    await seekQueue;
+  const slotAt = (time: number) => {
+    let offset = 0;
+    for (let index = 0; index < demo.items.length; index++) {
+      const length = duration(demo.items[index]);
+      if (time < offset + length || index === demo.items.length - 1) return { index, localTime: Math.min(length, time - offset), length };
+      offset += length;
+    }
+    return { index: 0, localTime: 0, length: demo.defaultDuration };
+  };
+  const waitForSoundtrack = async (time: number, signal: AbortSignal) => {
+    const started = performance.now();
+    let lastProgress = started;
+    let best = 0;
+    while (true) {
+      signal.throwIfAborted();
+      const now = performance.now();
+      const lead = Math.min(8, DEMO_AUDIO_BUFFER + Math.max(0, now - started - 1500) / 2000);
+      demoAudio.forEach(audio => audio.prime(time));
+      const progress = Math.min(...demoAudio.map(audio => audio.bufferFraction(time, lead)));
+      if (progress >= 1) return;
+      if (progress > best + 0.01) {
+        best = progress;
+        lastProgress = now;
+      }
+      if (demoAudio.some(audio => audio.downloading)) lastProgress = now;
+      if (now - lastProgress > 20000) {
+        demoAudio.forEach(audio => audio.markUnavailable(time, lead));
+        throw new Error("Audio unavailable");
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, 75));
+    }
+  };
+  const togglePlaying = async (skipFailedTracks = false) => {
+    if (wantsPlayback || playing || preparing) { stop(); renderSlots(); return; }
+    if (loading || !demo.items.length || audioMix.needsInteraction || player && buffer?.audioNeedsInteraction()) return;
+    const activation = audioMix.resume();
+    void activation.catch(() => {});
     stop();
     const token = generation;
-    try {
-      await ensureBuffered();
-      if (token !== generation) return;
-      if (demoAudio.some(audio => audio.needsInteraction)) return;
+    const audioRun = new AbortController();
+    playbackAudio = audioRun;
+    wantsPlayback = true;
+    demoAudio.forEach(audio => audio.retry(skipFailedTracks));
+
+    const startAt = async (position: number): Promise<void> => {
+      const abort = new AbortController();
+      audioBuffering = abort;
+      playing = false;
+      host.pause();
       buffer!.reset();
-      playing = true;
-      updatePlay(true);
-      selected = -1;
-      const resumeTime = currentTime >= totalDuration() ? 0 : currentTime;
-      const start = performance.now();
-      const tick = (now: number) => {
-        if (token !== generation || !playing) return;
-        const time = Math.min(totalDuration(), resumeTime + (now - start) / 1000);
-        let offset = 0;
-        let index = demo.items.length - 1;
-        for (let i = 0; i < demo.items.length; i++) {
-          if (time < offset + duration(demo.items[i]) || i === demo.items.length - 1) { index = i; break; }
-          offset += duration(demo.items[i]);
-        }
-        if (selected !== index) { selected = index; renderSlots(); }
-        buffer!.activate(index, Math.min(duration(demo.items[index]), time - offset), duration(demo.items[index]), true);
-        if (token !== generation || !playing) return;
-        updateTime(time);
+      const slot = slotAt(position);
+      selected = slot.index;
+      updateTime(position);
+      updatePlay(false, true);
+      status.textContent = "Buffering audio...";
+      try {
+        const prepareVisuals = async () => {
+          try {
+            const render = buffer!.renderStart(slot.index, slot.localTime, slot.length, abort.signal);
+            if (player) await Promise.all([render, buffer!.prepareAudio(slot.index, slot.localTime, slot.length, abort.signal)]);
+            else await render;
+          } catch (cause) {
+            if (!abort.signal.aborted) shaderFailure = cause instanceof Error ? cause.message : String(cause);
+            throw cause;
+          }
+        };
+        await Promise.all([
+          prepareVisuals(),
+          activation,
+          waitForSoundtrack(position, abort.signal),
+        ]);
+        if (token !== generation) return;
+        await Promise.all(demoAudio.map(audio => audio.start(position)));
+        if (token !== generation) return;
+        playing = true;
+        updatePlay(true);
         status.textContent = "Buffered";
-        if (time >= totalDuration()) { stop(); renderSlots(); }
-        else playbackFrame = requestAnimationFrame(tick);
-      };
-      tick(start);
-    } catch (cause) {
+        let previous = performance.now();
+        let prefetchIndex = -1;
+        const tick = (now: number) => {
+          if (token !== generation || !playing) return;
+          const time = Math.min(totalDuration(), currentTime + Math.max(0, now - previous) / 1000);
+          previous = now;
+          if (demoAudio.some(audio => audio.stalled(time)) || player && buffer!.audioStalled(selected)) {
+            void startAt(currentTime).catch(fail);
+            return;
+          }
+          const { index, localTime, length } = slotAt(time);
+          if (player && index !== selected && !buffer!.audioReady(index, localTime, length)) {
+            void startAt(time - localTime).catch(fail);
+            return;
+          }
+          if (player && length - localTime < DEMO_AUDIO_BUFFER && index + 1 < demo.items.length && prefetchIndex !== index + 1) {
+            prefetchIndex = index + 1;
+            void buffer!.prepareAudio(prefetchIndex, 0, duration(demo.items[prefetchIndex]), audioRun.signal).catch(() => {});
+          }
+          if (selected !== index) { selected = index; renderSlots(); }
+          buffer!.activate(index, localTime, length, true);
+          if (token !== generation || !playing) return;
+          updateTime(time);
+          if (time >= totalDuration()) { stop(); renderSlots(); }
+          else playbackFrame = requestAnimationFrame(tick);
+        };
+        buffer!.activate(slot.index, slot.localTime, slot.length, true);
+        updateTime(position);
+        playbackFrame = requestAnimationFrame(tick);
+      } finally {
+        abort.abort();
+        if (audioBuffering === abort) {
+          audioBuffering = null;
+        }
+      }
+    };
+    const fail = (cause: unknown) => {
+      if (token !== generation) return;
+      stop();
       if (cause instanceof DOMException && cause.name === "AbortError") status.textContent = "Buffering cancelled";
       else report(cause);
-      if (token === generation) stop();
-    } finally {
       renderSlots();
+      const message = status.textContent;
+      if (message?.startsWith("Audio unavailable")) {
+        const failedGeneration = generation;
+        void confirmPopup("Audio unavailable", message, "Skip failed tracks").then(skip => {
+          if (skip && generation === failedGeneration) void togglePlaying(true);
+        });
+      }
+    };
+    try {
+      await seekQueue;
+      if (token !== generation) return;
+      await ensureBuffered();
+      if (token !== generation) return;
+      await startAt(currentTime >= totalDuration() ? 0 : currentTime);
+    } catch (cause) {
+      fail(cause);
     }
   };
 
@@ -1928,6 +2319,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   canvas?.addEventListener("click", toggleCanvasPlayback);
   window.addEventListener("pagehide", () => canvas?.removeEventListener("click", toggleCanvasPlayback), { once: true });
   host.playback({
+    reportError: message => { renderErrors.add(message); },
     confirmDeparture: async () => {
       await pendingSave;
       host.flushUniforms();
@@ -1949,7 +2341,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       return navigationConfirmation;
     },
     setNavigatingAway: () => { navigatingAway = true; },
-    status: () => preparing ? status.textContent ?? "" : demoAudio.some(audio => audio.needsInteraction) ? "Tap to enable audio" : "",
+    status: () => preparing || audioBuffering || status.textContent?.startsWith("Audio unavailable") ? status.textContent ?? "" : audioMix.needsInteraction || player && buffer?.audioNeedsInteraction() ? "Tap to enable audio" : "",
     time: () => currentTime,
     duration: totalDuration,
     downsample: () => demo.items[selected]?.downsample ?? null,
@@ -1963,8 +2355,14 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       return clipFade * demoFade(localTime === undefined ? currentTime : offset + time, totalDuration(), demo.fadeInDuration, demo.fadeOutDuration);
     },
     playing: () => playing,
+    audioMix: channel => ({
+      sources: channel ? demoAudio.slice(channel - 1, channel) : demoAudio,
+      time: currentTime,
+      playing,
+      sampleRate: audioMix.sampleRate,
+    }),
     seek: time => { selectSketchAtTime(time); void seek(time); },
-    setPlaying: active => { if (active !== playing || preparing) void togglePlaying(); },
+    setPlaying: active => { if (active !== playing || preparing || wantsPlayback && !playing) void togglePlaying(); },
     item: index => timeline.previewItem(demo.items[index]),
     keyframeActive: (index, key) => !!currentKeyframe(index, key),
     keyframeTime: (index, key) => currentKeyframe(index, key)?.time,
@@ -2051,7 +2449,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   resizeHandle.onpointercancel = endResize;
   resizeHandle.onkeydown = event => { if (preparing) return; if (["ArrowUp", "ArrowDown"].includes(event.key)) { event.preventDefault(); resizePanel(panel.clientHeight + (event.key === "ArrowUp" ? 20 : -20)); } };
   window.addEventListener("resize", () => host.resize());
-  window.addEventListener("pagehide", () => { stop(); for (const audio of demoAudio) audio.dispose(); buffer?.dispose(); timeline.destroy(); });
+  window.addEventListener("pagehide", () => { stop(); for (const audio of demoAudio) audio.dispose(); for (const rows of sketchAudioRows.values()) for (const { audio } of rows) audio.dispose(); audioMix.dispose(); buffer?.dispose(); timeline.destroy(); });
   const performSaveDemo = async () => {
     if (readOnly) return;
     saving = true;
@@ -2060,6 +2458,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       host.flushUniforms();
       syncDirty();
+      if (unsaved && !dirty) return;
       if (invalidDefaultDuration !== null) { status.textContent = "Invalid default demo duration"; return; }
       if (invalidDurations.size) {
         status.textContent = "Correct the invalid clip duration before saving";
@@ -2246,6 +2645,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     syncDirty();
   };
   exportVideo.onclick = () => {
+    if (import.meta.env.MODE === "demo-archive") return;
     if (!canExport) return;
     host.flushUniforms();
     stop();
@@ -2262,10 +2662,15 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         try {
           await ensureBuffered();
           if (signal.cancelled) throw new DOMException("Export cancelled", "AbortError");
-          return await buffer!.record(settings, progress, signal, async () => {
+          const record = buffer?.record;
+          if (!record) throw new DOMException("Export unavailable", "NotSupportedError");
+          return await record(settings, progress, signal, async () => {
             const tracks: CaptureAudioTrack[] = [];
             try {
-              for (const audio of demoAudio) tracks.push(...await audio.capture(settings.length, signal));
+              for (const [index, audio] of demoAudio.entries()) {
+                const clips = await audio.capture(settings.length, signal);
+                tracks.push(...clips.map(clip => ({ ...clip, channel: index + 1 })));
+              }
               return tracks;
             } catch (cause) {
               for (const track of tracks) track.restore();
@@ -2284,7 +2689,6 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const restoreHistory = async (redo: boolean) => {
     if (!canEditLocally || preparing || timeline.interacting || restoringHistory) return;
     host.flushUniforms();
-    syncDirty();
     const snapshot = redo ? demoHistory.redo() : demoHistory.undo();
     if (!snapshot) return;
     stop();
@@ -2308,6 +2712,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         const frame = selection.keyframe;
         selectedKeyframe = frame && demo.items.find(item => item.id === frame.itemId)?.keyframes?.[frame.key]?.some(candidate => candidate.id === frame.id) ? frame : null;
         selectedAudio = selection.audio;
+        selectedSketchAudioKey = selection.sketchAudioKey ?? null;
         sidebarMode = selection.sidebar;
         if (sidebarMode === "selection" && !selectedClipId && !selectedKeyframe || sidebarMode === "audio" && !readAudio(selectedAudio)) sidebarMode = "intro";
         selectionCleared = selection.cleared || sidebarMode === "intro";
@@ -2441,6 +2846,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const navigateTimeline = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.altKey || timeline.interacting) return;
     const target = event.target;
+    if (target instanceof Element && target.closest(".demo-track-label-resize") && ["ArrowLeft", "ArrowRight"].includes(event.key)) return;
     const command = event.ctrlKey || event.metaKey;
     if (target instanceof Element && target.closest("input, textarea, select, [contenteditable], [role=textbox], .monaco-editor, dialog") && !(command && event.key.toLowerCase() === "z" && target.closest("#dev-panel [data-tweak-key]"))) return;
     if (command && event.key.toLowerCase() === "z") {
@@ -2538,7 +2944,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   const sourceSignature = (source: Online.SketchPackage | null | undefined) => source ? JSON.stringify([source.revisionId, source.shader, source.tweaks, source.title, source.thumbnailUrl]) : "";
   const refreshSources = async (sketchId?: string) => {
     refreshTimer = 0;
-    if (refreshDisposed || document.hidden || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
+    if (offline || refreshDisposed || document.hidden || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
     if (!sourcesReady || refreshingSources || saving || exporting || preparing || loading || timeline.interacting || document.querySelector("dialog[open]")) {
       refreshTimer = window.setTimeout(() => { void refreshSources(sketchId).catch(report); }, 500);
       return;
@@ -2571,7 +2977,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     } finally { refreshingSources = false; }
   };
   const requestSourceRefresh = () => {
-    if (refreshDisposed || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
+    if (offline || refreshDisposed || publicToken || new URLSearchParams(location.search).has("kiosk")) return;
     window.clearTimeout(refreshTimer);
     refreshTimer = window.setTimeout(() => { void refreshSources().catch(report); }, 150);
   };
@@ -2610,7 +3016,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   settings.click();
   sidebarMode = "intro";
   syncSidebar();
-  if (!new URLSearchParams(location.search).has("kiosk")) {
+  if (!kiosk) {
     try {
       const storedView = localStorage.getItem(viewStorageKey);
       const saved = JSON.parse(storedView ?? "null");
@@ -2620,7 +3026,8 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
         const frame = saved.selectedKeyframe;
         selectedKeyframe = frame && typeof frame.itemId === "string" && typeof frame.key === "string" && typeof frame.id === "string" && demo.items.find(item => item.id === frame.itemId)?.keyframes?.[frame.key]?.some(candidate => candidate.id === frame.id) ? { itemId: frame.itemId, key: frame.key, id: frame.id } : null;
         if (Number.isInteger(saved.selectedAudio) && saved.selectedAudio >= 0 && saved.selectedAudio < DEMO_AUDIO_TRACK_COUNT) selectedAudio = saved.selectedAudio;
-        sidebarMode = saved.sidebarMode === "demo" && !readOnly ? "demo" : saved.sidebarMode === "audio" && readAudio(selectedAudio) !== null ? "audio" : saved.sidebarMode === "selection" && (selectedClipId || selectedKeyframe) ? "selection" : "intro";
+        selectedSketchAudioKey = typeof saved.selectedSketchAudioKey === "string" ? saved.selectedSketchAudioKey : null;
+        sidebarMode = saved.sidebarMode === "sketch-audio" && selectedClipId && selectedSketchAudioKey ? "sketch-audio" : saved.sidebarMode === "demo" && !readOnly ? "demo" : saved.sidebarMode === "audio" && readAudio(selectedAudio) !== null ? "audio" : saved.sidebarMode === "selection" && (selectedClipId || selectedKeyframe) ? "selection" : "intro";
         selectionCleared = sidebarMode === "intro" || saved.selectionCleared === true;
         sidebarSelectionKey = "";
         renderSlots();
@@ -2637,28 +3044,30 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   loading = true;
   renderSlots();
   syncSidebar();
-  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  if (!player) await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   await Promise.all([...new Set(demo.items.map(item => item.sketchId).filter((id): id is string => !!id))].map(async id => {
-    const source = await (publicToken ? Online.loadDemoSketch(publicToken, id) : Online.loadSketch(id)).catch(() => null);
+    const source = await loadPlaybackSketch(id);
     loadedSketches.set(id, source);
     if (!source) return;
     names.set(source.id, source.title);
     sketchSummaries.set(source.id, source);
     renderSlots();
     syncSidebar();
-    if (source.thumbnailUrl) {
+    if (!player && source.thumbnailUrl) {
       const thumbnail = new Image();
       thumbnail.src = source.thumbnailUrl;
       await thumbnail.decode().catch(() => {});
     }
   }));
-  await document.fonts.ready;
-  await new Promise<void>(resolve => {
-    if ("requestIdleCallback" in window) window.requestIdleCallback(() => resolve(), { timeout: 1000 });
-    else setTimeout(resolve, 0);
-  });
-  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-  await new Promise<void>(resolve => setTimeout(resolve, 250));
+  if (!player) {
+    await document.fonts.ready;
+    await new Promise<void>(resolve => {
+      if ("requestIdleCallback" in window) window.requestIdleCallback(() => resolve(), { timeout: 1000 });
+      else setTimeout(resolve, 0);
+    });
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await new Promise<void>(resolve => setTimeout(resolve, 250));
+  }
   try {
     await seek(currentTime);
   } finally {
@@ -2666,7 +3075,7 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
     syncDirty();
     renderSlots();
   }
-  if (!new URLSearchParams(location.search).has("kiosk")) {
+  if (!kiosk) {
     if (restoredTimeline) timeline.restoreView(restoredTimeline);
     zoom.value = String(timeline.viewState().scale);
     viewReady = true;
@@ -2676,6 +3085,6 @@ export async function initDemo(id: string | null, host: DemoHost): Promise<void>
   lastSelectionHistory = JSON.stringify(readSelection());
   selectionHistoryReady = true;
   sourcesReady = true;
-  if (new URLSearchParams(location.search).has("kiosk")) await togglePlaying();
+  if (kiosk) await togglePlaying();
   if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }

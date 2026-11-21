@@ -52,10 +52,13 @@ export async function loadTweaksFile(tweaks: Tweaking, id: string): Promise<void
     }
   };
 
-  applyBaseline(
-    tweaks.valuesGroup,
-    data?.baseline?.sketch && flattenNested(data.baseline.sketch),
-  );
+  const baseline = flattenNested(data?.baseline?.sketch ?? {});
+  applyBaseline(tweaks.valuesGroup, baseline);
+  for (const [key, saved] of Object.entries(baseline)) {
+    if (isInactiveAudioKey(tweaks, key, saved)) {
+      tweaks.inactiveAudioUniforms.set(key, { value: saved, saved, variation: "" });
+    }
+  }
   applyBaseline(
     tweaks.passesGroup,
     data?.baseline?.passes && flattenNested(data.baseline.passes),
@@ -101,6 +104,12 @@ export function rememberSelection(tweaks: Tweaking): void {
   }
 }
 
+function isInactiveAudioKey(tweaks: Tweaking, key: string, value: unknown): boolean {
+  return !tweaks.valuesGroup.nameSpace[key] &&
+    key.split(" / ").at(-1)?.startsWith("u_audio_") === true &&
+    (typeof value === "string" || (typeof value === "object" && value !== null && "source" in value));
+}
+
 export function snapshot(tweaks: Tweaking, onlyDirty = false, useLiveValues = false): VariationSnapshot {
   // For any key a timeline is currently overriding, store its authored *base*
   // (the value before the override began), not the live preview — a saved
@@ -122,8 +131,14 @@ export function snapshot(tweaks: Tweaking, onlyDirty = false, useLiveValues = fa
   // Passes are sketch-scoped (the rig, not the look) — one value for the whole
   // sketch, stored only in `baseline.passes` (see commitTweaks), never per
   // variation, so switching variations never touches them.
+  const sketch = snap(tweaks.valuesGroup);
+  for (const [key, entry] of tweaks.inactiveAudioUniforms) {
+    if (tweaks.valuesGroup.nameSpace[key] || entry.variation !== tweaks.presetVersion || entry.value === undefined) continue;
+    if (onlyDirty && entry.value === entry.saved) continue;
+    sketch[key] = entry.value;
+  }
   return {
-    sketch: snap(tweaks.valuesGroup),
+    sketch,
     timelines: tweaks.sketch?.snapshotTimelines?.map((tl) => tl.serialize()),
   };
 }
@@ -141,6 +156,11 @@ export function tweaksFilePayload(
     return out;
   };
 
+  const baseline = dumpBaseline(tweaks.valuesGroup);
+  for (const [key, { saved }] of tweaks.inactiveAudioUniforms) {
+    if (!tweaks.valuesGroup.nameSpace[key] && saved !== undefined) baseline[key] = saved;
+  }
+
   const nestedVariations: Record<string, VariationSnapshot> = {};
   for (const name in versions) {
     const snap = versions[name];
@@ -157,7 +177,7 @@ export function tweaksFilePayload(
         : tweaks.presetVersion,
     baseline: {
       ...tweaks.playbackSettings,
-      sketch: nestFlat(dumpBaseline(tweaks.valuesGroup)),
+      sketch: nestFlat(baseline),
       passes: nestFlat(dumpBaseline(tweaks.passesGroup)),
       // Which timelines exist is sketch-scoped, so it rides in the baseline
       // rather than a variation: switching variation re-keyframes a
@@ -196,7 +216,14 @@ export function tweaksCopyPayload(tweaks: Tweaking): TweaksFile {
     return nestFlat(out);
   };
   payload.main = tweaks.presetVersion || payload.main;
-  payload.baseline.sketch = liveValues(tweaks.valuesGroup);
+  const baseline = flattenNested(payload.baseline.sketch ?? {});
+  for (const [key, entry] of tweaks.inactiveAudioUniforms) {
+    if (entry.variation === tweaks.presetVersion && entry.value !== undefined) baseline[key] = entry.value;
+  }
+  payload.baseline.sketch = nestFlat({
+    ...baseline,
+    ...flattenNested(liveValues(tweaks.valuesGroup)),
+  });
   payload.baseline.passes = liveValues(tweaks.passesGroup);
   return payload;
 }
@@ -334,6 +361,15 @@ export function versionLoad(
   // Passes are sketch-scoped (loaded once in loadTweaksFile from
   // baseline.passes) — variation switches leave them untouched.
   loadNS(tweaks.valuesGroup.nameSpace as Record<string, any>, snap.sketch);
+  for (const [name, entry] of tweaks.inactiveAudioUniforms) {
+    entry.value = snap.sketch ? snap.sketch[name] : entry.saved;
+    entry.variation = key;
+  }
+  for (const [name, value] of Object.entries(snap.sketch ?? {})) {
+    if (!tweaks.inactiveAudioUniforms.has(name) && isInactiveAudioKey(tweaks, name, value)) {
+      tweaks.inactiveAudioUniforms.set(name, { value, saved: undefined, variation: key });
+    }
+  }
   restoreTimelines(tweaks.sketch, snap.timelines ?? []);
 }
 

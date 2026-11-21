@@ -1,4 +1,4 @@
-import { audioSourceUrl } from "./audioSourceUrl";
+import { audioSourceUrl, demoAudioSourceUrl } from "./audioSourceUrl";
 import source from "virtual:audio-decoder-worker";
 
 let workerUrl: string | null = null;
@@ -75,7 +75,8 @@ function openIncrementalAudioDecoder(url: string | Blob) {
 }
 
 export function openAudioDecoder(url: string | Blob) {
-  const incremental = openIncrementalAudioDecoder(url);
+  let source = url;
+  let incremental = openIncrementalAudioDecoder(source);
   const controller = new AbortController();
   let closed = false;
   let loading = false;
@@ -83,7 +84,15 @@ export function openAudioDecoder(url: string | Blob) {
   let buffer: AudioBuffer | null = null;
   let blockFrames = 1;
   const release = () => { fallbackBytes -= reserved; reserved = 0; buffer = null; };
-  const ready = incremental.ready.catch(async (error: Error & { fallback?: Omit<AudioDecoderMetadata, "blockFrames"> }) => {
+  const ready = incremental.ready.catch(error => {
+    if (closed || error.fallback || typeof source !== "string") throw error;
+    const proxy = demoAudioSourceUrl(source);
+    if (proxy === new URL(audioSourceUrl(source), location.href).href) throw error;
+    incremental.close();
+    source = proxy;
+    incremental = openIncrementalAudioDecoder(source);
+    return incremental.ready;
+  }).catch(async (error: Error & { fallback?: Omit<AudioDecoderMetadata, "blockFrames"> }) => {
     const metadata = error.fallback;
     if (closed || !metadata) throw error;
     incremental.close();
@@ -94,11 +103,11 @@ export function openAudioDecoder(url: string | Blob) {
     loading = true;
     try {
       let encoded: ArrayBuffer;
-      if (typeof url !== "string") {
-        if (url.size > fallbackFileLimit) throw new Error("Web Audio fallback is limited to 16 MB audio files.");
-        encoded = await url.arrayBuffer();
+      if (typeof source !== "string") {
+        if (source.size > fallbackFileLimit) throw new Error("Web Audio fallback is limited to 16 MB audio files.");
+        encoded = await source.arrayBuffer();
       } else {
-        const response = await fetch(audioSourceUrl(url), { signal: controller.signal });
+        const response = await fetch(audioSourceUrl(source), { signal: controller.signal });
         if (!response.ok) throw new Error(`Audio source returned ${response.status}.`);
         if (Number(response.headers.get("content-length")) > fallbackFileLimit) {
           await response.body?.cancel();

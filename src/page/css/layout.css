@@ -307,6 +307,11 @@ body.kiosk-idle #kiosk-gui {
     display: none;
 }
 
+body.export-viewer.kiosk-idle #timecontrols-panel:not(:hover, :has(:focus-visible, .master-volume-popup:popover-open)),
+body.export-viewer.kiosk-idle #viewer-panel.collapsed:not(:hover, :has(:focus-visible)) {
+    visibility: hidden;
+}
+
 .header-left,
 .header-right {
     display: flex;
@@ -1856,8 +1861,68 @@ main {
     gap: 1rem;
 }
 
-#user-export-progress {
+#export-popup {
+    width: min(44rem, calc(100% - 2 * var(--page-padding)));
+    height: calc(100% - 2 * var(--page-padding));
+    max-height: calc(100% - 2 * var(--page-padding));
+}
+
+#export-popup[open],
+#export-popup .user-popup-content {
+    display: flex;
+    flex-direction: column;
+}
+
+#export-popup .user-popup-content {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+#export-initiate {
+    display: grid;
+    place-items: center;
+    align-self: center;
+    flex: none;
+    margin-block: var(--page-padding);
+}
+
+#export-size {
+    align-self: center;
+    margin-block: 0 var(--page-padding);
+}
+
+#export-progress {
     width: 100%;
+}
+
+.export-table-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.export-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+
+.export-table th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    text-align: start;
+}
+
+.export-table .export-row-status {
+    min-width: 24ch;
+}
+
+.export-table img {
+    display: block;
+    width: var(--header-height);
+    height: var(--header-height);
+    object-fit: cover;
 }
 
 #user-status {
@@ -2291,6 +2356,7 @@ body.online-readonly #code-save-sketch {
 @layer export-viewer {
   html:has(.export-viewer), .export-viewer { width:100%; height:100%; margin:0; overflow:hidden; background:#000; }
   .export-viewer { display:flex; }
+  shader-player { display:flex; flex:1; min-width:0; min-height:0; }
   #viewer-stage { container-type:size; position:relative; display:flex; flex:1; min-width:0; min-height:0; align-items:center; justify-content:center; height:100%; }
   #viewer-stage canvas { display:block; width:100%; height:100%; min-width:0; object-fit:contain; touch-action:none; }
   #viewer-panel { box-sizing:border-box; flex:0 0 min(var(--viewer-width), 75vw); width:min(var(--viewer-width), 75vw); height:100%; padding:var(--viewer-padding); overflow:auto; }
@@ -2302,6 +2368,12 @@ body.online-readonly #code-save-sketch {
   #viewer-panel .viewer-actions button { flex:1; }
   #viewer-panel .viewer-uniform { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, .95fr); gap:var(--viewer-gap); align-items:center; margin:var(--viewer-gap) 0; }
   #viewer-panel input { min-width:0; width:100%; box-sizing:border-box; }
+  .export-gallery { margin:0; padding:var(--page-padding); }
+  .export-gallery main { max-width:72rem; margin:auto; }
+  .export-gallery section { display:grid; grid-template-columns:repeat(auto-fill, minmax(12rem, 1fr)); gap:1rem; }
+  .export-gallery a { padding-bottom:1rem; }
+  .export-gallery img, .export-gallery a > div { display:block; width:100%; aspect-ratio:1; object-fit:cover; }
+  .export-gallery strong { display:block; padding:.75rem 1rem 0; }
 }
 
 #demo-panel {
@@ -2541,8 +2613,34 @@ body.demo-editor #code-sketch-view hr,
 }
 
 #demo-panel .demo-track-row {
+    position: relative;
     display: flex;
     flex-direction: column;
+}
+
+.demo-track-label-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.demo-track-label-action {
+    flex: 0 0 var(--demo-keyframe-row-height);
+    height: var(--demo-keyframe-row-height);
+    display: grid;
+    place-items: center;
+}
+
+.demo-track-label-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -3px;
+    width: 6px;
+    z-index: 1;
+    touch-action: none;
 }
 
 #demo-panel .demo-track-toolbar {

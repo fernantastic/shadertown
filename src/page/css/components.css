@@ -1075,6 +1075,63 @@
     color: var(--border-color);
 }
 
+.demo-readiness,
+.demo-audio-load-state {
+    color: var(--muted-color);
+    font-size: var(--font-size-small);
+    white-space: nowrap;
+}
+
+.demo-readiness::before,
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+.export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
+    content: "";
+    display: inline-block;
+    box-sizing: border-box;
+    width: 0.75em;
+    height: 0.75em;
+    margin-inline-end: calc(2 * var(--control-margin));
+    border-radius: 50%;
+    background: var(--accent-color);
+}
+
+.demo-readiness[data-state="ready"]::before {
+    background: var(--success-color);
+}
+
+.demo-readiness[data-state="error"]::before {
+    background: var(--error-color);
+}
+
+.demo-readiness[data-state="loading"]::before,
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+.export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
+    background: transparent;
+    border: 1px solid var(--accent-color);
+    border-inline-end-color: transparent;
+    animation: demo-readiness-spin 0.8s linear infinite;
+}
+
+.demo-audio-state-overlay {
+    pointer-events: none;
+}
+
+.demo-audio-load-state[data-state="error"] {
+    color: var(--error-color);
+}
+
+@keyframes demo-readiness-spin {
+    to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .demo-readiness[data-state="loading"]::before,
+    .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+    .export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
+        animation: none;
+    }
+}
+
 .tl-track-label {
     font-size: var(--font-size-medium);
     color: var(--muted-color);
@@ -1860,6 +1917,79 @@
     overflow: auto;
 }
 
+#export-initiate {
+    font-size: var(--font-size-large);
+    padding: var(--component-padding) var(--page-padding);
+}
+
+#export-error,
+.export-row-detail[data-severity="error"] td {
+    color: var(--error-color);
+    background: var(--error-background);
+    padding: var(--control-padding);
+    overflow-wrap: anywhere;
+}
+
+.export-row-detail[data-severity="warning"] td {
+    color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+}
+
+.export-table-scroll {
+    border: 1px solid var(--border-color);
+}
+
+.export-table :is(th, td) {
+    padding: var(--control-padding);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.export-table th {
+    background: var(--panel-color);
+}
+
+.export-table td {
+    overflow-wrap: anywhere;
+}
+
+.export-sketch-row:has(input:enabled) {
+    cursor: pointer;
+}
+
+.export-sketch-row:has(input:checked) {
+    background-color: color-mix(in srgb, var(--success-color) 12%, transparent);
+}
+
+.export-sketch-row:hover:has(input:enabled) {
+    background-color: var(--surface-color);
+}
+
+.export-sketch-row:hover:has(input:checked:enabled) {
+    background-color: color-mix(in srgb, var(--success-color) 22%, transparent);
+}
+
+.export-row-detail ul {
+    margin: var(--control-padding);
+    padding: 0;
+    list-style: none;
+}
+
+.export-row-status {
+    white-space: nowrap;
+}
+
+.export-row-status[data-state="done"] .icon-label {
+    color: var(--success-color);
+}
+
+.export-row-status[data-state="warning"] {
+    color: var(--accent-color);
+}
+
+.export-row-status[data-state="failed"] .icon-label {
+    color: var(--error-color);
+}
+
 .library-card img,
 .library-card-placeholder {
     background: var(--page-background);
@@ -2300,6 +2430,9 @@ button.icon-card:focus-visible {
   #viewer-panel input { background:var(--viewer-control); color:var(--viewer-text); border:0; border-radius:var(--viewer-radius); height:var(--viewer-row); padding:var(--viewer-padding); font:inherit; }
   #viewer-panel input[type=number] { font-family:var(--viewer-mono); appearance:textfield; }
   #viewer-panel input::-webkit-inner-spin-button { appearance:none; }
+  .export-gallery { background:var(--surface-color); color:var(--bright-color); font:var(--font-size-main) system-ui, sans-serif; }
+  .export-gallery a { color:inherit; text-decoration:none; background:var(--panel-color); }
+  .export-gallery a > div { background:var(--page-background); }
 }
 
 .monaco-editor .code-folding-hidden {
@@ -2349,6 +2482,57 @@ button.icon-card:focus-visible {
     cursor: pointer;
 }
 
+#demo-panel .demo-track-row {
+    font-size: var(--font-size-small);
+    text-align: center;
+}
+
+#demo-panel .demo-track-row .tl-track-label {
+    font-size: inherit;
+    color: inherit;
+    cursor: inherit;
+}
+
+#demo-panel .demo-track-label-action .demo-track-mute {
+    --button-bright-background: transparent;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: none;
+}
+
+.demo-track-label-resize {
+    cursor: ew-resize;
+}
+
+.demo-track-label-resize::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 2px;
+    width: 2px;
+}
+
+.demo-track-label-resize:is(:hover, :focus-visible, .dragging)::after {
+    background-color: var(--accent-color);
+}
+
+[data-muted="true"] > .demo-audio-clip-content {
+    opacity: 0.15;
+}
+
+.demo-muted-label {
+    color: var(--text-color);
+    font-size: var(--font-size-small);
+    pointer-events: none;
+}
+
+.demo-sketch-audio-row {
+    cursor: pointer;
+}
+
 .demo-audio-waveform {
     fill: var(--text-color);
     pointer-events: none;
@@ -2373,10 +2557,6 @@ button.icon-card:focus-visible {
     color: var(--success-color);
 }
 
-.demo-audio-row[role="button"]:hover .demo-audio-clip {
-    stroke: var(--accent-color);
-}
-
 .demo-clip,
 .demo-fade-row {
     cursor: pointer;
@@ -2392,6 +2572,17 @@ button.icon-card:focus-visible {
     stroke: var(--accent-color);
 }
 
+.demo-keyframes-row[data-uniform]:hover > rect:first-child,
+.demo-master-fade-row:is(:hover, .is-hovered) > rect:first-child,
+:is(.demo-audio-row, .demo-sketch-audio-row):hover > .demo-audio-hover-outline {
+    stroke: var(--accent-color);
+}
+
+.demo-audio-hover-outline {
+    fill: none;
+    pointer-events: none;
+}
+
 .demo-selected-clip-overlay {
     fill: var(--demo-selected-color);
     fill-opacity: var(--demo-selected-fill-opacity);
@@ -2400,7 +2591,12 @@ button.icon-card:focus-visible {
     pointer-events: none;
 }
 
-.demo-clip-keyframes.active > .demo-keyframes-row > rect {
+.demo-sketch-audio-row[aria-pressed="true"] .demo-audio-clip-content > rect {
+    stroke: none;
+}
+
+.demo-clip-keyframes.active > .demo-keyframes-row > rect,
+.demo-clip-keyframes.active .demo-sketch-audio-row .demo-audio-clip-content > rect:first-child {
     fill: var(--demo-selected-keyframe-background);
 }
 
@@ -2552,6 +2748,11 @@ input[type="range"],
     cursor: pointer;
 }
 
+.export-viewer #timecontrols-panel {
+    --viewer-control: var(--panel-color);
+    --viewer-text: var(--text-color);
+}
+
 .demo-keyframe-selection {
     fill: var(--accent-color);
     fill-opacity: var(--demo-drag-overlay-opacity);
@@ -2675,6 +2876,10 @@ body.demo-editor.is-fullscreen #timecontrols-panel {
 .demo-buffering {
     color: var(--text-color);
     background: var(--surface-color);
+}
+
+.demo-readiness-overlay button {
+    pointer-events: auto;
 }
 
 .library-card-demo-play {
@@ -3188,13 +3393,11 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     anchor-name: --master-volume-button;
 }
 
-#demo-panel .demo-actions .master-volume {
+#demo-panel .demo-transport .master-volume {
     align-items: center;
 }
 
-#demo-panel .demo-actions .master-volume::before,
-#demo-panel .demo-actions .master-volume::after {
-    content: "";
+#demo-panel .demo-transport > .demo-action-separator {
     width: 0.2em;
     aspect-ratio: 1;
     margin-inline: 10px;
@@ -3202,7 +3405,7 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     background-color: gray;
 }
 
-#demo-panel .demo-actions .master-volume > button {
+#demo-panel .demo-transport .master-volume > button {
     display: grid;
     place-items: center;
     border: 0;
@@ -3221,6 +3424,7 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     margin: 0;
     padding: 0;
     border: 0;
+    overflow: clip;
     background: transparent;
     width: var(--header-height, var(--viewer-row));
     height: calc(var(--header-height, var(--viewer-row)) * 4);

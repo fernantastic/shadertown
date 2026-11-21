@@ -5,7 +5,14 @@ import { createRecentUrls } from "./recentUrls";
 
 export const recentAudioUrls = createRecentUrls("restofus:recent-audio-urls");
 
+export const MIXED_AUDIO_UNIFORMS = ["u_audio_all", "u_audio_ch1", "u_audio_ch2", "u_audio_ch3"] as const;
+
+export interface AudioMixSource {
+  mixInto(waveform: Float32Array, raw: Float32Array): boolean;
+}
+
 export interface AudioSettings {
+  channel?: 1 | 2 | 3;
   source: string;
   libraryItem?: string;
   volume: number;
@@ -14,7 +21,7 @@ export interface AudioSettings {
   loop: boolean;
 }
 
-export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFailure: (uniformName: string, url?: string) => void, Reader: typeof AudioReader, rememberMaster = false) {
+export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFailure: (uniformName: string, url?: string) => void, Reader: typeof AudioReader, rememberMaster = false, rememberSource?: (url: string) => void) {
   function audioSettings(value: unknown): AudioSettings {
     const data = value && typeof value === "object" ? value as Partial<AudioSettings> : {};
     return {
@@ -24,6 +31,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       bpm: typeof data.bpm === "number" && Number.isFinite(data.bpm) ? Math.min(1000, Math.max(1, data.bpm)) : 120,
       bpm_samples_delay: typeof data.bpm_samples_delay === "number" && Number.isFinite(data.bpm_samples_delay) ? Math.max(0, Math.round(data.bpm_samples_delay)) : 0,
       loop: data.loop !== false,
+      ...(data.channel === 1 || data.channel === 2 || data.channel === 3 ? { channel: data.channel } : {}),
     };
   }
 
@@ -122,6 +130,8 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private controller = new AbortController();
     private joining = new Set<AudioTextureSource>();
     private timer: ReturnType<typeof setInterval> | null = null;
+    private preparedStart: { time: number; duration: number; lead: number; tracks: Array<{ source: AudioTextureSource; loop: boolean; chunks: AudioChunk[] }> } | null = null;
+    private preparation = 0;
     private visibilityChange = () => {
       if (!this.context) return;
       if (document.hidden) void this.context.suspend().catch(() => {});
@@ -169,6 +179,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
     remove(source: AudioTextureSource): void {
       this.tracks.delete(source);
+      if (this.preparedStart?.tracks.some(track => track.source === source)) this.preparedStart = null;
       this.joining.delete(source);
       if (![...this.tracks].some(track => track.key)) {
         this.pause();
@@ -209,9 +220,9 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       return "";
     }
 
-    private wrap(time: number): number {
-      const wrapped = ((time % this.duration) + this.duration) % this.duration;
-      return wrapped < 0.0000001 || this.duration - wrapped < 0.0000001 ? 0 : wrapped;
+    private wrap(time: number, duration = this.duration): number {
+      const wrapped = ((time % duration) + duration) % duration;
+      return wrapped < 0.0000001 || duration - wrapped < 0.0000001 ? 0 : wrapped;
     }
 
     private position(clock = this.context?.currentTime ?? this.anchorClock): number {
@@ -273,19 +284,55 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       } else this.service();
     }
 
-    private async prepare(source: AudioTextureSource, position: number, duration: number, signal: AbortSignal): Promise<AudioChunk[] | null> {
+    private async prepare(source: AudioTextureSource, position: number, duration: number, signal: AbortSignal, clipDuration = this.duration): Promise<AudioChunk[] | null> {
       const result: AudioChunk[] = [];
       let offset = 0;
       while (offset < duration - 0.0000001) {
         signal.throwIfAborted();
-        const time = this.wrap(position + offset);
-        const length = Math.min(duration - offset, this.duration - time);
+        const time = this.wrap(position + offset, clipDuration);
+        const length = Math.min(duration - offset, clipDuration - time);
         const chunks = await source.preparePlayback(time, length, signal);
         if (!chunks) return null;
-        for (const chunk of chunks) result.push({ ...chunk, start: chunk.start + offset, fadeIn: chunk.fadeIn || time === 0 && chunk.start === 0, fadeOut: chunk.fadeOut || Math.abs(time + chunk.start + chunk.duration - this.duration) < 0.0001 });
+        for (const chunk of chunks) result.push({ ...chunk, start: chunk.start + offset, fadeIn: chunk.fadeIn || time === 0 && chunk.start === 0, fadeOut: chunk.fadeOut || Math.abs(time + chunk.start + chunk.duration - clipDuration) < 0.0001 });
         offset += length;
       }
       return result;
+    }
+
+    demoReady(time: number, duration: number): boolean {
+      const files = this.files();
+      const prepared = this.preparedStart;
+      return !files.length || !!prepared && prepared.duration === Math.max(0.01, duration)
+        && time >= prepared.time - 0.000001 && time - prepared.time <= 0.1
+        && time - prepared.time < prepared.lead
+        && files.length === prepared.tracks.length
+        && prepared.tracks.every(({ source, loop }) => files.includes(source) && source.settings.loop === loop);
+    }
+
+    get demoStalled(): boolean {
+      return this.requested && this.files().length > 0 && (!this.running || this.context?.state !== "running");
+    }
+
+    get demoNeedsInteraction(): boolean {
+      return this.files().length > 0 && this.context?.state === "suspended" && !navigator.userActivation.hasBeenActive;
+    }
+
+    async prepareDemoStart(time: number, duration: number, signal: AbortSignal): Promise<void> {
+      const files = this.files();
+      if (this.demoReady(time, duration)) return;
+      const preparation = ++this.preparation;
+      const clipDuration = Math.max(0.01, duration);
+      const lead = Math.min(3, clipDuration - this.wrap(time, clipDuration));
+      const tracks = await Promise.all(files.map(async source => {
+        await source.start();
+        signal.throwIfAborted();
+        const loop = source.settings.loop;
+        const chunks = await this.prepare(source, time, lead, signal, clipDuration);
+        if (!chunks) throw new Error(source.status || "Audio unavailable");
+        return { source, loop, chunks };
+      }));
+      signal.throwIfAborted();
+      if (preparation === this.preparation) this.preparedStart = { time, duration: clipDuration, lead, tracks };
     }
 
     private async join(source: AudioTextureSource): Promise<void> {
@@ -320,6 +367,18 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const signal = this.controller.signal;
       const starting = !this.running;
       const position = starting ? this.wrap(this.anchorTime) : this.position(this.scheduledUntil);
+      const prepared = this.preparedStart;
+      if (starting && prepared && this.demoReady(position, this.duration)) {
+        const skip = Math.max(0, position - prepared.time);
+        const start = now + 0.015;
+        this.preparedStart = null;
+        this.anchorTime = position;
+        this.anchorClock = start;
+        this.running = true;
+        this.scheduledUntil = start + prepared.lead - skip;
+        for (const { source, chunks } of prepared.tracks) source.schedule(chunks, start - skip, skip);
+        return;
+      }
       const duration = starting ? 5 : 1;
       const when = this.scheduledUntil;
       this.loading = true;
@@ -356,7 +415,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
     }
 
-    update(position: number, settings: AudioSettings, rate: number, active: boolean, gain: number, playing: boolean, reset: boolean, delta: number, fileDuration = 0, minDecibels = -100, maxDecibels = -30): Float32Array {
+    update(position: number, settings: AudioSettings, rate: number, active: boolean, gain: number, playing: boolean, reset: boolean, delta: number, fileDuration = 0, minDecibels = -100, maxDecibels = -30, volumeLimit = 1): Float32Array {
       const decibelGain = gain > 0 ? 20 * Math.log10(gain) : -Infinity;
       const spectrum = (index: number) => {
         const decibels = this.magnitudes[index] + decibelGain;
@@ -376,7 +435,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           squares += sample * sample;
           peak = Math.max(peak, Math.abs(sample));
         }
-        volumeRaw = Math.min(1, Math.sqrt(squares / this.waveform.length));
+        volumeRaw = Math.min(volumeLimit, Math.sqrt(squares / this.waveform.length));
         peak = Math.min(1, peak * gain);
         const counts = [0, 0, 0];
         const bands = [0, 0, 0];
@@ -453,6 +512,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private sampledTime: number | null = null;
     private sampledLoop = false;
     private _settings: AudioSettings;
+    private clipMuted = false;
 
     constructor(private uniformName: string, readonly key: string, readonly refresh: number, settings: AudioSettings, private transport: AudioTransport) {
       this.transport.add(this);
@@ -477,7 +537,13 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
 
     setMuted(value: boolean): void {
-      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value ? 0 : volume * this.playbackGain * this.settings.volume, this.context.currentTime, 0.01);
+      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value || this.clipMuted ? 0 : volume * this.playbackGain * this.settings.volume, this.context.currentTime, 0.01);
+    }
+
+    setClipMuted(value: boolean): void {
+      if (this.clipMuted === value) return;
+      this.clipMuted = value;
+      this.setMuted(muted);
     }
 
     setPlaybackGain(value: number): void {
@@ -561,7 +627,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.context.createMediaStreamSource(stream).connect(this.analyser);
         } else {
           this.outputGain = this.context.createGain();
-          this.outputGain.gain.value = muted ? 0 : volume * this.playbackGain * this.settings.volume;
+          this.outputGain.gain.value = muted || this.clipMuted ? 0 : volume * this.playbackGain * this.settings.volume;
           this.analyser.connect(this.outputGain);
           this.outputGain.connect(this.context.destination);
         }
@@ -577,7 +643,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.analysisOpen = null;
           if (!this.disposed) {
             this.metadataReady = true;
-            if (!this.settings.libraryItem) recentAudioUrls.remember(this.key);
+            if (!this.settings.libraryItem) rememberSource?.(this.key);
           }
         }
       } catch (error) {
@@ -836,14 +902,14 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
         }
       }
       const fileDuration = this.key !== "microphone" && duration !== undefined && Number.isFinite(duration) && duration > 0 ? duration : 0;
-      this.analysis.update(position, this.settings, this.sampleRate ?? 48000, !!active, this.settings.volume * this.playbackGain, playing, !!sampled || jumped && playing, delta, fileDuration, this.analyser?.minDecibels, this.analyser?.maxDecibels);
+      this.analysis.update(position, this.settings, this.sampleRate ?? 48000, !!active && !this.clipMuted, this.settings.volume * this.playbackGain, playing, !!sampled || jumped && playing, delta, fileDuration, this.analyser?.minDecibels, this.analyser?.maxDecibels);
       this.lastTime = this.time;
       this.lastUpdate = now;
       return this.pixels;
     }
 
     mixInto(waveform: Float32Array, raw: Float32Array): boolean {
-      if (!this.pixels[10]) return false;
+      if (this.clipMuted || !this.pixels[10]) return false;
       const gain = this.settings.volume * this.playbackGain;
       for (let i = 0; i < this.waveform.length; i++) {
         waveform[i] += this.waveform[i] * gain;
@@ -894,7 +960,15 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private lastTime: number | null = null;
     private lastUpdate = 0;
 
-    update(sources: Iterable<AudioTextureSource>, time: number, playing: boolean): Float32Array {
+    constructor(private readonly compressLevels = false) {}
+
+    private compressLevel(level: number): number {
+      const knee = 0.5;
+      const headroom = 1 - knee;
+      return level <= knee ? level : knee - headroom * Math.expm1(-(level - knee) / headroom);
+    }
+
+    update(sources: Iterable<AudioMixSource>, time: number, playing: boolean, sampleRate = 48000): Float32Array {
       const now = performance.now() / 1000;
       const delta = this.lastUpdate ? Math.max(0, now - this.lastUpdate) : 0;
       const jumped = this.lastTime !== null && (time < this.lastTime || Math.abs(time - this.lastTime) > Math.max(0.15, delta * 2));
@@ -905,7 +979,12 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const silent = this.analysis.waveform.every(sample => sample === 0);
       if (active && !silent) this.window.sample(512.5 / 48000, false, this.analysis.waveform, this.analysis.frequency, this.analysis.magnitudes, -100, -30);
       else this.analysis.magnitudes.fill(-Infinity);
-      const pixels = this.analysis.update(0, this.settings, 48000, active, 1, playing, !playing || jumped || silent, delta);
+      const volumeLimit = this.compressLevels ? Infinity : 1;
+      const pixels = this.analysis.update(0, this.settings, sampleRate, active, 1, playing, !playing || jumped || silent, delta, 0, -100, -30, volumeLimit);
+      if (this.compressLevels) {
+        pixels[1] = this.compressLevel(pixels[1]);
+        pixels[2] = this.compressLevel(pixels[2]);
+      }
       let squares = 0;
       for (const sample of this.raw) squares += sample * sample;
       pixels[19] = Math.min(1, Math.sqrt(squares / this.raw.length));
@@ -921,6 +1000,6 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
   return { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, audioVolume, setAudioVolume, masterChanges, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources };
 }
 
-const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader, true);
+const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader, true, url => recentAudioUrls.remember(url));
 export const { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, audioVolume, setAudioVolume, masterChanges, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources } = runtime;
 export type AudioTextureSource = InstanceType<typeof runtime.AudioTextureSource>;

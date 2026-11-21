@@ -16,6 +16,7 @@
  * Pure functions over text: no editor, no DOM. ScrubberWidget drives them.
  */
 
+import { scanShaderComments, scanUniformDeclarations } from "../shaderDeclarations";
 import { drawingAnnotation } from "./PointMarkers";
 
 /** A numeric literal found in the source, located for editing. */
@@ -286,48 +287,14 @@ export function setUniformRange(
   min: number,
   max: number,
 ): string {
-  const re = new RegExp(
-    `(uniform\\s+\\w+\\s+${name}\\s*;\\s*//\\s*)([^\\[\\n]*)(\\[[^\\]]*\\])?`,
-  );
-  return source.replace(re, (full, head: string, value: string) => {
-    const v = value.trim() || "0.0";
-    return `${head}${v} [${min}, ${max}]`;
-  });
-}
-
-// Demote (reverse an auto-promotion)
-
-/**
- * Reverse a scalar auto-promotion: remove the uniform declaration and replace
- * the name with a literal whose value matches the current tweak-group state.
- * The resulting source looks exactly as if the user had typed the final value.
- */
-export function demoteLiteral(
-  source: string,
-  name: string,
-  value: number,
-): string {
-  const lines = source.split("\n");
-  const declRe = new RegExp(`^\\s*uniform\\s+float\\s+${name}\\s*;`);
-  const filtered = lines.filter((l) => !declRe.test(l));
-  return filtered.join("\n").replace(new RegExp(`\\b${name}\\b`, "g"), formatFloat(value));
-}
-
-/**
- * Reverse a vector auto-promotion: remove the uniform declaration and replace
- * the name with a `vecN(…)` literal matching the current component values.
- */
-export function demoteVector(
-  source: string,
-  name: string,
-  values: number[],
-  ctor: string,
-): string {
-  const lines = source.split("\n");
-  const declRe = new RegExp(`^\\s*uniform\\s+${ctor}\\s+${name}\\s*;`);
-  const filtered = lines.filter((l) => !declRe.test(l));
-  const literal = `${ctor}(${values.map(formatFloat).join(", ")})`;
-  return filtered.join("\n").replace(new RegExp(`\\b${name}\\b`, "g"), literal);
+  const declaration = scanUniformDeclarations(source).find(item => item.name === name && item.comment);
+  if (!declaration?.comment) return source;
+  const match = declaration.comment.match(/^(\/\/[^\S\r\n]*)([^\[\r\n]*)(?:\[[^\]\r\n]*\])?/);
+  if (!match) return source;
+  const [annotation, head, value] = match;
+  return source.slice(0, declaration.commentStart) +
+    `${head}${value.trim() || "0.0"} [${min}, ${max}]` +
+    source.slice(declaration.commentStart + annotation.length);
 }
 
 // Vector constructors
@@ -606,23 +573,42 @@ const CONSTANT_INIT_RE =
 
 /** Find where `name` is declared in this source. */
 export function declarationOf(source: string, name: string): Declaration | null {
+  const scanned = scanShaderComments(source);
+  const uniform = scanUniformDeclarations(source, scanned).find(
+    item => item.name === name && SCRUBBABLE_TYPES.has(item.type) && !item.array,
+  );
+  if (uniform) {
+    const lineStart = source.lastIndexOf("\n", uniform.end - 1) + 1;
+    if (uniform.nameEnd < lineStart) return null;
+    return {
+      kind: "uniform",
+      type: uniform.type as GlslType,
+      line: source.slice(0, lineStart).split("\n").length,
+      nameEndCol: uniform.nameEnd - lineStart + 1,
+      endCol: uniform.end - lineStart,
+      init: null,
+      initIsConstant: true,
+    };
+  }
   const lines = source.split("\n");
+  const maskedLines = scanned.code.split("\n");
   const decl = new RegExp(
-    `^(\\s*)(uniform\\s+)?(float|int|vec2|vec3|vec4)\\s+${name}\\s*(=([^;]*))?;`,
+    `^((?:\\s*)(float|int|vec2|vec3|vec4)\\s+)${name}\\s*(=([^;]*))?;`,
   );
   for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(decl);
+    const maskedLine = maskedLines[i];
+    const m = maskedLine.match(decl);
     if (!m) continue;
-    const type = m[3] as GlslType;
+    const type = m[2] as GlslType;
     if (!TYPE_RE.test(type)) continue;
-    const init = m[5] ?? null;
-    const nameEnd = lines[i].indexOf(name) + name.length;
+    const init = m[4] === undefined ? null : lines[i].slice(m[0].length - 1 - m[4].length, m[0].length - 1);
+    const nameEnd = m[1].length + name.length;
     return {
-      kind: m[2] ? "uniform" : "local",
+      kind: "local",
       type,
       line: i + 1,
       nameEndCol: nameEnd + 1,
-      endCol: lines[i].indexOf(";", nameEnd) + 1,
+      endCol: m[0].length,
       init,
       initIsConstant: init === null || CONSTANT_INIT_RE.test(init),
     };
@@ -646,7 +632,10 @@ const SCRUBBABLE_TYPES = new Set(["float", "int", "vec2", "vec3", "vec4"]);
  * overloaded function" pair. This is how the two are told apart.
  */
 export function declaredTypeOf(source: string, name: string): string | null {
-  const m = source.match(
+  const scanned = scanShaderComments(source);
+  const declaration = scanUniformDeclarations(source, scanned).find(item => item.name === name);
+  if (declaration) return declaration.type;
+  const m = scanned.code.match(
     new RegExp(
       `^\\s*(?:(?:uniform|const|attribute|varying|in|out|highp|mediump|lowp)\\s+)*` +
         `(\\w+)\\s+${name}\\s*(?:\\[[^\\]]*\\])?\\s*(?:=[^;]*)?;`,
@@ -769,16 +758,14 @@ export interface UniformDeclSite {
   endCol: number;
 }
 
-const UNIFORM_DECL_RE = /^\s*uniform\s+(?:float|int|vec2|vec3|vec4)\s+(\w+)\s*;/;
-
 /** Every uniform declared in this source, in line order. */
 export function uniformDeclSites(source: string): UniformDeclSite[] {
-  const out: UniformDeclSite[] = [];
-  const lines = source.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(UNIFORM_DECL_RE);
-    if (!m) continue;
-    out.push({ name: m[1], line: i + 1, endCol: lines[i].length + 1 });
-  }
-  return out;
+  return scanUniformDeclarations(source)
+    .filter(({ type, array }) => SCRUBBABLE_TYPES.has(type) && !array)
+    .map(({ name, end, endOfLine }) => {
+      const lineStart = source.lastIndexOf("\n", end - 1) + 1;
+      const line = source.slice(0, lineStart).split("\n").length;
+      const endCol = endOfLine - lineStart + (source[endOfLine - 1] === "\r" ? 0 : 1);
+      return { name, line, endCol };
+    });
 }

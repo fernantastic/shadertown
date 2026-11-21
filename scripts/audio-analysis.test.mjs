@@ -14,7 +14,7 @@ const bundle = await build({
 });
 
 function fixture() {
-  const scope = { document: { addEventListener() {}, removeEventListener() {} }, performance: { now: () => 1000 }, AbortController, setInterval, clearInterval };
+  const scope = { EventTarget, Event, window: new EventTarget(), document: { addEventListener() {}, removeEventListener() {} }, performance: { now: () => 1000 }, AbortController, setInterval, clearInterval };
   runInNewContext(bundle.outputFiles[0].text, scope);
   const runtime = scope.audio;
   const transport = new runtime.AudioTransport();
@@ -133,6 +133,30 @@ test("combined sampler is reserved and excluded from tweak textures", async () =
   assert.deepEqual(Array.from(parser.textures, texture => texture.name), ["u_audio_one", "u_audio_two"]);
 });
 
+test("commented declarations never become tweak controls or audio sources", () => {
+  const scope = {};
+  runInNewContext(parserBundle.outputFiles[0].text, scope);
+  const source = [
+    "// uniform sampler2D u_audio_line;",
+    "/*",
+    "// folder Ignored",
+    "uniform sampler2D u_audio_block;",
+    "uniform float u_hidden;",
+    "*/",
+    "// folder Mix",
+    "uniform highp sampler2D u_audio_track; // audio/track.wav",
+    "uniform float u_gain; // 0.4 [0, 2]",
+    "// endfolder",
+  ].join("\n");
+  const parser = new scope.parser.UniformParser(source);
+  assert.deepEqual(Array.from(parser.textures, ({ name, folder, defaultKey }) => [name, folder, defaultKey]), [
+    ["u_audio_track", "Mix", "audio/track.wav"],
+  ]);
+  assert.deepEqual(Array.from(parser.metas, ({ name, folder, defaultValue, min, max }) => [name, folder, defaultValue[0], min, max]), [
+    ["u_gain", "Mix", 0.4, 0, 2],
+  ]);
+});
+
 const exportBundle = await build({ entryPoints: ["src/exportPlayback.ts"], bundle: true, write: false, format: "iife", globalName: "playback" });
 
 test("standalone player uploads combined audio on its own texture unit", () => {
@@ -152,9 +176,11 @@ test("standalone player uploads combined audio on its own texture unit", () => {
     audioRuntime: runtime,
     usesCombinedAudio: true,
     setupTimeControls: () => () => {},
+    setupMasterVolume() {},
+    setupKioskIdle() {},
     normalizeSketchPlayback: () => ({ duration: 120 }),
     sketchPlaybackFade: () => 1,
-  }, gl, (name, value) => uniforms.set(name, value));
+  }, gl, (name, value) => uniforms.set(name, value), { querySelector: () => ({}) });
   player.audio.set("u_audio_one", { source, texture: {}, unit: 0, name: "u_audio_one" });
   player.tick(1000);
   assert.equal(uniforms.get("u_audio_all"), 2);
@@ -174,9 +200,11 @@ test("standalone player skips all combined work when the shader does not use it"
     audioRuntime: { ...runtime, CombinedAudioTexture: class { constructor() { assert.fail("unused combined mixer must not be created"); } } },
     usesCombinedAudio: false,
     setupTimeControls: () => () => {},
+    setupMasterVolume() {},
+    setupKioskIdle() {},
     normalizeSketchPlayback: () => ({ duration: 120 }),
     sketchPlaybackFade: () => 1,
-  }, gl, () => assert.fail("unused combined sampler must not be bound"));
+  }, gl, () => assert.fail("unused combined sampler must not be bound"), { querySelector: () => ({}) });
   assert.equal(player.combined, null);
   player.tick(1000);
   player.tick(2000);
