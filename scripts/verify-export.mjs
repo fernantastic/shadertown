@@ -98,9 +98,6 @@ await context.route('**/*', async route => {
   const url = new URL(route.request().url());
   if (url.pathname === '/fixture-gray.png') { if (route.request().method() === 'GET') libraryFetches++; return failTexture ? route.fulfill({status:503,body:'Unavailable'}) : route.fulfill({contentType:'image/png',body:gray}); }
   if (url.pathname === '/fixture.hdr') return route.fulfill({contentType:'application/octet-stream',body:hdr});
-  if (url.pathname === '/fixture-sized.png' && route.request().method() === 'HEAD') {
-    return route.fulfill({ contentType: 'image/png', headers: { 'content-length': String(80_000_000) } });
-  }
   if (url.pathname === '/fixture-url.png') return route.fulfill({contentType:'image/png',body:blue,headers:{'access-control-allow-origin':'*'}});
   if (!url.pathname.startsWith('/api/')) return route.continue();
   let body = {};
@@ -214,7 +211,21 @@ async function render(file, expected) {
 try {
   await page.goto(`${base}/browse?list=my`);
   await page.locator('#library-export-all').waitFor();
+  const sizeRequests = [];
+  const recordSizeRequest = request => {
+    if (request.method() === 'HEAD') sizeRequests.push(request.url());
+  };
+  page.on('request', recordSizeRequest);
+  await page.locator('#library-export-all').click();
+  const initialRows = page.locator('.export-row-status[data-state="ready"]');
+  await initialRows.first().waitFor();
+  assert((await initialRows.allTextContents()).every(label => label.trim() === ''));
+  assert.equal(await page.locator('#export-size').count(), 0);
+  await page.locator('#export-close').click();
   const archive=await bulk('#library-export-all','browse');
+  page.off('request', recordSizeRequest);
+  assert.deepEqual(sizeRequests, []);
+  console.log('Export rows start blank and the popup makes no size estimation requests.');
   assert.equal([...archive.files.keys()].filter(f=>f==='js/player.js').length,1);
   assert(archive.files.has('js/decoders.js'));
   assert(archive.files.has('js/render-session.js'));
@@ -568,30 +579,9 @@ try {
   await brokenDemo.getByRole('dialog',{name:'Error'}).getByText(/Unable to load .*shader\.frag \(404\)/).waitFor();
   await brokenDemo.close();
   if (server) {
-    const sized = structuredClone(streamSketch);
-    Object.assign(sized, { id: 'size-estimate', title: 'Size estimate', thumbnailUrl: '' });
-    sized.tweaks.baseline.sketch.Uniforms.u_tex = `${base}/fixture-sized.png`;
-    sized.tweaks.variations.chosen.sketch.Uniforms.u_tex = `${base}/fixture-sized.png`;
-    sketches.splice(0, sketches.length, streamSketch, sized);
+    sketches.splice(0, sketches.length, streamSketch);
     demos.length = 0;
     await page.goto(`${base}/browse`);
-    await page.locator('#library-export-all').click();
-    const estimate = page.locator('#export-size');
-    const estimatedMb = async () => Number((await estimate.innerText()).replace(/^Size: ~/,'').replace(/mb$/,'').replaceAll(',',''));
-    const largeRow = page.getByRole('checkbox', { name: 'Select Size estimate', exact: true });
-    await page.getByText(/^Size: ~[\d.,]+mb$/).waitFor();
-    const both = await estimatedMb();
-    assert(both >= 80 && both < 100);
-    await largeRow.uncheck();
-    await page.getByText(/^Size: ~[\d.,]+mb$/).waitFor();
-    const small = await estimatedMb();
-    assert(small > 0 && small < 20);
-    assert(Math.abs(both - small - 80) < 1);
-    await page.getByRole('checkbox', { name: 'Select URL texture', exact: true }).uncheck();
-    await estimate.waitFor({ state: 'hidden' });
-    await page.locator('#export-close').click();
-    sketches.pop();
-    console.log('ZIP size estimate uses media headers, updates when the selection changes, and hides for an empty selection.');
     const openExport = async title => {
       await page.locator('#library-export-all').click();
       const all = page.getByRole('checkbox', {name:'Select all exports'});

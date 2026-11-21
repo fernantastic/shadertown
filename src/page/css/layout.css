@@ -1886,11 +1886,6 @@ main {
     margin-block: var(--page-padding);
 }
 
-#export-size {
-    align-self: center;
-    margin-block: 0 var(--page-padding);
-}
-
 #export-progress {
     width: 100%;
 }

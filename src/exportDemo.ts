@@ -1,4 +1,4 @@
-import { ExportMemoryLimit, type ExportArchive } from "./zip";
+import { ExportMemoryLimit, type ZipArchive } from "./zip";
 import { createSketchExporter, encodeExportPath, escapeHtml, formatAssetCredits, packageSketchThumbnail } from "./exportHtml";
 import { createMediaPackager, ExportCancelled, trackAssetDownload, type ExportAssetProgress } from "./exportMedia";
 import { DEFAULT_TEXTURE_KEY } from "./shaderlibrary/utils/textures";
@@ -27,7 +27,7 @@ ${styles.map(style => `    <link rel="stylesheet" href="${prefix + encodeExportP
 }
 
 export async function packageDemo(
-  zip: ExportArchive, record: DemoRecord, folder: string, addSketch: SketchExporter,
+  zip: ZipArchive, record: DemoRecord, folder: string, addSketch: SketchExporter,
   signal: AbortSignal, onError: (context: string, cause: unknown) => void,
   onWarning: (context: string, cause: unknown) => void, version: string, progress?: ExportAssetProgress,
 ): Promise<string[]> {
