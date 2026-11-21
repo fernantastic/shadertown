@@ -907,7 +907,7 @@ export class DemoTimeline {
       const loop = this.options.audioLoop(index);
       this.options.requestAudioWaveform(index, Math.max(0, visibleStart / this.pixelsPerSecond - offset), visibleEnd / this.pixelsPerSecond - offset, loop);
       this.paintWaveform(path, rect, waveform, visibleStart, visibleEnd, loop, offset);
-      this.positionMutedLabel(row.querySelector(".demo-muted-label"), visibleStart, visibleEnd);
+      this.positionMutedLabel(row.querySelector<SVGForeignObjectElement>("foreignObject.demo-muted-label"), visibleStart, visibleEnd);
     }
     for (const { row, rect, path, mutedLabel } of this.sketchWaveforms) {
       const x = Number(rect.getAttribute("x"));
