@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { ZipSizeEstimate, type ExportArchive } from "./zip";
+import type { ZipArchive } from "./zip";
 import { audioSourceUrl, demoAudioSourceUrl } from "./shaderlibrary/utils/audioSourceUrl";
 
 const largeDownload = 50_000_000;
@@ -46,57 +46,13 @@ export async function trackAssetDownload<T>(progress: ExportAssetProgress | unde
   }
 }
 
-export async function fetchExportHead(url: string | URL, signal: AbortSignal): Promise<Response> {
-  const response = await fetch(url, { method: "HEAD", signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) }).catch(() => undefined);
-  signal.throwIfAborted();
-  return response ?? Response.error();
-}
-
-function responseSize(response: Response): number {
-  const encoding = response.headers.get("content-encoding");
-  const length = Number(response.headers.get("content-length"));
-  return response.ok && (!encoding || encoding === "identity") && Number.isSafeInteger(length) && length >= 0 ? length : 0;
-}
-
-function inlineSize(source: string): number {
-  const comma = source.indexOf(",");
-  if (!source.startsWith("data:") || comma < 0) return 0;
-  const payload = source.slice(comma + 1);
-  try {
-    const decoded = decodeURIComponent(payload);
-    if (source.slice(0, comma).endsWith(";base64")) {
-      const base64 = decoded.replace(/\s/g, "");
-      return Math.floor(base64.replace(/=+$/, "").length * 3 / 4);
-    }
-    return new TextEncoder().encode(decoded).length;
-  } catch {
-    return payload.replace(/%[a-f0-9]{2}/gi, "_").length;
-  }
-}
-
-export function createMediaPackager(archive: ExportArchive, signal: AbortSignal, progress?: ExportAssetProgress) {
+export function createMediaPackager(archive: ZipArchive, signal: AbortSignal, progress?: ExportAssetProgress) {
   const media = new Map<string, string>();
   return async (source: string, audio: boolean, folder: string): Promise<string> => {
     const key = JSON.stringify([folder, audio, source]);
     const saved = media.get(key);
     if (saved && saved in archive.files) return saved;
     return trackAssetDownload(progress, async () => {
-      if (archive instanceof ZipSizeEstimate) {
-        const original = new URL(source, location.href);
-        const url = audio ? audioSourceUrl(source) : source;
-        let response = original.protocol === "data:" ? new Response(null) : await fetchExportHead(url, signal);
-        if (audio && !response.ok) {
-          const proxy = demoAudioSourceUrl(source);
-          if (proxy !== new URL(url, location.href).href) response = await fetchExportHead(proxy, signal);
-        }
-        const size = inlineSize(source) || responseSize(response);
-        const extension = mediaExtension(response, new Uint8Array(), new URL(url, location.href), original, audio);
-        const hash = bytesToHex(sha256(new TextEncoder().encode(source)));
-        const path = `${folder}/assets/${audio ? "audio" : "texture"}-${hash}${extension ? `.${extension}` : ""}`;
-        archive.add(path, size);
-        media.set(key, path);
-        return path;
-      }
       const { response, url, original, cache, cacheKey, cached } = await fetchExportMedia(source, audio, signal);
       const body = response.body;
       if (!body) throw new Error(`Unable to export media: ${source}`);
@@ -144,11 +100,7 @@ export function createMediaPackager(archive: ExportArchive, signal: AbortSignal,
   };
 }
 
-export async function packageResponse(archive: ExportArchive, path: string, response: Response, signal: AbortSignal): Promise<void> {
-  if (archive instanceof ZipSizeEstimate) {
-    archive.add(path, responseSize(response));
-    return;
-  }
+export async function packageResponse(archive: ZipArchive, path: string, response: Response, signal: AbortSignal): Promise<void> {
   if (!response.body) throw new Error(`Unable to export ${path}`);
   const reader = response.body.getReader();
   try {

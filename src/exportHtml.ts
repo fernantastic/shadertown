@@ -1,5 +1,5 @@
-import { ExportMemoryLimit, ZipSizeEstimate, type ExportArchive, type ZipFiles } from "./zip";
-import { createMediaPackager, fetchExportHead, packageResponse, ExportCancelled, exportSourceExtension, trackAssetDownload, type ExportAssetProgress } from "./exportMedia";
+import { ExportMemoryLimit, type ZipArchive, type ZipFiles } from "./zip";
+import { createMediaPackager, packageResponse, ExportCancelled, exportSourceExtension, trackAssetDownload, type ExportAssetProgress } from "./exportMedia";
 import kioskHtml from "./page/kiosk.html?raw";
 import viewerIcons from "./page/css/icons.css?raw";
 import viewerElements from "./page/css/elements.css?raw";
@@ -144,7 +144,7 @@ export function sketchExportHtml(title: string, shaderPath: string, sharedPrefix
 `;
 }
 
-export function createSketchExporter(zip: ExportArchive, onWarning: (warning: string) => void, signal: AbortSignal, version: string, progress?: ExportAssetProgress) {
+export function createSketchExporter(zip: ZipArchive, onWarning: (warning: string) => void, signal: AbortSignal, version: string, progress?: ExportAssetProgress) {
   const archive = zip.files;
   const warnings: string[] = [];
   const assets = new Map<string, Promise<{ url: string; colorSpace?: string; hdr?: boolean }>>();
@@ -161,8 +161,8 @@ export function createSketchExporter(zip: ExportArchive, onWarning: (warning: st
         if (parts.some(part => !part || part === "." || part === "..") || /^[a-z]+:/i.test(key)) throw new Error(`Invalid library texture path: ${key}`);
         const url = await resolvePrecise(key);
         if (!url) throw new Error(`Unable to resolve texture ${key}`);
-        const response = zip instanceof ZipSizeEstimate ? await fetchExportHead(url, signal) : await fetch(url, { signal });
-        if (!response.ok && !(zip instanceof ZipSizeEstimate)) throw new Error(`Unable to export texture ${key}: ${response.status}`);
+        const response = await fetch(url, { signal });
+        if (!response.ok) throw new Error(`Unable to export texture ${key}: ${response.status}`);
         const extension = exportSourceExtension(response.url || url) ?? exportSourceExtension(url);
         const libraryPath = parts.join("/");
         const path = `assets/${extension ? libraryPath.replace(/(?:\.[^./]+)?$/, `.${extension}`) : libraryPath}`;
@@ -191,7 +191,7 @@ export function createSketchExporter(zip: ExportArchive, onWarning: (warning: st
   archive["README.txt"] = "Serve this folder with a local web server, for example: python -m http.server 8000\nThen open http://localhost:8000 in your browser.\n";
   return async (title: string, shader: string, tweaks: unknown, folder: string, aspect: number | null = null, creator = "Unknown", note = "", demoOptions?: { id: string; onError(cause: unknown, source: string, include?: boolean): void }): Promise<Set<string>> => {
     signal?.throwIfAborted();
-    if (!(zip instanceof ZipSizeEstimate)) await (viewerIconsReady ??= trackAssetDownload(progress, () => Promise.all([...iconPaths].map(async path => {
+    await (viewerIconsReady ??= trackAssetDownload(progress, () => Promise.all([...iconPaths].map(async path => {
       const response = await fetch(path, { signal });
       if (!response.ok) throw new Error(`Unable to export playback icon: ${path}`);
       archive[`css/${decodeURIComponent(path.slice(1))}`] = new Uint8Array(await response.arrayBuffer());
@@ -400,14 +400,11 @@ export function formatAssetCredits(usedAssets: Iterable<string>): string[] {
   return credits;
 }
 
-export async function packageSketchThumbnail(zip: ExportArchive, url: string | null | undefined, folder: string, signal: AbortSignal, progress?: ExportAssetProgress): Promise<boolean> {
+export async function packageSketchThumbnail(zip: ZipArchive, url: string | null | undefined, folder: string, signal: AbortSignal, progress?: ExportAssetProgress): Promise<boolean> {
   if (!url) return false;
   return trackAssetDownload(progress, async () => {
-    const response = zip instanceof ZipSizeEstimate ? await fetchExportHead(url, signal) : await fetch(url, { signal });
-    if (!response.ok) {
-      if (zip instanceof ZipSizeEstimate) return false;
-      throw new Error(`Unable to export thumbnail: ${response.status}`);
-    }
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw new Error(`Unable to export thumbnail: ${response.status}`);
     await packageResponse(zip, `${folder}/thumbnail.jpg`, response, signal);
     return true;
   });

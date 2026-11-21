@@ -2,7 +2,7 @@ import { createSketchExporter, encodeExportPath, galleryExportHtml, packageSketc
 import { ExportCancelled } from "../exportMedia";
 import { demoExportHtml, packageDemo } from "../exportDemo";
 import * as Online from "../online";
-import { ExportMemoryLimit, ZipArchive, ZipSizeEstimate, type ExportArchive } from "../zip";
+import { ExportMemoryLimit, ZipArchive } from "../zip";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import { guardExportNavigation } from "./exportNavigation";
 import { closePopupOnBackdrop } from "./popup";
@@ -47,7 +47,7 @@ function exportFolder(sketch: ExportSketch): string {
 }
 
 async function packageExportItem(
-  zip: ExportArchive,
+  zip: ZipArchive,
   sketch: ExportSketch,
   folder: string,
   addSketch: ReturnType<typeof createSketchExporter>,
@@ -67,29 +67,6 @@ async function packageExportItem(
   return { thumbnailUrl: pack.thumbnailUrl ?? sketch.thumbnailUrl };
 }
 
-async function estimateExportSize(selected: ExportSketch[], signal: AbortSignal): Promise<number> {
-  const zip = new ZipSizeEstimate();
-  const version = `?v=${crypto.randomUUID()}`;
-  const addSketch = createSketchExporter(zip, () => {}, signal, version);
-  const gallery: Parameters<typeof galleryExportHtml>[0] = [];
-  for (const sketch of selected) {
-    signal.throwIfAborted();
-    const folder = exportFolder(sketch);
-    try {
-      const { thumbnailUrl } = await packageExportItem(zip, sketch, folder, addSketch, signal, version, () => {}, () => {});
-      const thumbnail = await packageSketchThumbnail(zip, thumbnailUrl, folder, signal);
-      gallery.push({ title: sketch.title, folder, thumbnail, type: sketch.type });
-    } catch {
-      signal.throwIfAborted();
-      for (const path of Object.keys(zip.files)) {
-        if (path.startsWith(`${folder}/`)) delete zip.files[path];
-      }
-    }
-  }
-  zip.files["index.html"] = galleryExportHtml(gallery);
-  return gallery.length ? zip.bytes : 0;
-}
-
 function errorMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : String(cause);
   return message.length > 500 ? `${message.slice(0, 500)}…` : message;
@@ -100,7 +77,7 @@ function yieldToPage(): Promise<void> {
 }
 
 const rowStatus = {
-  ready: { label: "Ready", icon: "" },
+  ready: { label: "", icon: "" },
   exporting: { label: "Exporting", icon: "" },
   downloading: { label: "Downloading assets…", icon: "" },
   done: { label: "Done", icon: "symbol check tick checkmark punctuation correct grade" },
@@ -179,7 +156,6 @@ function createSketchRow(sketch: ExportSketch, body: HTMLTableSectionElement) {
 
 function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) => void {
   const initiate = dialog.querySelector<HTMLButtonElement>("#export-initiate")!;
-  const size = dialog.querySelector<HTMLElement>("#export-size")!;
   const status = dialog.querySelector<HTMLElement>("#export-status")!;
   const progress = dialog.querySelector<HTMLProgressElement>("#export-progress")!;
   const error = dialog.querySelector<HTMLElement>("#export-error")!;
@@ -188,7 +164,6 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
   let rows: ReturnType<typeof createSketchRow>[] = [];
   let loading: AbortController | undefined;
   let active: AbortController | undefined;
-  let estimating: AbortController | undefined;
   let single: ExportSketch | undefined;
   let pendingOpen: { target?: ExportSketch } | undefined;
 
@@ -200,33 +175,15 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
     initiate.disabled = Boolean(active || loading) || !count;
     for (const row of rows) row.selected.disabled = Boolean(active || single);
   };
-  const updateSize = () => {
-    estimating?.abort();
-    size.hidden = true;
-    const selected = rows.filter(row => row.selected.checked).map(row => row.sketch);
-    if (single || !selected.length || !dialog.open) return;
-    const controller = new AbortController();
-    estimating = controller;
-    void estimateExportSize(selected, controller.signal).then(bytes => {
-      if (controller.signal.aborted) return;
-      size.textContent = `Size: ~${(bytes / 1_000_000).toLocaleString("en-US", { maximumFractionDigits: 1 })}mb`;
-      size.hidden = false;
-    }).catch(() => undefined);
-  };
-  const selectionChanged = () => {
-    syncSelection();
-    updateSize();
-  };
-  body.addEventListener("change", selectionChanged);
+  body.addEventListener("change", syncSelection);
   selectAll.onchange = () => {
     for (const row of rows) row.selected.checked = selectAll.checked;
-    selectionChanged();
+    syncSelection();
   };
   const close = () => {
     if (active && !active.signal.aborted && !window.confirm("Closing this popup will cancel the export. Continue?")) return;
     active?.abort();
     loading?.abort();
-    estimating?.abort();
     dialog.close();
   };
   dialog.querySelector<HTMLButtonElement>("#export-close")!.onclick = close;
@@ -240,7 +197,6 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
     if (active || loading || !selected.length) return;
     const controller = new AbortController();
     active = controller;
-    estimating?.abort();
     const { signal } = controller;
     const releaseNavigationGuard = guardExportNavigation();
     const cancelOnLeave = () => controller.abort();
@@ -358,7 +314,6 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
       progress.hidden = true;
       active = undefined;
       syncSelection();
-      if (size.hidden) updateSize();
       const next = pendingOpen;
       pendingOpen = undefined;
       if (next && dialog.open) loadRows(next.target);
@@ -371,8 +326,6 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
       return;
     }
     loading?.abort();
-    estimating?.abort();
-    size.hidden = true;
     single = target;
     initiate.hidden = Boolean(target);
     body.replaceChildren();
@@ -412,7 +365,7 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
     }).finally(() => {
       if (loading !== controller) return;
       loading = undefined;
-      selectionChanged();
+      syncSelection();
     });
   };
   return loadRows;

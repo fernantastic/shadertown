@@ -226,25 +226,3 @@ export class ZipArchive {
     return new Blob(this.output, { type: "application/zip" });
   }
 }
-
-export class ZipSizeEstimate {
-  readonly files: ZipFiles = Object.create(null);
-  readonly mediaSizes = new Map<string, number>();
-
-  add(path: string, size: number) {
-    this.files[path] = "";
-    this.mediaSizes.set(path, size);
-  }
-
-  get bytes(): number {
-    let total = 22;
-    for (const [path, file] of Object.entries(this.files)) {
-      const size = this.mediaSizes.get(path) ?? (typeof file === "string"
-        ? encoder.encode(file).length : file instanceof Uint8Array ? file.length : 0);
-      total += size + 76 + encoder.encode(path).length * 2;
-    }
-    return total;
-  }
-}
-
-export type ExportArchive = ZipArchive | ZipSizeEstimate;
