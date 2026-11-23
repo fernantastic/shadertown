@@ -1861,19 +1861,23 @@ main {
     gap: 1rem;
 }
 
-#export-popup {
+#export-popup,
+#showcase-picker {
     width: min(44rem, calc(100% - 2 * var(--page-padding)));
     height: calc(100% - 2 * var(--page-padding));
     max-height: calc(100% - 2 * var(--page-padding));
 }
 
 #export-popup[open],
-#export-popup .user-popup-content {
+#export-popup .user-popup-content,
+#showcase-picker[open],
+#showcase-picker .user-popup-content {
     display: flex;
     flex-direction: column;
 }
 
-#export-popup .user-popup-content {
+#export-popup .user-popup-content,
+#showcase-picker .user-popup-content {
     flex: 1 1 auto;
     min-height: 0;
 }

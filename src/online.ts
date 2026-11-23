@@ -174,8 +174,8 @@ export async function loadSketch(id: string, revisionId?: string, options?: Requ
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
 }
 
-export async function loadPublicSketch(slug: string): Promise<SketchPackage> {
-  const response = await fetch(`/api/public/${encodeURIComponent(slug)}`);
+export async function loadPublicSketch(slug: string, options?: RequestInit): Promise<SketchPackage> {
+  const response = await fetch(`/api/public/${encodeURIComponent(slug)}`, options);
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
 }
 

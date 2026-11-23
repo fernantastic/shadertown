@@ -32,6 +32,8 @@
           <div class="revision-header">
             <h3 id="showcase-queue-title">Queue</h3>
             <div>
+              <button id="showcase-add-sketch" type="button">Add Sketch</button>
+              <button id="showcase-add-new" type="button">Add new from showcase</button>
               <select id="showcase-queue-moment" aria-label="Showcase Moment"></select>
               <button id="showcase-queue-insert" type="button" disabled>Add to Queue</button>
             </div>
@@ -41,12 +43,15 @@
               <thead>
                 <tr>
                   <th scope="col">Order</th>
-                  <th scope="col"><label><input id="showcase-queue-skip-all" type="checkbox" aria-label="Skip all queue items"> Skip</label></th>
+                  <th scope="col" aria-label="Remove"></th>
+                  <th scope="col"><label><input id="showcase-queue-show-all" type="checkbox" aria-label="Show all queue items"> Show</label></th>
                   <th scope="col" colspan="2">Name</th>
                   <th scope="col">Fork of</th>
                   <th scope="col">User</th>
                   <th scope="col" class="export-column-type">Type</th>
                   <th scope="col">Category</th>
+                  <th scope="col">Aspect Ratio</th>
+                  <th scope="col">Quality</th>
                 </tr>
               </thead>
               <tbody id="showcase-queue"></tbody>

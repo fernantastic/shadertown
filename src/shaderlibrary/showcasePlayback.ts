@@ -1,6 +1,9 @@
-import { loadPublicShowcase } from "../online";
+import type { editor as MonacoEditor } from "monaco-editor";
+import { loadPublicShowcase, loadPublicSketch } from "../online";
 import { sharePath, showcasePlaybackSlug } from "../publicLinks";
 import { showcaseEntryKey, type PublicShowcaseGroup } from "../showcaseConfig";
+import { GLSL_LANGUAGE_ID } from "./editor/glslLanguage";
+import { loadMonaco } from "./editor/loadMonaco";
 
 interface ItemCursor {
   key: string;
@@ -66,6 +69,57 @@ export async function initShowcase(): Promise<void> {
     const itemNote = document.getElementById("showcase-item-note")!;
     const momentTimer = document.getElementById("showcase-moment-timer")!;
     const itemTimer = document.getElementById("showcase-item-timer")!;
+    const progress = document.getElementById("showcase-progress")!;
+    const momentMarkers = document.getElementById("showcase-progress-moments")!;
+    const position = document.getElementById("showcase-progress-position")!;
+    const markers = groups.map((group, index) => {
+      if (!group.moment) return null;
+      const dot = document.createElement("span");
+      dot.className = "showcase-progress-moment";
+      dot.style.left = `${100 * index / groups.length}%`;
+      momentMarkers.append(dot);
+      return dot;
+    });
+    const codeMount = document.getElementById("showcase-code")!;
+    let codeEditor: MonacoEditor.IStandaloneCodeEditor | undefined;
+    let editorPromise: Promise<MonacoEditor.IStandaloneCodeEditor> | undefined;
+    let sourceRequest: AbortController | undefined;
+
+    async function showCode(slug: string | null) {
+      sourceRequest?.abort();
+      codeMount.hidden = slug === null;
+      codeEditor?.setValue("");
+      if (slug === null) return;
+      const request = new AbortController();
+      sourceRequest = request;
+      editorPromise ??= loadMonaco(false).then(monaco => {
+        codeEditor = monaco.editor.create(codeMount, {
+          value: "",
+          language: GLSL_LANGUAGE_ID,
+          theme: "vs-dark",
+          automaticLayout: true,
+          readOnly: true,
+          domReadOnly: true,
+          minimap: { enabled: false },
+          lineNumbers: "off",
+          glyphMargin: false,
+          folding: false,
+          renderLineHighlight: "none",
+          scrollBeyondLastLine: false,
+          wordWrap: "on",
+          ariaLabel: "Shader source",
+        });
+        return codeEditor;
+      });
+      try {
+        const [viewer, sketch] = await Promise.all([editorPromise, loadPublicSketch(slug, { signal: request.signal })]);
+        if (request.signal.aborted) return;
+        viewer.setValue(sketch.shader);
+        viewer.setScrollTop(0);
+      } catch {
+        if (!request.signal.aborted) codeMount.hidden = true;
+      }
+    }
 
     function persist() {
       const snapshot: StoredPlayback = {
@@ -87,9 +141,11 @@ export async function initShowcase(): Promise<void> {
       const itemText = `${groups[groupIndex].items[cursors[groupIndex].index].kind === "demo" ? "Demo" : "Sketch"} ${Math.ceil(cursors[groupIndex].remaining / 1000)}s`;
       if (momentTimer.textContent !== momentText) momentTimer.textContent = momentText;
       if (itemTimer.textContent !== itemText) itemTimer.textContent = itemText;
+      const fraction = (groupIndex + 1 - momentRemaining / momentDuration) / groups.length;
+      position.style.left = `${100 * fraction}%`;
     }
 
-    function showCurrent() {
+    function showCurrent(restartItem = false) {
       const group = groups[groupIndex];
       const item = group.items[cursors[groupIndex].index];
       const key = showcaseEntryKey(item);
@@ -98,10 +154,15 @@ export async function initShowcase(): Promise<void> {
       itemTitle.textContent = item.title;
       itemUser.textContent = item.ownerName;
       itemNote.textContent = item.note;
-      if (activeItem !== key) {
+      for (const [index, marker] of markers.entries()) marker?.classList.toggle("current", index === groupIndex);
+      if (restartItem || activeItem !== key) {
+        const slug = showcasePlaybackSlug(token, item.shortId);
+        if (activeItem !== key) void showCode(item.kind === "sketch" ? slug : null);
         activeItem = key;
-        const url = new URL(sharePath(item.kind, item.shortId, showcasePlaybackSlug(token, item.shortId)), location.origin);
+        const url = new URL(sharePath(item.kind, item.shortId, slug), location.origin);
         url.searchParams.set("kiosk", "");
+        if (item.aspect !== undefined) url.searchParams.set("aspect", String(item.aspect));
+        if (item.quality !== undefined) url.searchParams.set("quality", String(item.quality));
         player.title = item.title;
         player.src = url.href;
         player.hidden = false;
@@ -128,7 +189,7 @@ export async function initShowcase(): Promise<void> {
         groupIndex = (groupIndex + 1) % groups.length;
         momentRemaining = momentDuration;
       }
-      if (itemFinished || momentFinished) showCurrent();
+      if (itemFinished || momentFinished) showCurrent(itemFinished && (!momentFinished || groups.length === 1));
       else showTimers();
       if (itemFinished || momentFinished || now - lastStoredAt >= 1000) persist();
     }
@@ -152,6 +213,7 @@ export async function initShowcase(): Promise<void> {
     previous.onclick = () => step(-1);
     next.onclick = () => step(1);
     document.getElementById("showcase-timers")!.hidden = false;
+    progress.hidden = false;
     showCurrent();
     persist();
     let timer = window.setInterval(tick, 100);

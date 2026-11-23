@@ -1,0 +1,33 @@
+<dialog id="showcase-picker" class="popup user-popup" aria-labelledby="showcase-picker-title">
+  <div class="popup-header">
+    <h2 id="showcase-picker-title">Add Sketch</h2>
+    <div class="popup-header-actions">
+      <button id="showcase-picker-close" type="button"><span class="icon-label" data-icon="symbol cross delete remove multiply"></span>CLOSE</button>
+    </div>
+  </div>
+  <div class="user-popup-content">
+    <div class="revision-header">
+      <select id="showcase-picker-filter" aria-label="Filter items">
+        <option value="all">All available</option>
+        <option value="class">Class Showcase</option>
+        <option value="professor">Teacher's Shaders</option>
+        <option value="my">My Shaders</option>
+      </select>
+      <button id="showcase-picker-add" class="button-accent" type="button" disabled>Add to Queue</button>
+    </div>
+    <div class="export-table-scroll">
+      <table class="export-table" aria-labelledby="showcase-picker-title">
+        <thead>
+          <tr>
+            <th scope="col"><input id="showcase-picker-select-all" type="checkbox" aria-label="Select all visible items"></th>
+            <th scope="col" colspan="2">Name</th>
+            <th scope="col">User</th>
+            <th scope="col" class="export-column-type">Type</th>
+            <th scope="col">Category</th>
+          </tr>
+        </thead>
+        <tbody id="showcase-picker-rows"></tbody>
+      </table>
+    </div>
+  </div>
+</dialog>

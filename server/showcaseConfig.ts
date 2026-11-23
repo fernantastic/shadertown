@@ -1,5 +1,5 @@
 import type { AppUser, Env } from "../functions/api/[[path]]";
-import { defaultShowcaseSettings, validShowcaseDuration, showcaseEntryKey, type PublicShowcase, type PublicShowcaseGroup, type PublicShowcaseItem, type ShowcaseCatalogItem, type ShowcaseConfig, type ShowcaseMoment, type ShowcaseQueueEntry } from "../src/showcaseConfig";
+import { defaultShowcaseSettings, validShowcaseDuration, validShowcaseAspect, validShowcaseQuality, showcaseEntryKey, type PublicShowcase, type PublicShowcaseGroup, type PublicShowcaseItem, type ShowcaseCatalogItem, type ShowcaseConfig, type ShowcaseMoment, type ShowcaseQueueEntry } from "../src/showcaseConfig";
 
 interface ConfigRow {
   version: number;
@@ -28,15 +28,10 @@ export function showcaseClassCondition(alias: "k" | "d"): string {
 export function showcasePlaybackCondition(alias: "k" | "d"): string {
   const kind = alias === "k" ? "sketch" : "demo";
   return `${showcaseClassCondition(alias)} AND EXISTS (
-    SELECT 1 FROM showcase_config config WHERE config.id = 1 AND (
-      (config.version = 0 AND '${kind}' = 'sketch')
-      OR EXISTS (
-        SELECT 1 FROM json_each(config.queue_json) entry
-        WHERE json_extract(entry.value, '$.kind') = '${kind}'
-          AND json_extract(entry.value, '$.id') = ${alias}.id
-          AND COALESCE(json_extract(entry.value, '$.skipped'), 0) = 0
-      )
-    )
+    SELECT 1 FROM showcase_config config, json_each(config.queue_json) entry
+    WHERE config.id = 1 AND json_extract(entry.value, '$.kind') = '${kind}'
+      AND json_extract(entry.value, '$.id') = ${alias}.id
+      AND COALESCE(json_extract(entry.value, '$.skipped'), 0) = 0
   )`;
 }
 
@@ -59,7 +54,9 @@ function validEntry(value: unknown): value is ShowcaseQueueEntry {
   const entry = value as Partial<ShowcaseQueueEntry>;
   return (entry.kind === "moment" || entry.kind === "sketch" || entry.kind === "demo")
     && typeof entry.id === "string" && entry.id.length > 0 && entry.id.length <= 128
-    && (entry.skipped === undefined || (entry.kind !== "moment" && typeof entry.skipped === "boolean"));
+    && (entry.skipped === undefined || (entry.kind !== "moment" && typeof entry.skipped === "boolean"))
+    && (entry.aspect === undefined || (entry.kind !== "moment" && validShowcaseAspect(entry.aspect)))
+    && (entry.quality === undefined || (entry.kind !== "moment" && validShowcaseQuality(entry.quality)));
 }
 
 export async function loadPublicShowcase(env: Env, token: string): Promise<Response> {
@@ -89,16 +86,15 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
   const items = new Map(results.map(item => [showcaseEntryKey(item), item]));
   let current: PublicShowcaseGroup = { moment: null, items: [] };
   const groups = [current];
-  const queue = config.version === 0 ? results.filter(item => item.kind === "sketch") : config.queue;
-  for (const entry of queue) {
+  for (const entry of config.queue) {
     if (entry.kind === "moment") {
       const moment = moments.get(entry.id);
       if (!moment) continue;
       current = { moment, items: [] };
       groups.push(current);
-    } else if (!("skipped" in entry) || !entry.skipped) {
+    } else if (!entry.skipped) {
       const item = items.get(showcaseEntryKey(entry));
-      if (item) current.items.push(item);
+      if (item) current.items.push({ ...item, aspect: entry.aspect, quality: entry.quality });
     }
   }
   const payload: PublicShowcase = { settings: config.settings, groups: groups.filter(group => group.items.length) };
@@ -111,23 +107,26 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
     const config = await env.DB.prepare(`SELECT ${configColumns} FROM showcase_config WHERE id = 1`).first<ConfigRow>();
     if (!config) return fail("Showcase configuration unavailable", 503);
     const { results: catalog } = await env.DB.prepare(`
-      WITH catalog(kind, id, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle) AS (
+      WITH catalog(kind, id, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle, ownerId, visibility, editableBy) AS (
         SELECT 'sketch', k.id, k.title, u.display_name, k.category,
-               '/api/sketches/' || k.id || '/thumbnail', k.saved_at, p.title
+               '/api/sketches/' || k.id || '/thumbnail', k.saved_at, p.title, k.owner_id, k.visibility, k.editable_by
         FROM sketches k
         JOIN users u ON u.id = k.owner_id
         LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
         WHERE k.deleted_at IS NULL
         UNION ALL
         SELECT 'demo', d.id, d.title, u.display_name, d.category,
-               '/api/demos/' || d.id || '/thumbnail', d.updated_at, NULL
+               '/api/demos/' || d.id || '/thumbnail', d.updated_at, NULL, d.owner_id, d.visibility, d.editable_by
         FROM demos d JOIN users u ON u.id = d.owner_id WHERE d.deleted_at IS NULL
       )
-      SELECT kind, id, title, ownerName, category, thumbnailUrl, sourceSketchTitle
+      SELECT kind, id, title, ownerName, category, thumbnailUrl, sourceSketchTitle, visibility, editableBy,
+             ownerId = ? AS owned
       FROM catalog
       ORDER BY savedAt DESC, kind, id
-    `).all<ShowcaseCatalogItem>();
-    return Response.json({ ...readConfig(config), catalog }, { headers });
+    `).bind(user.id).all<Omit<ShowcaseCatalogItem, "owned"> & { owned: number }>();
+    return Response.json({
+      ...readConfig(config), catalog: catalog.map(item => ({ ...item, owned: Boolean(item.owned) })),
+    }, { headers });
   }
   if (request.method !== "PUT") return fail("Method not allowed", 405);
   const body = await request.json<Partial<ShowcaseConfig>>().catch(() => null);
@@ -143,8 +142,8 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
   if (ids.size !== body.moments.length || keys.size !== body.queue.length
     || body.queue.some(entry => entry.kind === "moment" && !ids.has(entry.id))) return fail("Invalid showcase queue", 400);
   const moments = body.moments.map(({ id, title, description }) => ({ id, title: title.trim(), description }));
-  const queue = body.queue.map(({ kind, id, skipped }) =>
-    kind === "moment" ? { kind, id } : { kind, id, skipped: skipped === true });
+  const queue = body.queue.map(({ kind, id, skipped, aspect, quality }) =>
+    kind === "moment" ? { kind, id } : { kind, id, skipped: skipped === true, aspect, quality });
   const saved = await env.DB.prepare(`
     UPDATE showcase_config SET version = version + 1, moments_json = ?, queue_json = ?, settings_json = ?
     WHERE id = 1 AND version = ? RETURNING version

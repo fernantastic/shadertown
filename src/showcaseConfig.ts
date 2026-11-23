@@ -1,4 +1,28 @@
-import type { ShareKind } from "./publicLinks";
+import { isShowcasePlaybackSlug, type ShareKind } from "./publicLinks";
+import { visualAspectOptions } from "./shaderlibrary/visualSettings";
+
+export type ShowcaseAspect = number | "adapt";
+
+export const showcaseQualityOptions = [0.8, 0.6, 0.5] as const;
+
+export function validShowcaseAspect(value: unknown): value is ShowcaseAspect {
+  return value === "adapt" || visualAspectOptions.some(([ratio]) => ratio === value);
+}
+
+export function validShowcaseQuality(value: unknown): value is number {
+  return showcaseQualityOptions.some(quality => quality === value);
+}
+
+export function showcaseFrameOverrides(params: URLSearchParams): { aspect?: ShowcaseAspect; quality?: number } {
+  if (!params.has("kiosk") || !isShowcasePlaybackSlug(params.get("public"))) return {};
+  const aspectParam = params.get("aspect");
+  const aspect = aspectParam === "adapt" ? aspectParam : Number(aspectParam);
+  const quality = Number(params.get("quality"));
+  return {
+    aspect: validShowcaseAspect(aspect) ? aspect : undefined,
+    quality: validShowcaseQuality(quality) ? quality : undefined,
+  };
+}
 
 export interface ShowcaseMoment {
   id: string;
@@ -10,6 +34,8 @@ export interface ShowcaseQueueEntry {
   kind: ShareKind | "moment";
   id: string;
   skipped?: boolean;
+  aspect?: ShowcaseAspect;
+  quality?: number;
 }
 
 export interface ShowcaseCatalogItem {
@@ -17,6 +43,9 @@ export interface ShowcaseCatalogItem {
   id: string;
   title: string;
   ownerName: string;
+  owned: boolean;
+  visibility: "private" | "class" | "professor";
+  editableBy: "only_me" | "everyone";
   sourceSketchTitle: string | null;
   category: string;
   thumbnailUrl: string;
@@ -40,6 +69,8 @@ export interface PublicShowcaseItem {
   title: string;
   ownerName: string;
   note: string;
+  aspect?: ShowcaseAspect;
+  quality?: number;
 }
 
 export interface PublicShowcaseGroup {

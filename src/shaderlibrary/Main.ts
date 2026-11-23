@@ -1,3 +1,4 @@
+import { showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
 import { DemoUniforms, demoUniformControls } from "./demoUniforms";
 import { mutateGroup, randomizeGroup } from "./tweaking/randomize";
@@ -113,6 +114,7 @@ let defaultSketchVisibility: Online.SketchSummary["visibility"] = "private";
 let defaultSketchEditableBy: Online.SketchSummary["editableBy"] = "only_me";
 let allowUsersToSetEditableBy = false;
 let demoRenderSettings: Online.DemoRecord["render"] | undefined;
+const showcaseOverrides = window.parent !== window ? showcaseFrameOverrides(new URLSearchParams(location.search)) : {};
 let demoDraftsEnabled = false;
 
 async function loadFeatures(): Promise<void> {
@@ -406,7 +408,10 @@ function makeCaptureController() {
  */
 function applySketchAspect(ratio: number | null): void {
   if (!shaderCanvas) return;
-  if (demoRenderSettings !== undefined && !capturing) ratio = demoRenderSettings?.aspect ?? null;
+  if (!capturing) {
+    if (demoRenderSettings !== undefined) ratio = demoRenderSettings?.aspect ?? null;
+    if (showcaseOverrides.aspect !== undefined) ratio = showcaseOverrides.aspect === "adapt" ? null : showcaseOverrides.aspect;
+  }
   const parent = document.getElementById("canvas-parent");
   if (!ratio) {
     shaderCanvas.setCaptureSize(null);
@@ -424,7 +429,7 @@ function applySketchAspect(ratio: number | null): void {
 /** Re-frame after a window resize: the size is derived from the space
  *  available, so it has to be recomputed when that space changes. */
 function reapplySketchAspect(): void {
-  if (tweaks?.sketchAspect) applySketchAspect(tweaks.sketchAspect);
+  if (tweaks?.sketchAspect || showcaseOverrides.aspect !== undefined) applySketchAspect(tweaks?.sketchAspect ?? null);
 }
 
 /** Reveal the tweaks sidebar (dev only) and wire the drag-to-resize handle
@@ -3051,10 +3056,13 @@ function restorePendingThumbnail(): void {
 
 /** Restore all pass settings to their defaults (enabled, default downsample). */
 function applyDownsample(c: ShaderCanvas, sketch: number | null | undefined): void {
-  const value = effectiveDownsample(sketch);
+  const quality = showcaseOverrides.quality;
+  const value = quality ?? effectiveDownsample(sketch);
+  const clearFixedResolution = quality !== undefined && c.fixedPassResolution !== null;
+  if (clearFixedResolution) c.fixedPassResolution = null;
   const changed = Object.values(c.passSettings).some((pass) => pass.downsample !== value);
   applyDownsampleToPassSettings(c.passSettings, value);
-  if (changed) c.resize();
+  if (changed || clearFixedResolution) c.resize();
 }
 
 window.addEventListener(DOWNSAMPLE_CHANGED, () => {
@@ -3890,7 +3898,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
       const baseline = runtimeSketch?.loadedTweaks.baseline;
       shaderCanvas.maxResolution = maxResolution !== undefined ? maxResolution : baseline?.maxResolution === null ? null : baseline?.maxResolution ?? 1920;
       applyDownsample(shaderCanvas, demoPlayback?.downsample() ?? demoRenderSettings?.downsample ?? tweaks.sketchDownsample);
-      shaderCanvas.fixedPassResolution = demoRenderSettings?.fixedResolution ?? null;
+      shaderCanvas.fixedPassResolution = showcaseOverrides.quality === undefined ? demoRenderSettings?.fixedResolution ?? null : null;
       applySketchAspect(demoRenderSettings?.aspect ?? null);
       shaderCanvas.resize();
     };

@@ -51,7 +51,7 @@ class ShaderLibrary extends HTMLElement {
     const pageWithPopups = `${page}${helpHtml}${userHtml}${exportHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     if (kiosk && window.parent !== window && isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"))) {
-      this.querySelector<HTMLElement>("#kiosk-gui")?.setAttribute("hidden", "");
+      for (const id of ["#kiosk-gui", "#timecontrols-panel"]) this.querySelector(id)?.setAttribute("hidden", "");
     }
     if (kiosk && /^\/demo\/[^/]+\/?$/.test(window.location.pathname)) {
       addDemoKioskPanel(this, editHtml);
