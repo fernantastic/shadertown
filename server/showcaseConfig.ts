@@ -25,6 +25,11 @@ export function showcaseClassCondition(alias: "k" | "d"): string {
   return `${alias}.visibility = 'class' AND ${alias}.editable_by != 'everyone' AND ${alias}.deleted_at IS NULL`;
 }
 
+export const showcaseDemoClipCondition = `k.deleted_at IS NULL AND (
+  (k.visibility IN ('class', 'professor') AND k.editable_by != 'everyone')
+  OR d.public_slug IS NOT NULL
+)`;
+
 export function showcasePlaybackCondition(alias: "k" | "d"): string {
   const kind = alias === "k" ? "sketch" : "demo";
   return `${showcaseClassCondition(alias)} AND EXISTS (

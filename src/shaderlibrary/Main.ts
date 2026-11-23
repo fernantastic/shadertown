@@ -3105,6 +3105,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
   replaceHistoryState(history.state ?? {}, window.location.href);
   document.body.classList.toggle("kiosk", Debug.isKiosk());
   const editingDemo = playbackOnly || /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
+  const showcaseFrame = window.parent !== window && isShowcasePlaybackSlug(publicSlugFromLocation());
   const demoPlayer = playbackOnly || editingDemo && (Debug.isKiosk() || new URLSearchParams(location.search).has("viewer") || document.body.classList.contains("demo-viewer"));
   document.body.classList.toggle("demo-editor", editingDemo);
   if (editingDemo) {
@@ -3175,6 +3176,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
   const mute = document.querySelector<HTMLButtonElement>("#timecontrols-mute");
   if (mute) setupMasterVolume(mute);
   syncTimeControls = setupTimeControls({
+    autoplayAudio: showcaseFrame && !editingDemo,
     audioKey: () => {
       if (demoPlayback) return document.body.classList.contains("demo-viewer") ? `demo:${location.pathname}` : null;
       const group = activeExperiment?.tweakGroup;
@@ -3744,7 +3746,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
   });
   menuFullscreenSquare.addEventListener("click", () => void toggleFullscreen());
   document.getElementById("kiosk-fullscreen")?.addEventListener("click", () => void toggleFullscreen());
-  if (Debug.isKiosk() && (window.parent === window || !isShowcasePlaybackSlug(publicSlugFromLocation()))) setupKioskIdle();
+  if (Debug.isKiosk() && !showcaseFrame) setupKioskIdle();
   menuTimeline.addEventListener("click", () => {
     setMenuOpen(false);
     setTimelineCollapsed(!isTimelineCollapsed());
@@ -3902,8 +3904,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
       applySketchAspect(demoRenderSettings?.aspect ?? null);
       shaderCanvas.resize();
     };
-    const showcaseRun = window.parent !== window && isShowcasePlaybackSlug(initialParams.get("public"))
-      ? initialParams.get("showcaseRun") : null;
+    const showcaseRun = showcaseFrame ? initialParams.get("showcaseRun") : null;
     const playbackFinished = showcaseRun ? (duration: number | null) => {
       window.parent.postMessage({ type: showcaseDemoCompletionMessage, run: showcaseRun, duration }, location.origin);
     } : undefined;

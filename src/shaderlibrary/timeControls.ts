@@ -1,6 +1,7 @@
 import { resumeAudioSources } from "./utils/audioTextures";
 
 interface TimeControls {
+  autoplayAudio?: boolean;
   audioKey?(): string | null;
   time(): number;
   duration(): number;
@@ -126,7 +127,7 @@ export function configureTimeControls(controls: TimeControls, resumeAudio: typeo
     const audioChanged = nextAudioKey !== audioKey;
     audioKey = nextAudioKey;
     if (!nextAudioKey) waitingForStart = false;
-    if (nextAudioKey && audioChanged) {
+    if (nextAudioKey && audioChanged && !controls.autoplayAudio) {
       waitingForStart = true;
       if (controls.playing()) controls.togglePlaying();
       controls.seek(0);

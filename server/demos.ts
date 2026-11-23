@@ -1,9 +1,9 @@
 import { validMutedAudioUniforms, validSketchAudioOverrides } from "../src/shaderlibrary/demoAudioClip";
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { createPublicLink, revokePublicLink } from "./publicLinks";
-import { showcaseClassCondition, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
+import { showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
 import { parseShowcasePlaybackSlug, sharePath } from "../src/publicLinks";
-import { allowedDemoSketches } from "./demoSketches";
+import { allowedDemoSketches, demoSketchCondition } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
 interface DemoRow {
@@ -98,9 +98,15 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
-  if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) return fail();
-  if (showcase && !await env.DB.prepare(`SELECT 1 FROM sketches k WHERE k.id = ? AND ${showcaseClassCondition("k")}`)
-    .bind(parts[2]).first()) return fail();
+  if (showcase) {
+    const accessible = await env.DB.prepare(`
+      SELECT 1 FROM sketches k JOIN demos d ON d.id = ?
+      WHERE k.id = ? AND ${demoSketchCondition("d.owner_id")} AND ${showcaseDemoClipCondition}
+    `).bind(row.id, parts[2]).first();
+    if (!accessible) return fail();
+  } else if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) {
+    return fail();
+  }
   if (parts.length === 3) return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`);
   if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();

@@ -1,5 +1,5 @@
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
-import { handleShowcaseConfig, loadPublicShowcase, showcaseClassCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
+import { handleShowcaseConfig, loadPublicShowcase, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
 import { proxyAudioSource } from "../../server/audioSource";
 import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
@@ -564,7 +564,7 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
   const demoScope = showcaseDemo
     ? `JOIN users publisher ON ${showcasePublisherCondition} WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}`
     : "WHERE d.public_slug = ? AND d.deleted_at IS NULL";
-  const sketchScope = showcaseDemo ? showcaseClassCondition("k") : "k.deleted_at IS NULL";
+  const sketchScope = showcaseDemo ? showcaseDemoClipCondition : "k.deleted_at IS NULL";
   return Boolean(await env.DB.prepare(`
     SELECT 1 FROM demos d ${demoScope} AND (
       EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json), json(d.items_json)))

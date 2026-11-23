@@ -17,6 +17,15 @@ interface StoredPlayback {
   cursors: Record<string, ItemCursor>;
 }
 
+function shuffleQueue<T>(items: readonly T[]): T[] {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index--) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swap]] = [shuffled[swap], shuffled[index]];
+  }
+  return shuffled;
+}
+
 function groupKey(group: PublicShowcaseGroup): string {
   return group.moment ? `moment:${group.moment.id}` : "ungrouped";
 }
@@ -85,7 +94,9 @@ export async function initShowcase(): Promise<void> {
   };
 
   try {
-    const { settings, groups } = await loadPublicShowcase(token);
+    const showcase = await loadPublicShowcase(token);
+    const { settings } = showcase;
+    const groups = shuffleQueue(showcase.groups.map(group => ({ ...group, items: shuffleQueue(group.items) })));
     if (!groups.length) {
       closeStart();
       status.textContent = "No showcase items yet.";
@@ -189,7 +200,8 @@ export async function initShowcase(): Promise<void> {
         const [viewer, sketch] = await Promise.all([editorPromise, loadPublicSketch(slug, { signal: request.signal })]);
         if (request.signal.aborted) return;
         viewer.setValue(sketch.shader);
-        viewer.setScrollTop(0);
+        const firstLine = 1 + Math.floor((viewer.getModel()?.getLineCount() ?? 1) * 0.2);
+        viewer.setScrollTop(viewer.getTopForLineNumber(firstLine));
       } catch {
         if (!request.signal.aborted) codeMount.hidden = true;
       }
