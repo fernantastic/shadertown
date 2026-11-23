@@ -1,0 +1,154 @@
+import type { AppUser, Env } from "../functions/api/[[path]]";
+import { defaultShowcaseSettings, validShowcaseDuration, showcaseEntryKey, type PublicShowcase, type PublicShowcaseGroup, type PublicShowcaseItem, type ShowcaseCatalogItem, type ShowcaseConfig, type ShowcaseMoment, type ShowcaseQueueEntry } from "../src/showcaseConfig";
+
+interface ConfigRow {
+  version: number;
+  moments_json: string;
+  queue_json: string;
+  settings_json: string;
+}
+
+const configColumns = "version, moments_json, queue_json, settings_json";
+
+function readConfig(row: ConfigRow): ShowcaseConfig {
+  return {
+    version: row.version,
+    moments: JSON.parse(row.moments_json),
+    queue: JSON.parse(row.queue_json),
+    settings: { ...defaultShowcaseSettings, ...JSON.parse(row.settings_json) },
+  };
+}
+
+export const showcasePublisherCondition = "publisher.showcase_public_slug = ? AND publisher.role = 'admin'";
+
+export function showcaseClassCondition(alias: "k" | "d"): string {
+  return `${alias}.visibility = 'class' AND ${alias}.editable_by != 'everyone' AND ${alias}.deleted_at IS NULL`;
+}
+
+export function showcasePlaybackCondition(alias: "k" | "d"): string {
+  const kind = alias === "k" ? "sketch" : "demo";
+  return `${showcaseClassCondition(alias)} AND EXISTS (
+    SELECT 1 FROM showcase_config config WHERE config.id = 1 AND (
+      (config.version = 0 AND '${kind}' = 'sketch')
+      OR EXISTS (
+        SELECT 1 FROM json_each(config.queue_json) entry
+        WHERE json_extract(entry.value, '$.kind') = '${kind}'
+          AND json_extract(entry.value, '$.id') = ${alias}.id
+          AND COALESCE(json_extract(entry.value, '$.skipped'), 0) = 0
+      )
+    )
+  )`;
+}
+
+const headers = { "Cache-Control": "private, no-store" };
+
+function fail(error: string, status: number): Response {
+  return Response.json({ error }, { status, headers });
+}
+
+function validMoment(value: unknown): value is ShowcaseMoment {
+  if (!value || typeof value !== "object") return false;
+  const moment = value as Partial<ShowcaseMoment>;
+  return typeof moment.id === "string" && moment.id.length > 0 && moment.id.length <= 128
+    && typeof moment.title === "string" && moment.title.trim().length > 0 && moment.title.length <= 120
+    && typeof moment.description === "string" && moment.description.length <= 4000;
+}
+
+function validEntry(value: unknown): value is ShowcaseQueueEntry {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Partial<ShowcaseQueueEntry>;
+  return (entry.kind === "moment" || entry.kind === "sketch" || entry.kind === "demo")
+    && typeof entry.id === "string" && entry.id.length > 0 && entry.id.length <= 128
+    && (entry.skipped === undefined || (entry.kind !== "moment" && typeof entry.skipped === "boolean"));
+}
+
+export async function loadPublicShowcase(env: Env, token: string): Promise<Response> {
+  const row = await env.DB.prepare(`
+    SELECT ${configColumns} FROM showcase_config config
+    JOIN users publisher ON ${showcasePublisherCondition} WHERE config.id = 1
+  `).bind(token).first<ConfigRow>();
+  if (!row) return fail("Showcase link unavailable", 404);
+
+  const { results } = await env.DB.prepare(`
+    WITH items(kind, id, shortId, title, ownerName, note, savedAt) AS (
+      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, k.note, k.saved_at
+      FROM sketches k JOIN users u ON u.id = k.owner_id
+      WHERE ${showcaseClassCondition("k")}
+      UNION ALL
+      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, d.note, d.updated_at
+      FROM demos d JOIN users u ON u.id = d.owner_id
+      WHERE ${showcaseClassCondition("d")}
+    )
+    SELECT kind, id, shortId, title, ownerName, note FROM items
+    WHERE EXISTS (SELECT 1 FROM users publisher WHERE ${showcasePublisherCondition})
+    ORDER BY savedAt DESC, kind, id
+  `).bind(token).all<PublicShowcaseItem>();
+
+  const config = readConfig(row);
+  const moments = new Map(config.moments.map(moment => [moment.id, moment]));
+  const items = new Map(results.map(item => [showcaseEntryKey(item), item]));
+  let current: PublicShowcaseGroup = { moment: null, items: [] };
+  const groups = [current];
+  const queue = config.version === 0 ? results.filter(item => item.kind === "sketch") : config.queue;
+  for (const entry of queue) {
+    if (entry.kind === "moment") {
+      const moment = moments.get(entry.id);
+      if (!moment) continue;
+      current = { moment, items: [] };
+      groups.push(current);
+    } else if (!("skipped" in entry) || !entry.skipped) {
+      const item = items.get(showcaseEntryKey(entry));
+      if (item) current.items.push(item);
+    }
+  }
+  const payload: PublicShowcase = { settings: config.settings, groups: groups.filter(group => group.items.length) };
+  return Response.json(payload, { headers });
+}
+
+export async function handleShowcaseConfig(request: Request, env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return fail("Forbidden", 403);
+  if (request.method === "GET") {
+    const config = await env.DB.prepare(`SELECT ${configColumns} FROM showcase_config WHERE id = 1`).first<ConfigRow>();
+    if (!config) return fail("Showcase configuration unavailable", 503);
+    const { results: catalog } = await env.DB.prepare(`
+      WITH catalog(kind, id, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle) AS (
+        SELECT 'sketch', k.id, k.title, u.display_name, k.category,
+               '/api/sketches/' || k.id || '/thumbnail', k.saved_at, p.title
+        FROM sketches k
+        JOIN users u ON u.id = k.owner_id
+        LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
+        WHERE k.deleted_at IS NULL
+        UNION ALL
+        SELECT 'demo', d.id, d.title, u.display_name, d.category,
+               '/api/demos/' || d.id || '/thumbnail', d.updated_at, NULL
+        FROM demos d JOIN users u ON u.id = d.owner_id WHERE d.deleted_at IS NULL
+      )
+      SELECT kind, id, title, ownerName, category, thumbnailUrl, sourceSketchTitle
+      FROM catalog
+      ORDER BY savedAt DESC, kind, id
+    `).all<ShowcaseCatalogItem>();
+    return Response.json({ ...readConfig(config), catalog }, { headers });
+  }
+  if (request.method !== "PUT") return fail("Method not allowed", 405);
+  const body = await request.json<Partial<ShowcaseConfig>>().catch(() => null);
+  if (!body || !Number.isSafeInteger(body.version) || !Array.isArray(body.moments) || !body.moments.every(validMoment)
+    || !Array.isArray(body.queue) || !body.queue.every(validEntry)) return fail("Invalid showcase configuration", 400);
+  const settings = body.settings;
+  if (!validShowcaseDuration(settings?.itemDuration) || !validShowcaseDuration(settings?.momentDuration)) {
+    return fail("Invalid showcase durations", 400);
+  }
+  const durations = { itemDuration: settings.itemDuration, momentDuration: settings.momentDuration };
+  const ids = new Set(body.moments.map(moment => moment.id));
+  const keys = new Set(body.queue.map(showcaseEntryKey));
+  if (ids.size !== body.moments.length || keys.size !== body.queue.length
+    || body.queue.some(entry => entry.kind === "moment" && !ids.has(entry.id))) return fail("Invalid showcase queue", 400);
+  const moments = body.moments.map(({ id, title, description }) => ({ id, title: title.trim(), description }));
+  const queue = body.queue.map(({ kind, id, skipped }) =>
+    kind === "moment" ? { kind, id } : { kind, id, skipped: skipped === true });
+  const saved = await env.DB.prepare(`
+    UPDATE showcase_config SET version = version + 1, moments_json = ?, queue_json = ?, settings_json = ?
+    WHERE id = 1 AND version = ? RETURNING version
+  `).bind(JSON.stringify(moments), JSON.stringify(queue), JSON.stringify(durations), body.version).first<{ version: number }>();
+  if (!saved) return fail("The showcase was changed by another editor. Reopen the editor to load the latest version.", 409);
+  return Response.json(saved, { headers });
+}

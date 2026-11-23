@@ -1,3 +1,4 @@
+import { isShowcasePlaybackSlug } from "../publicLinks";
 import { DemoUniforms, demoUniformControls } from "./demoUniforms";
 import { mutateGroup, randomizeGroup } from "./tweaking/randomize";
 import { openPlaybackWindow } from "./windowPlayback";
@@ -698,6 +699,18 @@ function publicSlugFromLocation(): string | null {
   return new URLSearchParams(window.location.search).get("public");
 }
 
+function handleSketchOpenError(cause: unknown): void {
+  if (!isShowcasePlaybackSlug(publicSlugFromLocation())) {
+    void openLibrary("my");
+    return;
+  }
+  document.getElementById("app-row")!.hidden = true;
+  const status = document.createElement("p");
+  status.setAttribute("role", "alert");
+  status.textContent = cause instanceof Error ? cause.message : String(cause);
+  document.getElementById("app-content")!.append(status);
+}
+
 const sketchShortIds = new Map<string, string>();
 
 function urlForSketch(id: string, revisionId?: string): URL {
@@ -721,6 +734,7 @@ function onlineDefinition(
   const project = onlineProject();
   const path = `${project.experimentsRootPath}/${sketch.id}/shader.frag`;
   const loadedShaderSource = sketch.shader;
+  sketch.tweaks = { ...sketch.tweaks, baseline: sketch.tweaks.baseline ?? {} };
   const loadedTweaks = structuredClone(sketch.tweaks) as TweaksFile;
   return {
     id: sketch.id,
@@ -3776,7 +3790,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
       } else {
         const params = new URLSearchParams(window.location.search);
         void openOnlineSketch({ id: expId }, params.get("revision") ?? undefined, false, params.get("public") ?? undefined)
-          .catch(() => openLibrary("my"));
+          .catch(handleSketchOpenError);
       }
     }
   };
@@ -4305,7 +4319,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     launch(initialDefinition, false);
   } else if (initialExpId) {
     void openOnlineSketch({ id: initialExpId }, initialParams.get("revision") ?? undefined, false, initialParams.get("public") ?? undefined)
-      .catch(() => openLibrary("my"));
+      .catch(handleSketchOpenError);
   }
   window.setInterval(() => {
     const current = runtimeSketch;

@@ -1,3 +1,5 @@
+import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
+
 export type SketchList = "my" | "class" | "professor" | "rooms";
 
 export interface MultiuserRoomSummary {
@@ -184,6 +186,39 @@ export async function createPublicLink(id: string, kind: import("./publicLinks")
 
 export async function revokePublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<void> {
   await responseJson(await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
+}
+
+export async function loadShowcaseConfig(): Promise<ShowcaseConfig & { catalog: ShowcaseCatalogItem[] }> {
+  return responseJson(await fetch("/api/admin/showcase/config"));
+}
+
+export async function saveShowcaseConfig(config: ShowcaseConfig): Promise<{ version: number }> {
+  return responseJson(await fetch("/api/admin/showcase/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  }));
+}
+
+const showcaseLinkEndpoint = "/api/admin/showcase/public-link";
+
+export async function showcasePublicLink(): Promise<string | null> {
+  return (await responseJson<{ publicLink: string | null }>(await fetch(showcaseLinkEndpoint))).publicLink;
+}
+
+export async function createShowcasePublicLink(): Promise<string> {
+  const { publicLink } = await responseJson<{ publicLink: string | null }>(await fetch(showcaseLinkEndpoint, { method: "POST" }));
+  if (!publicLink) throw new Error("Could not create public link");
+  return publicLink;
+}
+
+export async function revokeShowcasePublicLink(): Promise<void> {
+  await responseJson(await fetch(showcaseLinkEndpoint, { method: "DELETE" }));
+}
+
+export async function loadPublicShowcase(token: string): Promise<PublicShowcase> {
+  const response = await fetch(`/api/public-showcase?public=${encodeURIComponent(token)}`);
+  return responseJson(response);
 }
 
 export async function createSketch(input: {

@@ -1,7 +1,9 @@
+import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
+import { handleShowcaseConfig, loadPublicShowcase, showcaseClassCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
 import { proxyAudioSource } from "../../server/audioSource";
 import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
-import { createPublicLink as createSharedPublicLink, revokePublicLink as revokeSharedPublicLink } from "../../server/publicLinks";
+import { createPublicLink as createSharedPublicLink, publicLinkToken, revokePublicLink as revokeSharedPublicLink } from "../../server/publicLinks";
 import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
 import { inferTextureChannel, inferTextureItemId } from "../../src/shaderlibrary/utils/textureMetadata";
 
@@ -542,25 +544,40 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
   const sketch = url.searchParams.get("sketch");
   if (!source || source.length > 4096 || Boolean(demo) === Boolean(sketch)) return false;
   if (sketch) {
+    const showcase = parseShowcasePlaybackSlug(sketch);
+    if (showcase) {
+      return Boolean(await env.DB.prepare(`
+        SELECT 1 FROM sketches k
+        JOIN users publisher ON ${showcasePublisherCondition}
+        JOIN sketch_revisions r ON r.id = k.saved_revision_id
+        WHERE k.short_id = ? AND ${showcasePlaybackCondition("k")}
+          AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
+      `).bind(showcase[1], showcase[2], source).first());
+    }
     return Boolean(await env.DB.prepare(`
       SELECT 1 FROM sketches k JOIN sketch_revisions r ON r.id = k.saved_revision_id
       WHERE k.public_slug = ? AND k.deleted_at IS NULL
         AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
     `).bind(sketch, source).first());
   }
+  const showcaseDemo = demo ? parseShowcasePlaybackSlug(demo) : null;
+  const demoScope = showcaseDemo
+    ? `JOIN users publisher ON ${showcasePublisherCondition} WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}`
+    : "WHERE d.public_slug = ? AND d.deleted_at IS NULL";
+  const sketchScope = showcaseDemo ? showcaseClassCondition("k") : "k.deleted_at IS NULL";
   return Boolean(await env.DB.prepare(`
-    SELECT 1 FROM demos d WHERE d.public_slug = ? AND d.deleted_at IS NULL AND (
+    SELECT 1 FROM demos d ${demoScope} AND (
       EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json), json(d.items_json)))
               WHERE type = 'text' AND atom = ?)
       OR EXISTS (
         SELECT 1 FROM json_each(d.items_json) item
         JOIN sketches k ON k.id = json_extract(item.value, '$.sketchId')
         JOIN sketch_revisions r ON r.id = k.saved_revision_id
-        WHERE k.deleted_at IS NULL AND ${demoSketchCondition("d.owner_id")}
+        WHERE ${sketchScope} AND ${demoSketchCondition("d.owner_id")}
           AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
       )
     )
-  `).bind(demo, source, source).first());
+  `).bind(...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [demo]), source, source).first());
 }
 
 async function proxyTextureSource(request: Request): Promise<Response> {
@@ -960,6 +977,38 @@ async function handleLogout(request: Request, env: Env): Promise<Response> {
   return json({ ok: true }, 200, { "Set-Cookie": authCookie("", request, 0) });
 }
 
+const classShowcaseCondition = "k.visibility = 'class' AND k.editable_by != 'everyone'";
+const showcaseCacheHeaders = { "Cache-Control": "private, no-store" };
+
+async function manageShowcaseLink(env: Env, user: AppUser, method: string): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  if (method === "DELETE") {
+    await env.DB.prepare("UPDATE users SET showcase_public_slug = NULL WHERE id = ?").bind(user.id).run();
+    return json({ ok: true }, 200, showcaseCacheHeaders);
+  }
+  if (method !== "GET" && method !== "POST") return error("Method not allowed", 405);
+  const link = method === "POST"
+    ? await env.DB.prepare(
+      `UPDATE users SET showcase_public_slug = COALESCE(showcase_public_slug, ?)
+       WHERE id = ? AND role = 'admin'
+       RETURNING showcase_public_slug AS token`,
+    ).bind(publicLinkToken(), user.id).first<{ token: string | null }>()
+    : await env.DB.prepare("SELECT showcase_public_slug AS token FROM users WHERE id = ?")
+      .bind(user.id).first<{ token: string | null }>();
+  return json({ publicLink: link?.token ? `/showcase?public=${link.token}` : null }, 200, showcaseCacheHeaders);
+}
+
+async function publicSketchId(env: Env, slug: string): Promise<{ id: string } | null> {
+  const showcase = parseShowcasePlaybackSlug(slug);
+  if (showcase) {
+    return env.DB.prepare(
+      `SELECT k.id FROM sketches k JOIN users publisher ON ${showcasePublisherCondition}
+       WHERE k.short_id = ? AND ${showcasePlaybackCondition("k")}`,
+    ).bind(showcase[1], showcase[2]).first<{ id: string }>();
+  }
+  return env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(slug).first<{ id: string }>();
+}
+
 async function listSketches(request: Request, env: Env, user: AppUser): Promise<Response> {
   const list = new URL(request.url).searchParams.get("list") ?? "my";
   let where = "k.owner_id = ?";
@@ -967,8 +1016,8 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   // Anyone-editable shaders stay out of the Class Showcase and Teacher's Shaders lists.
   if (list === "class") {
     where = user.role !== "student"
-      ? "k.visibility = 'class' AND k.editable_by != 'everyone'"
-      : "k.visibility = 'class' AND k.editable_by != 'everyone' AND k.section_id = ?";
+      ? classShowcaseCondition
+      : `${classShowcaseCondition} AND k.section_id = ?`;
     args = user.role !== "student" ? [] : [user.sectionId];
   } else if (list === "professor") {
     where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
@@ -1147,8 +1196,8 @@ async function getSketch(env: Env, user: AppUser, id: string, revisionId?: strin
 }
 
 async function getPublicSketch(env: Env, slug: string): Promise<Response> {
-  const publicRow = await env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(slug).first<{ id: string }>();
-  if (!publicRow) return error("Sketch not found", 404);
+  const publicRow = await publicSketchId(env, slug);
+  if (!publicRow) return error("Sketch not found", 404, showcaseCacheHeaders);
   return getReadonlySketch(env, publicRow.id, `/api/public/${encodeURIComponent(slug)}/thumbnail`);
 }
 
@@ -1314,7 +1363,7 @@ async function getThumbnail(env: Env, user: AppUser, sketch: SketchRow): Promise
   return thumbnailResponse(env, sketch.id);
 }
 
-async function thumbnailResponse(env: Env, sketchId: string, publicPreview = false): Promise<Response> {
+async function thumbnailResponse(env: Env, sketchId: string, publicPreview = false, noStore = false): Promise<Response> {
   const row = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM sketches WHERE id = ?")
     .bind(sketchId).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
   if (!row?.thumbnail) return new Response(null, { status: 404 });
@@ -1322,7 +1371,7 @@ async function thumbnailResponse(env: Env, sketchId: string, publicPreview = fal
   return new Response(bytes, {
     headers: {
       "Content-Type": row.thumbnail_type ?? "image/jpeg",
-      "Cache-Control": `${publicPreview ? "public" : "private"}, max-age=300`,
+      "Cache-Control": noStore ? "private, no-store" : `${publicPreview ? "public" : "private"}, max-age=300`,
     },
   });
 }
@@ -1636,10 +1685,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts.join("/") === "library") return listLibrary(env);
     if (request.method === "POST" && parts.join("/") === "auth/login") return handleLogin(request, env);
     if (request.method === "POST" && parts.join("/") === "auth/logout") return handleLogout(request, env);
+    if (request.method === "GET" && parts.join("/") === "public-showcase") {
+      return await loadPublicShowcase(env, url.searchParams.get("public") ?? "");
+    }
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts.length === 2) return getPublicSketch(env, parts[1]);
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts[2] === "thumbnail") {
-      const publicRow = await env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(parts[1]).first<{ id: string }>();
-      return publicRow ? thumbnailResponse(env, publicRow.id) : error("Sketch not found", 404);
+      const publicRow = await publicSketchId(env, parts[1]);
+      return publicRow ? thumbnailResponse(env, publicRow.id, false, !!parseShowcasePlaybackSlug(parts[1])) : error("Sketch not found", 404, showcaseCacheHeaders);
     }
     if (request.method === "GET" && parts[0] === "previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) {
       return thumbnailResponse(env, parts[1], true);
@@ -1659,6 +1711,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request);
+    if (parts.join("/") === "admin/showcase/config") return await handleShowcaseConfig(request, env, user);
+    if (parts.join("/") === "admin/showcase/public-link") return await manageShowcaseLink(env, user, request.method);
     if (request.method === "GET" && parts.join("/") === "auth/me") return json({ user: publicUser(user) });
     if (request.method === "PATCH" && parts.join("/") === "auth/profile") return updateProfile(request, env, user);
     if (request.method === "GET" && parts.join("/") === "sections") {

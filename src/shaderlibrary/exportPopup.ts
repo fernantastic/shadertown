@@ -3,7 +3,7 @@ import { ExportCancelled } from "../exportMedia";
 import { demoExportHtml, packageDemo } from "../exportDemo";
 import * as Online from "../online";
 import { ExportMemoryLimit, ZipArchive } from "../zip";
-import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
+import { createSelectionRow } from "./selectionTable";
 import { guardExportNavigation } from "./exportNavigation";
 import { closePopupOnBackdrop } from "./popup";
 
@@ -86,22 +86,7 @@ const rowStatus = {
 };
 
 function createSketchRow(sketch: ExportSketch, body: HTMLTableSectionElement) {
-  const row = body.insertRow();
-  row.className = "export-sketch-row";
-  const selected = document.createElement("input");
-  selected.type = "checkbox";
-  selected.checked = true;
-  selected.setAttribute("aria-label", `Select ${sketch.title}`);
-  row.insertCell().append(selected);
-  row.addEventListener("click", event => {
-    if (event.target !== selected && !selected.disabled) selected.click();
-  });
-  const image = document.createElement("img");
-  image.alt = "";
-  image.loading = "lazy";
-  image.addEventListener("error", () => { image.src = defaultThumbnailUrl; }, { once: true });
-  image.src = sketch.thumbnailUrl || defaultThumbnailUrl;
-  row.insertCell().append(image);
+  const { row, selected } = createSelectionRow(body, sketch.title, sketch, true);
   row.insertCell().textContent = sketch.title;
   row.insertCell().textContent = sketch.type === "demo" ? "Demo" : "Sketch";
   const status = row.insertCell();

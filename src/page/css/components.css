@@ -1952,20 +1952,52 @@
     overflow-wrap: anywhere;
 }
 
+.showcase-queue-row,
 .export-sketch-row:has(input:enabled) {
     cursor: pointer;
 }
 
+.showcase-queue-selected,
 .export-sketch-row:has(input:checked) {
     background-color: color-mix(in srgb, var(--success-color) 12%, transparent);
 }
 
+.showcase-queue-row:hover,
 .export-sketch-row:hover:has(input:enabled) {
     background-color: var(--surface-color);
 }
 
+.showcase-queue-selected:hover,
 .export-sketch-row:hover:has(input:checked:enabled) {
     background-color: color-mix(in srgb, var(--success-color) 22%, transparent);
+}
+
+.showcase-editor-moment + .showcase-editor-moment {
+    border-top: 1px solid var(--border-color);
+}
+
+.showcase-drag-handle {
+    cursor: grab;
+    touch-action: none;
+}
+
+.showcase-queue-dragging,
+.showcase-queue-dragging .showcase-drag-handle {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.showcase-drop-before td {
+    box-shadow: inset 0 2px var(--accent-color);
+}
+
+.showcase-drop-after td {
+    box-shadow: inset 0 -2px var(--accent-color);
+}
+
+.showcase-queue-moment td {
+    border-top: 1px solid var(--accent-color);
+    font-weight: 700;
 }
 
 .export-row-detail ul {

@@ -1,4 +1,5 @@
 import { sharePath } from "../publicLinks";
+import { createPublicLinkControls, type PublicLinkActions } from "./publicLinkControls";
 
 export interface SketchPlaybackSettings {
   duration: number;
@@ -56,11 +57,7 @@ export interface SketchMetadata {
 
 export type SketchMetadataChanges = Partial<Pick<SketchMetadata, "title" | "note" | "category" | "className" | "editableBy" | "sectionId" | "visibility">>;
 
-export interface PublicLinkActions {
-  create(): Promise<string>;
-  revoke(): Promise<void>;
-}
-
+export type { PublicLinkActions } from "./publicLinkControls";
 export function createSketchMetadataSettings(
   metadata: SketchMetadata,
   changes: SketchMetadataChanges,
@@ -233,68 +230,11 @@ export function createSketchMetadataSettings(
     const publicLinkSection = document.createElement("div");
     publicLinkSection.className = "code-sketch-public-link";
 
-    const controls = document.createElement("div");
-    const renderPublicLink = () => {
-      controls.replaceChildren();
-      if (!metadata.publicLink) {
-        const makePublic = document.createElement("button");
-        makePublic.type = "button";
-        makePublic.className = "code-sketch-save";
-        makePublic.textContent = "MAKE PUBLIC LINK";
-        makePublic.addEventListener("click", async () => {
-          if (!await confirmAction("Make public link", "Anyone with the link can view. This will be visible to the internet. Continue?", "Make public link")) return;
-          makePublic.disabled = true;
-          makePublic.textContent = "CREATING…";
-          try {
-            metadata.publicLink = await publicLinkActions.create();
-            renderPublicLink();
-          } catch (cause) {
-            makePublic.disabled = false;
-            makePublic.textContent = cause instanceof Error ? cause.message : "CREATE FAILED";
-          }
-        });
-        controls.appendChild(makePublic);
-        return;
-      }
-      const publicUrl = new URL(metadata.publicLink, window.location.origin);
-      if (metadata.kind === "demo") publicUrl.searchParams.set("kiosk", "");
-      const link = publicUrl.toString();
-      const copy = document.createElement("button");
-      copy.type = "button";
-      copy.className = "code-sketch-save";
-      copy.textContent = "COPY PUBLIC LINK";
-      copy.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(link);
-          copy.textContent = "LINK COPIED";
-        } catch {
-          copy.textContent = "COPY FAILED";
-        }
-        window.setTimeout(() => { copy.textContent = "COPY PUBLIC LINK"; }, 1800);
-      });
-      const revoke = document.createElement("button");
-      revoke.type = "button";
-      revoke.className = "code-sketch-save";
-      revoke.textContent = "REMOVE PUBLIC LINK";
-      revoke.addEventListener("click", async () => {
-        if (!await confirmAction("Remove public link", "Remove this public link? Anyone using it will lose access.", "Remove public link")) return;
-        revoke.disabled = true;
-        try {
-          await publicLinkActions.revoke();
-          metadata.publicLink = null;
-          renderPublicLink();
-        } catch (cause) {
-          revoke.disabled = false;
-          revoke.textContent = cause instanceof Error ? cause.message : "REMOVE FAILED";
-        }
-      });
-      controls.append(copy, revoke);
-    };
-      renderPublicLink();
-      const warning = document.createElement("small");
-      const internetWarning = document.createElement("strong");
-      internetWarning.textContent = "! A public link can be used by anyone online outside the class. !";
-      warning.append("A public link is to share with friends without a class account.", document.createElement("br"), internetWarning);
+    const controls = createPublicLinkControls(metadata, publicLinkActions, confirmAction, { kiosk: metadata.kind === "demo" });
+    const warning = document.createElement("small");
+    const internetWarning = document.createElement("strong");
+    internetWarning.textContent = "! A public link can be used by anyone online outside the class. !";
+    warning.append("A public link is to share with friends without a class account.", document.createElement("br"), internetWarning);
     publicLinkSection.append(controls, warning);
     row("public link", publicLinkSection);
   }

@@ -1,7 +1,8 @@
 import { validMutedAudioUniforms, validSketchAudioOverrides } from "../src/shaderlibrary/demoAudioClip";
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { createPublicLink, revokePublicLink } from "./publicLinks";
-import { sharePath } from "../src/publicLinks";
+import { showcaseClassCondition, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
+import { parseShowcasePlaybackSlug, sharePath } from "../src/publicLinks";
 import { allowedDemoSketches } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
@@ -80,7 +81,13 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   const fail = () => Response.json({ error: "Demo not found" }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405 });
   if (!parts[0]) return fail();
-  const row = await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
+  const showcase = parseShowcasePlaybackSlug(parts[0]);
+  const row = showcase
+    ? await env.DB.prepare(`
+      ${demoQuery} JOIN users publisher ON ${showcasePublisherCondition}
+      WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
+    `).bind(showcase[1], showcase[2]).first<DemoRow>()
+    : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
   if (!row) return fail();
   const prefix = `/api/public-demos/${encodeURIComponent(parts[0])}`;
   if (parts.length === 1) {
@@ -92,6 +99,8 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
   if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) return fail();
+  if (showcase && !await env.DB.prepare(`SELECT 1 FROM sketches k WHERE k.id = ? AND ${showcaseClassCondition("k")}`)
+    .bind(parts[2]).first()) return fail();
   if (parts.length === 3) return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`);
   if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();

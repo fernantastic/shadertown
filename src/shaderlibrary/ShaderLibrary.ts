@@ -1,7 +1,9 @@
+import { isShowcasePlaybackSlug } from "../publicLinks";
 import { addDemoKioskPanel, createMainAppContext } from "./appShell";
 import "../page/css/style.css";
 import editHtml from "../page/edit.html?raw";
 import kioskHtml from "../page/kiosk.html?raw";
+import showcaseHtml from "../page/showcase.html?raw";
 import browseHtml from "../page/browse.html?raw";
 import adminHtml from "../page/admin.html?raw";
 import loginHtml from "../page/login.html?raw";
@@ -30,6 +32,14 @@ class ShaderLibrary extends HTMLElement {
     // to init() — the caller (e.g. src/main.ts) decides when to start it.
     const browsing = window.location.pathname === "/browse" || window.location.pathname === "/";
     document.documentElement.classList.toggle("browse-picker", browsing && new URLSearchParams(window.location.search).has("picker") && window.parent !== window);
+    if (/^\/showcase\/edit\/?$/.test(window.location.pathname)) {
+      this.replaceChildren();
+      return;
+    }
+    if (/^\/showcase\/?$/.test(window.location.pathname)) {
+      this.innerHTML = showcaseHtml;
+      return;
+    }
     const administering = window.location.pathname === "/admin";
     const showingIcons = window.location.pathname === "/icons";
     const showingLibrary = window.location.pathname === "/library" || window.location.pathname === "/library-2";
@@ -40,6 +50,9 @@ class ShaderLibrary extends HTMLElement {
     const page = showingDocs ? docsHtml : loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
     const pageWithPopups = `${page}${helpHtml}${userHtml}${exportHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
+    if (kiosk && window.parent !== window && isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"))) {
+      this.querySelector<HTMLElement>("#kiosk-gui")?.setAttribute("hidden", "");
+    }
     if (kiosk && /^\/demo\/[^/]+\/?$/.test(window.location.pathname)) {
       addDemoKioskPanel(this, editHtml);
     }
@@ -95,6 +108,16 @@ class ShaderLibrary extends HTMLElement {
     if (window.location.pathname === "/browse" || window.location.pathname === "/") {
       const { initBrowse } = await import("./Browse");
       await initBrowse();
+      return;
+    }
+    if (/^\/showcase\/edit\/?$/.test(window.location.pathname)) {
+      const { initShowcaseEditor } = await import("./showcaseEditor");
+      await initShowcaseEditor();
+      return;
+    }
+    if (/^\/showcase\/?$/.test(window.location.pathname)) {
+      const { initShowcase } = await import("./showcasePlayback");
+      await initShowcase();
       return;
     }
     if (window.location.pathname === "/admin") {

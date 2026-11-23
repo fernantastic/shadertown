@@ -48,5 +48,6 @@ export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
       status.textContent = cause instanceof Error ? cause.message : String(cause);
     }
   };
-  dialog.showModal();
+  dialog.querySelector<HTMLAnchorElement>("#user-configure-showcase")!.hidden = user.role !== "admin";
+  if (!dialog.open) dialog.showModal();
 }
