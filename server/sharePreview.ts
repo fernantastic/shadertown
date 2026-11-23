@@ -1,4 +1,4 @@
-import type { ShareKind } from "../src/publicLinks";
+import { isShowcasePlaybackSlug, type ShareKind } from "../src/publicLinks";
 
 export interface SharePreviewEnv {
   DB: D1Database;
@@ -18,6 +18,9 @@ function escapeHtml(value: string): string {
 }
 
 export async function sharePreview(request: Request, env: SharePreviewEnv, id: string, kind: ShareKind): Promise<Response> {
+  if (isShowcasePlaybackSlug(new URL(request.url).searchParams.get("public"))) {
+    return env.ASSETS.fetch(new URL("/index.html", request.url));
+  }
   const table = kind === "demo" ? "demos" : "sketches";
   const sketch = await env.DB.prepare(
     `SELECT id, title, thumbnail IS NOT NULL AS has_thumbnail FROM ${table} WHERE id = ? OR short_id = ?`,

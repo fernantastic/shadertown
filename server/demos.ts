@@ -1,6 +1,8 @@
+import { validMutedAudioUniforms, validSketchAudioOverrides } from "../src/shaderlibrary/demoAudioClip";
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { createPublicLink, revokePublicLink } from "./publicLinks";
-import { sharePath } from "../src/publicLinks";
+import { showcaseClassCondition, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
+import { parseShowcasePlaybackSlug, sharePath } from "../src/publicLinks";
 import { allowedDemoSketches } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
@@ -79,7 +81,13 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   const fail = () => Response.json({ error: "Demo not found" }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405 });
   if (!parts[0]) return fail();
-  const row = await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
+  const showcase = parseShowcasePlaybackSlug(parts[0]);
+  const row = showcase
+    ? await env.DB.prepare(`
+      ${demoQuery} JOIN users publisher ON ${showcasePublisherCondition}
+      WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
+    `).bind(showcase[1], showcase[2]).first<DemoRow>()
+    : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
   if (!row) return fail();
   const prefix = `/api/public-demos/${encodeURIComponent(parts[0])}`;
   if (parts.length === 1) {
@@ -91,6 +99,8 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
   if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) return fail();
+  if (showcase && !await env.DB.prepare(`SELECT 1 FROM sketches k WHERE k.id = ? AND ${showcaseClassCondition("k")}`)
+    .bind(parts[2]).first()) return fail();
   if (parts.length === 3) return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`);
   if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();
@@ -252,7 +262,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     if (!track || typeof track !== "object" || Array.isArray(track)) return fail("Invalid demo audio");
     const settings = track as Record<string, unknown>;
     if ([settings.startTime, settings.sourceOffset, settings.fadeInDuration, settings.fadeOutDuration].some(value => value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) || (settings.duration !== undefined && settings.duration !== null && (typeof settings.duration !== "number" || !Number.isFinite(settings.duration) || settings.duration < 0.25)) || (settings.fadeInOut !== undefined && typeof settings.fadeInOut !== "boolean")) return fail("Invalid demo audio clip settings");
-    if (typeof settings.source !== "string" || settings.source.length > 4096 || typeof settings.loop !== "boolean" || typeof settings.volume !== "number" || !Number.isFinite(settings.volume) || settings.volume < 0 || settings.volume > 1 || typeof settings.bpm !== "number" || !Number.isFinite(settings.bpm) || settings.bpm < 1 || settings.bpm > 1000 || typeof settings.bpm_samples_delay !== "number" || !Number.isSafeInteger(settings.bpm_samples_delay) || settings.bpm_samples_delay < 0) return fail("Invalid demo audio settings");
+    if ((settings.muted !== undefined && typeof settings.muted !== "boolean") || typeof settings.source !== "string" || settings.source.length > 4096 || typeof settings.loop !== "boolean" || typeof settings.volume !== "number" || !Number.isFinite(settings.volume) || settings.volume < 0 || settings.volume > 1 || typeof settings.bpm !== "number" || !Number.isFinite(settings.bpm) || settings.bpm < 1 || settings.bpm > 1000 || typeof settings.bpm_samples_delay !== "number" || !Number.isSafeInteger(settings.bpm_samples_delay) || settings.bpm_samples_delay < 0) return fail("Invalid demo audio settings");
   }
   if (typeof duration !== "number" || !Number.isFinite(duration) || duration < 0.25) return fail("Invalid default duration");
   const fadeIn = body.fadeInDuration === undefined ? row.fade_in_duration ?? 0 : body.fadeInDuration;
@@ -266,6 +276,8 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     if ([item.fadeInDuration, item.fadeOutDuration].some(value => value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0))) return fail("Invalid sketch fade duration");
     if (item.downsample != null && (typeof item.downsample !== "number" || !Number.isFinite(item.downsample) || item.downsample < 0.1 || item.downsample > 1)) return fail("Invalid clip quality");
     if (item.maxResolution !== undefined && ![null, 600, 1024, 1280, 1920, 2160].includes(item.maxResolution)) return fail("Invalid clip maximum resolution");
+    if (item.mutedAudioUniforms !== undefined && !validMutedAudioUniforms(item.mutedAudioUniforms)) return fail("Invalid muted sketch audio uniforms");
+    if (item.audioOverrides !== undefined && !validSketchAudioOverrides(item.audioOverrides)) return fail("Invalid sketch audio settings");
     if (item.uniforms !== undefined) {
       if (!item.uniforms || typeof item.uniforms !== "object" || Array.isArray(item.uniforms) || Object.keys(item.uniforms).length > 512) return fail("Invalid demo uniforms");
       for (const [key, value] of Object.entries(item.uniforms)) {
@@ -317,7 +329,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   const category = String(body.category ?? row.category).trim().slice(0, 120);
   if (category && !await env.DB.prepare("SELECT name FROM category_order WHERE name = ?").bind(category).first()) return fail("Category not found");
   const statement = env.DB.prepare("UPDATE demos SET title = ?, note = ?, category = ?, visibility = ?, editable_by = ?, section_id = ?, class = ?, default_duration = ?, items_json = ?, fade_in_duration = ?, fade_out_duration = ?, updated_at = ?, audio_json = ?, render_json = ?, extra_audio_json = ?, edit_version = edit_version + 1 WHERE id = ? AND edit_version = ?")
-    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ ...(item.downsample != null ? { downsample: item.downsample, ...(item.maxResolution !== undefined ? { maxResolution: item.maxResolution } : {}) } : {}), id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.uniforms ? { uniforms: item.uniforms } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
+    .bind(String(body.title ?? row.title).trim().slice(0, 120) || "Untitled Demo", String(body.note ?? row.note).slice(0, 4000), category, visibility, editableBy, sectionId, className, duration, JSON.stringify(items.map(item => ({ ...(item.downsample != null ? { downsample: item.downsample, ...(item.maxResolution !== undefined ? { maxResolution: item.maxResolution } : {}) } : {}), id: item.id, sketchId: item.sketchId, duration: item.duration, ...(item.fadeInDuration > 0 ? { fadeInDuration: item.fadeInDuration } : {}), ...(item.fadeOutDuration > 0 ? { fadeOutDuration: item.fadeOutDuration } : {}), ...(item.uniforms ? { uniforms: item.uniforms } : {}), ...(item.audioOverrides ? { audioOverrides: item.audioOverrides } : {}), ...(item.mutedAudioUniforms?.length ? { mutedAudioUniforms: item.mutedAudioUniforms } : {}), ...(item.keyframes ? { keyframes: item.keyframes } : {}) }))), fadeIn, fadeOut, new Date().toISOString(), audio === null ? null : JSON.stringify(audio), render === null ? null : JSON.stringify(render), JSON.stringify(extraAudio), row.id, row.edit_version ?? 0);
   const statements = [
     statement,
     revisionStatement(env, row.id, (row.edit_version ?? 0) + 1, creating ? "create" : initialAction ?? (body.restoreRevisionId ? "restore" : "save"), user.id),

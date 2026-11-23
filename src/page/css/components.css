@@ -1083,7 +1083,8 @@
 }
 
 .demo-readiness::before,
-.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+.export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
     content: "";
     display: inline-block;
     box-sizing: border-box;
@@ -1103,7 +1104,8 @@
 }
 
 .demo-readiness[data-state="loading"]::before,
-.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+.demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+.export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
     background: transparent;
     border: 1px solid var(--accent-color);
     border-inline-end-color: transparent;
@@ -1124,7 +1126,8 @@
 
 @media (prefers-reduced-motion: reduce) {
     .demo-readiness[data-state="loading"]::before,
-    .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before {
+    .demo-audio-load-state:is([data-state="loading"], [data-state="waveform"])::before,
+    .export-row-status:is([data-state="exporting"], [data-state="downloading"])::before {
         animation: none;
     }
 }
@@ -1914,6 +1917,111 @@
     overflow: auto;
 }
 
+#export-initiate {
+    font-size: var(--font-size-large);
+    padding: var(--component-padding) var(--page-padding);
+}
+
+#export-error,
+.export-row-detail[data-severity="error"] td {
+    color: var(--error-color);
+    background: var(--error-background);
+    padding: var(--control-padding);
+    overflow-wrap: anywhere;
+}
+
+.export-row-detail[data-severity="warning"] td {
+    color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+}
+
+.export-table-scroll {
+    border: 1px solid var(--border-color);
+}
+
+.export-table :is(th, td) {
+    padding: var(--control-padding);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.export-table th {
+    background: var(--panel-color);
+}
+
+.export-table td {
+    overflow-wrap: anywhere;
+}
+
+.showcase-queue-row,
+.export-sketch-row:has(input:enabled) {
+    cursor: pointer;
+}
+
+.showcase-queue-selected,
+.export-sketch-row:has(input:checked) {
+    background-color: color-mix(in srgb, var(--success-color) 12%, transparent);
+}
+
+.showcase-queue-row:hover,
+.export-sketch-row:hover:has(input:enabled) {
+    background-color: var(--surface-color);
+}
+
+.showcase-queue-selected:hover,
+.export-sketch-row:hover:has(input:checked:enabled) {
+    background-color: color-mix(in srgb, var(--success-color) 22%, transparent);
+}
+
+.showcase-editor-moment + .showcase-editor-moment {
+    border-top: 1px solid var(--border-color);
+}
+
+.showcase-drag-handle {
+    cursor: grab;
+    touch-action: none;
+}
+
+.showcase-queue-dragging,
+.showcase-queue-dragging .showcase-drag-handle {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.showcase-drop-before td {
+    box-shadow: inset 0 2px var(--accent-color);
+}
+
+.showcase-drop-after td {
+    box-shadow: inset 0 -2px var(--accent-color);
+}
+
+.showcase-queue-moment td {
+    border-top: 1px solid var(--accent-color);
+    font-weight: 700;
+}
+
+.export-row-detail ul {
+    margin: var(--control-padding);
+    padding: 0;
+    list-style: none;
+}
+
+.export-row-status {
+    white-space: nowrap;
+}
+
+.export-row-status[data-state="done"] .icon-label {
+    color: var(--success-color);
+}
+
+.export-row-status[data-state="warning"] {
+    color: var(--accent-color);
+}
+
+.export-row-status[data-state="failed"] .icon-label {
+    color: var(--error-color);
+}
+
 .library-card img,
 .library-card-placeholder {
     background: var(--page-background);
@@ -2354,6 +2462,9 @@ button.icon-card:focus-visible {
   #viewer-panel input { background:var(--viewer-control); color:var(--viewer-text); border:0; border-radius:var(--viewer-radius); height:var(--viewer-row); padding:var(--viewer-padding); font:inherit; }
   #viewer-panel input[type=number] { font-family:var(--viewer-mono); appearance:textfield; }
   #viewer-panel input::-webkit-inner-spin-button { appearance:none; }
+  .export-gallery { background:var(--surface-color); color:var(--bright-color); font:var(--font-size-main) system-ui, sans-serif; }
+  .export-gallery a { color:inherit; text-decoration:none; background:var(--panel-color); }
+  .export-gallery a > div { background:var(--page-background); }
 }
 
 .monaco-editor .code-folding-hidden {
@@ -2403,6 +2514,57 @@ button.icon-card:focus-visible {
     cursor: pointer;
 }
 
+#demo-panel .demo-track-row {
+    font-size: var(--font-size-small);
+    text-align: center;
+}
+
+#demo-panel .demo-track-row .tl-track-label {
+    font-size: inherit;
+    color: inherit;
+    cursor: inherit;
+}
+
+#demo-panel .demo-track-label-action .demo-track-mute {
+    --button-bright-background: transparent;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: none;
+}
+
+.demo-track-label-resize {
+    cursor: ew-resize;
+}
+
+.demo-track-label-resize::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 2px;
+    width: 2px;
+}
+
+.demo-track-label-resize:is(:hover, :focus-visible, .dragging)::after {
+    background-color: var(--accent-color);
+}
+
+[data-muted="true"] > .demo-audio-clip-content {
+    opacity: 0.15;
+}
+
+.demo-muted-label {
+    color: var(--text-color);
+    font-size: var(--font-size-small);
+    pointer-events: none;
+}
+
+.demo-sketch-audio-row {
+    cursor: pointer;
+}
+
 .demo-audio-waveform {
     fill: var(--text-color);
     pointer-events: none;
@@ -2427,10 +2589,6 @@ button.icon-card:focus-visible {
     color: var(--success-color);
 }
 
-.demo-audio-row[role="button"]:hover .demo-audio-clip {
-    stroke: var(--accent-color);
-}
-
 .demo-clip,
 .demo-fade-row {
     cursor: pointer;
@@ -2446,6 +2604,17 @@ button.icon-card:focus-visible {
     stroke: var(--accent-color);
 }
 
+.demo-keyframes-row[data-uniform]:hover > rect:first-child,
+.demo-master-fade-row:is(:hover, .is-hovered) > rect:first-child,
+:is(.demo-audio-row, .demo-sketch-audio-row):hover > .demo-audio-hover-outline {
+    stroke: var(--accent-color);
+}
+
+.demo-audio-hover-outline {
+    fill: none;
+    pointer-events: none;
+}
+
 .demo-selected-clip-overlay {
     fill: var(--demo-selected-color);
     fill-opacity: var(--demo-selected-fill-opacity);
@@ -2454,7 +2623,12 @@ button.icon-card:focus-visible {
     pointer-events: none;
 }
 
-.demo-clip-keyframes.active > .demo-keyframes-row > rect {
+.demo-sketch-audio-row[aria-pressed="true"] .demo-audio-clip-content > rect {
+    stroke: none;
+}
+
+.demo-clip-keyframes.active > .demo-keyframes-row > rect,
+.demo-clip-keyframes.active .demo-sketch-audio-row .demo-audio-clip-content > rect:first-child {
     fill: var(--demo-selected-keyframe-background);
 }
 
@@ -2604,6 +2778,11 @@ input[type="range"],
     background: transparent;
     color: var(--text-color, var(--viewer-text));
     cursor: pointer;
+}
+
+.export-viewer #timecontrols-panel {
+    --viewer-control: var(--panel-color);
+    --viewer-text: var(--text-color);
 }
 
 .demo-keyframe-selection {
@@ -3277,6 +3456,7 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     margin: 0;
     padding: 0;
     border: 0;
+    overflow: clip;
     background: transparent;
     width: var(--header-height, var(--viewer-row));
     height: calc(var(--header-height, var(--viewer-row)) * 4);

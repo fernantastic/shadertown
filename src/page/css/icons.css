@@ -1354,11 +1354,13 @@ span[data-icon="symbol audio sound volume music down"] {
     -webkit-mask: url("/icons/public-domain-icons/dist/symbol%20audio%20sound%20volume%20music%20down.svg") center / contain no-repeat;
 }
 
-.master-volume > button[aria-pressed="true"] {
+.master-volume > button[aria-pressed="true"],
+.demo-track-mute[aria-pressed="true"] {
     position: relative;
 }
 
-.master-volume > button[aria-pressed="true"]::after {
+.master-volume > button[aria-pressed="true"]::after,
+.demo-track-mute[aria-pressed="true"]::after {
     content: "";
     position: absolute;
     inset: 50% auto auto 50%;
@@ -1374,6 +1376,11 @@ span[data-icon="symbol audio sound volume music down"] {
 #demo-panel .demo-transport .master-volume > button > .icon,
 #demo-panel .demo-transport .master-volume > button[aria-pressed="true"]::after {
     scale: 0.7;
+}
+
+.demo-track-mute > .icon,
+.demo-track-mute[aria-pressed="true"]::after {
+    scale: 0.5;
 }
 
 span[data-icon="symbol audio sound volume music"] {

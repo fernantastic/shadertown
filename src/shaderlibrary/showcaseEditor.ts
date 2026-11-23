@@ -1,0 +1,427 @@
+import editorHtml from "../page/showcase-editor.html?raw";
+import * as Online from "../online";
+import { showcaseEntryKey, showcaseQualityOptions, type ShowcaseAspect, type ShowcaseCatalogItem, type ShowcaseQueueEntry } from "../showcaseConfig";
+import { randomUUID } from "../uuid";
+import { closePopupOnBackdrop, confirmPopup } from "./popup";
+import { createPublicLinkControls } from "./publicLinkControls";
+import { isShowcaseCandidate, openShowcasePicker } from "./showcasePicker";
+import { enableShowcaseQueueDrag } from "./showcaseQueueDrag";
+import { createSelectionRow } from "./selectionTable";
+import { visualAspectOptions } from "./visualSettings";
+
+export async function initShowcaseEditor(): Promise<void> {
+  const user = await Online.me().catch(() => null);
+  if (!user) {
+    location.replace(`/login?return=${encodeURIComponent(location.pathname + location.search)}`);
+    return;
+  }
+  if (user.role !== "admin") {
+    location.replace("/browse");
+    return;
+  }
+  document.title = `Configure Showcase - ${document.title}`;
+  const template = document.createElement("template");
+  template.innerHTML = editorHtml;
+  const dialog = template.content.querySelector("dialog")!;
+  const form = dialog.querySelector<HTMLFormElement>("#showcase-editor-form")!;
+  const fields = dialog.querySelector<HTMLFieldSetElement>("#showcase-editor-fields")!;
+  const status = dialog.querySelector<HTMLElement>("#showcase-editor-status")!;
+  const save = dialog.querySelector<HTMLButtonElement>("#showcase-editor-save")!;
+  let dirty = false;
+  let saving = false;
+
+  const showStatus = (message: string) => {
+    status.textContent = message;
+    status.hidden = !message;
+  };
+  const changed = () => {
+    dirty = true;
+    save.disabled = false;
+    showStatus("");
+  };
+  const close = async () => {
+    if (saving) return;
+    if (dirty && !await confirmPopup("Discard showcase changes?", "Your unsaved changes will be lost.", "Discard changes")) return;
+    dialog.close();
+  };
+
+  dialog.querySelector<HTMLButtonElement>("#showcase-editor-close")!.onclick = () => void close();
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    void close();
+  });
+  const confirmNavigation = (event: BeforeUnloadEvent) => {
+    if (dirty || saving) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  };
+  window.addEventListener("beforeunload", confirmNavigation);
+  dialog.addEventListener("close", () => {
+    window.removeEventListener("beforeunload", confirmNavigation);
+    const previous = document.referrer ? new URL(document.referrer) : null;
+    if (previous?.origin === location.origin && previous.pathname !== "/login" &&
+        !/^\/showcase\/edit\/?$/.test(previous.pathname) && history.length > 1) {
+      history.back();
+    } else {
+      location.replace("/browse");
+    }
+  }, { once: true });
+  closePopupOnBackdrop(dialog, () => void close());
+  document.body.append(dialog);
+  dialog.showModal();
+
+  try {
+    const [config, publicLink] = await Promise.all([Online.loadShowcaseConfig(), Online.showcasePublicLink()]);
+    if (!dialog.open) return;
+    const link = dialog.querySelector<HTMLElement>("#showcase-editor-link")!;
+    link.append(createPublicLinkControls({ publicLink }, {
+      create: Online.createShowcasePublicLink,
+      revoke: Online.revokeShowcasePublicLink,
+    }, confirmPopup, { createLabel: "MAKE SHOWCASE PUBLIC LINK" }));
+
+    const { moments } = config;
+    const itemDuration = form.elements.namedItem("itemDuration") as HTMLInputElement;
+    const momentDuration = form.elements.namedItem("momentDuration") as HTMLInputElement;
+    itemDuration.value = String(config.settings.itemDuration);
+    momentDuration.value = String(config.settings.momentDuration);
+    itemDuration.oninput = changed;
+    momentDuration.oninput = changed;
+    const catalog = new Map(config.catalog.map(item => [showcaseEntryKey(item), item]));
+    const momentById = new Map(moments.map(moment => [moment.id, moment]));
+    const queue = config.queue.filter(entry => entry.kind === "moment" ? momentById.has(entry.id) : catalog.has(showcaseEntryKey(entry)));
+    const addSketch = dialog.querySelector<HTMLButtonElement>("#showcase-add-sketch")!;
+    const addNew = dialog.querySelector<HTMLButtonElement>("#showcase-add-new")!;
+    const momentList = dialog.querySelector<HTMLElement>("#showcase-moments")!;
+    const momentSelect = dialog.querySelector<HTMLSelectElement>("#showcase-queue-moment")!;
+    const insert = dialog.querySelector<HTMLButtonElement>("#showcase-queue-insert")!;
+    const body = dialog.querySelector<HTMLTableSectionElement>("#showcase-queue")!;
+    const showAll = dialog.querySelector<HTMLInputElement>("#showcase-queue-show-all")!;
+    const selection = new Set<string>();
+    const renderedRows = new Map<string, { row: HTMLTableRowElement; toggle: HTMLInputElement }>();
+    let selectionAnchor: string | undefined;
+    const momentTitles = new Map<string, HTMLTableCellElement>();
+
+    function updateMomentChoices() {
+      const previous = momentSelect.value;
+      const queuedMoments = new Set(queue.filter(entry => entry.kind === "moment").map(entry => entry.id));
+      const options = moments.filter(moment => !queuedMoments.has(moment.id))
+        .map(moment => new Option(moment.title.trim() || "Untitled Moment", moment.id));
+      momentSelect.replaceChildren(...options);
+      if (options.some(option => option.value === previous)) momentSelect.value = previous;
+      momentSelect.disabled = !options.length;
+      insert.disabled = !options.length;
+    }
+
+    function syncSelection() {
+      for (const [key, { row }] of renderedRows) row.classList.toggle("showcase-queue-selected", selection.has(key));
+    }
+
+    function syncShowToggles() {
+      let items = 0;
+      let shown = 0;
+      for (const entry of queue) {
+        if (entry.kind === "moment") continue;
+        items++;
+        const isShown = entry.skipped !== true;
+        if (isShown) shown++;
+        const rendered = renderedRows.get(showcaseEntryKey(entry));
+        if (rendered) rendered.toggle.checked = isShown;
+      }
+      showAll.disabled = items === 0;
+      showAll.checked = items > 0 && shown === items;
+      showAll.indeterminate = shown > 0 && shown < items;
+    }
+
+    function setShown(entries: ShowcaseQueueEntry[], shown: boolean) {
+      const affected = entries.filter(entry => entry.kind !== "moment" && (entry.skipped !== true) !== shown);
+      if (!affected.length) return;
+      for (const entry of affected) entry.skipped = !shown;
+      changed();
+      syncShowToggles();
+    }
+
+    function selectRange(index: number, extend: boolean) {
+      const anchor = extend ? queue.findIndex(entry => showcaseEntryKey(entry) === selectionAnchor) : -1;
+      selection.clear();
+      if (anchor === -1) {
+        selectionAnchor = showcaseEntryKey(queue[index]);
+        selection.add(selectionAnchor);
+      } else {
+        for (const entry of queue.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)) {
+          selection.add(showcaseEntryKey(entry));
+        }
+      }
+      syncSelection();
+    }
+
+    function keysForRow(key: string): Set<string> {
+      return selection.has(key) ? new Set(selection) : new Set([key]);
+    }
+
+    function moveEntries(keys: Set<string>, boundary: number, focusKey?: string) {
+      const moving = queue.filter(entry => keys.has(showcaseEntryKey(entry)));
+      const rest = queue.filter(entry => !keys.has(showcaseEntryKey(entry)));
+      const index = queue.slice(0, boundary).filter(entry => !keys.has(showcaseEntryKey(entry))).length;
+      rest.splice(index, 0, ...moving);
+      if (rest.every((entry, position) => entry === queue[position])) return;
+      queue.splice(0, queue.length, ...rest);
+      changed();
+      renderQueue(focusKey);
+    }
+
+    function removeEntries(keys: ReadonlySet<string>) {
+      const remaining = queue.filter(entry => !keys.has(showcaseEntryKey(entry)));
+      queue.splice(0, queue.length, ...remaining);
+      for (const key of keys) selection.delete(key);
+      if (selectionAnchor && keys.has(selectionAnchor)) selectionAnchor = undefined;
+    }
+
+    function shiftEntries(keys: ReadonlySet<string>, direction: -1 | 1): boolean {
+      let moved = false;
+      const start = direction === -1 ? 1 : queue.length - 2;
+      for (let index = start; direction === -1 ? index < queue.length : index >= 0; index -= direction) {
+        const adjacent = index + direction;
+        if (!keys.has(showcaseEntryKey(queue[index])) || keys.has(showcaseEntryKey(queue[adjacent]))) continue;
+        [queue[index], queue[adjacent]] = [queue[adjacent], queue[index]];
+        moved = true;
+      }
+      return moved;
+    }
+
+    function renderOverride<T extends string | number>(
+      cell: HTMLTableCellElement, label: string, value: T | undefined,
+      options: ReadonlyArray<readonly [T, string]>, change: (selected: T | undefined) => void,
+    ) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", label);
+      select.add(new Option("Unchanged", ""));
+      for (const [option, text] of options) select.add(new Option(text, String(option)));
+      select.value = value === undefined ? "" : String(value);
+      select.onchange = () => {
+        change(options[select.selectedIndex - 1]?.[0]);
+        changed();
+      };
+      cell.append(select);
+    }
+
+    function renderQueue(focusKey?: string, focusRow = false) {
+      body.replaceChildren();
+      renderedRows.clear();
+      momentTitles.clear();
+      for (const [index, entry] of queue.entries()) {
+        const key = showcaseEntryKey(entry);
+        const item = catalog.get(key);
+        const moment = entry.kind === "moment" ? momentById.get(entry.id) : undefined;
+        const title = item?.title ?? (moment?.title.trim() || "Untitled Moment");
+        const { row, selected: toggle } = createSelectionRow(body, title, item ?? null, entry.skipped !== true, false);
+        row.className = "showcase-queue-row";
+        row.dataset.queueKey = key;
+        row.tabIndex = -1;
+        toggle.hidden = entry.kind === "moment";
+        toggle.setAttribute("aria-label", `Show ${title}`);
+        renderedRows.set(key, { row, toggle });
+        row.classList.toggle("showcase-queue-moment", entry.kind === "moment");
+        toggle.onchange = () => setShown([entry], toggle.checked);
+        row.onmousedown = event => {
+          if (event.shiftKey && event.target instanceof Element && !event.target.closest("input, button")) event.preventDefault();
+        };
+        row.onclick = event => {
+          if (!(event.target instanceof Element) || event.target.closest("input, button, select, a")) return;
+          selectRange(index, event.shiftKey);
+          row.focus({ preventScroll: true });
+        };
+        const name = row.insertCell();
+        name.textContent = title;
+        if (moment) momentTitles.set(moment.id, name);
+        row.insertCell().textContent = item?.sourceSketchTitle ?? "";
+        row.insertCell().textContent = item?.ownerName ?? "";
+        row.insertCell().textContent = entry.kind === "moment" ? "Moment" : entry.kind === "demo" ? "Demo" : "Sketch";
+        row.insertCell().textContent = item?.category ?? "";
+        const aspectCell = row.insertCell();
+        const qualityCell = row.insertCell();
+        if (entry.kind !== "moment") {
+          renderOverride<ShowcaseAspect>(aspectCell, `Aspect Ratio for ${title}`, entry.aspect,
+            [["adapt", "none (adapt)"], ...visualAspectOptions], value => { entry.aspect = value; });
+          renderOverride<number>(qualityCell, `Quality for ${title}`, entry.quality,
+            showcaseQualityOptions.map(value => [value, String(value)]), value => { entry.quality = value; });
+        }
+        const actions = row.insertCell(0);
+        actions.className = "showcase-queue-actions";
+        const handle = document.createElement("button");
+        handle.type = "button";
+        handle.className = "showcase-drag-handle";
+        handle.textContent = "\u283f";
+        handle.setAttribute("aria-label", `Reorder ${title}`);
+        handle.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown");
+        actions.append(handle);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "\u2212";
+        remove.setAttribute("aria-label", `Remove ${title} from queue`);
+        remove.onclick = () => {
+          removeEntries(new Set([key]));
+          changed();
+          focusQueueAfterRemoval(index);
+        };
+        row.insertCell(1).append(remove);
+        if (key === focusKey) (focusRow ? row : handle).focus();
+      }
+      syncSelection();
+      syncShowToggles();
+      updateMomentChoices();
+    }
+
+    function focusQueueAfterRemoval(index: number) {
+      const entry = queue[Math.min(index, queue.length - 1)];
+      renderQueue(entry ? showcaseEntryKey(entry) : undefined, true);
+      if (!entry) addSketch.focus();
+    }
+
+    function renderMoments(focusId?: string) {
+      momentList.replaceChildren();
+      for (const moment of moments) {
+        const entry = document.createElement("div");
+        entry.className = "showcase-editor-moment";
+        const titleLabel = document.createElement("label");
+        const title = document.createElement("input");
+        title.value = moment.title;
+        title.required = true;
+        title.maxLength = 120;
+        title.oninput = () => {
+          title.setCustomValidity(title.value.trim() ? "" : "Enter a title.");
+          moment.title = title.value;
+          changed();
+          updateMomentChoices();
+          const queueTitle = momentTitles.get(moment.id);
+          if (queueTitle) queueTitle.textContent = title.value.trim() || "Untitled Moment";
+        };
+        titleLabel.append("Title", title);
+        const descriptionLabel = document.createElement("label");
+        const description = document.createElement("textarea");
+        description.rows = 2;
+        description.maxLength = 4000;
+        description.value = moment.description;
+        description.oninput = () => {
+          moment.description = description.value;
+          changed();
+        };
+        descriptionLabel.append("Description", description);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Delete Moment";
+        remove.onclick = () => {
+          moments.splice(moments.indexOf(moment), 1);
+          momentById.delete(moment.id);
+          removeEntries(new Set([showcaseEntryKey({ kind: "moment", id: moment.id })]));
+          changed();
+          renderMoments();
+          renderQueue();
+        };
+        entry.append(titleLabel, descriptionLabel, remove);
+        momentList.append(entry);
+        if (moment.id === focusId) title.focus();
+      }
+    }
+
+    function insertEntries(entries: ShowcaseQueueEntry[], focusKey?: string) {
+      if (!entries.length) return;
+      const lastSelected = queue.reduce((last, entry, index) =>
+        selection.has(showcaseEntryKey(entry)) ? index : last, -1);
+      queue.splice(lastSelected === -1 ? queue.length : lastSelected + 1, 0, ...entries);
+      changed();
+      renderQueue(focusKey);
+    }
+
+    function addItems(items: ShowcaseCatalogItem[]) {
+      const queued = new Set(queue.map(showcaseEntryKey));
+      const additions = items.filter(item => !queued.has(showcaseEntryKey(item)));
+      insertEntries(additions.map(({ kind, id }) => ({ kind, id })));
+    }
+
+    async function withAvailableItems(useItems: (items: ShowcaseCatalogItem[]) => void) {
+      addSketch.disabled = addNew.disabled = true;
+      try {
+        const latest = await Online.loadShowcaseConfig();
+        if (!dialog.open || saving) return;
+        for (const item of latest.catalog) catalog.set(showcaseEntryKey(item), item);
+        const queued = new Set(queue.map(showcaseEntryKey));
+        useItems(latest.catalog.filter(item => isShowcaseCandidate(item) && !queued.has(showcaseEntryKey(item))));
+      } catch (cause) {
+        showStatus(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        addSketch.disabled = addNew.disabled = false;
+      }
+    }
+
+    addSketch.onclick = () => void withAvailableItems(items => openShowcasePicker(items, addItems));
+    addNew.onclick = () => void withAvailableItems(items => addItems(items.filter(item => item.visibility === "class")));
+
+    dialog.querySelector<HTMLButtonElement>("#showcase-add-moment")!.onclick = () => {
+      const moment = { id: randomUUID(), title: "", description: "" };
+      moments.push(moment);
+      momentById.set(moment.id, moment);
+      changed();
+      renderMoments(moment.id);
+      updateMomentChoices();
+    };
+    showAll.onchange = () => setShown(queue, showAll.checked);
+    body.addEventListener("keydown", event => {
+      if (saving || event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof Element)
+        || event.target.closest("input, select, textarea, button:not(.showcase-drag-handle)")) return;
+      const handle = event.target.closest(".showcase-drag-handle");
+      const focusedKey = event.target.closest("tr")?.dataset.queueKey;
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        const keys = handle && focusedKey ? keysForRow(focusedKey) : selection;
+        if (!keys.size) return;
+        event.preventDefault();
+        if (!shiftEntries(keys, event.key === "ArrowUp" ? -1 : 1)) return;
+        changed();
+        renderQueue(focusedKey, !handle);
+      } else if (event.key === "Delete" && selection.size) {
+        event.preventDefault();
+        if (event.repeat) return;
+        const index = queue.findIndex(entry => selection.has(showcaseEntryKey(entry)));
+        removeEntries(selection);
+        changed();
+        focusQueueAfterRemoval(index);
+      } else if (event.key === " ") {
+        const selectedItems = queue.filter(entry => entry.kind !== "moment" && selection.has(showcaseEntryKey(entry)));
+        if (!selectedItems.length) return;
+        event.preventDefault();
+        if (!event.repeat) setShown(selectedItems, !selectedItems.every(entry => entry.skipped !== true));
+      }
+    });
+    insert.onclick = () => {
+      if (!momentSelect.value) return;
+      const marker: ShowcaseQueueEntry = { kind: "moment", id: momentSelect.value };
+      insertEntries([marker], showcaseEntryKey(marker));
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!dirty || saving) return;
+      saving = true;
+      save.disabled = true;
+      fields.disabled = true;
+      try {
+        const settings = { itemDuration: itemDuration.valueAsNumber, momentDuration: momentDuration.valueAsNumber };
+        const result = await Online.saveShowcaseConfig({ version: config.version, moments, queue, settings });
+        config.version = result.version;
+        dirty = false;
+        showStatus("Showcase saved.");
+      } catch (cause) {
+        showStatus(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        saving = false;
+        save.disabled = !dirty;
+        fields.disabled = false;
+      }
+    };
+    enableShowcaseQueueDrag(body, keysForRow, moveEntries);
+    renderMoments();
+    renderQueue();
+    fields.disabled = false;
+  } catch (cause) {
+    showStatus(cause instanceof Error ? cause.message : String(cause));
+  }
+}

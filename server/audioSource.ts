@@ -1,19 +1,23 @@
 export async function proxyAudioSource(request: Request, allowedRemoteMediaUrl: (url: URL) => boolean): Promise<Response> {
-  const params = new URL(request.url).searchParams;
+  const requestUrl = new URL(request.url);
+  const { searchParams: params } = requestUrl;
   const remote = params.get("url");
   const id = params.get("id") ?? "";
   let url: URL;
   const allowed = (candidate: URL) => remote === null
     ? candidate.protocol === "https:" && !candidate.username && !candidate.password && !candidate.port
       && ["drive.google.com", "drive.usercontent.google.com"].includes(candidate.hostname)
-    : !candidate.port && allowedRemoteMediaUrl(candidate);
+    : candidate.origin !== requestUrl.origin && !candidate.port && allowedRemoteMediaUrl(candidate);
   try {
-    if (remote !== null && remote.length <= 4096) url = new URL(remote);
+    if (remote !== null && remote.length <= 4096 && /^(?:https?:)?\/\//i.test(remote.trim())) url = new URL(remote, requestUrl);
     else if (remote === null && /^[A-Za-z0-9_-]{10,200}$/.test(id)) url = new URL(`https://drive.google.com/uc?export=download&id=${id}`);
     else return new Response(null, { status: 400 });
   } catch { return new Response(null, { status: 400 }); }
   if (!allowed(url)) return new Response(null, { status: 400 });
-  const headers = new Headers({ Accept: "audio/*, application/octet-stream" });
+  const headers = new Headers({
+    Accept: "audio/*, application/octet-stream",
+    "User-Agent": "RestOfUsTool/1.0 (https://github.com/fernantastic/restofus-tool)",
+  });
   for (const name of ["Range", "If-Range"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);

@@ -1,3 +1,5 @@
+import type { DemoSketchAudioSettings } from "./demoAudioClip";
+import { removeUniformDeclarations, scanUniformDeclarations } from "./shaderDeclarations";
 import { normalizeSketchPlayback, sketchPlaybackFade } from "./sketchSettings";
 import type { Interaction } from "./Interaction";
 import { RenderTexture } from "./ShaderPass";
@@ -6,7 +8,7 @@ import { pointCoordinateSource, pointMarkers, type PointReference } from "./edit
 import {
   getTexturePreviewOverride,
   getTextureUrlRefresh,
-  getAsset,
+  textureColorSpace,
   previewUrl,
   rememberRecentTextureUrl,
   NO_WEBCAM_URL,
@@ -19,7 +21,7 @@ import type { TweakGroup, TweakRegister } from "./thirdparty/tweaks/tweaks/tweak
 import type { UniformParser } from "./UniformParser";
 import { groupHasUniform, uniformKeys } from "./UniformParser";
 import type { TweakSchema } from "./tweaking/Tweaking";
-import { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, type AudioSettings } from "./utils/audioTextures";
+import { AudioTransport, AudioTextureSource, CombinedAudioTexture, MIXED_AUDIO_UNIFORMS, audioSettings, type AudioMixSource, type AudioSettings } from "./utils/audioTextures";
 import { Webcam } from "./Webcam";
 import { loadUrlMedia, syncUrlMediaPreview, type UrlMedia } from "./utils/urlMedia";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
@@ -263,14 +265,18 @@ export class ShaderCanvas {
   resolvedSource = "";
 
   audioPlaying = true;
+  followVideoClock = false;
 
   private audioTransport = new AudioTransport();
   private audioTextures = new Map<string, AudioTextureSource>();
-  private combinedAudio: InstanceType<typeof CombinedAudioTexture> | null = null;
+  private combinedAudio = new Map<string, InstanceType<typeof CombinedAudioTexture>>();
+  private demoMutedAudio = new Set<string>();
+  demoAudioOverrides?: Readonly<Record<string, DemoSketchAudioSettings>>;
+  demoAudioMix?: (channel: number) => { sources: Iterable<AudioMixSource>; time: number; playing: boolean; sampleRate: number } | undefined;
 
   private additionalTextures: Map<
     string,
-    { texture: WebGLTexture; unit: number; url: string }
+    { texture: WebGLTexture; unit: number; url: string; colorSpace?: "srgb" | "data" }
   > = new Map();
   /** In-flight setTexture() loads: sampler name → the url currently loading.
    *  Backs setTexture()'s dedup + last-request-wins supersession. */
@@ -808,6 +814,7 @@ export class ShaderCanvas {
    * The dev-panel Debug module hooks into this to surface errors in-viewport.
    */
   onRecompileError: ((message: string) => void) | null = null;
+  onTextureLoadError: ((uniformName: string, url: string) => void) | null = null;
 
   /**
    * When true (dev only — set by main.ts), {@link pollGlError} checks
@@ -1044,7 +1051,7 @@ export class ShaderCanvas {
     this.externalCubeTextures.set(uniformName, { texture, unit });
   }
 
-  private setAudioTextureSource(uniformName: string, key: string, settings: AudioSettings): void {
+  setAudioTextureSource(uniformName: string, key: string, settings: AudioSettings): void {
     const refresh = getTextureUrlRefresh(uniformName);
     const existing = this.audioTextures.get(uniformName);
     if (existing?.key === key && existing.refresh === refresh) {
@@ -1054,6 +1061,7 @@ export class ShaderCanvas {
     this.audioTextures.get(uniformName)?.dispose();
     const source = new AudioTextureSource(uniformName, key, refresh, settings, this.audioTransport);
     this.audioTextures.set(uniformName, source);
+    source.setClipMuted(this.demoMutedAudio.has(uniformName));
     setTextureUrlFailure(uniformName);
     const gl = this._gl;
     let entry = this.additionalTextures.get(uniformName);
@@ -1073,8 +1081,8 @@ export class ShaderCanvas {
     if (key && key !== "microphone") void source.start();
   }
 
-  setTextureSource(uniformName: string, key: string): void {
-    if (uniformName === "u_audio_all") return;
+  setTextureSource(uniformName: string, key: string, colorSpace?: "srgb" | "data"): void {
+    if (MIXED_AUDIO_UNIFORMS.some(name => name === uniformName)) return;
     if (uniformName.startsWith("u_audio_")) {
       this.setAudioTextureSource(uniformName, key, audioSettings(key));
       return;
@@ -1100,7 +1108,7 @@ export class ShaderCanvas {
     setTextureUrlFailure(uniformName);
     if (isUrl && /\.hdr(?:$|[?#])/i.test(key)) {
       this.webcam.deactivate(uniformName);
-      void this.setTexture(uniformName, key);
+      void this.setTexture(uniformName, key, colorSpace);
       return;
     }
     if (isUrl) {
@@ -1129,7 +1137,7 @@ export class ShaderCanvas {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         gl.bindTexture(gl.TEXTURE_2D, texture);
         try {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
+          gl.texImage2D(gl.TEXTURE_2D, 0, colorSpace === "srgb" ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
@@ -1144,13 +1152,14 @@ export class ShaderCanvas {
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY);
         }
         if (existing) gl.deleteTexture(existing.texture);
-        this.additionalTextures.set(uniformName, { texture, unit: existing ? existing.unit : this.nextTextureUnit++, url: key });
+        this.additionalTextures.set(uniformName, { texture, unit: existing ? existing.unit : this.nextTextureUnit++, url: key, colorSpace });
         this._urlMedia.set(uniformName, media);
         rememberRecentTextureUrl(key);
         syncUrlMediaPreview(uniformName, media.frame, true);
       }).catch(() => {
         if (this._urlMediaGeneration.get(uniformName) === generation && this._textureSources.get(uniformName) === key) {
           setTextureUrlFailure(uniformName, key);
+          this.onTextureLoadError?.(uniformName, key);
         }
       }).finally(() => {
         if (this._urlMediaLoads.get(uniformName) === pending) this._urlMediaLoads.delete(uniformName);
@@ -1168,14 +1177,13 @@ export class ShaderCanvas {
     this.webcam.deactivate(uniformName);
     void splatSpriteUrl(key).then(async (url) => {
       if (this._textureSources.get(uniformName) !== key) return;
-      const asset = getAsset(key);
-      const colorSpace = asset?.colorSpace;
+      const libraryColorSpace = textureColorSpace(key);
       const thumbnail = previewUrl(key);
       if (thumbnail !== url) {
-        await this.setTexture(uniformName, thumbnail, colorSpace);
+        await this.setTexture(uniformName, thumbnail, libraryColorSpace);
         if (this._textureSources.get(uniformName) !== key) return;
       }
-      await this.setTexture(uniformName, url, colorSpace);
+      await this.setTexture(uniformName, url, libraryColorSpace);
     });
   }
 
@@ -1184,7 +1192,7 @@ export class ShaderCanvas {
     if (!entry || this._gl.isContextLost()) return;
     let changed: boolean;
     try {
-      changed = media.update(this.time);
+      changed = media.update(this.time, this.followVideoClock ? this.audioPlaying : undefined);
       syncUrlMediaPreview(uniformName, media.frame, changed);
     } catch {
       media.dispose();
@@ -1198,7 +1206,7 @@ export class ShaderCanvas {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.bindTexture(gl.TEXTURE_2D, entry.texture);
     try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
+      gl.texImage2D(gl.TEXTURE_2D, 0, entry.colorSpace === "srgb" ? gl.SRGB8_ALPHA8 : gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.frame);
       gl.generateMipmap(gl.TEXTURE_2D);
     } catch {
       media.dispose();
@@ -1209,14 +1217,19 @@ export class ShaderCanvas {
     }
   }
 
+  setDemoAudioMuted(names: Iterable<string>): void {
+    this.demoMutedAudio = new Set(names);
+    for (const [name, source] of this.audioTextures) source.setClipMuted(this.demoMutedAudio.has(name));
+  }
+
   async prepareCaptureAudio(duration: number, signal?: { cancelled: boolean }) {
-    const prepared: Awaited<ReturnType<AudioTextureSource["captureAudio"]>>[] = [];
+    const prepared: (Awaited<ReturnType<AudioTextureSource["captureAudio"]>> & { uniformName: string })[] = [];
     let failed = false;
     let failure: unknown;
     const preparation = { get cancelled() { return failed || !!signal?.cancelled; } };
-    const results = await Promise.allSettled([...this.audioTextures.values()].filter(source => source.key).map(async source => {
+    const results = await Promise.allSettled([...this.audioTextures].filter(([, source]) => source.key).map(async ([uniformName, source]) => {
       try {
-        prepared.push(await source.captureAudio(duration, preparation));
+        prepared.push({ ...await source.captureAudio(duration, preparation), uniformName });
       } catch (error) {
         if (!failed) failure = error;
         failed = true;
@@ -1339,6 +1352,7 @@ export class ShaderCanvas {
     } catch {
       if (this._pendingTextureLoads.get(uniformName) === url) {
         this._pendingTextureLoads.delete(uniformName);
+        this.onTextureLoadError?.(uniformName, url);
       }
       // Warn once and give up on this URL rather than rethrowing. Callers use
       // `void this.setTexture(...)` from a per-frame loop, so a rejection here
@@ -1463,6 +1477,7 @@ export class ShaderCanvas {
     } catch {
       if (this._pendingTextureLoads.get(uniformName) === url) {
         this._pendingTextureLoads.delete(uniformName);
+        this.onTextureLoadError?.(uniformName, url);
       }
       this._failedTextureUrls.add(url);
       console.warn(
@@ -1502,7 +1517,7 @@ export class ShaderCanvas {
     this.additionalTextures.clear();
     for (const source of this.audioTextures.values()) source.dispose();
     this.audioTextures.clear();
-    this.combinedAudio = null;
+    this.combinedAudio.clear();
     for (const controller of this._urlMediaAbort.values()) controller.abort();
     this._urlMediaAbort.clear();
     for (const media of this._urlMedia.values()) media.dispose();
@@ -1642,18 +1657,15 @@ export class ShaderCanvas {
    */
   private chainParseSource(specs: ChainPassSpec[]): string {
     const declared = new Set<string>();
-    const out: string[] = [];
-    for (const spec of specs) {
-      for (const line of this.preprocessShader(spec.source).split("\n")) {
-        const m = line.match(/^\s*uniform\s+\w+\s+(\w+)/);
-        if (m) {
-          if (declared.has(m[1])) continue;
-          declared.add(m[1]);
-        }
-        out.push(line);
-      }
-    }
-    return out.join("\n");
+    return specs.map(spec => {
+      const source = this.preprocessShader(spec.source);
+      const duplicates = scanUniformDeclarations(source).filter(({ name }) => {
+        if (declared.has(name)) return true;
+        declared.add(name);
+        return false;
+      });
+      return removeUniformDeclarations(source, duplicates);
+    }).join("\n");
   }
 
   /**
@@ -2169,7 +2181,8 @@ export class ShaderCanvas {
       const texKey = `${t.folder} / ${t.name}`;
       if (group.nameSpace[texKey] === undefined) continue; // group not caught up
       if (t.name.startsWith("u_audio_")) {
-        const settings = audioSettings(group[texKey]);
+        const override = this.demoAudioOverrides?.[texKey];
+        const settings = audioSettings(override ?? group[texKey]);
         this._requestedTextures.add(t.name);
         this.setAudioTextureSource(t.name, settings.source, settings);
         continue;
@@ -2977,21 +2990,31 @@ void main() {
     return { pixels, error: null };
   }
 
-  private usesCombinedAudio(): boolean {
-    if (this._chain) return this._chain.some(pass => this.getUniformLocation("u_audio_all", pass.program) !== null);
-    return this.getUniformLocation("u_audio_all") !== null ||
-      this.hasSecondPass && this.secondPassProgram !== null && this.getUniformLocation("u_audio_all", this.secondPassProgram) !== null;
+  hasMixedAudio(): boolean {
+    return MIXED_AUDIO_UNIFORMS.some(name => this.usesCombinedAudio(name));
+  }
+
+  private usesCombinedAudio(name: string): boolean {
+    if (this._chain) return this._chain.some(pass => this.getUniformLocation(name, pass.program) !== null);
+    return this.getUniformLocation(name) !== null ||
+      this.hasSecondPass && this.secondPassProgram !== null && this.getUniformLocation(name, this.secondPassProgram) !== null;
   }
 
   private updateCombinedAudio(): void {
-    if (!this.usesCombinedAudio()) return;
-    let combined = this.additionalTextures.get("u_audio_all");
+    for (const [channel, name] of MIXED_AUDIO_UNIFORMS.entries()) {
+      if (!this.usesCombinedAudio(name)) continue;
+      this.updateMixedAudio(name, channel);
+    }
+  }
+
+  private updateMixedAudio(name: string, channel: number): void {
+    let combined = this.additionalTextures.get(name);
     if (!combined) {
       const gl = this._gl;
       const texture = gl.createTexture();
       if (texture) {
         combined = { texture, unit: this.nextTextureUnit++, url: "" };
-        this.additionalTextures.set("u_audio_all", combined);
+        this.additionalTextures.set(name, combined);
         gl.bindTexture(gl.TEXTURE_2D, texture);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -3004,7 +3027,17 @@ void main() {
       const gl = this._gl;
       gl.bindTexture(gl.TEXTURE_2D, combined.texture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 2, gl.RGBA, gl.FLOAT, (this.combinedAudio ??= new CombinedAudioTexture()).update(this.audioTextures.values(), this.time, this.audioPlaying));
+      let analysis = this.combinedAudio.get(name);
+      if (!analysis) {
+        analysis = new CombinedAudioTexture(channel === 0);
+        this.combinedAudio.set(name, analysis);
+      }
+      const demo = this.demoAudioMix?.(channel);
+      const sources = demo?.sources ?? (channel
+        ? [...this.audioTextures.values()].filter(source => source.settings.channel === channel)
+        : this.audioTextures.values());
+      const pixels = analysis.update(sources, demo?.time ?? this.time, demo?.playing ?? this.audioPlaying, demo?.sampleRate);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 2, gl.RGBA, gl.FLOAT, pixels);
     }
   }
 
@@ -3527,6 +3560,25 @@ void main() {
     }
   }
 
+  private scalarUniformTypes = new WeakMap<WebGLProgram, Map<string, number>>();
+
+  private scalarUniformType(name: string): number | undefined {
+    const program = this.program;
+    if (!program) return;
+    let types = this.scalarUniformTypes.get(program);
+    if (!types) {
+      const gl = this._gl;
+      types = new Map();
+      const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+      for (let i = 0; i < count; i++) {
+        const uniform = gl.getActiveUniform(program, i);
+        if (uniform) types.set(uniform.name, uniform.type);
+      }
+      this.scalarUniformTypes.set(program, types);
+    }
+    return types.get(name);
+  }
+
   private applyUniform(name: string, values: number[]): void {
     // Remember what every uniform was last set to. Built-ins like
     // u_resolution and u_time are driven from here each frame and exist
@@ -3543,9 +3595,13 @@ void main() {
 
     const gl = this._gl;
     switch (values.length) {
-      case 1:
-        gl.uniform1f(loc, values[0]);
+      case 1: {
+        const type = this.scalarUniformType(name);
+        if (type === gl.INT || type === gl.BOOL) gl.uniform1i(loc, values[0]);
+        else if (type === gl.UNSIGNED_INT) gl.uniform1ui(loc, values[0]);
+        else gl.uniform1f(loc, values[0]);
         break;
+      }
       case 2:
         gl.uniform2f(loc, values[0], values[1]);
         break;

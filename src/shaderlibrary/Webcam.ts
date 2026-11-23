@@ -1,3 +1,5 @@
+import { isShowcasePlaybackSlug } from "../publicLinks";
+
 let activeWebcam: Webcam | null = null;
 
 export function askForWebcam(): void {
@@ -13,6 +15,7 @@ export class Webcam {
   private video: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
   private request: Promise<void> | null = null;
+  private readonly blocked = isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"));
   private unavailable = false;
   private frameReady = false;
   private generation = 0;
@@ -27,7 +30,7 @@ export class Webcam {
   }
 
   get ready(): boolean {
-    return this.uniforms.size === 0 || this.unavailable || this.frameReady;
+    return this.blocked || this.uniforms.size === 0 || this.unavailable || this.frameReady;
   }
 
   dispose(): void {
@@ -39,7 +42,7 @@ export class Webcam {
   }
 
   async ask(): Promise<void> {
-    if (this.request) return;
+    if (this.blocked || this.request) return;
     let nextDeviceId: string | undefined;
     if (this.stream && navigator.mediaDevices?.enumerateDevices) {
       const currentDeviceId = this.stream.getVideoTracks()[0]?.getSettings().deviceId;
@@ -138,6 +141,7 @@ export class Webcam {
 
   private start(force = false): void {
     if (
+      this.blocked ||
       this.stream ||
       this.request ||
       this.switching ||

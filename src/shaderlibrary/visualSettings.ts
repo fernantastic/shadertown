@@ -1,3 +1,8 @@
+export const visualAspectOptions = [
+  [21 / 9, "21:9"], [16 / 9, "16:9"], [3 / 2, "3:2"], [4 / 3, "4:3"],
+  [1, "1:1"], [4 / 5, "4:5"], [9 / 16, "9:16"],
+] as const;
+
 export interface VisualSettings {
   aspect: number | null;
   downsample: number | null;
@@ -47,7 +52,7 @@ export function createVisualSettings(state: VisualSettings, change: (settings: P
     for (const [value, text] of options) control.add(new Option(text, value));
     return control;
   };
-  const aspect = select([["", "none (adapt)"], [String(21 / 9), "21:9"], [String(16 / 9), "16:9"], ["1.5", "3:2"], [String(4 / 3), "4:3"], ["1", "1:1"], ["0.8", "4:5"], ["0.5625", "9:16"]]);
+  const aspect = select([["", "none (adapt)"], ...visualAspectOptions.map(([value, label]): [string, string] => [String(value), label])]);
   const custom = document.createElement("input"); custom.type = "checkbox";
   const downsample = document.createElement("input"); downsample.type = "range"; downsample.min = "0.1"; downsample.max = "1"; downsample.step = "0.05";
   const fixed = document.createElement("input"); fixed.type = "checkbox";

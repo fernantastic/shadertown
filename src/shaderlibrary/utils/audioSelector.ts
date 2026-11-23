@@ -13,6 +13,7 @@ interface AudioSelectorOptions {
   expanded?: boolean;
   collapsible?: boolean;
   allowMicrophone?: boolean;
+  allowChannel?: boolean;
   advancedBeatSettings?: boolean;
   label?: string;
   hideSummary?: boolean;
@@ -47,7 +48,7 @@ export function createAudioSelector(initial: AudioSelectorOptions) {
   const menu = button("", toggleSource);
   menu.append(createIcon("menu"));
   menu.setAttribute("aria-label", "Choose audio source");
-  const settings = button("", () => openAudioSettingsPopup(options.uniformName, () => options.read(), commit));
+  const settings = button("", () => openAudioSettingsPopup(options.uniformName, () => options.read(), commit, options.allowChannel));
   const settingsIcon = document.createElement("span");
   settingsIcon.className = "icon";
   settingsIcon.dataset.icon = "symbol gear settings preferences";

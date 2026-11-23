@@ -127,7 +127,7 @@ try {
   check("Code editor stays absent during demo playback", await page.locator(".monaco-editor, #code-editor-parent").count() === 0);
   await page.getByRole("button", { name: /Stop demo/ }).click();
   await page.locator("#code-sketch").click();
-  check("Demo opens with a timeline ruler and one track", await page.getByRole("slider", { name: "Scrub demo", exact: true }).count() === 1 && await page.getByText("Track 1", { exact: true }).count() === 1);
+  check("Demo opens with a timeline ruler and one track", await page.getByRole("slider", { name: "Scrub demo", exact: true }).count() === 1 && await page.getByText("Sketch", { exact: true }).count() === 1);
   check("Timeline renders a box and thumbnail for every sketch", await page.locator(".demo-clip").count() === 4 && await page.locator(".demo-clip image").count() === 4);
   const widths = await page.locator(".demo-clip-box").evaluateAll(boxes => boxes.map(box => Number(box.getAttribute("width"))));
   check("Clip widths scale with duration", Math.abs((widths[0] + 2) / (widths[1] + 2) - 1.5) < 0.01);

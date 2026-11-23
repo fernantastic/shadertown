@@ -19,6 +19,7 @@ const context = await browser.newContext({
   acceptDownloads: true,
   ...(process.env.STORAGE_STATE ? { storageState: process.env.STORAGE_STATE } : {}),
 });
+await context.addInitScript(() => { Object.defineProperty(window, "showSaveFilePicker", { value: undefined }); });
 const page = await context.newPage();
 const temp = await mkdtemp(join(tmpdir(), "shader-export-roundtrip-"));
 let server;
@@ -50,6 +51,7 @@ try {
   await page.goto(`${baseUrl}/browse?list=my`, { waitUntil: "networkidle" });
   await page.waitForSelector("#library-header:not([hidden])");
   await page.getByRole("button", { name: /export all/i }).click();
+  await page.getByRole("button", { name: "Initiate Export" }).click();
   const download = await downloadPromise;
   const zipPath = join(temp, "export.zip");
   await download.saveAs(zipPath);
@@ -62,7 +64,7 @@ try {
   const port = server.address().port;
   const exported = await context.newPage();
   await exported.setViewportSize({ width: 640, height: 310 });
-  await exported.goto(`http://localhost:${port}/${id}/index.html`, { waitUntil: "networkidle" });
+  await exported.goto(`http://localhost:${port}/shaders/${id}-${id}/index.html`, { waitUntil: "networkidle" });
   await exported.waitForTimeout(1000);
   await exported.locator("canvas").screenshot({ path: join(temp, "exported.png") });
   const result = await exec("magick", ["compare", "-metric", "AE", join(temp, "normal.png"), join(temp, "exported.png"), "NULL:"]).catch((error) => error);

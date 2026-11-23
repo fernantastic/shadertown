@@ -1,0 +1,65 @@
+<dialog id="showcase-editor" class="popup user-popup" aria-labelledby="showcase-editor-title">
+  <div class="popup-header">
+    <h2 id="showcase-editor-title">Configure Showcase</h2>
+    <div class="popup-header-actions">
+      <button id="showcase-editor-close" type="button"><span class="icon-label" data-icon="symbol cross delete remove multiply"></span>CLOSE</button>
+    </div>
+  </div>
+  <div class="user-popup-content">
+    <div class="showcase-editor-toolbar">
+      <div id="showcase-editor-link" class="code-sketch-public-link"></div>
+      <button id="showcase-editor-save" class="button-accent" type="submit" form="showcase-editor-form" disabled>SAVE SHOWCASE</button>
+    </div>
+    <form id="showcase-editor-form">
+      <fieldset id="showcase-editor-fields" disabled>
+        <section class="showcase-editor-section" aria-labelledby="showcase-editor-moments-title">
+          <div class="revision-header">
+            <h3 id="showcase-editor-moments-title">Showcase Moments</h3>
+            <button id="showcase-add-moment" type="button">Add Moment</button>
+          </div>
+          <div id="showcase-moments" class="export-table-scroll"></div>
+        </section>
+        <section class="showcase-editor-section" aria-labelledby="showcase-editor-settings-title">
+          <h3 id="showcase-editor-settings-title">Settings</h3>
+          <div id="showcase-editor-settings" class="export-table-scroll">
+            <div class="showcase-editor-moment">
+              <label>Duration per sketch or demo (seconds)<input name="itemDuration" type="number" min="1" max="86400" step="any" required></label>
+              <label>Duration per Moment (seconds)<input name="momentDuration" type="number" min="1" max="86400" step="any" required></label>
+            </div>
+          </div>
+        </section>
+        <section class="showcase-editor-section" aria-labelledby="showcase-queue-title">
+          <div class="revision-header">
+            <h3 id="showcase-queue-title">Queue</h3>
+            <div>
+              <button id="showcase-add-sketch" type="button">Add Sketch</button>
+              <button id="showcase-add-new" type="button">Add new from showcase</button>
+              <select id="showcase-queue-moment" aria-label="Showcase Moment"></select>
+              <button id="showcase-queue-insert" type="button" disabled>Add to Queue</button>
+            </div>
+          </div>
+          <div class="export-table-scroll">
+            <table class="export-table" aria-labelledby="showcase-queue-title">
+              <thead>
+                <tr>
+                  <th scope="col">Order</th>
+                  <th scope="col" aria-label="Remove"></th>
+                  <th scope="col"><label><input id="showcase-queue-show-all" type="checkbox" aria-label="Show all queue items"> Show</label></th>
+                  <th scope="col" colspan="2">Name</th>
+                  <th scope="col">Fork of</th>
+                  <th scope="col">User</th>
+                  <th scope="col" class="export-column-type">Type</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Aspect Ratio</th>
+                  <th scope="col">Quality</th>
+                </tr>
+              </thead>
+              <tbody id="showcase-queue"></tbody>
+            </table>
+          </div>
+        </section>
+      </fieldset>
+      <p id="showcase-editor-status" role="status" hidden></p>
+    </form>
+  </div>
+</dialog>

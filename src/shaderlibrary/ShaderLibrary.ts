@@ -1,11 +1,14 @@
-import type { MainAppContext } from "./Main";
+import { isShowcasePlaybackSlug } from "../publicLinks";
+import { addDemoKioskPanel, createMainAppContext } from "./appShell";
 import "../page/css/style.css";
 import editHtml from "../page/edit.html?raw";
 import kioskHtml from "../page/kiosk.html?raw";
+import showcaseHtml from "../page/showcase.html?raw";
 import browseHtml from "../page/browse.html?raw";
 import adminHtml from "../page/admin.html?raw";
 import loginHtml from "../page/login.html?raw";
 import userHtml from "../page/user.html?raw";
+import exportHtml from "../page/export.html?raw";
 import headerHtml from "../page/header.html?raw";
 import helpHtml from "../page/help.html?raw";
 import docsHtml from "../page/docs.html?raw";
@@ -29,6 +32,14 @@ class ShaderLibrary extends HTMLElement {
     // to init() — the caller (e.g. src/main.ts) decides when to start it.
     const browsing = window.location.pathname === "/browse" || window.location.pathname === "/";
     document.documentElement.classList.toggle("browse-picker", browsing && new URLSearchParams(window.location.search).has("picker") && window.parent !== window);
+    if (/^\/showcase\/edit\/?$/.test(window.location.pathname)) {
+      this.replaceChildren();
+      return;
+    }
+    if (/^\/showcase\/?$/.test(window.location.pathname)) {
+      this.innerHTML = showcaseHtml;
+      return;
+    }
     const administering = window.location.pathname === "/admin";
     const showingIcons = window.location.pathname === "/icons";
     const showingLibrary = window.location.pathname === "/library" || window.location.pathname === "/library-2";
@@ -37,14 +48,13 @@ class ShaderLibrary extends HTMLElement {
     document.documentElement.classList.toggle("docs-view", showingDocs);
     const kiosk = new URLSearchParams(window.location.search).has("kiosk");
     const page = showingDocs ? docsHtml : loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
-    const pageWithPopups = `${page}${helpHtml}${userHtml}`;
+    const pageWithPopups = `${page}${helpHtml}${userHtml}${exportHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
+    if (kiosk && window.parent !== window && isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"))) {
+      for (const id of ["#kiosk-gui", "#timecontrols-panel"]) this.querySelector(id)?.setAttribute("hidden", "");
+    }
     if (kiosk && /^\/demo\/[^/]+\/?$/.test(window.location.pathname)) {
-      const template = document.createElement("template");
-      template.innerHTML = editHtml;
-      const panel = template.content.querySelector<HTMLElement>("#code-panel")!;
-      panel.hidden = true;
-      this.querySelector("#app-row")!.prepend(panel);
+      addDemoKioskPanel(this, editHtml);
     }
     this.hidden = browsing;
     const helpSections: Record<string, string> = {
@@ -100,6 +110,16 @@ class ShaderLibrary extends HTMLElement {
       await initBrowse();
       return;
     }
+    if (/^\/showcase\/edit\/?$/.test(window.location.pathname)) {
+      const { initShowcaseEditor } = await import("./showcaseEditor");
+      await initShowcaseEditor();
+      return;
+    }
+    if (/^\/showcase\/?$/.test(window.location.pathname)) {
+      const { initShowcase } = await import("./showcasePlayback");
+      await initShowcase();
+      return;
+    }
     if (window.location.pathname === "/admin") {
       const { initAdmin } = await import("./Admin");
       await initAdmin();
@@ -117,30 +137,15 @@ class ShaderLibrary extends HTMLElement {
     }
     const { loadDepotTextures } = await import("./utils/textures");
     await loadDepotTextures();
-    const getElementByIdOrThrow = <T extends HTMLElement>(
-      id: string,
-    ): T => {
-      const el = this.querySelector(`#${id}`);
-      if (!el) throw new Error(`Missing required element #${id} in <shader-library>`);
-      return el as T;
-    };
-
-    const ctx: MainAppContext = {
-      canvasEl: getElementByIdOrThrow<HTMLCanvasElement>("canvas"),
-      menuBtn: getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
-      menuScrim: getElementByIdOrThrow<HTMLDivElement>("menu-scrim"),
-      menuFullscreen: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen"),
-      menuFullscreenSquare: getElementByIdOrThrow<HTMLButtonElement>("menu-fullscreen-square"),
-      menuPanels: getElementByIdOrThrow<HTMLButtonElement>("menu-panels"),
-      menuTimeline: getElementByIdOrThrow<HTMLButtonElement>("menu-timeline"),
-      menuSketches: getElementByIdOrThrow<HTMLDivElement>("menu-sketches"),
-      menuClose: getElementByIdOrThrow<HTMLButtonElement>("menu-close"),
-      pauseBtn: getElementByIdOrThrow<HTMLButtonElement>("pause-btn"),
-      headerMenu: this.querySelector<HTMLButtonElement>("#header-menu") ?? getElementByIdOrThrow<HTMLButtonElement>("menu-btn"),
-    };
-
-    const { initApp } = await import("./Main");
-    await initApp(ctx);
+    const ctx = createMainAppContext(this);
+    const { initApp, initDemoPlayback } = await import("./Main");
+    const demo = /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
+    const params = new URLSearchParams(window.location.search);
+    if (demo && (params.has("kiosk") || params.has("viewer") || document.body.classList.contains("demo-viewer"))) {
+      await initDemoPlayback(ctx);
+    } else {
+      await initApp(ctx);
+    }
   }
 }
 

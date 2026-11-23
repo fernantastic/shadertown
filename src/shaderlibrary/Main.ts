@@ -1,16 +1,19 @@
+import { showcaseFrameOverrides } from "../showcaseConfig";
+import { isShowcasePlaybackSlug } from "../publicLinks";
 import { DemoUniforms, demoUniformControls } from "./demoUniforms";
 import { mutateGroup, randomizeGroup } from "./tweaking/randomize";
 import { openPlaybackWindow } from "./windowPlayback";
 import { createRevisionRow, revisionActionLabel } from "./revisionView";
 import { normalizeSketchPlayback, type SketchPlaybackSettings } from "./sketchSettings";
 import { sketchFrameSize } from "./utils/sketchFraming";
-import { guardExportNavigation } from "./exportNavigation";
+import { openExportPopup } from "./exportPopup";
+import type { DemoPlaybackSource } from "./Demo";
 import "../page/css/style.css";
 import { setupRangeTouch } from "./utils/rangeTouch";
 import { Audio } from "./Audio";
 import { setupMasterVolume } from "./masterVolume";
-import { setupTimeControls } from "./timeControls";
-import { audioMuted, audioSettings, audioVolume } from "./utils/audioTextures";
+import { setupKioskIdle, setupTimeControls } from "./timeControls";
+import { audioMuted, audioSettings, audioVolume, type AudioMixSource } from "./utils/audioTextures";
 import { Input, SCROLL_UNITS_PER_PIXEL } from "./Input";
 import { Experiment } from "./Experiment";
 import type { ExperimentContext, SketchParams } from "./Experiment";
@@ -23,6 +26,7 @@ import {
   registerProjectIncludes,
   registerSketchIncludes,
 } from "./ShaderCanvas";
+import { SketchRenderSession } from "./sketchRenderSession";
 import { ShaderPass } from "./ShaderPass";
 import {
   categoryOrder,
@@ -49,9 +53,9 @@ import * as Debug from "./Debug";
 import type { SnapshotTimeline } from "./tweaking/timeline/SnapshotTimeline";
 import { Tweaking } from "./tweaking/Tweaking";
 import { setRuntimeTweaksFile, type TweaksFile } from "./tweaking/utils";
-import { setupCodePanel, setupCodePanelResize, type CodePanelHandle } from "./editor/CodePanel";
-import { GraphPanel } from "./editor/GraphPanel";
-import { PointProbe } from "./editor/PointProbe";
+import type { CodePanelHandle } from "./editor/CodePanel";
+import type { GraphPanel } from "./editor/GraphPanel";
+import type { PointProbe } from "./editor/PointProbe";
 import { GUI } from "./thirdparty/tweaks/tweaks/gui";
 import type { SketchMetadataChanges } from "./sketchSettings";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
@@ -59,9 +63,7 @@ import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
-import { makeZip } from "../zip";
-import { createSketchExporter } from "../exportHtml";
-import { SketchCollaboration, type CollaborativeRoomMetadata, type CollaborativeValue } from "../collaboration/SketchCollaboration";
+import type { SketchCollaboration, CollaborativeRoomMetadata, CollaborativeValue } from "../collaboration/SketchCollaboration";
 import { applyDownsampleToPassSettings, DOWNSAMPLE_CHANGED, effectiveDownsample, readUserSettings } from "./downsampling";
 
 setupRangeTouch(document);
@@ -112,6 +114,7 @@ let defaultSketchVisibility: Online.SketchSummary["visibility"] = "private";
 let defaultSketchEditableBy: Online.SketchSummary["editableBy"] = "only_me";
 let allowUsersToSetEditableBy = false;
 let demoRenderSettings: Online.DemoRecord["render"] | undefined;
+const showcaseOverrides = window.parent !== window ? showcaseFrameOverrides(new URLSearchParams(location.search)) : {};
 let demoDraftsEnabled = false;
 
 async function loadFeatures(): Promise<void> {
@@ -192,6 +195,7 @@ async function loadFeatures(): Promise<void> {
  *  this module is the reusable "library" half and shouldn't know about
  *  index.html's element ids directly. */
 export interface MainAppContext {
+  demoSource?: DemoPlaybackSource;
   canvasEl: HTMLCanvasElement;
   headerMenu: HTMLButtonElement;
   menuBtn: HTMLButtonElement;
@@ -404,7 +408,10 @@ function makeCaptureController() {
  */
 function applySketchAspect(ratio: number | null): void {
   if (!shaderCanvas) return;
-  if (demoRenderSettings !== undefined && !capturing) ratio = demoRenderSettings?.aspect ?? null;
+  if (!capturing) {
+    if (demoRenderSettings !== undefined) ratio = demoRenderSettings?.aspect ?? null;
+    if (showcaseOverrides.aspect !== undefined) ratio = showcaseOverrides.aspect === "adapt" ? null : showcaseOverrides.aspect;
+  }
   const parent = document.getElementById("canvas-parent");
   if (!ratio) {
     shaderCanvas.setCaptureSize(null);
@@ -422,7 +429,7 @@ function applySketchAspect(ratio: number | null): void {
 /** Re-frame after a window resize: the size is derived from the space
  *  available, so it has to be recomputed when that space changes. */
 function reapplySketchAspect(): void {
-  if (tweaks?.sketchAspect) applySketchAspect(tweaks.sketchAspect);
+  if (tweaks?.sketchAspect || showcaseOverrides.aspect !== undefined) applySketchAspect(tweaks?.sketchAspect ?? null);
 }
 
 /** Reveal the tweaks sidebar (dev only) and wire the drag-to-resize handle
@@ -697,6 +704,18 @@ function publicSlugFromLocation(): string | null {
   return new URLSearchParams(window.location.search).get("public");
 }
 
+function handleSketchOpenError(cause: unknown): void {
+  if (!isShowcasePlaybackSlug(publicSlugFromLocation())) {
+    void openLibrary("my");
+    return;
+  }
+  document.getElementById("app-row")!.hidden = true;
+  const status = document.createElement("p");
+  status.setAttribute("role", "alert");
+  status.textContent = cause instanceof Error ? cause.message : String(cause);
+  document.getElementById("app-content")!.append(status);
+}
+
 const sketchShortIds = new Map<string, string>();
 
 function urlForSketch(id: string, revisionId?: string): URL {
@@ -720,6 +739,7 @@ function onlineDefinition(
   const project = onlineProject();
   const path = `${project.experimentsRootPath}/${sketch.id}/shader.frag`;
   const loadedShaderSource = sketch.shader;
+  sketch.tweaks = { ...sketch.tweaks, baseline: sketch.tweaks.baseline ?? {} };
   const loadedTweaks = structuredClone(sketch.tweaks) as TweaksFile;
   return {
     id: sketch.id,
@@ -948,7 +968,9 @@ async function openOnlineSketch(
   }
   if (generation !== navigationGeneration) return;
   let roomClient: SketchCollaboration | null = null;
-  if (sketch.room && !sketch.historical) {
+  if (import.meta.env.MODE !== "demo-archive" && sketch.room && !sketch.historical) {
+    const { SketchCollaboration } = await import("../collaboration/SketchCollaboration");
+    if (generation !== navigationGeneration) return;
     roomClient = new SketchCollaboration(sketch.room, onlineUser);
     try {
       await roomClient.connect();
@@ -1322,36 +1344,36 @@ async function restoreCurrentRevision(): Promise<void> {
   }
 }
 
-async function exportActiveSketch(): Promise<void> {
+function exportActiveSketch(): void {
   if (!activeExperimentId || (!runtimeSketch?.owned && onlineUser.role !== "admin")) return;
-  const releaseNavigationGuard = guardExportNavigation();
-  try {
-    const payload = tweaks.filePayload();
-    const files = await codePanel?.snapshotFiles() ?? {};
-    let shader = files["shader.frag"] ?? runtimeSketch?.shaderSource;
-    if (!shader) {
-      const project = projects.find((candidate) => Object.keys(candidate.sourceLoaders).some((path) => path.endsWith(`/${activeExperimentId}/shader.frag`)));
-      const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(`/${activeExperimentId}/shader.frag`));
-      shader = entry ? await entry[1]() : "";
-    }
-    const archive: Record<string, string | Uint8Array> = {};
-    const warnings: string[] = [];
-    await createSketchExporter(archive, true, warning => warnings.push(warning))(runtimeSketch?.title ?? activeExperimentId, shader, payload, "", tweaks.sketchAspect, runtimeSketch?.ownerName ?? "Unknown");
-    const thumbnail = await thumbnailUrlFor(activeExperimentId);
-    if (thumbnail) {
-      const response = await fetch(thumbnail);
-      if (response.ok) archive["thumbnail.jpg"] = new Uint8Array(await response.arrayBuffer());
-    }
-    const blob = makeZip(archive);
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `${(runtimeSketch?.title ?? activeExperimentId).replace(/[^a-z0-9._-]+/gi, "-")}.zip`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    if (warnings.length) document.getElementById("code-status")!.textContent = ["ZIP file ready", ...warnings].join("\n");
-  } finally {
-    releaseNavigationGuard();
-  }
+  const id = activeExperimentId;
+  const sketch = runtimeSketch;
+  openExportPopup({
+    single: {
+      id,
+      title: sketch?.title ?? id,
+      thumbnailUrl: sketch?.thumbnailUrl ?? cachedThumbnailUrls.get(id),
+      async load() {
+        const payload = tweaks.filePayload();
+        const files = await codePanel?.snapshotFiles() ?? {};
+        let shader = files["shader.frag"] ?? sketch?.shaderSource;
+        if (!shader) {
+          const suffix = `/${id}/shader.frag`;
+          const project = projects.find(candidate => Object.keys(candidate.sourceLoaders).some(path => path.endsWith(suffix)));
+          const entry = project && Object.entries(project.sourceLoaders).find(([path]) => path.endsWith(suffix));
+          shader = entry ? await entry[1]() : "";
+        }
+        return {
+          shader,
+          tweaks: { ...payload, main: "" },
+          aspect: tweaks.sketchAspect,
+          ownerName: sketch?.ownerName ?? "Unknown",
+          note: sketch?.note,
+          thumbnailUrl: await thumbnailUrlFor(id),
+        };
+      },
+    },
+  });
 }
 
 async function copyThumbnail(fromUrl: string | null, toId: string): Promise<void> {
@@ -2591,19 +2613,6 @@ function onFullscreenChange(): void {
   shaderCanvas.resize();
 }
 
-function setupKioskGui(): void {
-  if (!Debug.isKiosk()) return;
-  let idleTimer = 0;
-  const show = () => {
-    document.body.classList.remove("kiosk-idle");
-    window.clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(() => document.body.classList.add("kiosk-idle"), 2000);
-  };
-  window.addEventListener("pointermove", show);
-  window.addEventListener("pointerleave", () => document.body.classList.add("kiosk-idle"));
-  show();
-}
-
 /**
  * Collapse the editing panels so the canvas has the viewport to itself.
  *
@@ -3047,10 +3056,13 @@ function restorePendingThumbnail(): void {
 
 /** Restore all pass settings to their defaults (enabled, default downsample). */
 function applyDownsample(c: ShaderCanvas, sketch: number | null | undefined): void {
-  const value = effectiveDownsample(sketch);
+  const quality = showcaseOverrides.quality;
+  const value = quality ?? effectiveDownsample(sketch);
+  const clearFixedResolution = quality !== undefined && c.fixedPassResolution !== null;
+  if (clearFixedResolution) c.fixedPassResolution = null;
   const changed = Object.values(c.passSettings).some((pass) => pass.downsample !== value);
   applyDownsampleToPassSettings(c.passSettings, value);
-  if (changed) c.resize();
+  if (changed || clearFixedResolution) c.resize();
 }
 
 window.addEventListener(DOWNSAMPLE_CHANGED, () => {
@@ -3079,20 +3091,33 @@ function getVisibleExperiments(
   );
 }
 
-export async function initApp(ctx: MainAppContext): Promise<void> {
+export function initApp(ctx: MainAppContext): Promise<void> {
+  return initAppMode(ctx, false);
+}
+
+export function initDemoPlayback(ctx: MainAppContext): Promise<void> {
+  return initAppMode(ctx, true);
+}
+
+async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<void> {
   const initialHistoryPosition = history.state?.[historyPositionKey];
   historyPosition = typeof initialHistoryPosition === "number" ? initialHistoryPosition : 0;
   replaceHistoryState(history.state ?? {}, window.location.href);
   document.body.classList.toggle("kiosk", Debug.isKiosk());
-  const editingDemo = /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
-  const demoPlayer = editingDemo && (Debug.isKiosk() || new URLSearchParams(location.search).has("viewer") || document.body.classList.contains("demo-viewer"));
+  const editingDemo = playbackOnly || /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
+  const demoPlayer = playbackOnly || editingDemo && (Debug.isKiosk() || new URLSearchParams(location.search).has("viewer") || document.body.classList.contains("demo-viewer"));
   document.body.classList.toggle("demo-editor", editingDemo);
   if (editingDemo) {
     document.getElementById("code-content")?.replaceChildren();
     document.getElementById("code-editor-row")?.remove();
   }
-  await loadFeatures();
-  onlineUser = await requireOnlineUser();
+  if (ctx.demoSource) {
+    anonymousPublicViewer = true;
+    onlineUser = { username: "", displayName: "", role: "student", sectionId: null, sectionName: null, className: "" };
+  } else {
+    await loadFeatures();
+    onlineUser = await requireOnlineUser();
+  }
   if (!anonymousPublicViewer && !demoPlayer) {
     availableSections = await Online.sections();
     availableClasses = await Online.classes();
@@ -3167,7 +3192,6 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     togglePlaying: () => setPlaybackPlaying(!playbackPlaying()),
     fullscreen: isFullscreen,
     toggleFullscreen: () => { void toggleFullscreen(); },
-    muted: audioMuted,
     canFullscreen: canGoNativeFullscreen,
   });
   syncTimeControls();
@@ -3176,47 +3200,50 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     saveRuntimeSketch((await codePanel?.snapshotFiles()) ?? {});
   tweaks.unsavedRuntime = () => runtimeSketch?.transient !== undefined;
   tweaks.init();
-  if (Debug.isKiosk()) {
+  if (import.meta.env.MODE === "demo-archive" || Debug.isKiosk()) {
     const style = document.createElement("style");
     style.textContent = ".gui_panel { display: none !important; }";
     document.head.appendChild(style);
   } else {
     setupDevPanel();
     const pointCanvas = document.getElementById("canvas") as HTMLCanvasElement | null;
-    if (pointCanvas && Debug.debugToolsEnabled()) pointProbe = new PointProbe(
-      pointCanvas,
-      () => shaderCanvas.pointPresentation(),
-      () => !!document.getElementById("code-panel")?.getClientRects().length && (!pointsOnlyOnDebugTab || (tweaks.activeTab === "Debug" && !!document.getElementById("function-graph")?.getClientRects().length)),
-      (x, y, request, key) => shaderCanvas.samplePoints(x, y, request, key),
-      (key) => shaderCanvas.releasePointSample(key),
-      () => runtimeSketch?.id ?? activeExperimentId ?? "",
-      () => GUI.requestRender(),
-      {
-        select: async (reference) => {
-          if (!codePanel) throw new Error("The code panel is still loading. Try again.");
-          await codePanel.selectPoint(reference);
+    if (pointCanvas && Debug.debugToolsEnabled()) {
+      const { PointProbe } = await import("./editor/PointProbe");
+      pointProbe = new PointProbe(
+        pointCanvas,
+        () => shaderCanvas.pointPresentation(),
+        () => !!document.getElementById("code-panel")?.getClientRects().length && (!pointsOnlyOnDebugTab || (tweaks.activeTab === "Debug" && !!document.getElementById("function-graph")?.getClientRects().length)),
+        (x, y, request, key) => shaderCanvas.samplePoints(x, y, request, key),
+        (key) => shaderCanvas.releasePointSample(key),
+        () => runtimeSketch?.id ?? activeExperimentId ?? "",
+        () => GUI.requestRender(),
+        {
+          select: async (reference) => {
+            if (!codePanel) throw new Error("The code panel is still loading. Try again.");
+            await codePanel.selectPoint(reference);
+          },
+          edit: async (reference, coordinates) => {
+            if (!codePanel) throw new Error("The code panel is still loading. Try again.");
+            await codePanel.setPointPin(reference, coordinates);
+          },
         },
-        edit: async (reference, coordinates) => {
-          if (!codePanel) throw new Error("The code panel is still loading. Try again.");
-          await codePanel.setPointPin(reference, coordinates);
-        },
-      },
-    );
+      );
+    }
     tweaks.pointProbe = pointProbe;
     const graphRoot = document.getElementById("function-graph");
     if (graphRoot && !Debug.debugToolsEnabled()) graphRoot.hidden = true;
-    if (graphRoot && Debug.debugToolsEnabled()) graphPanel = new GraphPanel(
-      graphRoot,
-      (source, width, height, limits, spacing, sourceLineMap) => shaderCanvas.renderGraphSource(source, width, height, limits, spacing, sourceLineMap),
-      (error) => codePanel?.setGraphCompileError(error),
-    );
+    if (graphRoot && Debug.debugToolsEnabled()) {
+      const { GraphPanel } = await import("./editor/GraphPanel");
+      graphPanel = new GraphPanel(
+        graphRoot,
+        (source, width, height, limits, spacing, sourceLineMap) => shaderCanvas.renderGraphSource(source, width, height, limits, spacing, sourceLineMap),
+        (error) => codePanel?.setGraphCompileError(error),
+      );
+    }
     if (timelinesEnabled) setupTimelinePanel();
     setupOrientationPanels();
     if (!anonymousPublicViewer) setupNewSketchButton();
-    // Dynamic import so Monaco lands in its own chunk: the mode is a runtime
-    // ?kiosk check rather than a build flag, so the panel is present in
-    // production builds â€” but a kiosk load never downloads a byte of the
-    // editor, because this branch is where the import lives.
+    const { setupCodePanel, setupCodePanelResize } = await import("./editor/CodePanel");
     if (editingDemo) {
       const panel = document.getElementById("code-panel");
       const handle = document.getElementById("code-panel-resize-handle");
@@ -3353,7 +3380,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             window.location.href = "/browse?list=my";
           },
           openRevisions: () => void showRevisions(),
-          exportSketch: () => void exportActiveSketch().catch(cause => window.alert(cause instanceof Error ? cause.message : String(cause))),
+          exportSketch: exportActiveSketch,
           forkSketch: (changes) => {
             if (anonymousPublicViewer) {
               window.location.href = `/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`;
@@ -3717,7 +3744,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
   });
   menuFullscreenSquare.addEventListener("click", () => void toggleFullscreen());
   document.getElementById("kiosk-fullscreen")?.addEventListener("click", () => void toggleFullscreen());
-  setupKioskGui();
+  if (Debug.isKiosk() && (window.parent === window || !isShowcasePlaybackSlug(publicSlugFromLocation()))) setupKioskIdle();
   menuTimeline.addEventListener("click", () => {
     setMenuOpen(false);
     setTimelineCollapsed(!isTimelineCollapsed());
@@ -3771,7 +3798,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       } else {
         const params = new URLSearchParams(window.location.search);
         void openOnlineSketch({ id: expId }, params.get("revision") ?? undefined, false, params.get("public") ?? undefined)
-          .catch(() => openLibrary("my"));
+          .catch(handleSketchOpenError);
       }
     }
   };
@@ -3825,9 +3852,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     ? experiments.find((def) => def.id === initialExpId)
     : undefined;
   const demoMatch = window.location.pathname.match(/^\/demo\/([^/]+)\/?$/);
-  if (demoMatch || window.location.pathname === "/new-demo") {
+  if (playbackOnly || demoMatch || window.location.pathname === "/new-demo") {
     document.body.classList.add("demo-editor");
-    const { initDemo } = await import("./Demo");
+    const [{ initDemo }, { sampleDemoAudioTrack }] = await Promise.all([import("./Demo"), import("./demoAudio")]);
     const packageForDemo = (source: Online.SketchPackage | null, demo: Online.DemoRecord): Online.SketchPackage => {
       return source ? {
           ...source, tweaks: { ...source.tweaks, baseline: source.tweaks.baseline ?? {} },
@@ -3843,6 +3870,14 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           room: null, thumbnailUrl: "", historical: false, provenance: [],
       };
     };
+    const demoSketchKey = (source: Online.SketchPackage, item?: Online.DemoItem) => {
+      const overrides = Object.entries(item?.audioOverrides ?? {}).map(([key, { muted, ...settings }]) => [key, settings]);
+      return JSON.stringify([source.id, source.revisionId, overrides]);
+    };
+    const mutedSketchAudio = (item?: Online.DemoItem) => new Set([
+      ...item?.mutedAudioUniforms ?? [],
+      ...Object.entries(item?.audioOverrides ?? {}).filter(([, settings]) => settings.muted).map(([key]) => key.slice(key.lastIndexOf(" / ") + 3)),
+    ]);
     const callbacks = {
       success: shaderCanvas.onRecompileSuccess,
       error: shaderCanvas.onRecompileError,
@@ -3850,6 +3885,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     const freshCanvas = () => {
       const canvas = new ShaderCanvas(canvasEl, { preserveDrawingBuffer: true, observeResize: false });
       canvas.audioPlaying = false;
+      canvas.demoAudioMix = channel => demoPlayback?.audioMix(channel);
       canvas.interaction = input.interaction;
       canvas.onRecompileSuccess = callbacks.success;
       canvas.onRecompileError = callbacks.error;
@@ -3862,7 +3898,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
       const baseline = runtimeSketch?.loadedTweaks.baseline;
       shaderCanvas.maxResolution = maxResolution !== undefined ? maxResolution : baseline?.maxResolution === null ? null : baseline?.maxResolution ?? 1920;
       applyDownsample(shaderCanvas, demoPlayback?.downsample() ?? demoRenderSettings?.downsample ?? tweaks.sketchDownsample);
-      shaderCanvas.fixedPassResolution = demoRenderSettings?.fixedResolution ?? null;
+      shaderCanvas.fixedPassResolution = showcaseOverrides.quality === undefined ? demoRenderSettings?.fixedResolution ?? null : null;
       applySketchAspect(demoRenderSettings?.aspect ?? null);
       shaderCanvas.resize();
     };
@@ -3882,7 +3918,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
         shaderCanvas.dispose();
         activeExperiment = null;
         activeExperimentId = null;
-        const entries: Array<{ canvas: ShaderCanvas; experiment: Experiment; runtime: RuntimeSketch; state: Tweaking; source: Online.SketchPackage; uniforms: DemoUniforms }> = [];
+        const entries: Array<{ key: string; canvas: ShaderCanvas; session: SketchRenderSession; experiment: Experiment; runtime: RuntimeSketch; state: Tweaking; source: Online.SketchPackage; uniforms: DemoUniforms }> = [];
         const byId = new Map<string, number>();
         const indices: number[] = [];
         let active = -1;
@@ -3909,7 +3945,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           discardRuntimeSketch();
           for (const entry of entries) {
             entry.experiment.destroy();
-            entry.canvas.dispose();
+            entry.session.dispose();
           }
           if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
           shaderCanvas = freshCanvas();
@@ -3934,7 +3970,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             for (let index = 0; index < sources.length; index++) {
               signal.throwIfAborted();
               const source = packageForDemo(sources[index], demo);
-              const key = `${source.id}:${source.revisionId}`;
+              const key = demoSketchKey(source, demo.items[index]);
               let entryIndex = byId.get(key);
               if (entryIndex === undefined) {
                 progress(index + 0.05, sources.length);
@@ -3943,6 +3979,12 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 setPreview(null);
                 if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
                 shaderCanvas = freshCanvas();
+                if (ctx.demoSource) {
+                  shaderCanvas.onTextureLoadError = (name, url) => {
+                    demoPlayback?.reportError(`${source.title}: Unable to load texture ${name} (${url})`);
+                  };
+                }
+                shaderCanvas.demoAudioOverrides = structuredClone(demo.items[index]?.audioOverrides);
                 active = -1;
                 activeSlot = -1;
                 activeExperiment = null;
@@ -3955,15 +3997,15 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 for (const timeline of (activeExperiment as Experiment).snapshotTimelines) { timeline.stopPlay(); timeline.editorApplyOverride = false; }
                 (activeExperiment as Experiment).applyTweaks(0);
                 const uniforms = new DemoUniforms((activeExperiment as Experiment).tweakGroup!, (activeExperiment as Experiment).uniformParser!);
-                const entry = { uniforms, canvas: shaderCanvas, experiment: activeExperiment as Experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
+                const entry = { key, uniforms, canvas: shaderCanvas, session: new SketchRenderSession(shaderCanvas), experiment: activeExperiment as Experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
                 entries.push(entry);
                 entryIndex = entries.length - 1;
                 byId.set(key, entryIndex);
                 entry.experiment.applyTweaks(0);
-                await entry.canvas.prepareResources(signal, fraction => progress(index + 0.25 + 0.7 * fraction, sources.length));
+                await entry.session.prepare(signal, fraction => progress(index + 0.25 + 0.7 * fraction, sources.length));
                 entry.canvas.time = 0;
                 entry.experiment.applyTweaks(0);
-                entry.canvas.render();
+                entry.session.renderAt(entry.canvas.time);
                 entry.canvas.webglContext.finish();
                 entry.canvas.geoPass?.resetFeedback();
               }
@@ -3991,20 +4033,20 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             for (const [index, entry] of entries.entries()) if (!used.has(index)) {
               entry.canvas.pauseUrlMedia();
               entry.experiment.destroy();
-              entry.canvas.dispose();
+              entry.session.dispose();
             }
             entries.splice(0, entries.length, ...retained);
             byId.clear();
-            entries.forEach((entry, index) => byId.set(`${entry.source.id}:${entry.source.revisionId}`, index));
+            entries.forEach((entry, index) => byId.set(entry.key, index));
             indices.splice(0, indices.length, ...nextIndices.map(index => remap.get(index)!));
             activeSlot = -1;
             if (added) rafId = 0;
           } catch (cause) {
             cancelAnimationFrame(rafId);
             for (const entry of entries.splice(initialCount)) {
-              byId.delete(`${entry.source.id}:${entry.source.revisionId}`);
+              byId.delete(entry.key);
               entry.experiment.destroy();
-              entry.canvas.dispose();
+              entry.session.dispose();
             }
             activeExperiment = null;
             activeExperimentId = null;
@@ -4070,7 +4112,11 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             });
           }
           const slotChanged = activeSlot !== index;
-          if (slotChanged) { activeSlot = index; shaderCanvas.geoPass?.resetFeedback(); }
+          if (slotChanged) {
+            activeSlot = index;
+            shaderCanvas.setDemoAudioMuted(mutedSketchAudio(demoPlayback?.item(index) ?? demo.items[index]));
+            shaderCanvas.geoPass?.resetFeedback();
+          }
           const maxResolution = demoPlayback?.item(index)?.downsample != null ? demoPlayback.item(index)?.maxResolution : undefined;
           const baseline = (entry.source.tweaks as TweaksFile).baseline;
           shaderCanvas.maxResolution = maxResolution !== undefined ? maxResolution : baseline?.maxResolution === null ? null : baseline?.maxResolution ?? 1920;
@@ -4089,6 +4135,9 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
           setPreview({ time, length: duration, playing: false, fps: 60 });
           if (!rafId) rafId = requestAnimationFrame(loop);
         };
+        const updateAudioMute = (item: Online.DemoItem) => {
+          if (demo.items[activeSlot]?.id === item.id) shaderCanvas.setDemoAudioMuted(mutedSketchAudio(item));
+        };
         const reset = () => {
           activeSlot = -1;
           mediaPlaying = false;
@@ -4096,12 +4145,13 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
         };
         try {
           await update(sources, demo, progress, signal);
-          const has = (source: Online.SketchPackage | null) => {
+          const has = (source: Online.SketchPackage | null, item?: Online.DemoItem) => {
             const sketch = packageForDemo(source, demo);
-            return !disposed && byId.has(`${sketch.id}:${sketch.revisionId}`);
+            return !disposed && byId.has(demoSketchKey(sketch, item));
           };
-          const record = async (settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, soundtrack: () => Promise<CaptureAudioTrack[]>) => {
+          const record = import.meta.env.MODE === "demo-archive" ? undefined : async (settings: CaptureSettings, onProgress: (frame: number, total: number) => void, signal: { cancelled: boolean }, soundtrack: () => Promise<CaptureAudioTrack[]>) => {
             const prepared: CaptureAudioTrack[] = [];
+            let soundtrackTracks: CaptureAudioTrack[] = [];
             const size = { width: settings.width, height: settings.height };
             const aspect = shaderCanvas.basePixelSize();
             const referenceAspect = aspect.width / aspect.height;
@@ -4124,9 +4174,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                 effectiveSize: () => size,
                 audioFade: time => demoFade(time, settings.length, demo.fadeInDuration, demo.fadeOutDuration),
                 prepareAudio: async () => {
-                  prepared.push(...await soundtrack());
-                  const tracks: CaptureAudioTrack[] = prepared.map(source => ({ ...source, restore() {} }));
-                  const audioByEntry = new Map<number, CaptureAudioTrack[]>();
+                  soundtrackTracks = await soundtrack();
+                  prepared.push(...soundtrackTracks);
+                  const tracks: CaptureAudioTrack[] = soundtrackTracks.map(source => ({ ...source, restore() {} }));
+                  const audioByEntry = new Map<number, Awaited<ReturnType<ShaderCanvas["prepareCaptureAudio"]>>>();
                   let offset = 0;
                   for (let index = 0; index < demo.items.length; index++) {
                     if (signal.cancelled) throw new DOMException("Export cancelled", "AbortError");
@@ -4140,7 +4191,10 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                       prepared.push(...audio);
                       audioByEntry.set(entryIndex, audio);
                     }
-                    for (const source of audio) tracks.push({ ...source, start: offset, duration, fade: time => demoFade(time, duration, item.fadeInDuration, item.fadeOutDuration), restore() {} });
+                    const muted = mutedSketchAudio(item);
+                    for (const source of audio) {
+                      if (!muted.has(source.uniformName)) tracks.push({ ...source, start: offset, duration, fade: time => demoFade(time, duration, item.fadeInDuration, item.fadeOutDuration), restore() {} });
+                    }
                     offset += duration;
                   }
                   return tracks;
@@ -4172,7 +4226,24 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
                   activeExperiment?.applyTweaks(1 / settings.fps);
                   shaderCanvas.playbackFadeOverride = demoFade(seconds, settings.length, demo.fadeInDuration, demo.fadeOutDuration) * demoFade(localTime, duration, item.fadeInDuration, item.fadeOutDuration);
                   await shaderCanvas.prepareUrlMedia(localTime);
-                  shaderCanvas.render();
+                  const canvas = shaderCanvas;
+                  const liveMix = canvas.demoAudioMix;
+                  if (canvas.hasMixedAudio()) {
+                    const fade = demoFade(seconds, settings.length, demo.fadeInDuration, demo.fadeOutDuration);
+                    const samples = await Promise.all(soundtrackTracks.map(track => sampleDemoAudioTrack(track, seconds, fade)));
+                    canvas.demoAudioMix = channel => ({
+                      sources: samples.filter((sample, index): sample is AudioMixSource =>
+                        sample !== null && (!channel || soundtrackTracks[index].channel === channel)),
+                      time: seconds,
+                      playing: true,
+                      sampleRate: 48000,
+                    });
+                  }
+                  try {
+                    canvas.render();
+                  } finally {
+                    canvas.demoAudioMix = liveMix;
+                  }
                 },
                 onProgress,
               }, { ...settings, referenceAspect: demoRenderSettings?.aspect ?? referenceAspect }, signal);
@@ -4209,15 +4280,14 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
             const entry = entries[indices[index]];
             if (!entry) return;
             entry.experiment.applyTweaks(0);
-            await entry.canvas.prepareUrlMedia(time);
-            signal.throwIfAborted();
-            entry.canvas.render();
+            await entry.session.seek(time, signal);
+            entry.session.renderAt(entry.canvas.time);
           };
           const audioReady = (index: number, time: number, duration: number) => entries[indices[index]]?.canvas.demoAudioReady(time, duration) ?? true;
           const audioStalled = (index: number) => entries[indices[index]]?.canvas.demoAudioStalled ?? false;
           const audioNeedsInteraction = () => entries.some(entry => entry.canvas.demoAudioNeedsInteraction);
           const prepareAudio = (index: number, time: number, duration: number, signal: AbortSignal) => entries[indices[index]]?.canvas.prepareDemoAudio(time, duration, signal) ?? Promise.resolve();
-          return { activate, dispose, update, reset, has, record, uniformPreview, restoreUniformPreview, randomize, renderStart, audioReady, audioStalled, audioNeedsInteraction, prepareAudio };
+          return { activate, dispose, update, reset, updateAudioMute, has, record, uniformPreview, restoreUniformPreview, randomize, renderStart, audioReady, audioStalled, audioNeedsInteraction, prepareAudio };
         } catch (cause) {
           dispose();
           throw cause;
@@ -4239,7 +4309,8 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
         context.drawImage(source, (source.width - width) / 2, (source.height - height) / 2, width, height, 0, 0, thumbnail.width, thumbnail.height);
         thumbnail.toBlob(resolve, "image/jpeg", 0.85);
       }),
-    }).catch(cause => {
+    }, ctx.demoSource).catch(cause => {
+      if (ctx.demoSource) throw cause;
       document.getElementById("app-row")!.hidden = true;
       const status = document.createElement("p");
       status.setAttribute("role", "alert");
@@ -4256,7 +4327,7 @@ export async function initApp(ctx: MainAppContext): Promise<void> {
     launch(initialDefinition, false);
   } else if (initialExpId) {
     void openOnlineSketch({ id: initialExpId }, initialParams.get("revision") ?? undefined, false, initialParams.get("public") ?? undefined)
-      .catch(() => openLibrary("my"));
+      .catch(handleSketchOpenError);
   }
   window.setInterval(() => {
     const current = runtimeSketch;

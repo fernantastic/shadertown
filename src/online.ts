@@ -1,3 +1,5 @@
+import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
+
 export type SketchList = "my" | "class" | "professor" | "rooms";
 
 export interface MultiuserRoomSummary {
@@ -151,9 +153,9 @@ export async function updateProfile(displayName: string): Promise<OnlineUser> {
   return (await responseJson<{ user: OnlineUser }>(response)).user;
 }
 
-export async function listSketches(list: SketchList): Promise<SketchSummary[]> {
+export async function listSketches(list: SketchList, options?: RequestInit): Promise<SketchSummary[]> {
   if (list === "rooms") return listRooms();
-  const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`);
+  const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`, options);
   return (await responseJson<{ sketches: SketchSummary[] }>(response)).sketches;
 }
 
@@ -172,8 +174,8 @@ export async function loadSketch(id: string, revisionId?: string, options?: Requ
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
 }
 
-export async function loadPublicSketch(slug: string): Promise<SketchPackage> {
-  const response = await fetch(`/api/public/${encodeURIComponent(slug)}`);
+export async function loadPublicSketch(slug: string, options?: RequestInit): Promise<SketchPackage> {
+  const response = await fetch(`/api/public/${encodeURIComponent(slug)}`, options);
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
 }
 
@@ -184,6 +186,39 @@ export async function createPublicLink(id: string, kind: import("./publicLinks")
 
 export async function revokePublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<void> {
   await responseJson(await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
+}
+
+export async function loadShowcaseConfig(): Promise<ShowcaseConfig & { catalog: ShowcaseCatalogItem[] }> {
+  return responseJson(await fetch("/api/admin/showcase/config"));
+}
+
+export async function saveShowcaseConfig(config: ShowcaseConfig): Promise<{ version: number }> {
+  return responseJson(await fetch("/api/admin/showcase/config", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  }));
+}
+
+const showcaseLinkEndpoint = "/api/admin/showcase/public-link";
+
+export async function showcasePublicLink(): Promise<string | null> {
+  return (await responseJson<{ publicLink: string | null }>(await fetch(showcaseLinkEndpoint))).publicLink;
+}
+
+export async function createShowcasePublicLink(): Promise<string> {
+  const { publicLink } = await responseJson<{ publicLink: string | null }>(await fetch(showcaseLinkEndpoint, { method: "POST" }));
+  if (!publicLink) throw new Error("Could not create public link");
+  return publicLink;
+}
+
+export async function revokeShowcasePublicLink(): Promise<void> {
+  await responseJson(await fetch(showcaseLinkEndpoint, { method: "DELETE" }));
+}
+
+export async function loadPublicShowcase(token: string): Promise<PublicShowcase> {
+  const response = await fetch(`/api/public-showcase?public=${encodeURIComponent(token)}`);
+  return responseJson(response);
 }
 
 export async function createSketch(input: {
@@ -405,6 +440,8 @@ export interface DemoKeyframe {
 }
 
 export interface DemoItem {
+  mutedAudioUniforms?: string[];
+  audioOverrides?: Record<string, import("./shaderlibrary/demoAudioClip").DemoSketchAudioSettings>;
   maxResolution?: number | null;
   downsample?: number | null;
   uniforms?: Record<string, DemoUniformValue>;
@@ -453,13 +490,13 @@ export interface DemoRecord {
   thumbnailUrl: string;
 }
 
-export async function listDemos(): Promise<DemoRecord[]> {
-  return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos"))).demos;
+export async function listDemos(options?: RequestInit): Promise<DemoRecord[]> {
+  return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos", options))).demos;
 }
 
-export async function loadDemo(id: string, token?: string | null, revisionId?: string | null): Promise<DemoRecord> {
+export async function loadDemo(id: string, token?: string | null, revisionId?: string | null, options?: RequestInit): Promise<DemoRecord> {
   const path = token ? `/api/public-demos/${encodeURIComponent(token)}` : `/api/demos/${encodeURIComponent(id)}${revisionId ? `?revision=${encodeURIComponent(revisionId)}` : ""}`;
-  return (await responseJson<{ demo: DemoRecord }>(await fetch(path))).demo;
+  return (await responseJson<{ demo: DemoRecord }>(await fetch(path, options))).demo;
 }
 
 export async function loadDemoSketch(token: string, id: string): Promise<SketchPackage> {

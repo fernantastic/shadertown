@@ -5,7 +5,14 @@ import { createRecentUrls } from "./recentUrls";
 
 export const recentAudioUrls = createRecentUrls("restofus:recent-audio-urls");
 
+export const MIXED_AUDIO_UNIFORMS = ["u_audio_all", "u_audio_ch1", "u_audio_ch2", "u_audio_ch3"] as const;
+
+export interface AudioMixSource {
+  mixInto(waveform: Float32Array, raw: Float32Array): boolean;
+}
+
 export interface AudioSettings {
+  channel?: 1 | 2 | 3;
   source: string;
   libraryItem?: string;
   volume: number;
@@ -14,7 +21,7 @@ export interface AudioSettings {
   loop: boolean;
 }
 
-export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFailure: (uniformName: string, url?: string) => void, Reader: typeof AudioReader, rememberMaster = false) {
+export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFailure: (uniformName: string, url?: string) => void, Reader: typeof AudioReader, rememberMaster = false, rememberSource?: (url: string) => void) {
   function audioSettings(value: unknown): AudioSettings {
     const data = value && typeof value === "object" ? value as Partial<AudioSettings> : {};
     return {
@@ -24,6 +31,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       bpm: typeof data.bpm === "number" && Number.isFinite(data.bpm) ? Math.min(1000, Math.max(1, data.bpm)) : 120,
       bpm_samples_delay: typeof data.bpm_samples_delay === "number" && Number.isFinite(data.bpm_samples_delay) ? Math.max(0, Math.round(data.bpm_samples_delay)) : 0,
       loop: data.loop !== false,
+      ...(data.channel === 1 || data.channel === 2 || data.channel === 3 ? { channel: data.channel } : {}),
     };
   }
 
@@ -407,7 +415,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       for (let i = 0; i < 512; i++) this.pixels[(512 + i) * 4] = 0.5;
     }
 
-    update(position: number, settings: AudioSettings, rate: number, active: boolean, gain: number, playing: boolean, reset: boolean, delta: number, fileDuration = 0, minDecibels = -100, maxDecibels = -30): Float32Array {
+    update(position: number, settings: AudioSettings, rate: number, active: boolean, gain: number, playing: boolean, reset: boolean, delta: number, fileDuration = 0, minDecibels = -100, maxDecibels = -30, volumeLimit = 1): Float32Array {
       const decibelGain = gain > 0 ? 20 * Math.log10(gain) : -Infinity;
       const spectrum = (index: number) => {
         const decibels = this.magnitudes[index] + decibelGain;
@@ -427,7 +435,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           squares += sample * sample;
           peak = Math.max(peak, Math.abs(sample));
         }
-        volumeRaw = Math.min(1, Math.sqrt(squares / this.waveform.length));
+        volumeRaw = Math.min(volumeLimit, Math.sqrt(squares / this.waveform.length));
         peak = Math.min(1, peak * gain);
         const counts = [0, 0, 0];
         const bands = [0, 0, 0];
@@ -504,6 +512,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private sampledTime: number | null = null;
     private sampledLoop = false;
     private _settings: AudioSettings;
+    private clipMuted = false;
 
     constructor(private uniformName: string, readonly key: string, readonly refresh: number, settings: AudioSettings, private transport: AudioTransport) {
       this.transport.add(this);
@@ -528,7 +537,13 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     }
 
     setMuted(value: boolean): void {
-      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value ? 0 : volume * this.playbackGain * this.settings.volume, this.context.currentTime, 0.01);
+      if (this.context && this.outputGain) this.outputGain.gain.setTargetAtTime(value || this.clipMuted ? 0 : volume * this.playbackGain * this.settings.volume, this.context.currentTime, 0.01);
+    }
+
+    setClipMuted(value: boolean): void {
+      if (this.clipMuted === value) return;
+      this.clipMuted = value;
+      this.setMuted(muted);
     }
 
     setPlaybackGain(value: number): void {
@@ -612,7 +627,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.context.createMediaStreamSource(stream).connect(this.analyser);
         } else {
           this.outputGain = this.context.createGain();
-          this.outputGain.gain.value = muted ? 0 : volume * this.playbackGain * this.settings.volume;
+          this.outputGain.gain.value = muted || this.clipMuted ? 0 : volume * this.playbackGain * this.settings.volume;
           this.analyser.connect(this.outputGain);
           this.outputGain.connect(this.context.destination);
         }
@@ -628,7 +643,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
           this.analysisOpen = null;
           if (!this.disposed) {
             this.metadataReady = true;
-            if (!this.settings.libraryItem) recentAudioUrls.remember(this.key);
+            if (!this.settings.libraryItem) rememberSource?.(this.key);
           }
         }
       } catch (error) {
@@ -887,14 +902,14 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
         }
       }
       const fileDuration = this.key !== "microphone" && duration !== undefined && Number.isFinite(duration) && duration > 0 ? duration : 0;
-      this.analysis.update(position, this.settings, this.sampleRate ?? 48000, !!active, this.settings.volume * this.playbackGain, playing, !!sampled || jumped && playing, delta, fileDuration, this.analyser?.minDecibels, this.analyser?.maxDecibels);
+      this.analysis.update(position, this.settings, this.sampleRate ?? 48000, !!active && !this.clipMuted, this.settings.volume * this.playbackGain, playing, !!sampled || jumped && playing, delta, fileDuration, this.analyser?.minDecibels, this.analyser?.maxDecibels);
       this.lastTime = this.time;
       this.lastUpdate = now;
       return this.pixels;
     }
 
     mixInto(waveform: Float32Array, raw: Float32Array): boolean {
-      if (!this.pixels[10]) return false;
+      if (this.clipMuted || !this.pixels[10]) return false;
       const gain = this.settings.volume * this.playbackGain;
       for (let i = 0; i < this.waveform.length; i++) {
         waveform[i] += this.waveform[i] * gain;
@@ -945,7 +960,15 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
     private lastTime: number | null = null;
     private lastUpdate = 0;
 
-    update(sources: Iterable<AudioTextureSource>, time: number, playing: boolean): Float32Array {
+    constructor(private readonly compressLevels = false) {}
+
+    private compressLevel(level: number): number {
+      const knee = 0.5;
+      const headroom = 1 - knee;
+      return level <= knee ? level : knee - headroom * Math.expm1(-(level - knee) / headroom);
+    }
+
+    update(sources: Iterable<AudioMixSource>, time: number, playing: boolean, sampleRate = 48000): Float32Array {
       const now = performance.now() / 1000;
       const delta = this.lastUpdate ? Math.max(0, now - this.lastUpdate) : 0;
       const jumped = this.lastTime !== null && (time < this.lastTime || Math.abs(time - this.lastTime) > Math.max(0.15, delta * 2));
@@ -956,7 +979,12 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
       const silent = this.analysis.waveform.every(sample => sample === 0);
       if (active && !silent) this.window.sample(512.5 / 48000, false, this.analysis.waveform, this.analysis.frequency, this.analysis.magnitudes, -100, -30);
       else this.analysis.magnitudes.fill(-Infinity);
-      const pixels = this.analysis.update(0, this.settings, 48000, active, 1, playing, !playing || jumped || silent, delta);
+      const volumeLimit = this.compressLevels ? Infinity : 1;
+      const pixels = this.analysis.update(0, this.settings, sampleRate, active, 1, playing, !playing || jumped || silent, delta, 0, -100, -30, volumeLimit);
+      if (this.compressLevels) {
+        pixels[1] = this.compressLevel(pixels[1]);
+        pixels[2] = this.compressLevel(pixels[2]);
+      }
       let squares = 0;
       for (const sample of this.raw) squares += sample * sample;
       pixels[19] = Math.min(1, Math.sqrt(squares / this.raw.length));
@@ -972,6 +1000,6 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
   return { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, audioVolume, setAudioVolume, masterChanges, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources };
 }
 
-const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader, true);
+const runtime = createAudioRuntime(AudioWindow, setTextureUrlFailure, AudioReader, true, url => recentAudioUrls.remember(url));
 export const { AudioTransport, AudioTextureSource, CombinedAudioTexture, audioSettings, audioMuted, setAudioMuted, audioVolume, setAudioVolume, masterChanges, activateAudioSource, audioSourceStatus, audioSourceLoaded, audioSampleRate, resumeAudioSources } = runtime;
 export type AudioTextureSource = InstanceType<typeof runtime.AudioTextureSource>;

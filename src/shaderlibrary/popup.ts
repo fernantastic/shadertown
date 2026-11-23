@@ -1,8 +1,39 @@
-export function closePopupOnBackdrop(dialog: HTMLDialogElement): void {
+export function closePopupOnBackdrop(dialog: HTMLDialogElement, close = () => dialog.close()): void {
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
     const bounds = dialog.getBoundingClientRect();
-    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) close();
+  });
+}
+
+export function showDetailsPopup(title: string, messages: string[]): Promise<void> {
+  const dialog = document.createElement("dialog");
+  dialog.className = "popup";
+  dialog.setAttribute("aria-label", title);
+  const header = document.createElement("div");
+  header.className = "popup-header";
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Close";
+  close.onclick = () => dialog.close();
+  header.append(heading, close);
+  const details = document.createElement("ul");
+  for (const message of messages) {
+    const detail = document.createElement("li");
+    detail.textContent = message;
+    details.append(detail);
+  }
+  dialog.append(header, details);
+  closePopupOnBackdrop(dialog);
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve();
+    }, { once: true });
+    dialog.showModal();
   });
 }
 

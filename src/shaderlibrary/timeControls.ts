@@ -1,7 +1,6 @@
 import { resumeAudioSources } from "./utils/audioTextures";
 
 interface TimeControls {
-  icons?: boolean;
   audioKey?(): string | null;
   time(): number;
   duration(): number;
@@ -11,19 +10,36 @@ interface TimeControls {
   togglePlaying(): void;
   fullscreen(): boolean;
   toggleFullscreen(): void;
-  muted(): boolean;
-  toggleMuted?(): void;
   canFullscreen(): boolean;
 }
 
+export function setupKioskIdle(): void {
+  let idleTimer = 0;
+  const hide = () => document.body.classList.add("kiosk-idle");
+  const show = () => {
+    document.body.classList.remove("kiosk-idle");
+    window.clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(hide, 2000);
+  };
+  window.addEventListener("pointermove", show);
+  window.addEventListener("pointerdown", show);
+  window.addEventListener("pointerleave", hide);
+  window.addEventListener("keydown", show);
+  document.addEventListener("fullscreenchange", show);
+  show();
+}
+
 export function setupTimeControls(controls: TimeControls): () => void {
-  const panel = document.getElementById("timecontrols-panel");
+  return configureTimeControls(controls, resumeAudioSources);
+}
+
+export function configureTimeControls(controls: TimeControls, resumeAudio: typeof resumeAudioSources, root: ParentNode = document): () => void {
+  const panel = root.querySelector<HTMLElement>("#timecontrols-panel");
   if (!panel) return () => {};
   const button = (id: string) => panel.querySelector<HTMLButtonElement>(`#timecontrols-${id}`)!;
   const restart = button("restart");
   const play = button("play");
   const fullscreen = button("fullscreen");
-  const mute = button("mute");
   const seek = panel.querySelector<HTMLInputElement>("#timecontrols-seek")!;
   const output = panel.querySelector<HTMLOutputElement>("#timecontrols-time")!;
   let lastPointerMovement = performance.now();
@@ -54,16 +70,15 @@ export function setupTimeControls(controls: TimeControls): () => void {
   enableAudio.className = "playback-start playback-enable-audio";
   enableAudio.textContent = "Click needed to enable audio";
   enableAudio.hidden = true;
-  if (controls.audioKey) document.getElementById("canvas")?.parentElement?.append(start, enableAudio);
-  enableAudio.addEventListener("click", () => { void resumeAudioSources(); });
+  if (controls.audioKey) root.querySelector("#canvas")?.parentElement?.append(start, enableAudio);
+  enableAudio.addEventListener("click", () => { void resumeAudio(); });
   start.addEventListener("click", async () => {
-    await resumeAudioSources();
+    await resumeAudio();
     if (!controls.playing()) controls.togglePlaying();
   });
   restart.addEventListener("click", () => controls.seek(0));
   play.addEventListener("click", controls.togglePlaying);
   fullscreen.addEventListener("click", controls.toggleFullscreen);
-  if (controls.toggleMuted) mute.addEventListener("click", controls.toggleMuted);
   const pauseForSeek = () => {
     if (controls.playing()) controls.togglePlaying();
   };
@@ -84,7 +99,7 @@ export function setupTimeControls(controls: TimeControls): () => void {
   });
   window.addEventListener("keydown", event => {
     if (document.body.classList.contains("demo-editor") && !document.body.classList.contains("demo-viewer") && !document.body.classList.contains("kiosk") && document.querySelector(".demo-timeline-body")?.getClientRects().length) return;
-    if (event.code !== "Space" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || (!panel.getClientRects().length && !document.getElementById("demo-panel"))) return;
+    if (event.code !== "Space" || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || (root === document && !panel.getClientRects().length && !document.getElementById("demo-panel"))) return;
     const target = event.target;
     if (target instanceof Element) {
       if (target.closest("dialog, .master-volume")) return;
@@ -144,25 +159,11 @@ export function setupTimeControls(controls: TimeControls): () => void {
         delete icon.dataset.icon;
         icon.textContent = "\u275a\u275a";
       } else {
-        if (controls.icons === false) {
-          delete icon.dataset.icon;
-          icon.textContent = "\u25b6";
-        } else {
-          icon.dataset.icon = "symbol play";
-          icon.textContent = "";
-        }
+        icon.dataset.icon = "symbol play";
+        icon.textContent = "";
       }
     }
     label(fullscreen, controls.fullscreen() ? "Exit fullscreen" : "Fullscreen");
     fullscreen.disabled = !controls.canFullscreen();
-    if (!controls.toggleMuted) return;
-    const muted = controls.muted();
-    label(mute, muted ? "Unmute audio" : "Mute audio");
-    mute.setAttribute("aria-pressed", String(muted));
-    if (controls.icons === false) {
-      const icon = mute.querySelector<HTMLElement>("span")!;
-      delete icon.dataset.icon;
-      icon.textContent = muted ? "\u00d7" : "\u266a";
-    } else mute.querySelector<HTMLElement>("span")!.dataset.icon = muted ? "symbol audio sound volume music down" : "symbol audio sound volume music";
   };
 }

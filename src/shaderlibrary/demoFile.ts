@@ -1,3 +1,4 @@
+import { validMutedAudioUniforms, validSketchAudioOverrides } from "./demoAudioClip";
 import { demoDraft, type DemoDraft } from "./demoEditing";
 
 export function writeDemoFile(demo: DemoDraft): string {
@@ -24,7 +25,7 @@ export function readDemoFile(text: string): DemoDraft {
   require(audio.length === 3, "Invalid demo audio tracks");
   for (const track of audio) {
     if (track === null) continue;
-    require(object(track) && string(track.source, 4096) && number(track.volume, 0, 1) && number(track.bpm, 1, 1000) && Number.isSafeInteger(track.bpm_samples_delay) && track.bpm_samples_delay >= 0 && typeof track.loop === "boolean", "Invalid demo audio settings");
+    require(object(track) && (track.muted === undefined || typeof track.muted === "boolean") && string(track.source, 4096) && number(track.volume, 0, 1) && number(track.bpm, 1, 1000) && Number.isSafeInteger(track.bpm_samples_delay) && track.bpm_samples_delay >= 0 && typeof track.loop === "boolean", "Invalid demo audio settings");
     require(number(track.startTime ?? 0, 0) && number(track.sourceOffset ?? 0, 0) && (track.duration === undefined || track.duration === null || number(track.duration, 0.25)) && number(track.fadeInDuration ?? 0, 0) && number(track.fadeOutDuration ?? 0, 0) && (track.fadeInOut === undefined || typeof track.fadeInOut === "boolean"), "Invalid demo audio clip settings");
   }
   require(Array.isArray(draft.items) && draft.items.length <= 10000, "Invalid demo clips");
@@ -35,6 +36,8 @@ export function readDemoFile(text: string): DemoDraft {
     require(number(item.fadeInDuration ?? 0, 0) && number(item.fadeOutDuration ?? 0, 0), "Invalid sketch fades");
     require(item.downsample == null || number(item.downsample, 0.1, 1), "Invalid clip quality");
     require(item.maxResolution === undefined || [null, 600, 1024, 1280, 1920, 2160].includes(item.maxResolution), "Invalid clip maximum resolution");
+    require(item.mutedAudioUniforms === undefined || validMutedAudioUniforms(item.mutedAudioUniforms), "Invalid muted sketch audio uniforms");
+    require(item.audioOverrides === undefined || validSketchAudioOverrides(item.audioOverrides), "Invalid sketch audio settings");
     if (item.uniforms !== undefined) {
       require(object(item.uniforms) && Object.keys(item.uniforms).length <= 512, "Invalid demo uniforms");
       for (const [key, value] of Object.entries(item.uniforms)) {
