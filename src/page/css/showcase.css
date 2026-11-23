@@ -4,6 +4,62 @@
     width: 100%;
     height: 100dvh;
     padding: 0;
+    overflow: hidden;
+}
+
+html.showcase-cursor-idle,
+html.showcase-cursor-idle * {
+    cursor: none !important;
+}
+
+#showcase-start {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: grid;
+    place-items: center;
+    padding: var(--page-padding);
+    background: var(--page-background);
+}
+#showcase-start button {
+    padding: 2rem;
+    font-size: 2rem;
+}
+
+.showcase-start-actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--page-padding);
+}
+
+.showcase-navigator-row.showcase-brand {
+    flex: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--control-margin);
+    /*background: #225544;*/
+    border: white solid 1px;
+    padding: 10px;
+    color:white;
+    /*margin: 5px;*/
+    text-align: center;
+    width: 10rem;
+}
+.showcase-navigator-row.showcase-brand span {
+    font-size: 1rem;
+    color: gray;
+}
+
+.showcase-navigator-content.showcase-student {
+    flex: none;
+    width: 25rem;
+}
+.showcase-navigator-content.showcase-student h3 {
+    font-size: 2rem;
+
+}
+#showcase-brand-title {
+    font-weight: 800;
 }
 
 #showcase-navigator {
@@ -12,9 +68,17 @@
     flex: 0 0 20%;
     flex-direction: column;
     width: 100%;
-    height: 20%;
+    height: 20rem;
     gap: var(--control-margin);
-    padding: var(--page-padding);
+    padding: 1rem;
+}
+#showcase-navigator h1 {
+    font-size: 1.2rem;
+}
+#showcase-navigator p {
+    font-size: 1.4rem;
+    /*font-family: monospace;*/
+    font-weight: 600;
 }
 
 .showcase-navigator-row {
@@ -22,12 +86,16 @@
     flex: 1 1 auto;
     min-height: 0;
     align-items: stretch;
-    gap: var(--page-padding);
+    gap: 3rem;
 }
 
 #showcase-progress {
+    display: grid;
     flex: none;
-    padding: calc(3 * var(--control-margin));
+    align-items: center;
+    /*height: 1.5rem;*/
+    margin: 0.5rem;
+    margin-bottom: 2rem;
 }
 
 #showcase-progress-track {
@@ -37,6 +105,7 @@
 }
 
 .showcase-progress-moment,
+.showcase-progress-item,
 #showcase-progress-position {
     position: absolute;
     top: 50%;
@@ -45,6 +114,10 @@
     border-radius: 50%;
     background: var(--bright-color);
     transform: translate(-50%, -50%);
+}
+
+.showcase-progress-moment {
+    width: calc(4 * var(--control-margin));
 }
 
 .showcase-progress-moment.current {
@@ -57,12 +130,21 @@
     width: calc(4 * var(--control-margin));
 }
 
+.showcase-navigator-content,
+.showcase-navigator-side {
+    overflow: auto;
+    scrollbar-width: none;
+}
+
 .showcase-navigator-content {
     flex: 1 1 0;
-    align-content: center;
+    align-content: start;
     min-width: 0;
-    overflow: auto;
     overflow-wrap: anywhere;
+}
+
+.showcase-navigator-content > :is(h1, h2) {
+    margin-block-start: 0;
 }
 
 .showcase-navigator-side {

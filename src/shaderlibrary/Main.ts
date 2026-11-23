@@ -3744,7 +3744,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
   });
   menuFullscreenSquare.addEventListener("click", () => void toggleFullscreen());
   document.getElementById("kiosk-fullscreen")?.addEventListener("click", () => void toggleFullscreen());
-  if (Debug.isKiosk()) setupKioskIdle();
+  if (Debug.isKiosk() && (window.parent === window || !isShowcasePlaybackSlug(publicSlugFromLocation()))) setupKioskIdle();
   menuTimeline.addEventListener("click", () => {
     setMenuOpen(false);
     setTimelineCollapsed(!isTimelineCollapsed());

@@ -1,33 +1,49 @@
 <main id="showcase-page" aria-labelledby="showcase-title">
-  <div id="showcase-stage">
+  <div id="showcase-start" role="dialog" aria-modal="true" aria-label="Start showcase">
+    <div class="showcase-start-actions">
+      <button id="showcase-fullscreen" type="button">1. Press to go Fullscreen</button>
+      <button id="showcase-begin" type="button" disabled>2. Begin showcase</button>
+    </div>
+  </div>
+  <div id="showcase-stage" inert>
     <div id="showcase-code" aria-label="Shader source" hidden></div>
-    <iframe id="showcase-player" title="Showcase player" allow="autoplay; fullscreen" hidden></iframe>
+    <iframe id="showcase-player" title="Showcase player" allow="autoplay; fullscreen; camera 'none'" hidden></iframe>
     <p id="showcase-status" role="status"></p>
   </div>
-  <div id="showcase-navigator">
+  <div id="showcase-navigator" inert>
     <div id="showcase-progress" aria-hidden="true" hidden>
       <div id="showcase-progress-track">
-        <div id="showcase-progress-moments"></div>
+        <div id="showcase-progress-markers"></div>
         <span id="showcase-progress-position"></span>
       </div>
     </div>
     <div class="showcase-navigator-row">
-      <div class="showcase-navigator-side">
-        <button id="showcase-previous" type="button" class="squarebutton" aria-label="Previous" disabled>&#x2039;</button>
+
+      <div class="showcase-navigator-row showcase-brand">
+          <h3 id="showcase-brand-title">Shaders for the Rest of Us</h3>
+            <p><span class="icon-label" data-icon="symbol grain"></span>
+            <span>Fall 2026</span>
+            <span class="icon-label" data-icon="symbol grain"></span></p>
       </div>
       <div class="showcase-navigator-content">
         <h1 id="showcase-title">Class Showcase</h1>
         <p id="showcase-description"></p>
-        <small id="showcase-timers" hidden><span id="showcase-moment-timer"></span> <span id="showcase-item-timer"></span></small>
+        <small id="showcase-timers" hidden><span id="showcase-moment-timer" hidden></span> <span id="showcase-item-timer" hidden></span></small>
       </div>
-      <div class="showcase-navigator-content">
-        <h2 id="showcase-item-title"></h2>
-        <p id="showcase-item-user"></p>
-        <p id="showcase-item-note"></p>
+      <div class="showcase-navigator-content showcase-student">
+        <h2 id="showcase-item-title" hidden></h2>
+        <h2>Student: </h2>
+        <h3><span id="showcase-item-user"></span></h3>
+        <p id="showcase-item-note" hidden></p>
       </div>
-      <div class="showcase-navigator-side">
-        <button id="showcase-next" type="button" class="squarebutton" aria-label="Next" disabled>&#x203A;</button>
+      <div class="showcase-navigator-side" style="display:none;">
+        <button id="showcase-previous" type="button" class="squarebutton" aria-label="Previous" disabled hidden>&#x2039;</button>
+      </div>
+      <div class="showcase-navigator-side" style="display:none;">
+        <button id="showcase-next" type="button" class="squarebutton" aria-label="Next" disabled hidden>&#x203A;</button>
       </div>
     </div>
+
   </div>
+
 </main>

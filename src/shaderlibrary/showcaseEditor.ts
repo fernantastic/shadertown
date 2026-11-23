@@ -324,13 +324,19 @@ export async function initShowcaseEditor(): Promise<void> {
       }
     }
 
-    function appendItems(items: ShowcaseCatalogItem[]) {
+    function insertEntries(entries: ShowcaseQueueEntry[], focusKey?: string) {
+      if (!entries.length) return;
+      const lastSelected = queue.reduce((last, entry, index) =>
+        selection.has(showcaseEntryKey(entry)) ? index : last, -1);
+      queue.splice(lastSelected === -1 ? queue.length : lastSelected + 1, 0, ...entries);
+      changed();
+      renderQueue(focusKey);
+    }
+
+    function addItems(items: ShowcaseCatalogItem[]) {
       const queued = new Set(queue.map(showcaseEntryKey));
       const additions = items.filter(item => !queued.has(showcaseEntryKey(item)));
-      if (!additions.length) return;
-      queue.push(...additions.map(({ kind, id }) => ({ kind, id })));
-      changed();
-      renderQueue();
+      insertEntries(additions.map(({ kind, id }) => ({ kind, id })));
     }
 
     async function withAvailableItems(useItems: (items: ShowcaseCatalogItem[]) => void) {
@@ -348,8 +354,8 @@ export async function initShowcaseEditor(): Promise<void> {
       }
     }
 
-    addSketch.onclick = () => void withAvailableItems(items => openShowcasePicker(items, appendItems));
-    addNew.onclick = () => void withAvailableItems(items => appendItems(items.filter(item => item.visibility === "class")));
+    addSketch.onclick = () => void withAvailableItems(items => openShowcasePicker(items, addItems));
+    addNew.onclick = () => void withAvailableItems(items => addItems(items.filter(item => item.visibility === "class")));
 
     dialog.querySelector<HTMLButtonElement>("#showcase-add-moment")!.onclick = () => {
       const moment = { id: randomUUID(), title: "", description: "" };
@@ -389,10 +395,7 @@ export async function initShowcaseEditor(): Promise<void> {
     insert.onclick = () => {
       if (!momentSelect.value) return;
       const marker: ShowcaseQueueEntry = { kind: "moment", id: momentSelect.value };
-      const before = queue.findIndex(entry => selection.has(showcaseEntryKey(entry)));
-      queue.splice(before === -1 ? queue.length : before, 0, marker);
-      changed();
-      renderQueue(showcaseEntryKey(marker));
+      insertEntries([marker], showcaseEntryKey(marker));
     };
     form.onsubmit = async event => {
       event.preventDefault();

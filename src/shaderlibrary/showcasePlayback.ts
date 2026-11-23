@@ -32,16 +32,74 @@ function restorePlayback(storageKey: string): Partial<StoredPlayback> {
   }
 }
 
+function setupShowcaseCursor(player: HTMLIFrameElement): void {
+  const root = document.documentElement;
+  const idleClass = "showcase-cursor-idle";
+  let idleTimer = 0;
+
+  function setHidden(hidden: boolean) {
+    root.classList.toggle(idleClass, hidden);
+    player.contentDocument?.documentElement?.classList.toggle(idleClass, hidden);
+  }
+
+  function resetIdleTimer() {
+    window.clearTimeout(idleTimer);
+    setHidden(false);
+    if (document.fullscreenElement) idleTimer = window.setTimeout(() => setHidden(true), 3000);
+  }
+
+  window.addEventListener("pointermove", resetIdleTimer, true);
+  window.addEventListener("pointerdown", resetIdleTimer, true);
+  document.addEventListener("fullscreenchange", resetIdleTimer);
+  player.addEventListener("load", () => {
+    const frame = player.contentDocument;
+    frame?.addEventListener("pointermove", resetIdleTimer, true);
+    frame?.addEventListener("pointerdown", resetIdleTimer, true);
+    frame?.documentElement?.classList.toggle(idleClass, root.classList.contains(idleClass));
+  });
+}
+
 export async function initShowcase(): Promise<void> {
   document.title = `Class Showcase - ${document.title}`;
   const status = document.getElementById("showcase-status")!;
   const token = new URLSearchParams(location.search).get("public") ?? "";
+  const start = document.getElementById("showcase-start")!;
+  const stage = document.getElementById("showcase-stage")!;
+  const navigatorPanel = document.getElementById("showcase-navigator")!;
+  const fullscreen = document.querySelector<HTMLButtonElement>("#showcase-fullscreen")!;
+  const begin = document.querySelector<HTMLButtonElement>("#showcase-begin")!;
+  const player = document.querySelector<HTMLIFrameElement>("#showcase-player")!;
+  setupShowcaseCursor(player);
+
+  function closeStart() {
+    start.hidden = true;
+    stage.inert = false;
+    navigatorPanel.inert = false;
+  }
+
+  fullscreen.disabled = !document.fullscreenEnabled;
+  if (!fullscreen.disabled) fullscreen.focus();
+  fullscreen.onclick = async () => {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen().catch(() => {});
+  };
+
   try {
     const { settings, groups } = await loadPublicShowcase(token);
     if (!groups.length) {
+      closeStart();
       status.textContent = "No showcase items yet.";
       return;
     }
+
+    await new Promise<void>(resolve => {
+      begin.onclick = () => {
+        begin.disabled = true;
+        closeStart();
+        resolve();
+      };
+      begin.disabled = false;
+      if (fullscreen.disabled) begin.focus();
+    });
 
     const storageKey = `restofus-showcase-playback:${token}`;
     const stored = restorePlayback(storageKey);
@@ -59,7 +117,6 @@ export async function initShowcase(): Promise<void> {
     let momentRemaining = remainingTime(rememberedGroup >= 0 ? stored.momentRemaining : undefined, momentDuration);
     let lastStoredAt = lastTick;
     let activeItem = "";
-    const player = document.querySelector<HTMLIFrameElement>("#showcase-player")!;
     const previous = document.querySelector<HTMLButtonElement>("#showcase-previous")!;
     const next = document.querySelector<HTMLButtonElement>("#showcase-next")!;
     const momentTitle = document.getElementById("showcase-title")!;
@@ -70,15 +127,23 @@ export async function initShowcase(): Promise<void> {
     const momentTimer = document.getElementById("showcase-moment-timer")!;
     const itemTimer = document.getElementById("showcase-item-timer")!;
     const progress = document.getElementById("showcase-progress")!;
-    const momentMarkers = document.getElementById("showcase-progress-moments")!;
+    const timelineMarkers = document.getElementById("showcase-progress-markers")!;
     const position = document.getElementById("showcase-progress-position")!;
-    const markers = groups.map((group, index) => {
-      if (!group.moment) return null;
+    const timelinePosition = (index: number, offset: number) => `${100 * (index + offset) / groups.length}%`;
+    const itemOffset = (group: PublicShowcaseGroup, index: number) => (index + 1) / (group.items.length + 1);
+    const addMarker = (className: string, index: number, offset: number) => {
       const dot = document.createElement("span");
-      dot.className = "showcase-progress-moment";
-      dot.style.left = `${100 * index / groups.length}%`;
-      momentMarkers.append(dot);
+      dot.className = className;
+      dot.style.left = timelinePosition(index, offset);
+      timelineMarkers.append(dot);
       return dot;
+    };
+    const momentMarkers = groups.map((group, index) => {
+      const marker = group.moment ? addMarker("showcase-progress-moment", index, 0) : null;
+      for (const itemIndex of group.items.keys()) {
+        addMarker("showcase-progress-item", index, itemOffset(group, itemIndex));
+      }
+      return marker;
     });
     const codeMount = document.getElementById("showcase-code")!;
     let codeEditor: MonacoEditor.IStandaloneCodeEditor | undefined;
@@ -101,6 +166,8 @@ export async function initShowcase(): Promise<void> {
           readOnly: true,
           domReadOnly: true,
           minimap: { enabled: false },
+          scrollbar: { vertical: "hidden", horizontal: "hidden" },
+          overviewRulerLanes: 0,
           lineNumbers: "off",
           glyphMargin: false,
           folding: false,
@@ -138,11 +205,13 @@ export async function initShowcase(): Promise<void> {
 
     function showTimers() {
       const momentText = `Moment ${Math.ceil(momentRemaining / 1000)}s`;
-      const itemText = `${groups[groupIndex].items[cursors[groupIndex].index].kind === "demo" ? "Demo" : "Sketch"} ${Math.ceil(cursors[groupIndex].remaining / 1000)}s`;
+      const group = groups[groupIndex];
+      const cursor = cursors[groupIndex];
+      const itemText = `${group.items[cursor.index].kind === "demo" ? "Demo" : "Sketch"} ${Math.ceil(cursor.remaining / 1000)}s`;
       if (momentTimer.textContent !== momentText) momentTimer.textContent = momentText;
       if (itemTimer.textContent !== itemText) itemTimer.textContent = itemText;
-      const fraction = (groupIndex + 1 - momentRemaining / momentDuration) / groups.length;
-      position.style.left = `${100 * fraction}%`;
+      const itemProgress = 1 - cursor.remaining / itemDuration;
+      position.style.left = timelinePosition(groupIndex, itemOffset(group, cursor.index + itemProgress));
     }
 
     function showCurrent(restartItem = false) {
@@ -154,7 +223,7 @@ export async function initShowcase(): Promise<void> {
       itemTitle.textContent = item.title;
       itemUser.textContent = item.ownerName;
       itemNote.textContent = item.note;
-      for (const [index, marker] of markers.entries()) marker?.classList.toggle("current", index === groupIndex);
+      for (const [index, marker] of momentMarkers.entries()) marker?.classList.toggle("current", index === groupIndex);
       if (restartItem || activeItem !== key) {
         const slug = showcasePlaybackSlug(token, item.shortId);
         if (activeItem !== key) void showCode(item.kind === "sketch" ? slug : null);
@@ -227,6 +296,7 @@ export async function initShowcase(): Promise<void> {
       timer = window.setInterval(tick, 100);
     });
   } catch (cause) {
+    closeStart();
     status.textContent = cause instanceof Error ? cause.message : String(cause);
   }
 }
