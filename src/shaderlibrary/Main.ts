@@ -1,4 +1,4 @@
-import { showcaseFrameOverrides } from "../showcaseConfig";
+import { showcaseDemoCompletionMessage, showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
 import { DemoUniforms, demoUniformControls } from "./demoUniforms";
 import { mutateGroup, randomizeGroup } from "./tweaking/randomize";
@@ -3902,7 +3902,13 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
       applySketchAspect(demoRenderSettings?.aspect ?? null);
       shaderCanvas.resize();
     };
+    const showcaseRun = window.parent !== window && isShowcasePlaybackSlug(initialParams.get("public"))
+      ? initialParams.get("showcaseRun") : null;
+    const playbackFinished = showcaseRun ? (duration: number | null) => {
+      window.parent.postMessage({ type: showcaseDemoCompletionMessage, run: showcaseRun, duration }, location.origin);
+    } : undefined;
     await initDemo(demoMatch ? decodeURIComponent(demoMatch[1]) : null, {
+      playbackFinished,
       draftsEnabled: demoDraftsEnabled,
       playback: controls => { demoPlayback = controls; },
       flushUniforms: () => { pollDemoUniforms?.(); },
@@ -4311,6 +4317,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
       }),
     }, ctx.demoSource).catch(cause => {
       if (ctx.demoSource) throw cause;
+      playbackFinished?.(null);
       document.getElementById("app-row")!.hidden = true;
       const status = document.createElement("p");
       status.setAttribute("role", "alert");

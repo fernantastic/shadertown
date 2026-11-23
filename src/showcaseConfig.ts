@@ -28,7 +28,10 @@ export interface ShowcaseMoment {
   id: string;
   title: string;
   description: string;
+  minimumPieces?: number;
 }
+
+export const showcaseDemoCompletionMessage = "showcase-demo-completion";
 
 export interface ShowcaseQueueEntry {
   kind: ShareKind | "moment";

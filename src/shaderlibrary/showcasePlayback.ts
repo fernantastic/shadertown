@@ -1,7 +1,7 @@
 import type { editor as MonacoEditor } from "monaco-editor";
 import { loadPublicShowcase, loadPublicSketch } from "../online";
 import { sharePath, showcasePlaybackSlug } from "../publicLinks";
-import { showcaseEntryKey, type PublicShowcaseGroup } from "../showcaseConfig";
+import { showcaseDemoCompletionMessage, showcaseEntryKey, type PublicShowcaseGroup } from "../showcaseConfig";
 import { GLSL_LANGUAGE_ID } from "./editor/glslLanguage";
 import { loadMonaco } from "./editor/loadMonaco";
 
@@ -13,6 +13,7 @@ interface ItemCursor {
 interface StoredPlayback {
   group: string;
   momentRemaining: number;
+  piecesShown: number;
   cursors: Record<string, ItemCursor>;
 }
 
@@ -115,8 +116,14 @@ export async function initShowcase(): Promise<void> {
     });
     let lastTick = performance.now();
     let momentRemaining = remainingTime(rememberedGroup >= 0 ? stored.momentRemaining : undefined, momentDuration);
+    let piecesShown = rememberedGroup >= 0 && typeof stored.piecesShown === "number"
+      && Number.isSafeInteger(stored.piecesShown) && stored.piecesShown >= 0 ? stored.piecesShown : 0;
     let lastStoredAt = lastTick;
     let activeItem = "";
+    let demoRun = 0;
+    let waitingForDemo: string | null = null;
+    let demoUnavailable = false;
+    const minimumPieces = () => groups[groupIndex].moment?.minimumPieces ?? 0;
     const previous = document.querySelector<HTMLButtonElement>("#showcase-previous")!;
     const next = document.querySelector<HTMLButtonElement>("#showcase-next")!;
     const momentTitle = document.getElementById("showcase-title")!;
@@ -192,6 +199,7 @@ export async function initShowcase(): Promise<void> {
       const snapshot: StoredPlayback = {
         group: groupKey(groups[groupIndex]),
         momentRemaining,
+        piecesShown,
         cursors: Object.fromEntries(groups.map((group, index) => {
           const cursor = cursors[index];
           return [groupKey(group), { key: showcaseEntryKey(group.items[cursor.index]), remaining: cursor.remaining }];
@@ -204,10 +212,11 @@ export async function initShowcase(): Promise<void> {
     }
 
     function showTimers() {
-      const momentText = `Moment ${Math.ceil(momentRemaining / 1000)}s`;
+      const minimum = minimumPieces();
+      const momentText = minimum > 0 ? `Moment ${piecesShown}/${minimum}` : `Moment ${Math.ceil(momentRemaining / 1000)}s`;
       const group = groups[groupIndex];
       const cursor = cursors[groupIndex];
-      const itemText = `${group.items[cursor.index].kind === "demo" ? "Demo" : "Sketch"} ${Math.ceil(cursor.remaining / 1000)}s`;
+      const itemText = group.items[cursor.index].kind === "demo" ? "Demo" : `Sketch ${Math.ceil(cursor.remaining / 1000)}s`;
       if (momentTimer.textContent !== momentText) momentTimer.textContent = momentText;
       if (itemTimer.textContent !== itemText) itemTimer.textContent = itemText;
       const itemProgress = 1 - cursor.remaining / itemDuration;
@@ -230,6 +239,9 @@ export async function initShowcase(): Promise<void> {
         activeItem = key;
         const url = new URL(sharePath(item.kind, item.shortId, slug), location.origin);
         url.searchParams.set("kiosk", "");
+        demoUnavailable = false;
+        waitingForDemo = item.kind === "demo" ? String(++demoRun) : null;
+        if (waitingForDemo !== null) url.searchParams.set("showcaseRun", waitingForDemo);
         if (item.aspect !== undefined) url.searchParams.set("aspect", String(item.aspect));
         if (item.quality !== undefined) url.searchParams.set("quality", String(item.quality));
         player.title = item.title;
@@ -239,28 +251,58 @@ export async function initShowcase(): Promise<void> {
       showTimers();
     }
 
+    function advanceMoment(direction: -1 | 1 = 1) {
+      groupIndex = (groupIndex + direction + groups.length) % groups.length;
+      momentRemaining = momentDuration;
+      piecesShown = 0;
+    }
+
+    function finishItem(shown: boolean) {
+      const cursor = cursors[groupIndex];
+      cursor.index = (cursor.index + 1) % groups[groupIndex].items.length;
+      cursor.remaining = itemDuration;
+      const minimum = minimumPieces();
+      if (minimum > 0 && shown) piecesShown++;
+      if (minimum > 0 ? piecesShown >= minimum : momentRemaining <= 0) advanceMoment();
+      showCurrent(true);
+      persist();
+    }
+
+    window.addEventListener("message", event => {
+      if (event.origin !== location.origin || event.source !== player.contentWindow || waitingForDemo === null
+        || event.data?.type !== showcaseDemoCompletionMessage || event.data.run !== waitingForDemo) return;
+      const duration: unknown = event.data.duration;
+      if (duration !== null && (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0)) return;
+      waitingForDemo = null;
+      lastTick = performance.now();
+      if (duration === null) {
+        demoUnavailable = true;
+        return;
+      }
+      if (minimumPieces() === 0) momentRemaining = Math.max(0, momentRemaining - duration * 1000);
+      finishItem(true);
+    });
+
     function tick() {
       const now = performance.now();
-      const elapsed = Math.min(now - lastTick, momentRemaining);
+      const elapsed = now - lastTick;
       lastTick = now;
+      if (waitingForDemo !== null) return;
+      const timed = minimumPieces() === 0;
       const cursor = cursors[groupIndex];
-      cursor.remaining -= elapsed;
-      momentRemaining -= elapsed;
-      const itemFinished = cursor.remaining <= 0;
-      const momentFinished = momentRemaining <= 0;
-      if (itemFinished) {
-        const overrun = -cursor.remaining;
-        const advance = 1 + Math.floor(overrun / itemDuration);
-        cursor.index = (cursor.index + advance) % groups[groupIndex].items.length;
-        cursor.remaining = itemDuration - overrun % itemDuration;
+      const played = Math.min(elapsed, cursor.remaining, timed ? momentRemaining : Infinity);
+      cursor.remaining -= played;
+      if (timed) momentRemaining -= played;
+      if (cursor.remaining <= 0) {
+        finishItem(!demoUnavailable);
+      } else if (timed && momentRemaining <= 0) {
+        advanceMoment();
+        showCurrent();
+        persist();
+      } else {
+        showTimers();
+        if (now - lastStoredAt >= 1000) persist();
       }
-      if (momentFinished) {
-        groupIndex = (groupIndex + 1) % groups.length;
-        momentRemaining = momentDuration;
-      }
-      if (itemFinished || momentFinished) showCurrent(itemFinished && (!momentFinished || groups.length === 1));
-      else showTimers();
-      if (itemFinished || momentFinished || now - lastStoredAt >= 1000) persist();
     }
 
     function step(direction: -1 | 1) {
@@ -268,10 +310,9 @@ export async function initShowcase(): Promise<void> {
       if (nextItem >= 0 && nextItem < groups[groupIndex].items.length) {
         cursors[groupIndex] = { index: nextItem, remaining: itemDuration };
       } else {
-        groupIndex = (groupIndex + direction + groups.length) % groups.length;
+        advanceMoment(direction);
         const index = direction === 1 ? 0 : groups[groupIndex].items.length - 1;
         cursors[groupIndex] = { index, remaining: itemDuration };
-        momentRemaining = momentDuration;
       }
       lastTick = performance.now();
       showCurrent();

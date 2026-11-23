@@ -307,6 +307,19 @@ export async function initShowcaseEditor(): Promise<void> {
           changed();
         };
         descriptionLabel.append("Description", description);
+        const minimumLabel = document.createElement("label");
+        const minimum = document.createElement("input");
+        minimum.type = "number";
+        minimum.min = "0";
+        minimum.step = "1";
+        minimum.max = String(Number.MAX_SAFE_INTEGER);
+        minimum.required = true;
+        minimum.value = String(moment.minimumPieces ?? 0);
+        minimum.oninput = () => {
+          moment.minimumPieces = minimum.valueAsNumber;
+          changed();
+        };
+        minimumLabel.append("Show at least this many pieces", minimum);
         const remove = document.createElement("button");
         remove.type = "button";
         remove.textContent = "Delete Moment";
@@ -318,7 +331,7 @@ export async function initShowcaseEditor(): Promise<void> {
           renderMoments();
           renderQueue();
         };
-        entry.append(titleLabel, descriptionLabel, remove);
+        entry.append(titleLabel, descriptionLabel, minimumLabel, remove);
         momentList.append(entry);
         if (moment.id === focusId) title.focus();
       }

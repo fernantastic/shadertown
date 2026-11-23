@@ -99,6 +99,7 @@ interface DemoHost {
   thumbnail(): Promise<Blob | null>;
   flushUniforms(): void;
   visuals(settings: Online.DemoRecord["render"]): void;
+  playbackFinished?(duration: number | null): void;
 }
 
 export async function initDemo(id: string | null, host: DemoHost, offline?: DemoPlaybackSource): Promise<void> {
@@ -2275,8 +2276,11 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
           buffer!.activate(index, localTime, length, true);
           if (token !== generation || !playing) return;
           updateTime(time);
-          if (time >= totalDuration()) { stop(); renderSlots(); }
-          else playbackFrame = requestAnimationFrame(tick);
+          if (time >= totalDuration()) {
+            stop();
+            renderSlots();
+            host.playbackFinished?.(time);
+          } else playbackFrame = requestAnimationFrame(tick);
         };
         buffer!.activate(slot.index, slot.localTime, slot.length, true);
         updateTime(position);
@@ -2298,8 +2302,12 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       if (message?.startsWith("Audio unavailable")) {
         const failedGeneration = generation;
         void confirmPopup("Audio unavailable", message, "Skip failed tracks").then(skip => {
-          if (skip && generation === failedGeneration) void togglePlaying(true);
+          if (generation !== failedGeneration) return;
+          if (skip) void togglePlaying(true);
+          else host.playbackFinished?.(null);
         });
+      } else {
+        host.playbackFinished?.(null);
       }
     };
     try {
@@ -3085,6 +3093,9 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   lastSelectionHistory = JSON.stringify(readSelection());
   selectionHistoryReady = true;
   sourcesReady = true;
-  if (kiosk) await togglePlaying();
+  if (kiosk) {
+    if (demo.items.length) await togglePlaying();
+    else host.playbackFinished?.(null);
+  }
   if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }
