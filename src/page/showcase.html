@@ -7,7 +7,10 @@
   </div>
   <div id="showcase-stage" inert>
     <div id="showcase-code" aria-label="Shader source" hidden></div>
-    <iframe id="showcase-player" title="Showcase player" allow="autoplay; fullscreen; camera 'none'" hidden></iframe>
+    <div id="showcase-player-wrap" hidden>
+      <iframe id="showcase-player" title="Showcase player" allow="autoplay; fullscreen; camera 'none'"></iframe>
+      <div id="showcase-thumbnail" hidden></div>
+    </div>
     <p id="showcase-status" role="status"></p>
   </div>
   <div id="showcase-navigator" inert>
@@ -42,6 +45,11 @@
       <div class="showcase-navigator-side" style="display:none;">
         <button id="showcase-next" type="button" class="squarebutton" aria-label="Next" disabled hidden>&#x203A;</button>
       </div>
+    </div>
+    <div class="showcase-playcontrols">
+        <button id="play-prev" type="button" aria-label="Previous" title="Previous"><span class="icon-label" data-icon="symbol previous"></span></button>
+        <button id="play-playpause" type="button" aria-label="Pause" title="Pause"><span class="icon-label" data-icon="symbol play"></span></button>
+        <button id="play-next" type="button" aria-label="Next" title="Next"><span class="icon-label" data-icon="symbol next"></span></button>
     </div>
 
   </div>

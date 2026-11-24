@@ -72,6 +72,7 @@ export interface PublicShowcaseItem {
   title: string;
   ownerName: string;
   note: string;
+  thumbnailUrl: string;
   aspect?: ShowcaseAspect;
   quality?: number;
 }

@@ -3168,6 +3168,10 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     Debug.clear();
     codePanel?.setCompileError(null);
     pointProbe?.prepare();
+    const showcaseReadyRun = new URLSearchParams(location.search).get("showcaseReadyRun");
+    if (showcaseReadyRun && window.parent !== window) {
+      window.parent.postMessage({ type: "showcase-player-ready", run: showcaseReadyRun }, location.origin);
+    }
   };
   resetPassSettings(shaderCanvas);
   input = new Input(canvasEl);

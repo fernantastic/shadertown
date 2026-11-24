@@ -79,6 +79,9 @@ export async function initShowcase(): Promise<void> {
   const fullscreen = document.querySelector<HTMLButtonElement>("#showcase-fullscreen")!;
   const begin = document.querySelector<HTMLButtonElement>("#showcase-begin")!;
   const player = document.querySelector<HTMLIFrameElement>("#showcase-player")!;
+    const playerWrap = document.getElementById("showcase-player-wrap")!;
+    const thumbnail = document.querySelector<HTMLElement>("#showcase-thumbnail")!;
+    for (let index = 0; index < 4; index++) thumbnail.append(document.createElement("div"));
   setupShowcaseCursor(player);
 
   function closeStart() {
@@ -132,11 +135,16 @@ export async function initShowcase(): Promise<void> {
     let lastStoredAt = lastTick;
     let activeItem = "";
     let demoRun = 0;
+    let itemRun = 0;
     let waitingForDemo: string | null = null;
     let demoUnavailable = false;
+    let isPlaying = true;
     const minimumPieces = () => groups[groupIndex].moment?.minimumPieces ?? 0;
     const previous = document.querySelector<HTMLButtonElement>("#showcase-previous")!;
     const next = document.querySelector<HTMLButtonElement>("#showcase-next")!;
+    const playPrevious = document.querySelector<HTMLButtonElement>("#play-prev")!;
+    const playPause = document.querySelector<HTMLButtonElement>("#play-playpause")!;
+    const playNext = document.querySelector<HTMLButtonElement>("#play-next")!;
     const momentTitle = document.getElementById("showcase-title")!;
     const momentDescription = document.getElementById("showcase-description")!;
     const itemTitle = document.getElementById("showcase-item-title")!;
@@ -254,11 +262,16 @@ export async function initShowcase(): Promise<void> {
         demoUnavailable = false;
         waitingForDemo = item.kind === "demo" ? String(++demoRun) : null;
         if (waitingForDemo !== null) url.searchParams.set("showcaseRun", waitingForDemo);
+        const readyRun = String(++itemRun);
+        url.searchParams.set("showcaseReadyRun", readyRun);
         if (item.aspect !== undefined) url.searchParams.set("aspect", String(item.aspect));
         if (item.quality !== undefined) url.searchParams.set("quality", String(item.quality));
         player.title = item.title;
+        thumbnail.style.setProperty("--showcase-thumbnail-image", item.thumbnailUrl ? `url("${item.thumbnailUrl}")` : "none");
+        thumbnail.classList.remove("loaded");
+        thumbnail.hidden = !item.thumbnailUrl;
+        playerWrap.hidden = false;
         player.src = url.href;
-        player.hidden = false;
       }
       showTimers();
     }
@@ -281,6 +294,12 @@ export async function initShowcase(): Promise<void> {
     }
 
     window.addEventListener("message", event => {
+      if (event.origin === location.origin && event.source === player.contentWindow
+        && event.data?.type === "showcase-player-ready" && event.data.run === String(itemRun)) {
+        thumbnail.classList.add("loaded");
+        window.setTimeout(() => { thumbnail.hidden = true; }, 500);
+        return;
+      }
       if (event.origin !== location.origin || event.source !== player.contentWindow || waitingForDemo === null
         || event.data?.type !== showcaseDemoCompletionMessage || event.data.run !== waitingForDemo) return;
       const duration: unknown = event.data.duration;
@@ -299,6 +318,7 @@ export async function initShowcase(): Promise<void> {
       const now = performance.now();
       const elapsed = now - lastTick;
       lastTick = now;
+      if (!isPlaying) return;
       if (waitingForDemo !== null) return;
       const timed = minimumPieces() === 0;
       const cursor = cursors[groupIndex];
@@ -334,6 +354,17 @@ export async function initShowcase(): Promise<void> {
     previous.disabled = next.disabled = groups.length === 1 && groups[0].items.length === 1;
     previous.onclick = () => step(-1);
     next.onclick = () => step(1);
+    playPrevious.disabled = playNext.disabled = previous.disabled;
+    playPrevious.onclick = () => step(-1);
+    playNext.onclick = () => step(1);
+    playPause.onclick = () => {
+      isPlaying = !isPlaying;
+      const icon = playPause.querySelector<HTMLElement>("[data-icon]")!;
+      icon.dataset.icon = isPlaying ? "symbol next" : "symbol play";
+      playPause.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
+      playPause.title = isPlaying ? "Pause" : "Play";
+      lastTick = performance.now();
+    };
     document.getElementById("showcase-timers")!.hidden = false;
     progress.hidden = false;
     showCurrent();

@@ -73,19 +73,19 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
   if (!row) return fail("Showcase link unavailable", 404);
 
   const { results } = await env.DB.prepare(`
-    WITH items(kind, id, shortId, title, ownerName, note, savedAt) AS (
-      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, k.note, k.saved_at
+    WITH items(kind, id, shortId, title, ownerName, note, thumbnailUrl, savedAt) AS (
+      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', k.saved_at
       FROM sketches k JOIN users u ON u.id = k.owner_id
       WHERE ${showcaseClassCondition("k")}
       UNION ALL
-      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, d.note, d.updated_at
+      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', d.updated_at
       FROM demos d JOIN users u ON u.id = d.owner_id
       WHERE ${showcaseClassCondition("d")}
     )
-    SELECT kind, id, shortId, title, ownerName, note FROM items
+    SELECT kind, id, shortId, title, ownerName, note, thumbnailUrl FROM items
     WHERE EXISTS (SELECT 1 FROM users publisher WHERE ${showcasePublisherCondition})
     ORDER BY savedAt DESC, kind, id
-  `).bind(token).all<PublicShowcaseItem>();
+  `).bind(token, token, token).all<PublicShowcaseItem>();
 
   const config = readConfig(row);
   const moments = new Map(config.moments.map(moment => [moment.id, moment]));
