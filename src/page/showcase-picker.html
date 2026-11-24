@@ -9,9 +9,20 @@
     <div class="revision-header">
       <select id="showcase-picker-filter" aria-label="Filter items">
         <option value="all">All available</option>
+        <option value="all-inclusive">All (Incl. Private)</option>
         <option value="class">Class Showcase</option>
         <option value="professor">Teacher's Shaders</option>
         <option value="my">My Shaders</option>
+      </select>
+      <select id="showcase-picker-kind" aria-label="Filter by type">
+        <option value="all">No Filter</option>
+        <option value="sketch">Sketches</option>
+        <option value="demo">Demos</option>
+      </select>
+      <select id="showcase-picker-sort" aria-label="Sort items">
+        <option value="none">None</option>
+        <option value="date">By Date</option>
+        <option value="user">By User</option>
       </select>
       <button id="showcase-picker-add" class="button-accent" type="button" disabled>Add to Queue</button>
     </div>

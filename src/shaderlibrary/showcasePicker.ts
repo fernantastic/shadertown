@@ -13,11 +13,24 @@ export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (item
   template.innerHTML = pickerHtml;
   const dialog = template.content.querySelector("dialog")!;
   const filter = dialog.querySelector<HTMLSelectElement>("#showcase-picker-filter")!;
+  const kind = dialog.querySelector<HTMLSelectElement>("#showcase-picker-kind")!;
+  const sort = dialog.querySelector<HTMLSelectElement>("#showcase-picker-sort")!;
   const selectAll = dialog.querySelector<HTMLInputElement>("#showcase-picker-select-all")!;
   const add = dialog.querySelector<HTMLButtonElement>("#showcase-picker-add")!;
   const body = dialog.querySelector<HTMLTableSectionElement>("#showcase-picker-rows")!;
   const selected = new Set<string>();
   const visible = new Map<string, HTMLInputElement>();
+
+  function filteredItems(): ShowcaseCatalogItem[] {
+    let filtered = items.filter(item => {
+      const categoryMatches = filter.value === "all-inclusive"
+        || (filter.value === "all" ? isShowcaseCandidate(item) : filter.value === "my" ? item.owned : item.visibility === filter.value);
+      return categoryMatches && (kind.value === "all" || item.kind === kind.value);
+    });
+    if (sort.value === "date") filtered = [...filtered].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    if (sort.value === "user") filtered = [...filtered].sort((a, b) => a.ownerName.localeCompare(b.ownerName) || a.title.localeCompare(b.title));
+    return filtered;
+  }
 
   function sync() {
     const count = [...visible.keys()].filter(key => selected.has(key)).length;
@@ -30,9 +43,8 @@ export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (item
   function render() {
     body.replaceChildren();
     visible.clear();
-    const category = filter.value;
-    for (const item of items) {
-      if (category !== "all" && (category === "my" ? !item.owned : item.visibility !== category)) continue;
+    const shownItems = filteredItems();
+    for (const item of shownItems) {
       const key = showcaseEntryKey(item);
       const { row, selected: toggle } = createSelectionRow(body, item.title, item, selected.has(key));
       row.insertCell().textContent = item.title;
@@ -58,8 +70,10 @@ export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (item
     sync();
   };
   filter.onchange = render;
+  kind.onchange = render;
+  sort.onchange = render;
   add.onclick = () => {
-    addItems(items.filter(item => selected.has(showcaseEntryKey(item))));
+    addItems(filteredItems().filter(item => selected.has(showcaseEntryKey(item))));
     dialog.close();
   };
   dialog.querySelector<HTMLButtonElement>("#showcase-picker-close")!.onclick = () => dialog.close();

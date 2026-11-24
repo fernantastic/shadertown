@@ -4,7 +4,7 @@ import { showcaseEntryKey, showcaseQualityOptions, type ShowcaseAspect, type Sho
 import { randomUUID } from "../uuid";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
 import { createPublicLinkControls } from "./publicLinkControls";
-import { isShowcaseCandidate, openShowcasePicker } from "./showcasePicker";
+import { openShowcasePicker } from "./showcasePicker";
 import { enableShowcaseQueueDrag } from "./showcaseQueueDrag";
 import { createSelectionRow } from "./selectionTable";
 import { visualAspectOptions } from "./visualSettings";
@@ -359,7 +359,7 @@ export async function initShowcaseEditor(): Promise<void> {
         if (!dialog.open || saving) return;
         for (const item of latest.catalog) catalog.set(showcaseEntryKey(item), item);
         const queued = new Set(queue.map(showcaseEntryKey));
-        useItems(latest.catalog.filter(item => isShowcaseCandidate(item) && !queued.has(showcaseEntryKey(item))));
+        useItems(latest.catalog.filter(item => !queued.has(showcaseEntryKey(item))));
       } catch (cause) {
         showStatus(cause instanceof Error ? cause.message : String(cause));
       } finally {

@@ -1882,6 +1882,10 @@ main {
     min-height: 0;
 }
 
+#showcase-picker .revision-header {
+    flex-wrap: wrap;
+}
+
 #showcase-editor {
     width: min(64rem, calc(100% - 2 * var(--page-padding)));
     height: calc(100% - 2 * var(--page-padding));

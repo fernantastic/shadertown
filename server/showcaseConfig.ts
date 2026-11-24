@@ -115,7 +115,7 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
     const { results: catalog } = await env.DB.prepare(`
       WITH catalog(kind, id, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle, ownerId, visibility, editableBy) AS (
         SELECT 'sketch', k.id, k.title, u.display_name, k.category,
-               '/api/sketches/' || k.id || '/thumbnail', k.saved_at, p.title, k.owner_id, k.visibility, k.editable_by
+               '/api/sketches/' || k.id || '/thumbnail', COALESCE(k.saved_at, k.created_at), p.title, k.owner_id, k.visibility, k.editable_by
         FROM sketches k
         JOIN users u ON u.id = k.owner_id
         LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
@@ -125,7 +125,7 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
                '/api/demos/' || d.id || '/thumbnail', d.updated_at, NULL, d.owner_id, d.visibility, d.editable_by
         FROM demos d JOIN users u ON u.id = d.owner_id WHERE d.deleted_at IS NULL
       )
-      SELECT kind, id, title, ownerName, category, thumbnailUrl, sourceSketchTitle, visibility, editableBy,
+      SELECT kind, id, title, ownerName, savedAt AS updatedAt, category, thumbnailUrl, sourceSketchTitle, visibility, editableBy,
              ownerId = ? AS owned
       FROM catalog
       ORDER BY savedAt DESC, kind, id

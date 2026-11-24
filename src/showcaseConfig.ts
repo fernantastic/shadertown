@@ -46,6 +46,7 @@ export interface ShowcaseCatalogItem {
   id: string;
   title: string;
   ownerName: string;
+  updatedAt: string;
   owned: boolean;
   visibility: "private" | "class" | "professor";
   editableBy: "only_me" | "everyone";
