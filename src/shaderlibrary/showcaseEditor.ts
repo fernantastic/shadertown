@@ -139,6 +139,8 @@ export async function initShowcaseEditor(): Promise<void> {
       const momentSeconds = Number.isFinite(configuredMomentDuration) && configuredMomentDuration > 0
         ? configuredMomentDuration
         : config.settings.momentDuration;
+      const fullRun: Array<{ moment: string; loop: number; item: ShowcaseCatalogItem }> = [];
+      let fullRunTruncated = false;
       for (const group of finalGroups) {
         const section = document.createElement("section");
         section.className = "showcase-queue-preview-moment";
@@ -174,7 +176,7 @@ export async function initShowcaseEditor(): Promise<void> {
         const visiblePlays = Math.min(queuePlays, 2000);
         for (let index = 0; index < visiblePlays; index++) {
           const item = group.items[index % group.items.length];
-          const loop = Math.floor(index / group.items.length) + 1;
+          const loop = Math.floor(index / plays) + 1;
           const row = rows.insertRow();
           row.className = "showcase-queue-preview-row";
           row.dataset.loopColor = String((loop - 1) % 5 + 1);
@@ -184,6 +186,11 @@ export async function initShowcaseEditor(): Promise<void> {
           row.insertCell().textContent = item.kind === "demo" ? "Demo" : "Sketch";
           row.insertCell().textContent = item.sectionName || "No section";
         }
+        const fullRunCount = Math.min(plays, Math.max(0, 5000 - fullRun.length));
+        for (let index = 0; index < fullRunCount; index++) {
+          fullRun.push({ moment: group.title, loop: Math.floor(index / group.items.length) + 1, item: group.items[index % group.items.length] });
+        }
+        if (fullRunCount < plays) fullRunTruncated = true;
         table.append(rows);
         scroll.append(table);
         section.append(heading, playCount, scroll);
@@ -195,6 +202,37 @@ export async function initShowcaseEditor(): Promise<void> {
         }
         previewList.append(section);
       }
+      const fullRunSection = document.createElement("section");
+      fullRunSection.className = "showcase-queue-preview-moment";
+      const fullRunHeading = document.createElement("h3");
+      fullRunHeading.textContent = "Full Run";
+      const fullRunScroll = document.createElement("div");
+      fullRunScroll.className = "export-table-scroll";
+      const fullRunTable = document.createElement("table");
+      fullRunTable.className = "export-table";
+      fullRunTable.innerHTML = "<thead><tr><th scope=\"col\">Moment</th><th scope=\"col\">Loop</th><th scope=\"col\">Name</th><th scope=\"col\">User</th><th scope=\"col\">Type</th><th scope=\"col\">Section</th></tr></thead>";
+      const fullRunBody = document.createElement("tbody");
+      for (const { moment, loop, item } of fullRun) {
+        const row = fullRunBody.insertRow();
+        row.className = "showcase-queue-preview-row";
+        row.dataset.loopColor = String((loop - 1) % 5 + 1);
+        row.insertCell().textContent = moment;
+        row.insertCell().textContent = String(loop);
+        row.insertCell().textContent = item.title;
+        row.insertCell().textContent = item.ownerName;
+        row.insertCell().textContent = item.kind === "demo" ? "Demo" : "Sketch";
+        row.insertCell().textContent = item.sectionName || "No section";
+      }
+      fullRunTable.append(fullRunBody);
+      fullRunScroll.append(fullRunTable);
+      fullRunSection.append(fullRunHeading, fullRunScroll);
+      if (fullRunTruncated) {
+        const truncated = document.createElement("p");
+        truncated.className = "showcase-queue-preview-count";
+        truncated.textContent = "Showing the first 5,000 plays";
+        fullRunSection.append(truncated);
+      }
+      previewList.append(fullRunSection);
     }
 
     previewButton.onclick = () => {
