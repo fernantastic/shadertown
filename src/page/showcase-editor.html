@@ -32,6 +32,7 @@
           <div class="revision-header">
             <h3 id="showcase-queue-title">Queue</h3>
             <div>
+              <button id="showcase-preview-final-queue" type="button">Preview Final Queue</button>
               <button id="showcase-add-sketch" type="button">Add Sketch</button>
               <button id="showcase-add-new" type="button">Add new from showcase</button>
               <select id="showcase-queue-moment" aria-label="Showcase Moment"></select>
@@ -62,4 +63,13 @@
       <p id="showcase-editor-status" role="status" hidden></p>
     </form>
   </div>
+</dialog>
+<dialog id="showcase-queue-preview" class="popup user-popup" aria-labelledby="showcase-queue-preview-title">
+  <div class="popup-header">
+    <h2 id="showcase-queue-preview-title">Final Queue Preview</h2>
+    <div class="popup-header-actions">
+      <button id="showcase-queue-preview-close" type="button">CLOSE</button>
+    </div>
+  </div>
+  <div id="showcase-queue-preview-list" class="showcase-queue-preview-list"></div>
 </dialog>

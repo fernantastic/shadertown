@@ -73,16 +73,16 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
   if (!row) return fail("Showcase link unavailable", 404);
 
   const { results } = await env.DB.prepare(`
-    WITH items(kind, id, shortId, title, ownerName, note, thumbnailUrl, savedAt) AS (
-      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', k.saved_at
-      FROM sketches k JOIN users u ON u.id = k.owner_id
+    WITH items(kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, savedAt) AS (
+      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', k.saved_at
+      FROM sketches k JOIN users u ON u.id = k.owner_id LEFT JOIN sections s ON s.id = u.section_id
       WHERE ${showcaseClassCondition("k")}
       UNION ALL
-      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', d.updated_at
-      FROM demos d JOIN users u ON u.id = d.owner_id
+      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', d.updated_at
+      FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id
       WHERE ${showcaseClassCondition("d")}
     )
-    SELECT kind, id, shortId, title, ownerName, note, thumbnailUrl FROM items
+    SELECT kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl FROM items
     WHERE EXISTS (SELECT 1 FROM users publisher WHERE ${showcasePublisherCondition})
     ORDER BY savedAt DESC, kind, id
   `).bind(token, token, token).all<PublicShowcaseItem>();
@@ -113,19 +113,20 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
     const config = await env.DB.prepare(`SELECT ${configColumns} FROM showcase_config WHERE id = 1`).first<ConfigRow>();
     if (!config) return fail("Showcase configuration unavailable", 503);
     const { results: catalog } = await env.DB.prepare(`
-      WITH catalog(kind, id, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle, ownerId, visibility, editableBy) AS (
+      WITH catalog(kind, id, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle, ownerId, visibility, editableBy, sectionId, sectionName) AS (
         SELECT 'sketch', k.id, k.title, u.display_name, k.category,
-               '/api/sketches/' || k.id || '/thumbnail', COALESCE(k.saved_at, k.created_at), p.title, k.owner_id, k.visibility, k.editable_by
+               '/api/sketches/' || k.id || '/thumbnail', COALESCE(k.saved_at, k.created_at), p.title, k.owner_id, k.visibility, k.editable_by, u.section_id, s.name
         FROM sketches k
         JOIN users u ON u.id = k.owner_id
+        LEFT JOIN sections s ON s.id = u.section_id
         LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
         WHERE k.deleted_at IS NULL
         UNION ALL
         SELECT 'demo', d.id, d.title, u.display_name, d.category,
-               '/api/demos/' || d.id || '/thumbnail', d.updated_at, NULL, d.owner_id, d.visibility, d.editable_by
-        FROM demos d JOIN users u ON u.id = d.owner_id WHERE d.deleted_at IS NULL
+               '/api/demos/' || d.id || '/thumbnail', d.updated_at, NULL, d.owner_id, d.visibility, d.editable_by, u.section_id, s.name
+        FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id WHERE d.deleted_at IS NULL
       )
-      SELECT kind, id, title, ownerName, savedAt AS updatedAt, category, thumbnailUrl, sourceSketchTitle, visibility, editableBy,
+      SELECT kind, id, title, ownerName, savedAt AS updatedAt, sectionId, sectionName, category, thumbnailUrl, sourceSketchTitle, visibility, editableBy,
              ownerId = ? AS owned
       FROM catalog
       ORDER BY savedAt DESC, kind, id

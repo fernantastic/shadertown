@@ -1,7 +1,7 @@
 import type { editor as MonacoEditor } from "monaco-editor";
 import { loadPublicShowcase, loadPublicSketch } from "../online";
 import { sharePath, showcasePlaybackSlug } from "../publicLinks";
-import { showcaseDemoCompletionMessage, showcaseEntryKey, type PublicShowcaseGroup } from "../showcaseConfig";
+import { interleaveShowcaseItemsBySection, showcaseDemoCompletionMessage, showcaseEntryKey, shuffleShowcaseItems, type PublicShowcaseGroup } from "../showcaseConfig";
 import { GLSL_LANGUAGE_ID } from "./editor/glslLanguage";
 import { loadMonaco } from "./editor/loadMonaco";
 
@@ -15,15 +15,6 @@ interface StoredPlayback {
   momentRemaining: number;
   piecesShown: number;
   cursors: Record<string, ItemCursor>;
-}
-
-function shuffleQueue<T>(items: readonly T[]): T[] {
-  const shuffled = [...items];
-  for (let index = shuffled.length - 1; index > 0; index--) {
-    const swap = Math.floor(Math.random() * (index + 1));
-    [shuffled[index], shuffled[swap]] = [shuffled[swap], shuffled[index]];
-  }
-  return shuffled;
 }
 
 function groupKey(group: PublicShowcaseGroup): string {
@@ -99,7 +90,10 @@ export async function initShowcase(): Promise<void> {
   try {
     const showcase = await loadPublicShowcase(token);
     const { settings } = showcase;
-    const groups = shuffleQueue(showcase.groups.map(group => ({ ...group, items: shuffleQueue(group.items) })));
+    const groups = shuffleShowcaseItems(showcase.groups.map(group => ({
+      ...group,
+      items: group.moment ? interleaveShowcaseItemsBySection(group.items) : shuffleShowcaseItems(group.items),
+    })));
     if (!groups.length) {
       closeStart();
       status.textContent = "No showcase items yet.";

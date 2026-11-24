@@ -1892,6 +1892,27 @@ main {
     max-height: calc(100% - 2 * var(--page-padding));
 }
 
+#showcase-queue-preview {
+    width: min(64rem, calc(100% - 2 * var(--page-padding)));
+    height: calc(100% - 2 * var(--page-padding));
+    max-height: calc(100% - 2 * var(--page-padding));
+}
+
+#showcase-queue-preview[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.showcase-queue-preview-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+}
+
+.showcase-queue-preview-moment {
+    margin-top: var(--control-margin);
+}
+
 #showcase-editor[open],
 #showcase-editor .user-popup-content,
 #showcase-editor-form,

@@ -47,6 +47,8 @@ export interface ShowcaseCatalogItem {
   title: string;
   ownerName: string;
   updatedAt: string;
+  sectionId: string | null;
+  sectionName: string | null;
   owned: boolean;
   visibility: "private" | "class" | "professor";
   editableBy: "only_me" | "everyone";
@@ -72,6 +74,8 @@ export interface PublicShowcaseItem {
   shortId: string;
   title: string;
   ownerName: string;
+  sectionId: string | null;
+  sectionName: string | null;
   note: string;
   thumbnailUrl: string;
   aspect?: ShowcaseAspect;
@@ -97,4 +101,40 @@ export interface ShowcaseConfig {
 
 export function showcaseEntryKey(entry: ShowcaseQueueEntry): string {
   return `${entry.kind}:${entry.id}`;
+}
+
+export function shuffleShowcaseItems<T>(items: readonly T[]): T[] {
+  const shuffled = [...items];
+  for (let index = shuffled.length - 1; index > 0; index--) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swap]] = [shuffled[swap], shuffled[index]];
+  }
+  return shuffled;
+}
+
+export function interleaveShowcaseItemsBySection<T extends { sectionId: string | null; sectionName: string | null }>(items: readonly T[]): T[] {
+  const sections = new Map<string, { id: string | null; name: string; items: T[] }>();
+  for (const item of items) {
+    const key = item.sectionId ?? "";
+    let section = sections.get(key);
+    if (!section) {
+      section = { id: item.sectionId, name: item.sectionName ?? "", items: [] };
+      sections.set(key, section);
+    }
+    section.items.push(item);
+  }
+  const ordered = [...sections.values()]
+    .sort((a, b) => {
+      if (a.id === null) return b.id === null ? 0 : 1;
+      if (b.id === null) return -1;
+      return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+    })
+    .map(section => shuffleShowcaseItems(section.items));
+  const result: T[] = [];
+  for (let index = 0; ordered.some(section => index < section.length); index++) {
+    for (const section of ordered) {
+      if (index < section.length) result.push(section[index]);
+    }
+  }
+  return result;
 }

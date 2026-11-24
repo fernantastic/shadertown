@@ -1,6 +1,6 @@
 import editorHtml from "../page/showcase-editor.html?raw";
 import * as Online from "../online";
-import { showcaseEntryKey, showcaseQualityOptions, type ShowcaseAspect, type ShowcaseCatalogItem, type ShowcaseQueueEntry } from "../showcaseConfig";
+import { interleaveShowcaseItemsBySection, showcaseEntryKey, showcaseQualityOptions, shuffleShowcaseItems, type ShowcaseAspect, type ShowcaseCatalogItem, type ShowcaseQueueEntry } from "../showcaseConfig";
 import { randomUUID } from "../uuid";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
 import { createPublicLinkControls } from "./publicLinkControls";
@@ -23,6 +23,7 @@ export async function initShowcaseEditor(): Promise<void> {
   const template = document.createElement("template");
   template.innerHTML = editorHtml;
   const dialog = template.content.querySelector("dialog")!;
+  const previewDialog = template.content.querySelector<HTMLDialogElement>("#showcase-queue-preview")!;
   const form = dialog.querySelector<HTMLFormElement>("#showcase-editor-form")!;
   const fields = dialog.querySelector<HTMLFieldSetElement>("#showcase-editor-fields")!;
   const status = dialog.querySelector<HTMLElement>("#showcase-editor-status")!;
@@ -68,7 +69,9 @@ export async function initShowcaseEditor(): Promise<void> {
     }
   }, { once: true });
   closePopupOnBackdrop(dialog, () => void close());
-  document.body.append(dialog);
+  closePopupOnBackdrop(previewDialog);
+  previewDialog.querySelector<HTMLButtonElement>("#showcase-queue-preview-close")!.onclick = () => previewDialog.close();
+  document.body.append(dialog, previewDialog);
   dialog.showModal();
 
   try {
@@ -97,10 +100,65 @@ export async function initShowcaseEditor(): Promise<void> {
     const insert = dialog.querySelector<HTMLButtonElement>("#showcase-queue-insert")!;
     const body = dialog.querySelector<HTMLTableSectionElement>("#showcase-queue")!;
     const showAll = dialog.querySelector<HTMLInputElement>("#showcase-queue-show-all")!;
+    const previewButton = dialog.querySelector<HTMLButtonElement>("#showcase-preview-final-queue")!;
+    const previewList = previewDialog.querySelector<HTMLElement>("#showcase-queue-preview-list")!;
     const selection = new Set<string>();
     const renderedRows = new Map<string, { row: HTMLTableRowElement; toggle: HTMLInputElement }>();
     let selectionAnchor: string | undefined;
     const momentTitles = new Map<string, HTMLTableCellElement>();
+
+    function renderFinalQueuePreview() {
+      const groups: Array<{ title: string; moment: boolean; items: ShowcaseCatalogItem[] }> = [
+        { title: "No Moment", moment: false, items: [] },
+      ];
+      for (const entry of queue) {
+        if (entry.kind === "moment") {
+          groups.push({ title: momentById.get(entry.id)?.title.trim() || "Untitled Moment", moment: true, items: [] });
+        } else if (entry.skipped !== true) {
+          const item = catalog.get(showcaseEntryKey(entry));
+          if (item) groups.at(-1)!.items.push(item);
+        }
+      }
+      const finalGroups = shuffleShowcaseItems(groups.filter(group => group.items.length).map(group => ({
+        ...group,
+        items: group.moment ? interleaveShowcaseItemsBySection(group.items) : shuffleShowcaseItems(group.items),
+      })));
+      previewList.replaceChildren();
+      if (!finalGroups.length) {
+        const empty = document.createElement("p");
+        empty.textContent = "The queue has no visible items.";
+        previewList.append(empty);
+        return;
+      }
+      for (const group of finalGroups) {
+        const section = document.createElement("section");
+        section.className = "showcase-queue-preview-moment";
+        const heading = document.createElement("h3");
+        heading.textContent = group.title;
+        const scroll = document.createElement("div");
+        scroll.className = "export-table-scroll";
+        const table = document.createElement("table");
+        table.className = "export-table";
+        table.innerHTML = "<thead><tr><th scope=\"col\">Name</th><th scope=\"col\">User</th><th scope=\"col\">Type</th><th scope=\"col\">Section</th></tr></thead>";
+        const rows = document.createElement("tbody");
+        for (const item of group.items) {
+          const row = rows.insertRow();
+          row.insertCell().textContent = item.title;
+          row.insertCell().textContent = item.ownerName;
+          row.insertCell().textContent = item.kind === "demo" ? "Demo" : "Sketch";
+          row.insertCell().textContent = item.sectionName || "No section";
+        }
+        table.append(rows);
+        scroll.append(table);
+        section.append(heading, scroll);
+        previewList.append(section);
+      }
+    }
+
+    previewButton.onclick = () => {
+      renderFinalQueuePreview();
+      previewDialog.showModal();
+    };
 
     function updateMomentChoices() {
       const previous = momentSelect.value;
