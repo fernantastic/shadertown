@@ -2300,6 +2300,11 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       renderSlots();
       const message = status.textContent;
       if (message?.startsWith("Audio unavailable")) {
+        if (host.playbackFinished) {
+          console.error("Showcase demo skipped because audio was unavailable.", cause);
+          host.playbackFinished(null);
+          return;
+        }
         const failedGeneration = generation;
         void confirmPopup("Audio unavailable", message, "Skip failed tracks").then(skip => {
           if (generation !== failedGeneration) return;

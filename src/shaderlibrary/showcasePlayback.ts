@@ -302,6 +302,7 @@ export async function initShowcase(): Promise<void> {
       lastTick = performance.now();
       if (duration === null) {
         demoUnavailable = true;
+        finishItem(false);
         return;
       }
       if (minimumPieces() === 0) momentRemaining = Math.max(0, momentRemaining - duration * 1000);
