@@ -49,6 +49,7 @@ export interface ShowcaseCatalogItem {
   updatedAt: string;
   sectionId: string | null;
   sectionName: string | null;
+  playbackDuration: number | null;
   owned: boolean;
   visibility: "private" | "class" | "professor";
   editableBy: "only_me" | "everyone";

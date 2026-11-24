@@ -90,10 +90,10 @@ export async function initShowcase(): Promise<void> {
   try {
     const showcase = await loadPublicShowcase(token);
     const { settings } = showcase;
-    const groups = shuffleShowcaseItems(showcase.groups.map(group => ({
+    const groups = showcase.groups.map(group => ({
       ...group,
       items: group.moment ? interleaveShowcaseItemsBySection(group.items) : shuffleShowcaseItems(group.items),
-    })));
+    }));
     if (!groups.length) {
       closeStart();
       status.textContent = "No showcase items yet.";

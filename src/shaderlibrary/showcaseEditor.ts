@@ -108,21 +108,22 @@ export async function initShowcaseEditor(): Promise<void> {
     const momentTitles = new Map<string, HTMLTableCellElement>();
 
     function renderFinalQueuePreview() {
-      const groups: Array<{ title: string; moment: boolean; items: ShowcaseCatalogItem[] }> = [
-        { title: "No Moment", moment: false, items: [] },
+      const groups: Array<{ title: string; moment: boolean; minimumPieces: number; items: ShowcaseCatalogItem[] }> = [
+        { title: "No Moment", moment: false, minimumPieces: 0, items: [] },
       ];
       for (const entry of queue) {
         if (entry.kind === "moment") {
-          groups.push({ title: momentById.get(entry.id)?.title.trim() || "Untitled Moment", moment: true, items: [] });
+          const moment = momentById.get(entry.id);
+          groups.push({ title: moment?.title.trim() || "Untitled Moment", moment: true, minimumPieces: moment?.minimumPieces ?? 0, items: [] });
         } else if (entry.skipped !== true) {
           const item = catalog.get(showcaseEntryKey(entry));
           if (item) groups.at(-1)!.items.push(item);
         }
       }
-      const finalGroups = shuffleShowcaseItems(groups.filter(group => group.items.length).map(group => ({
+      const finalGroups = groups.filter(group => group.items.length).map(group => ({
         ...group,
         items: group.moment ? interleaveShowcaseItemsBySection(group.items) : shuffleShowcaseItems(group.items),
-      })));
+      }));
       previewList.replaceChildren();
       if (!finalGroups.length) {
         const empty = document.createElement("p");
@@ -130,19 +131,53 @@ export async function initShowcaseEditor(): Promise<void> {
         previewList.append(empty);
         return;
       }
+      const configuredItemDuration = itemDuration.valueAsNumber;
+      const configuredMomentDuration = momentDuration.valueAsNumber;
+      const sketchDuration = Number.isFinite(configuredItemDuration) && configuredItemDuration > 0
+        ? configuredItemDuration
+        : config.settings.itemDuration;
+      const momentSeconds = Number.isFinite(configuredMomentDuration) && configuredMomentDuration > 0
+        ? configuredMomentDuration
+        : config.settings.momentDuration;
       for (const group of finalGroups) {
         const section = document.createElement("section");
         section.className = "showcase-queue-preview-moment";
         const heading = document.createElement("h3");
         heading.textContent = group.title;
+        const playCount = document.createElement("p");
+        let plays = group.minimumPieces;
+        if (plays === 0) {
+          const durations = group.items.map(item => item.kind === "demo" && item.playbackDuration && item.playbackDuration > 0
+            ? item.playbackDuration
+            : sketchDuration);
+          const cycleDuration = durations.reduce((sum, duration) => sum + duration, 0);
+          const fullCycles = Math.floor(momentSeconds / cycleDuration);
+          plays = fullCycles * group.items.length;
+          let remaining = momentSeconds - fullCycles * cycleDuration;
+          for (const duration of durations) {
+            if (remaining <= 0.000001) break;
+            remaining -= duration;
+            plays++;
+          }
+        }
+        playCount.className = "showcase-queue-preview-count";
+        playCount.textContent = group.minimumPieces > 0
+          ? `At least ${plays} ${plays === 1 ? "piece" : "pieces"}`
+          : `${plays} ${plays === 1 ? "piece" : "pieces"} in a timed run`;
         const scroll = document.createElement("div");
         scroll.className = "export-table-scroll";
         const table = document.createElement("table");
         table.className = "export-table";
-        table.innerHTML = "<thead><tr><th scope=\"col\">Name</th><th scope=\"col\">User</th><th scope=\"col\">Type</th><th scope=\"col\">Section</th></tr></thead>";
+        table.innerHTML = "<thead><tr><th scope=\"col\">Loop</th><th scope=\"col\">Name</th><th scope=\"col\">User</th><th scope=\"col\">Type</th><th scope=\"col\">Section</th></tr></thead>";
         const rows = document.createElement("tbody");
-        for (const item of group.items) {
+        const visiblePlays = Math.min(plays, 2000);
+        for (let index = 0; index < visiblePlays; index++) {
+          const item = group.items[index % group.items.length];
+          const loop = Math.floor(index / group.items.length) + 1;
           const row = rows.insertRow();
+          row.className = "showcase-queue-preview-row";
+          row.dataset.loopColor = String((loop - 1) % 5 + 1);
+          row.insertCell().textContent = String(loop);
           row.insertCell().textContent = item.title;
           row.insertCell().textContent = item.ownerName;
           row.insertCell().textContent = item.kind === "demo" ? "Demo" : "Sketch";
@@ -150,7 +185,13 @@ export async function initShowcaseEditor(): Promise<void> {
         }
         table.append(rows);
         scroll.append(table);
-        section.append(heading, scroll);
+        section.append(heading, playCount, scroll);
+        if (plays > visiblePlays) {
+          const truncated = document.createElement("p");
+          truncated.className = "showcase-queue-preview-count";
+          truncated.textContent = `Showing the first ${visiblePlays.toLocaleString()} of ${plays.toLocaleString()} plays`;
+          section.append(truncated);
+        }
         previewList.append(section);
       }
     }

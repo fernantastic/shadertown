@@ -1972,6 +1972,31 @@
     background-color: color-mix(in srgb, var(--success-color) 22%, transparent);
 }
 
+.showcase-queue-preview-row[data-loop-color="1"] {
+    background-color: color-mix(in srgb, var(--point-color-0) 16%, transparent);
+}
+
+.showcase-queue-preview-row[data-loop-color="2"] {
+    background-color: color-mix(in srgb, var(--point-color-1) 16%, transparent);
+}
+
+.showcase-queue-preview-row[data-loop-color="3"] {
+    background-color: color-mix(in srgb, var(--point-color-2) 16%, transparent);
+}
+
+.showcase-queue-preview-row[data-loop-color="4"] {
+    background-color: color-mix(in srgb, var(--point-color-3) 16%, transparent);
+}
+
+.showcase-queue-preview-row[data-loop-color="5"] {
+    background-color: color-mix(in srgb, var(--point-color-4) 16%, transparent);
+}
+
+.showcase-queue-preview-count {
+    color: var(--muted-color);
+    font-size: var(--font-size-small);
+}
+
 .showcase-editor-moment + .showcase-editor-moment {
     border-top: 1px solid var(--border-color);
 }
