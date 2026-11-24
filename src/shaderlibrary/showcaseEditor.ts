@@ -170,7 +170,8 @@ export async function initShowcaseEditor(): Promise<void> {
         table.className = "export-table";
         table.innerHTML = "<thead><tr><th scope=\"col\">Loop</th><th scope=\"col\">Name</th><th scope=\"col\">User</th><th scope=\"col\">Type</th><th scope=\"col\">Section</th></tr></thead>";
         const rows = document.createElement("tbody");
-        const visiblePlays = Math.min(plays, 2000);
+        const queuePlays = group.minimumPieces > 0 ? Math.max(plays, group.items.length) : plays;
+        const visiblePlays = Math.min(queuePlays, 2000);
         for (let index = 0; index < visiblePlays; index++) {
           const item = group.items[index % group.items.length];
           const loop = Math.floor(index / group.items.length) + 1;
@@ -186,10 +187,10 @@ export async function initShowcaseEditor(): Promise<void> {
         table.append(rows);
         scroll.append(table);
         section.append(heading, playCount, scroll);
-        if (plays > visiblePlays) {
+        if (queuePlays > visiblePlays) {
           const truncated = document.createElement("p");
           truncated.className = "showcase-queue-preview-count";
-          truncated.textContent = `Showing the first ${visiblePlays.toLocaleString()} of ${plays.toLocaleString()} plays`;
+          truncated.textContent = `Showing the first ${visiblePlays.toLocaleString()} of ${queuePlays.toLocaleString()} queued plays`;
           section.append(truncated);
         }
         previewList.append(section);
