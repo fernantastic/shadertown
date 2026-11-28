@@ -152,9 +152,15 @@ export async function initShowcase(): Promise<void> {
     const timelinePosition = (index: number, offset: number) => `${100 * (index + offset) / groups.length}%`;
     const itemOffset = (group: PublicShowcaseGroup, index: number) => (index + 1) / (group.items.length + 1);
     const addMarker = (className: string, index: number, offset: number) => {
-      const dot = document.createElement("span");
+      const dot = document.createElement(className === "showcase-progress-moment" ? "button" : "span");
       dot.className = className;
       dot.style.left = timelinePosition(index, offset);
+      if (dot instanceof HTMLButtonElement) {
+        const title = groups[index].moment?.title ?? "Class Showcase";
+        dot.type = "button";
+        dot.setAttribute("aria-label", `Go to ${title}`);
+        dot.title = title;
+      }
       timelineMarkers.append(dot);
       return dot;
     };
@@ -344,6 +350,20 @@ export async function initShowcase(): Promise<void> {
       lastTick = performance.now();
       showCurrent();
       persist();
+    }
+
+    for (const [index, marker] of momentMarkers.entries()) {
+      marker?.addEventListener("click", () => {
+        groupIndex = index;
+        momentRemaining = momentDuration;
+        piecesShown = 0;
+        cursors[groupIndex].remaining = itemDuration;
+        waitingForDemo = null;
+        demoUnavailable = false;
+        lastTick = performance.now();
+        showCurrent(true);
+        persist();
+      });
     }
 
     previous.disabled = next.disabled = groups.length === 1 && groups[0].items.length === 1;
