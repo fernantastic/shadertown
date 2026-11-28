@@ -99,6 +99,7 @@ interface DemoHost {
   thumbnail(): Promise<Blob | null>;
   flushUniforms(): void;
   visuals(settings: Online.DemoRecord["render"]): void;
+  playbackReady?(): void;
   playbackFinished?(duration: number | null): void;
 }
 
@@ -107,6 +108,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   const publicToken = id === null || offline ? null : params.get("public");
   const revisionId = params.get("revision");
   const kiosk = Boolean(offline) || params.has("kiosk");
+  const showcaseExport = window.parent !== window ? params.get("showcaseExport") : null;
   const player = kiosk || params.has("viewer") || document.body.classList.contains("demo-viewer");
   const loadSketch = (sketchId: string) => offline ? offline.loadSketch(sketchId)
     : publicToken ? Online.loadDemoSketch(publicToken, sketchId) : Online.loadSketch(sketchId);
@@ -2253,6 +2255,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
         playing = true;
         updatePlay(true);
         status.textContent = "Buffered";
+        host.playbackReady?.();
         let previous = performance.now();
         let prefetchIndex = -1;
         const tick = (now: number) => {
@@ -3078,7 +3081,8 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     await new Promise<void>(resolve => setTimeout(resolve, 250));
   }
   try {
-    await seek(currentTime);
+    if (showcaseExport) await ensureBuffered();
+    else await seek(currentTime);
   } finally {
     loading = false;
     syncDirty();
@@ -3094,11 +3098,11 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   lastSelectionHistory = JSON.stringify(readSelection());
   selectionHistoryReady = true;
   sourcesReady = true;
-  if (kiosk) {
+  if (kiosk && !showcaseExport) {
     if (demo.items.length) await togglePlaying();
     else host.playbackFinished?.(null);
   }
-  if (window.parent !== window && new URLSearchParams(location.search).has("showcaseExport")) {
+  if (showcaseExport) {
     const parentOrigin = location.origin;
     const onExport = async (event: MessageEvent) => {
       if (event.source !== window.parent || event.origin !== parentOrigin || event.data?.type !== "showcase-export-video") return;
@@ -3111,7 +3115,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       }
     };
     window.addEventListener("message", onExport);
-    window.parent.postMessage({ type: "showcase-export-ready", demoId: demo.id, length: totalDuration() }, parentOrigin);
+    window.parent.postMessage({ type: "showcase-export-ready", run: showcaseExport, demoId: demo.id, length: totalDuration() }, parentOrigin);
   }
   if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }

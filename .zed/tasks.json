@@ -25,6 +25,12 @@
     "use_new_terminal": true,
   },
   {
+    "label": "Showcase: Upload Videos to R2",
+    "command": "pnpm run upload:showcase-videos --prompt",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "use_new_terminal": true,
+  },
+  {
     "label": "Database: Migrate Local D1",
     "command": "pnpm run db:migrate:local",
     "use_new_terminal": true,

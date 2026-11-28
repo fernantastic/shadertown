@@ -3521,3 +3521,11 @@ body.demo-editor #dev-panel .demo-keyframe-reminder:not(:popover-open) {
     height: var(--slider-thumb-width);
     border-radius: 50%;
 }
+.showcase-export-frame {
+    opacity: 0;
+}
+
+#showcase-stage:has(.showcase-video) #showcase-status {
+    background: var(--panel-color);
+    pointer-events: none;
+}

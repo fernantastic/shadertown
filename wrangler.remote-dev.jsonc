@@ -22,6 +22,11 @@
       "binding": "TEXTURES",
       "bucket_name": "shaderlibrary-assets",
       "remote": true
+    },
+    {
+      "binding": "VIDEO_EXPORTS",
+      "bucket_name": "restofus-exports",
+      "remote": true
     }
   ],
   "durable_objects": {

@@ -8,6 +8,7 @@
   <div class="user-popup-content">
     <div class="showcase-editor-toolbar">
       <div id="showcase-editor-link" class="code-sketch-public-link"></div>
+      <button id="showcase-editor-preview" type="button" disabled>Preview Showcase</button>
       <button id="showcase-editor-save" class="button-accent" type="submit" form="showcase-editor-form" disabled>SAVE SHOWCASE</button>
       <button id="showcase-export-all-demo-videos" type="button">EXPORT ALL DEMO VIDEOS</button>
     </div>
@@ -26,6 +27,7 @@
             <div class="showcase-editor-moment">
               <label>Duration per sketch or demo (seconds)<input name="itemDuration" type="number" min="1" max="86400" step="any" required></label>
               <label>Duration per Moment (seconds)<input name="momentDuration" type="number" min="1" max="86400" step="any" required></label>
+              <label><input name="playDemoVideo" type="checkbox"> Play demo video if present</label>
             </div>
           </div>
         </section>
@@ -33,6 +35,7 @@
           <div class="revision-header">
             <h3 id="showcase-queue-title">Queue</h3>
             <div>
+              <button id="showcase-check-videos" type="button">Check for videos</button>
               <button id="showcase-preview-final-queue" type="button">Preview Final Queue</button>
               <button id="showcase-add-sketch" type="button">Add Sketch</button>
               <button id="showcase-add-new" type="button">Add new from showcase</button>
@@ -55,6 +58,8 @@
                   <th scope="col">Category</th>
                   <th scope="col">Aspect Ratio</th>
                   <th scope="col">Quality</th>
+                  <th scope="col">Video</th>
+                  <th scope="col" aria-label="Export all videos"></th>
                 </tr>
               </thead>
               <tbody id="showcase-queue"></tbody>
@@ -68,11 +73,13 @@
 </dialog>
 <dialog id="showcase-export-all-dialog" class="popup sketch-settings-popup" aria-labelledby="showcase-export-all-title">
   <h2 id="showcase-export-all-title">Export All Demo Videos</h2>
-  <p>Choose a folder, then each queued demo will export at 1080p in MP4 and WebM at 40 Mbps and 10 Mbps. Files are saved as each export finishes.</p>
+  <p>Each queued demo exports as 1080p MP4 and WebM at 40 and 10 Mbps, plus a 720p MP4 at 5 Mbps.</p>
   <progress id="showcase-export-all-progress" max="1" value="0"></progress>
   <output id="showcase-export-all-status" role="status"></output>
   <div class="popup-settings-actions">
     <button id="showcase-export-all-start" type="button">Export All</button>
+    <button id="showcase-export-all-upload" type="button">Export All to R2</button>
+    <button id="showcase-export-all-cancel" type="button" hidden>Cancel Export</button>
     <button id="showcase-export-all-close" type="button">Close</button>
   </div>
 </dialog>

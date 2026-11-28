@@ -962,6 +962,7 @@ export class DemoTimeline {
   }
 
   render(): void {
+    if (!this.scroll.clientWidth) return;
     this.syncPanCursor();
     const items = this.options.items();
     const primary = this.options.selectedKeyframe();
@@ -1017,7 +1018,7 @@ export class DemoTimeline {
       if (focused) label.querySelector("button")?.focus();
     }
     const masterFadeHeight = parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-master-fade-height"));
-    const rowHeight = parseFloat(getComputedStyle(this.fadeLabel).height);
+    const rowHeight = this.fadeLabel.getBoundingClientRect().height;
     const clipTop = masterFadeHeight + Math.ceil(parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-clip-fade-handle-radius")) + parseFloat(getComputedStyle(this.container).getPropertyValue("--demo-drop-outline-width")));
     const height = Math.max(clipTop, masterFadeHeight + this.heading.getBoundingClientRect().height);
     const clipBottom = height;

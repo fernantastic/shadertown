@@ -133,6 +133,12 @@ export async function initShowcase(): Promise<void> {
     let waitingForDemo: string | null = null;
     let demoUnavailable = false;
     let isPlaying = true;
+    let activeVideo: {
+      element: HTMLVideoElement;
+      dispose: () => void;
+      play: () => void;
+      checkBuffer: (now: number) => void;
+    } | null = null;
     const minimumPieces = () => groups[groupIndex].moment?.minimumPieces ?? 0;
     const previous = document.querySelector<HTMLButtonElement>("#showcase-previous")!;
     const next = document.querySelector<HTMLButtonElement>("#showcase-next")!;
@@ -243,6 +249,80 @@ export async function initShowcase(): Promise<void> {
       position.style.left = timelinePosition(groupIndex, itemOffset(group, cursor.index + itemProgress));
     }
 
+    function clearVideo() {
+      const video = activeVideo;
+      activeVideo = null;
+      video?.dispose();
+      status.textContent = "";
+    }
+
+    function revealPlayer(run: string) {
+      thumbnail.classList.add("loaded");
+      window.setTimeout(() => {
+        if (run === String(itemRun)) thumbnail.hidden = true;
+      }, 500);
+    }
+
+    function showVideo(slug: string, title: string, run: string, fallback: () => void) {
+      const element = document.createElement("video");
+      const listeners = new AbortController();
+      const { signal } = listeners;
+      element.className = "showcase-video";
+      element.preload = "auto";
+      element.playsInline = true;
+      element.setAttribute("aria-label", title);
+      let lastProgress = performance.now();
+      let playbackTime = 0;
+      const unavailable = () => {
+        if (signal.aborted) return;
+        clearVideo();
+        fallback();
+      };
+      activeVideo = {
+        element,
+        dispose() {
+          listeners.abort();
+          element.pause();
+          element.removeAttribute("src");
+          element.load();
+          element.remove();
+        },
+        play() {
+          lastProgress = performance.now();
+          if (element.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) status.textContent = "Buffering video…";
+          void element.play().catch((cause: unknown) => {
+            if (cause instanceof DOMException && cause.name === "AbortError") return;
+            if (isPlaying) unavailable();
+          });
+        },
+        checkBuffer(now) {
+          if (now - lastProgress >= 30_000) unavailable();
+        },
+      };
+      element.addEventListener("loadeddata", () => revealPlayer(run), { signal, once: true });
+      element.addEventListener("playing", () => { status.textContent = ""; }, { signal });
+      element.addEventListener("waiting", () => {
+        if (isPlaying) status.textContent = "Buffering video…";
+      }, { signal });
+      element.addEventListener("timeupdate", () => {
+        if (element.currentTime > playbackTime) {
+          playbackTime = element.currentTime;
+          lastProgress = performance.now();
+        }
+      }, { signal });
+      element.addEventListener("error", unavailable, { signal });
+      element.addEventListener("ended", () => {
+        if (Number.isFinite(element.duration) && element.duration > 0) completeDemo(element.duration);
+        else unavailable();
+      }, { signal });
+      player.hidden = true;
+      player.removeAttribute("src");
+      playerWrap.insertBefore(element, thumbnail);
+      status.textContent = isPlaying ? "Buffering video…" : "";
+      element.src = `/api/public-showcase/video/${encodeURIComponent(slug)}`;
+      if (isPlaying) activeVideo.play();
+    }
+
     function showCurrent(restartItem = false) {
       const group = groups[groupIndex];
       const item = group.items[cursors[groupIndex].index];
@@ -254,6 +334,7 @@ export async function initShowcase(): Promise<void> {
       itemNote.textContent = item.note;
       for (const [index, marker] of momentMarkers.entries()) marker?.classList.toggle("current", index === groupIndex);
       if (restartItem || activeItem !== key) {
+        clearVideo();
         const slug = showcasePlaybackSlug(token, item.shortId);
         if (activeItem !== key) void showCode(item.kind === "sketch" ? slug : null);
         activeItem = key;
@@ -271,7 +352,15 @@ export async function initShowcase(): Promise<void> {
         thumbnail.classList.remove("loaded");
         thumbnail.hidden = !item.thumbnailUrl;
         playerWrap.hidden = false;
-        player.src = url.href;
+        const showRealtime = () => {
+          player.hidden = false;
+          player.src = url.href;
+        };
+        if (item.kind === "demo" && settings.playDemoVideo && item.hasVideo) {
+          showVideo(slug, item.title, readyRun, showRealtime);
+        } else {
+          showRealtime();
+        }
       }
       showTimers();
     }
@@ -293,17 +382,7 @@ export async function initShowcase(): Promise<void> {
       persist();
     }
 
-    window.addEventListener("message", event => {
-      if (event.origin === location.origin && event.source === player.contentWindow
-        && event.data?.type === "showcase-player-ready" && event.data.run === String(itemRun)) {
-        thumbnail.classList.add("loaded");
-        window.setTimeout(() => { thumbnail.hidden = true; }, 500);
-        return;
-      }
-      if (event.origin !== location.origin || event.source !== player.contentWindow || waitingForDemo === null
-        || event.data?.type !== showcaseDemoCompletionMessage || event.data.run !== waitingForDemo) return;
-      const duration: unknown = event.data.duration;
-      if (duration !== null && (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0)) return;
+    function completeDemo(duration: number | null) {
       waitingForDemo = null;
       lastTick = performance.now();
       if (duration === null) {
@@ -313,6 +392,18 @@ export async function initShowcase(): Promise<void> {
       }
       if (minimumPieces() === 0) momentRemaining = Math.max(0, momentRemaining - duration * 1000);
       finishItem(true);
+    }
+
+    window.addEventListener("message", event => {
+      if (activeVideo || event.origin !== location.origin || event.source !== player.contentWindow) return;
+      if (event.data?.type === "showcase-player-ready" && event.data.run === String(itemRun)) {
+        revealPlayer(event.data.run);
+        return;
+      }
+      if (waitingForDemo === null || event.data?.type !== showcaseDemoCompletionMessage || event.data.run !== waitingForDemo) return;
+      const duration: unknown = event.data.duration;
+      if (duration !== null && (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0)) return;
+      completeDemo(duration);
     });
 
     function tick() {
@@ -320,6 +411,7 @@ export async function initShowcase(): Promise<void> {
       const elapsed = now - lastTick;
       lastTick = now;
       if (!isPlaying) return;
+      activeVideo?.checkBuffer(now);
       if (waitingForDemo !== null) return;
       const timed = minimumPieces() === 0;
       const cursor = cursors[groupIndex];
@@ -379,6 +471,13 @@ export async function initShowcase(): Promise<void> {
       playPause.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
       playPause.title = isPlaying ? "Pause" : "Play";
       lastTick = performance.now();
+      if (activeVideo) {
+        if (isPlaying) activeVideo.play();
+        else {
+          activeVideo.element.pause();
+          status.textContent = "";
+        }
+      }
     };
     document.getElementById("showcase-timers")!.hidden = false;
     progress.hidden = false;

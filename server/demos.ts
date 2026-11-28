@@ -75,7 +75,7 @@ export async function demoThumbnail(env: Env, id: string): Promise<Response> {
 }
 
 export async function handlePublicDemo(request: Request, env: Env, parts: string[], resources: {
-  sketch(id: string, thumbnailUrl: string): Promise<Response>;
+  sketch(id: string, thumbnailUrl: string, lastCompiled: boolean, before?: string): Promise<Response>;
   thumbnail(id: string): Promise<Response>;
 }): Promise<Response> {
   const fail = () => Response.json({ error: "Demo not found" }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
@@ -107,7 +107,10 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   } else if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) {
     return fail();
   }
-  if (parts.length === 3) return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`);
+  if (parts.length === 3) {
+    const params = new URL(request.url).searchParams;
+    return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`, params.has("lastCompiled"), params.get("revision") ?? undefined);
+  }
   if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();
 }

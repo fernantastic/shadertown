@@ -192,6 +192,10 @@ export async function loadShowcaseConfig(): Promise<ShowcaseConfig & { catalog: 
   return responseJson(await fetch("/api/admin/showcase/config"));
 }
 
+export async function checkShowcaseVideo(shortId: string): Promise<{ status: "ready" | "missing" | "invalid" }> {
+  return responseJson(await fetch(`/api/admin/showcase/video-check?demo=${encodeURIComponent(shortId)}`));
+}
+
 export async function saveShowcaseConfig(config: ShowcaseConfig): Promise<{ version: number }> {
   return responseJson(await fetch("/api/admin/showcase/config", {
     method: "PUT",
@@ -501,6 +505,14 @@ export async function loadDemo(id: string, token?: string | null, revisionId?: s
 
 export async function loadDemoSketch(token: string, id: string): Promise<SketchPackage> {
   return (await responseJson<{ sketch: SketchPackage }>(await fetch(`/api/public-demos/${encodeURIComponent(token)}/sketches/${encodeURIComponent(id)}`))).sketch;
+}
+
+export async function loadLastCompiledDemoSketch(id: string, token: string | null, signal: AbortSignal, before?: string): Promise<SketchPackage> {
+  const sketchId = encodeURIComponent(id);
+  const path = token ? `/api/public-demos/${encodeURIComponent(token)}/sketches/${sketchId}` : `/api/sketches/${sketchId}`;
+  const params = new URLSearchParams({ lastCompiled: "1" });
+  if (before) params.set("revision", before);
+  return (await responseJson<{ sketch: SketchPackage }>(await fetch(`${path}?${params}`, { signal }))).sketch;
 }
 
 export async function createDemo(input: Partial<import("./shaderlibrary/demoEditing").DemoDraft> = {}): Promise<DemoRecord> {

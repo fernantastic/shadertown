@@ -3169,7 +3169,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     codePanel?.setCompileError(null);
     pointProbe?.prepare();
     const showcaseReadyRun = new URLSearchParams(location.search).get("showcaseReadyRun");
-    if (showcaseReadyRun && window.parent !== window) {
+    if (showcaseReadyRun && window.parent !== window && !editingDemo) {
       window.parent.postMessage({ type: "showcase-player-ready", run: showcaseReadyRun }, location.origin);
     }
   };
@@ -3909,10 +3909,14 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
       shaderCanvas.resize();
     };
     const showcaseRun = showcaseFrame ? initialParams.get("showcaseRun") : null;
+    const showcaseReadyRun = showcaseFrame ? initialParams.get("showcaseReadyRun") : null;
     const playbackFinished = showcaseRun ? (duration: number | null) => {
       window.parent.postMessage({ type: showcaseDemoCompletionMessage, run: showcaseRun, duration }, location.origin);
     } : undefined;
     await initDemo(demoMatch ? decodeURIComponent(demoMatch[1]) : null, {
+      playbackReady: showcaseReadyRun ? () => {
+        window.parent.postMessage({ type: "showcase-player-ready", run: showcaseReadyRun }, location.origin);
+      } : undefined,
       playbackFinished,
       draftsEnabled: demoDraftsEnabled,
       playback: controls => { demoPlayback = controls; },
@@ -3981,54 +3985,77 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             for (let index = 0; index < sources.length; index++) {
               signal.throwIfAborted();
               let source = packageForDemo(sources[index], demo);
-              if (new URLSearchParams(location.search).has("showcaseExport") && source.id !== `demo-black-${demo.id}`) {
-                try {
-                  const revisions = await Online.listRevisions(source.id);
-                  const currentRevision = revisions.find(revision => revision.id === source.revisionId);
-                  if (currentRevision && !currentRevision.compiled) {
-                    const lastWorking = revisions.find(revision => revision.compiled);
-                    if (lastWorking) source = packageForDemo(await Online.loadSketch(source.id, lastWorking.id), demo);
-                  }
-                } catch {}
-              }
               const key = demoSketchKey(source, demo.items[index]);
               let entryIndex = byId.get(key);
               if (entryIndex === undefined) {
-                progress(index + 0.05, sources.length);
-                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-                cancelAnimationFrame(rafId);
-                setPreview(null);
-                if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
-                shaderCanvas = freshCanvas();
-                if (ctx.demoSource) {
-                  shaderCanvas.onTextureLoadError = (name, url) => {
-                    demoPlayback?.reportError(`${source.title}: Unable to load texture ${name} (${url})`);
+                let fallbackRevision: string | undefined;
+                for (;;) {
+                  progress(index + 0.05, sources.length);
+                  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+                  signal.throwIfAborted();
+                  cancelAnimationFrame(rafId);
+                  setPreview(null);
+                  if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
+                  const canvas = freshCanvas();
+                  shaderCanvas = canvas;
+                  let compileError: string | undefined;
+                  canvas.onRecompileSuccess = () => {
+                    compileError = undefined;
+                    callbacks.success?.();
                   };
+                  canvas.onRecompileError = message => {
+                    compileError = message;
+                    callbacks.error?.(message);
+                  };
+                  if (ctx.demoSource) {
+                    canvas.onTextureLoadError = (name, url) => {
+                      demoPlayback?.reportError(`${source.title}: Unable to load texture ${name} (${url})`);
+                    };
+                  }
+                  canvas.demoAudioOverrides = structuredClone(demo.items[index]?.audioOverrides);
+                  active = -1;
+                  activeSlot = -1;
+                  activeExperiment = null;
+                  activeExperimentId = null;
+                  const session = new SketchRenderSession(canvas);
+                  try {
+                    await launch(onlineDefinition(source), false, true);
+                    progress(index + 0.25, sources.length);
+                    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+                    cancelAnimationFrame(rafId);
+                    if (compileError) throw new Error(compileError);
+                    if (!activeExperiment || !runtimeSketch) throw new Error(`Could not prepare ${source.title}`);
+                    const experiment = activeExperiment as Experiment;
+                    for (const timeline of experiment.snapshotTimelines) { timeline.stopPlay(); timeline.editorApplyOverride = false; }
+                    experiment.applyTweaks(0);
+                    const uniforms = new DemoUniforms(experiment.tweakGroup!, experiment.uniformParser!);
+                    const entry = { key, uniforms, canvas, session, experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
+                    await session.prepare(signal, fraction => progress(index + 0.25 + 0.7 * fraction, sources.length));
+                    canvas.time = 0;
+                    experiment.applyTweaks(0);
+                    session.renderAt(canvas.time);
+                    if (compileError) throw new Error(compileError);
+                    canvas.webglContext.finish();
+                    canvas.geoPass?.resetFeedback();
+                    canvas.onRecompileSuccess = callbacks.success;
+                    canvas.onRecompileError = callbacks.error;
+                    entries.push(entry);
+                    entryIndex = entries.length - 1;
+                    byId.set(key, entryIndex);
+                    break;
+                  } catch (cause) {
+                    cancelAnimationFrame(rafId);
+                    teardownActiveExperiment();
+                    discardRuntimeSketch();
+                    if (!compileError || ctx.demoSource || !source.revisionId) throw cause;
+                    signal.throwIfAborted();
+                    const fallback = await Online.loadLastCompiledDemoSketch(source.id, initialParams.get("public"), signal, fallbackRevision).catch(() => null);
+                    signal.throwIfAborted();
+                    if (!fallback || fallback.revisionId === source.revisionId) throw cause;
+                    source = packageForDemo(fallback, demo);
+                    fallbackRevision = fallback.revisionId;
+                  }
                 }
-                shaderCanvas.demoAudioOverrides = structuredClone(demo.items[index]?.audioOverrides);
-                active = -1;
-                activeSlot = -1;
-                activeExperiment = null;
-                activeExperimentId = null;
-                await launch(onlineDefinition(source), false, true);
-                progress(index + 0.25, sources.length);
-                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-                cancelAnimationFrame(rafId);
-                if (!activeExperiment || !runtimeSketch) throw new Error(`Could not prepare ${source.title}`);
-                for (const timeline of (activeExperiment as Experiment).snapshotTimelines) { timeline.stopPlay(); timeline.editorApplyOverride = false; }
-                (activeExperiment as Experiment).applyTweaks(0);
-                const uniforms = new DemoUniforms((activeExperiment as Experiment).tweakGroup!, (activeExperiment as Experiment).uniformParser!);
-                const entry = { key, uniforms, canvas: shaderCanvas, session: new SketchRenderSession(shaderCanvas), experiment: activeExperiment as Experiment, runtime: runtimeSketch as RuntimeSketch, state: Object.assign(new Tweaking({ bindUnloadHandler: false }), tweaks), source };
-                entries.push(entry);
-                entryIndex = entries.length - 1;
-                byId.set(key, entryIndex);
-                entry.experiment.applyTweaks(0);
-                await entry.session.prepare(signal, fraction => progress(index + 0.25 + 0.7 * fraction, sources.length));
-                entry.canvas.time = 0;
-                entry.experiment.applyTweaks(0);
-                entry.session.renderAt(entry.canvas.time);
-                entry.canvas.webglContext.finish();
-                entry.canvas.geoPass?.resetFeedback();
               }
               nextIndices.push(entryIndex);
               progress(index + 1, sources.length);
@@ -4064,6 +4091,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             if (added) rafId = 0;
           } catch (cause) {
             cancelAnimationFrame(rafId);
+            if (!entries.some(entry => entry.canvas === shaderCanvas)) shaderCanvas.dispose();
             for (const entry of entries.splice(initialCount)) {
               byId.delete(entry.key);
               entry.experiment.destroy();
@@ -4338,6 +4366,10 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
       status.setAttribute("role", "alert");
       status.textContent = cause instanceof Error ? cause.message : String(cause);
       document.getElementById("app-content")!.append(status);
+      const exportRun = initialParams.get("showcaseExport");
+      if (exportRun && window.parent !== window) {
+        window.parent.postMessage({ type: "showcase-export-load-error", run: exportRun, message: status.textContent }, location.origin);
+      }
     });
   } else if (window.location.pathname === "/new-shader") {
     void openTransientFromLocation(false).catch(() => openLibrary("my"));

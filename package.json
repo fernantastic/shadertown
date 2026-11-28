@@ -22,6 +22,7 @@
     "test:downsampling": "node --experimental-strip-types --test scripts/downsampling.test.mjs",
     "test:texture-library": "node --experimental-strip-types --test scripts/texture-library.test.mjs",
     "preview": "vite preview",
+    "upload:showcase-videos": "node scripts/upload-showcase-videos.mjs",
     "test:export": "node scripts/verify-export.mjs",
     "test:export-roundtrip": "node scripts/export-roundtrip.mjs",
     "test:gif-timing": "node scripts/verify-gif-timing.mjs",

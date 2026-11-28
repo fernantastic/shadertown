@@ -528,7 +528,8 @@ body.export-viewer.kiosk-idle #viewer-panel.collapsed:not(:hover, :has(:focus-vi
     background: var(--accent-border);
 }
 
-#code-actions .code-icon-button {
+#code-actions .code-icon-button,
+.showcase-queue-export {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1887,7 +1888,8 @@ main {
 }
 
 #showcase-editor {
-    width: min(64rem, calc(100% - 2 * var(--page-padding)));
+    width: calc(100% - 2 * var(--page-padding));
+    max-width: calc(100% - 2 * var(--page-padding));
     height: calc(100% - 2 * var(--page-padding));
     max-height: calc(100% - 2 * var(--page-padding));
 }
@@ -2010,8 +2012,32 @@ main {
     margin-block: var(--page-padding);
 }
 
-#export-progress {
+#export-progress,
+#showcase-export-all-progress {
     width: 100%;
+}
+
+.showcase-export-frame {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.showcase-video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+#showcase-stage:has(.showcase-video) {
+    position: relative;
+}
+
+#showcase-stage:has(.showcase-video) #showcase-status {
+    position: absolute;
+    inset-block-end: var(--control-padding);
 }
 
 .export-table-scroll {

@@ -73,6 +73,12 @@ npx --yes pnpm@11.21.0 db:migrate:local     # Apply local database migrations
 npx --yes pnpm@11.21.0 reset:local-password # Reset a local password
 ~~~
 
+## Upload showcase videos
+
+In Zed, run **Showcase: Upload Videos to R2** from the task picker and enter the path to your export folder. You can also run `pnpm upload:showcase-videos ~/Desktop/showcase` from the repository root.
+
+The upload requires rclone on your PATH and an `r2` remote with access to `restofus-exports`. It copies top-level MP4 and WebM files to `restofus-exports/showcase/` and skips filenames already in R2.
+
 ## Repository structure
 
 ~~~text

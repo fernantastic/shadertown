@@ -45,6 +45,7 @@ export interface ShowcaseCatalogItem {
   kind: ShareKind;
   id: string;
   shortId?: string;
+  hasVideo?: boolean;
   title: string;
   ownerName: string;
   updatedAt: string;
@@ -62,9 +63,10 @@ export interface ShowcaseCatalogItem {
 export interface ShowcaseSettings {
   itemDuration: number;
   momentDuration: number;
+  playDemoVideo: boolean;
 }
 
-export const defaultShowcaseSettings: ShowcaseSettings = { itemDuration: 10, momentDuration: 30 };
+export const defaultShowcaseSettings: ShowcaseSettings = { itemDuration: 10, momentDuration: 30, playDemoVideo: false };
 
 export function validShowcaseDuration(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 86400;
@@ -74,6 +76,7 @@ export interface PublicShowcaseItem {
   kind: ShareKind;
   id: string;
   shortId: string;
+  hasVideo?: boolean;
   title: string;
   ownerName: string;
   sectionId: string | null;

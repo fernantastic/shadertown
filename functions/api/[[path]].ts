@@ -1,5 +1,5 @@
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
-import { handleShowcaseConfig, loadPublicShowcase, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
+import { checkShowcaseVideo, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
 import { proxyAudioSource } from "../../server/audioSource";
 import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
@@ -11,6 +11,7 @@ export interface Env {
   DB: D1Database;
   ROOMS: DurableObjectNamespace;
   TEXTURES: R2Bucket;
+  VIDEO_EXPORTS?: R2Bucket;
 }
 
 export interface AppUser {
@@ -978,6 +979,51 @@ async function handleLogout(request: Request, env: Env): Promise<Response> {
 }
 
 const classShowcaseCondition = "k.visibility = 'class' AND k.editable_by != 'everyone'";
+async function uploadVideoExport(request: Request, env: Env, user: AppUser, url: URL): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  if (!env.VIDEO_EXPORTS) return error("Video export storage is unavailable", 503);
+  if (request.method === "GET") return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  const filename = url.searchParams.get("filename") ?? "";
+  const batch = url.searchParams.get("batch") ?? "";
+  const format = /\.(mp4|webm)$/.exec(filename)?.[1];
+  if (!format || !/^[a-zA-Z0-9_-]+\.[a-z0-9]+$/.test(filename) || filename.length > 200
+    || !/^[a-f0-9-]{36}$/.test(batch)) return error("Invalid video export key");
+
+  const key = `showcase/${user.id}/${batch}/${filename}`;
+  const uploadId = url.searchParams.get("uploadId");
+  if (!uploadId && request.method === "POST") {
+    const upload = await env.VIDEO_EXPORTS.createMultipartUpload(key, {
+      httpMetadata: { contentType: `video/${format}` },
+    });
+    return json({ uploadId: upload.uploadId }, 201);
+  }
+  if (!uploadId) return error("Missing upload ID");
+  const upload = env.VIDEO_EXPORTS.resumeMultipartUpload(key, uploadId);
+  if (request.method === "DELETE") {
+    await upload.abort();
+    return new Response(null, { status: 204 });
+  }
+  if (request.method === "PUT") {
+    const partNumber = Number(url.searchParams.get("part"));
+    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) return error("Invalid part number");
+    const length = Number(request.headers.get("content-length"));
+    if (!request.body || !Number.isInteger(length) || length < 1 || length > 8 * 1024 * 1024) {
+      return error("Invalid upload part size", 413);
+    }
+    return json(await upload.uploadPart(partNumber, request.body));
+  }
+  if (request.method === "POST") {
+    const parts = await request.json<R2UploadedPart[]>();
+    if (!Array.isArray(parts) || !parts.length || parts.length > 10000
+      || !parts.every((part, index) => part?.partNumber === index + 1 && typeof part.etag === "string")) {
+      return error("Invalid upload parts");
+    }
+    await upload.complete(parts);
+    return json({ key }, 201);
+  }
+  return error("Method not allowed", 405);
+}
+
 const showcaseCacheHeaders = { "Cache-Control": "private, no-store" };
 
 async function manageShowcaseLink(env: Env, user: AppUser, method: string): Promise<Response> {
@@ -1167,11 +1213,23 @@ async function createSketch(request: Request, env: Env, user: AppUser): Promise<
   return json({ sketch: sketchSummary(user, sketch!) }, 201);
 }
 
-async function getSketch(env: Env, user: AppUser, id: string, revisionId?: string): Promise<Response> {
+function demoFallbackRevision(env: Env, sketch: SketchRow, publishedOnly: boolean, before?: string) {
+  return env.DB.prepare(
+    `SELECT r.id, r.shader_frag, r.tweaks_json, r.kind, r.created_at FROM sketch_revisions r
+     WHERE r.sketch_id = ? AND r.id != ? AND r.compiled = 1 ${publishedOnly ? "AND r.kind != 'autosave'" : ""}
+     ${before ? `AND EXISTS (
+       SELECT 1 FROM sketch_revisions previous WHERE previous.sketch_id = r.sketch_id AND previous.id = ?
+         AND (r.created_at, r.rowid) < (previous.created_at, previous.rowid)
+     )` : ""}
+     ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`,
+  ).bind(sketch.id, sketch.saved_revision_id, ...(before ? [before] : [])).first<Record<string, string>>();
+}
+
+async function getSketch(env: Env, user: AppUser, id: string, revisionId?: string, lastCompiled = false): Promise<Response> {
   const sketch = await sketchById(env, id);
   if (!sketch || !canRead(user, sketch)) return error("Sketch not found", 404);
   const requestedRevision = revisionId ?? sketch.saved_revision_id;
-  const revision = await env.DB.prepare(
+  const revision = lastCompiled ? await demoFallbackRevision(env, sketch, false, revisionId) : await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
   ).bind(requestedRevision, id).first<Record<string, string>>();
@@ -1201,10 +1259,10 @@ async function getPublicSketch(env: Env, slug: string): Promise<Response> {
   return getReadonlySketch(env, publicRow.id, `/api/public/${encodeURIComponent(slug)}/thumbnail`);
 }
 
-async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string): Promise<Response> {
+async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string, lastCompiled = false, before?: string): Promise<Response> {
   const sketch = await sketchById(env, id);
   if (!sketch) return error("Sketch not found", 404);
-  const revision = await env.DB.prepare(
+  const revision = lastCompiled ? await demoFallbackRevision(env, sketch, true, before) : await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
   ).bind(sketch.saved_revision_id, sketch.id).first<Record<string, string>>();
@@ -1237,7 +1295,7 @@ async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string): Pr
       revisionId: revision.id,
       revisionKind: revision.kind,
       revisionCreatedAt: revision.created_at,
-      historical: false,
+      historical: revision.id !== sketch.saved_revision_id,
     },
   }, 200, { "Cache-Control": "private, no-store" });
 }
@@ -1688,6 +1746,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts.join("/") === "public-showcase") {
       return await loadPublicShowcase(env, url.searchParams.get("public") ?? "");
     }
+    if ((request.method === "GET" || request.method === "HEAD") && parts[0] === "public-showcase"
+      && parts[1] === "video" && parts.length === 3) {
+      return await serveShowcaseVideo(request, env, parts[2]);
+    }
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts.length === 2) return getPublicSketch(env, parts[1]);
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts[2] === "thumbnail") {
       const publicRow = await publicSketchId(env, parts[1]);
@@ -1698,7 +1760,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (request.method === "GET" && parts[0] === "demo-previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) return demoThumbnail(env, parts[1]);
     if (parts[0] === "public-demos") return handlePublicDemo(request, env, parts.slice(1), {
-      sketch: (id, thumbnailUrl) => getReadonlySketch(env, id, thumbnailUrl),
+      sketch: (id, thumbnailUrl, lastCompiled, before) => getReadonlySketch(env, id, thumbnailUrl, lastCompiled, before),
       thumbnail: id => thumbnailResponse(env, id),
     });
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") {
@@ -1711,7 +1773,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request);
+    if (parts.join("/") === "admin/showcase/video-export") return await uploadVideoExport(request, env, user, url);
     if (parts.join("/") === "admin/showcase/config") return await handleShowcaseConfig(request, env, user);
+    if (request.method === "GET" && parts.join("/") === "admin/showcase/video-check") {
+      return await checkShowcaseVideo(env, user, url.searchParams.get("demo") ?? "");
+    }
     if (parts.join("/") === "admin/showcase/public-link") return await manageShowcaseLink(env, user, request.method);
     if (request.method === "GET" && parts.join("/") === "auth/me") return json({ user: publicUser(user) });
     if (request.method === "PATCH" && parts.join("/") === "auth/profile") return updateProfile(request, env, user);
@@ -1744,7 +1810,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (parts.length === 1 && request.method === "POST") return createSketch(request, env, user);
     const sketch = parts[1] ? await sketchById(env, parts[1]) : null;
     if (!sketch) return error("Sketch not found", 404);
-    if (parts.length === 2 && request.method === "GET") return getSketch(env, user, sketch.id, url.searchParams.get("revision") ?? undefined);
+    if (parts.length === 2 && request.method === "GET") return getSketch(env, user, sketch.id, url.searchParams.get("revision") ?? undefined, url.searchParams.has("lastCompiled"));
     if (parts.length === 2 && request.method === "PATCH") return updateSketch(request, env, user, sketch);
     if (parts.length === 2 && request.method === "DELETE") return deleteSketch(env, user, sketch);
     if (parts[2] === "public-link" && parts.length === 3 && request.method === "POST") return createPublicLink(env, user, sketch);

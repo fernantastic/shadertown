@@ -1,4 +1,5 @@
 import type { AppUser, Env } from "../functions/api/[[path]]";
+import { parseShowcasePlaybackSlug } from "../src/publicLinks";
 import { defaultShowcaseSettings, validShowcaseDuration, validShowcaseAspect, validShowcaseQuality, showcaseEntryKey, type PublicShowcase, type PublicShowcaseGroup, type PublicShowcaseItem, type ShowcaseCatalogItem, type ShowcaseConfig, type ShowcaseMoment, type ShowcaseQueueEntry } from "../src/showcaseConfig";
 
 interface ConfigRow {
@@ -41,9 +42,94 @@ export function showcasePlaybackCondition(alias: "k" | "d"): string {
 }
 
 const headers = { "Cache-Control": "private, no-store" };
+const videoPrefix = "showcase/";
+const videoSuffix = "-1920x1080-10.mp4";
+
+function showcaseVideoKey(shortId: string): string {
+  return `${videoPrefix}${shortId}${videoSuffix}`;
+}
+
+async function showcaseVideoIds(bucket?: R2Bucket): Promise<Set<string>> {
+  const ids = new Set<string>();
+  if (!bucket) return ids;
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix: videoPrefix, delimiter: "/", cursor });
+    for (const { key, size } of page.objects) {
+      if (size > 0 && key.endsWith(videoSuffix)) ids.add(key.slice(videoPrefix.length, -videoSuffix.length));
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return ids;
+}
 
 function fail(error: string, status: number): Response {
   return Response.json({ error }, { status, headers });
+}
+
+export async function checkShowcaseVideo(env: Env, user: AppUser, shortId: string): Promise<Response> {
+  if (user.role !== "admin") return fail("Forbidden", 403);
+  if (!env.VIDEO_EXPORTS) return fail("Video export storage is unavailable", 503);
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(shortId)) return fail("Invalid demo ID", 400);
+
+  const key = showcaseVideoKey(shortId);
+  const object = await env.VIDEO_EXPORTS.head(key);
+  if (!object) return Response.json({ status: "missing" }, { headers });
+  if (object.size < 16) return Response.json({ status: "invalid" }, { headers });
+  const video = await env.VIDEO_EXPORTS.get(key, { range: { offset: 0, length: 16 }, onlyIf: { etagMatches: object.etag } });
+  if (!video || !("body" in video)) return fail("Video changed during the check", 409);
+  const bytes = new Uint8Array(await video.arrayBuffer());
+  const boxSize = bytes.length === 16 ? new DataView(bytes.buffer).getUint32(0) : 0;
+  const valid = boxSize >= 16 && boxSize <= object.size && String.fromCharCode(...bytes.subarray(4, 8)) === "ftyp";
+  return Response.json({ status: valid ? "ready" : "invalid" }, { headers });
+}
+
+export async function serveShowcaseVideo(request: Request, env: Env, slug: string): Promise<Response> {
+  const link = parseShowcasePlaybackSlug(slug);
+  const bucket = env.VIDEO_EXPORTS;
+  if (!link || !bucket) return fail("Showcase video unavailable", 404);
+  const demo = await env.DB.prepare(`
+    SELECT d.short_id FROM demos d
+    JOIN users publisher ON ${showcasePublisherCondition}
+    JOIN showcase_config config ON config.id = 1 AND json_type(config.settings_json, '$.playDemoVideo') = 'true'
+    WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
+  `).bind(link[1], link[2]).first<{ short_id: string }>();
+  if (!demo) return fail("Showcase video unavailable", 404);
+
+  const key = showcaseVideoKey(demo.short_id);
+  const object = await bucket.head(key);
+  if (!object?.size) return fail("Showcase video unavailable", 404);
+  const responseHeaders = new Headers(headers);
+  responseHeaders.set("Content-Type", "video/mp4");
+  responseHeaders.set("Accept-Ranges", "bytes");
+  responseHeaders.set("ETag", object.httpEtag);
+  let offset = 0;
+  let length = object.size;
+  let status = 200;
+  const rangeHeader = request.headers.get("Range");
+  const ifRange = request.headers.get("If-Range");
+  const range = request.method === "GET" && (!ifRange || ifRange === object.httpEtag)
+    ? /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader ?? "") : null;
+  if (range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, object.size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(object.size - 1, Number(range[2])) : object.size - 1;
+    if (start > end || (!range[1] && Number(range[2]) === 0)) {
+      responseHeaders.set("Content-Range", `bytes */${object.size}`);
+      return new Response(null, { status: 416, headers: responseHeaders });
+    }
+    offset = start;
+    length = end - start + 1;
+    status = 206;
+    responseHeaders.set("Content-Range", `bytes ${start}-${end}/${object.size}`);
+  }
+  responseHeaders.set("Content-Length", String(length));
+  if (request.method === "HEAD") return new Response(null, { headers: responseHeaders });
+  const video = await bucket.get(key, {
+    onlyIf: { etagMatches: object.etag },
+    range: status === 206 ? { offset, length } : undefined,
+  });
+  if (!video || !("body" in video)) return fail("Showcase video unavailable", 404);
+  return new Response(video.body, { status, headers: responseHeaders });
 }
 
 function validMoment(value: unknown): value is ShowcaseMoment {
@@ -88,6 +174,8 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
   `).bind(token, token, token).all<PublicShowcaseItem>();
 
   const config = readConfig(row);
+  const videos = config.settings.playDemoVideo
+    ? await showcaseVideoIds(env.VIDEO_EXPORTS).catch(() => new Set<string>()) : new Set<string>();
   const moments = new Map(config.moments.map(moment => [moment.id, moment]));
   const items = new Map(results.map(item => [showcaseEntryKey(item), item]));
   let current: PublicShowcaseGroup = { moment: null, items: [] };
@@ -100,7 +188,7 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
       groups.push(current);
     } else if (!entry.skipped) {
       const item = items.get(showcaseEntryKey(entry));
-      if (item) current.items.push({ ...item, aspect: entry.aspect, quality: entry.quality });
+      if (item) current.items.push({ ...item, aspect: entry.aspect, quality: entry.quality, hasVideo: item.kind === "demo" && videos.has(item.shortId) });
     }
   }
   const payload: PublicShowcase = { settings: config.settings, groups: groups.filter(group => group.items.length) };
@@ -132,8 +220,11 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
       FROM catalog
       ORDER BY savedAt DESC, kind, id
     `).bind(user.id).all<Omit<ShowcaseCatalogItem, "owned"> & { owned: number }>();
+    const videos = await showcaseVideoIds(env.VIDEO_EXPORTS).catch(() => new Set<string>());
     return Response.json({
-      ...readConfig(config), catalog: catalog.map(item => ({ ...item, owned: Boolean(item.owned) })),
+      ...readConfig(config), catalog: catalog.map(item => ({
+        ...item, owned: Boolean(item.owned), hasVideo: item.kind === "demo" && videos.has(item.shortId ?? item.id),
+      })),
     }, { headers });
   }
   if (request.method !== "PUT") return fail("Method not allowed", 405);
@@ -144,7 +235,8 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
   if (!validShowcaseDuration(settings?.itemDuration) || !validShowcaseDuration(settings?.momentDuration)) {
     return fail("Invalid showcase durations", 400);
   }
-  const durations = { itemDuration: settings.itemDuration, momentDuration: settings.momentDuration };
+  if (settings.playDemoVideo !== undefined && typeof settings.playDemoVideo !== "boolean") return fail("Invalid showcase video setting", 400);
+  const savedSettings = { itemDuration: settings.itemDuration, momentDuration: settings.momentDuration, playDemoVideo: settings.playDemoVideo === true };
   const ids = new Set(body.moments.map(moment => moment.id));
   const keys = new Set(body.queue.map(showcaseEntryKey));
   if (ids.size !== body.moments.length || keys.size !== body.queue.length
@@ -156,7 +248,7 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
   const saved = await env.DB.prepare(`
     UPDATE showcase_config SET version = version + 1, moments_json = ?, queue_json = ?, settings_json = ?
     WHERE id = 1 AND version = ? RETURNING version
-  `).bind(JSON.stringify(moments), JSON.stringify(queue), JSON.stringify(durations), body.version).first<{ version: number }>();
+  `).bind(JSON.stringify(moments), JSON.stringify(queue), JSON.stringify(savedSettings), body.version).first<{ version: number }>();
   if (!saved) return fail("The showcase was changed by another editor. Reopen the editor to load the latest version.", 409);
   return Response.json(saved, { headers });
 }

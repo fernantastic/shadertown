@@ -24,6 +24,10 @@
     {
       "binding": "TEXTURES",
       "bucket_name": "shaderlibrary-assets"
+    },
+    {
+      "binding": "VIDEO_EXPORTS",
+      "bucket_name": "restofus-exports"
     }
   ]
 }
