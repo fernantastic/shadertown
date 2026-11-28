@@ -44,6 +44,7 @@ export interface ShowcaseQueueEntry {
 export interface ShowcaseCatalogItem {
   kind: ShareKind;
   id: string;
+  shortId?: string;
   title: string;
   ownerName: string;
   updatedAt: string;

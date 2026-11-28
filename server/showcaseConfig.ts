@@ -113,8 +113,8 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
     const config = await env.DB.prepare(`SELECT ${configColumns} FROM showcase_config WHERE id = 1`).first<ConfigRow>();
     if (!config) return fail("Showcase configuration unavailable", 503);
     const { results: catalog } = await env.DB.prepare(`
-      WITH catalog(kind, id, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle, ownerId, visibility, editableBy, sectionId, sectionName, playbackDuration) AS (
-        SELECT 'sketch', k.id, k.title, u.display_name, k.category,
+      WITH catalog(kind, id, shortId, title, ownerName, category, thumbnailUrl, savedAt, sourceSketchTitle, ownerId, visibility, editableBy, sectionId, sectionName, playbackDuration) AS (
+        SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, k.category,
                '/api/sketches/' || k.id || '/thumbnail', COALESCE(k.saved_at, k.created_at), p.title, k.owner_id, k.visibility, k.editable_by, u.section_id, s.name, NULL
         FROM sketches k
         JOIN users u ON u.id = k.owner_id
@@ -122,12 +122,12 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
         LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
         WHERE k.deleted_at IS NULL
         UNION ALL
-        SELECT 'demo', d.id, d.title, u.display_name, d.category,
+        SELECT 'demo', d.id, d.short_id, d.title, u.display_name, d.category,
                '/api/demos/' || d.id || '/thumbnail', d.updated_at, NULL, d.owner_id, d.visibility, d.editable_by, u.section_id, s.name,
                MAX(5, (SELECT COALESCE(SUM(COALESCE(json_extract(item.value, '$.duration'), d.default_duration)), 0) FROM json_each(d.items_json) item))
         FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id WHERE d.deleted_at IS NULL
       )
-      SELECT kind, id, title, ownerName, savedAt AS updatedAt, sectionId, sectionName, playbackDuration, category, thumbnailUrl, sourceSketchTitle, visibility, editableBy,
+      SELECT kind, id, shortId, title, ownerName, savedAt AS updatedAt, sectionId, sectionName, playbackDuration, category, thumbnailUrl, sourceSketchTitle, visibility, editableBy,
              ownerId = ? AS owned
       FROM catalog
       ORDER BY savedAt DESC, kind, id

@@ -390,6 +390,7 @@ function card(
 }
 
 let demoPlaybackDialog: HTMLDialogElement | null = null;
+let browseIsAdmin = false;
 
 async function syncDemoPlayback(): Promise<void> {
   const id = new URLSearchParams(location.search).get("demo");
@@ -436,7 +437,7 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   edit.append(icon, owned ? "EDIT DEMO" : "SHOW IN EDITOR");
   edit.onclick = () => { window.location.href = href; };
   headerActions.append(edit);
-  if (owned) {
+  if (owned || browseIsAdmin) {
     let publicLink: string | null = null;
     const share = document.createElement("button");
     share.type = "button";
@@ -871,6 +872,7 @@ export async function initBrowse(): Promise<void> {
     openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9, card.classList.contains("library-card-owned"));
   });
   const user = await requireUser();
+  browseIsAdmin = user.role === "admin";
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
     showDemoFeature = response.ok && (await response.json()).showDemoFeature === true;

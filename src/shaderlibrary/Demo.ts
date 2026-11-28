@@ -2657,17 +2657,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     }
     syncDirty();
   };
-  exportVideo.onclick = () => {
-    if (import.meta.env.MODE === "demo-archive") return;
-    if (!canExport) return;
-    host.flushUniforms();
-    stop();
-    renderSlots();
-    openVideoExport({
-      id: `demo:${demo.id}`,
-      title: demo.title,
-      length: totalDuration(),
-      record: async (settings, progress, signal) => {
+  const recordVideo = async (settings: CaptureSettings, progress: (frame: number, total: number) => void, signal: { cancelled: boolean }) => {
         const restoreTime = currentTime;
         exporting = true;
         stop();
@@ -2696,8 +2686,14 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
           host.resize();
           renderSlots();
         }
-      },
-    });
+      };
+  exportVideo.onclick = () => {
+    if (import.meta.env.MODE === "demo-archive") return;
+    if (!canExport) return;
+    host.flushUniforms();
+    stop();
+    renderSlots();
+    openVideoExport({ id: `demo:${demo.id}`, title: demo.title, length: totalDuration(), record: recordVideo });
   };
   const restoreHistory = async (redo: boolean) => {
     if (!canEditLocally || preparing || timeline.interacting || restoringHistory) return;
@@ -3101,6 +3097,21 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   if (kiosk) {
     if (demo.items.length) await togglePlaying();
     else host.playbackFinished?.(null);
+  }
+  if (window.parent !== window && new URLSearchParams(location.search).has("showcaseExport")) {
+    const parentOrigin = location.origin;
+    const onExport = async (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== parentOrigin || event.data?.type !== "showcase-export-video") return;
+      const { requestId, settings } = event.data as { requestId: string; settings: CaptureSettings };
+      try {
+        const blob = await recordVideo(settings, (frame, total) => window.parent.postMessage({ type: "showcase-export-progress", requestId, frame, total }, parentOrigin), { cancelled: false });
+        window.parent.postMessage({ type: "showcase-export-result", requestId, blob }, parentOrigin);
+      } catch (cause) {
+        window.parent.postMessage({ type: "showcase-export-error", requestId, message: cause instanceof Error ? cause.message : String(cause) }, parentOrigin);
+      }
+    };
+    window.addEventListener("message", onExport);
+    window.parent.postMessage({ type: "showcase-export-ready", demoId: demo.id, length: totalDuration() }, parentOrigin);
   }
   if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }

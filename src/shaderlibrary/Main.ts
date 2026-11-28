@@ -3980,7 +3980,17 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
           try {
             for (let index = 0; index < sources.length; index++) {
               signal.throwIfAborted();
-              const source = packageForDemo(sources[index], demo);
+              let source = packageForDemo(sources[index], demo);
+              if (new URLSearchParams(location.search).has("showcaseExport") && source.id !== `demo-black-${demo.id}`) {
+                try {
+                  const revisions = await Online.listRevisions(source.id);
+                  const currentRevision = revisions.find(revision => revision.id === source.revisionId);
+                  if (currentRevision && !currentRevision.compiled) {
+                    const lastWorking = revisions.find(revision => revision.compiled);
+                    if (lastWorking) source = packageForDemo(await Online.loadSketch(source.id, lastWorking.id), demo);
+                  }
+                } catch {}
+              }
               const key = demoSketchKey(source, demo.items[index]);
               let entryIndex = byId.get(key);
               if (entryIndex === undefined) {

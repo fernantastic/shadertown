@@ -8,6 +8,7 @@ import { openShowcasePicker } from "./showcasePicker";
 import { enableShowcaseQueueDrag } from "./showcaseQueueDrag";
 import { createSelectionRow } from "./selectionTable";
 import { visualAspectOptions } from "./visualSettings";
+import { canEncode, DEFAULT_SETTINGS, downloadBlob, type CaptureSettings } from "./capture/capture";
 
 export async function initShowcaseEditor(): Promise<void> {
   const user = await Online.me().catch(() => null);
@@ -24,6 +25,7 @@ export async function initShowcaseEditor(): Promise<void> {
   template.innerHTML = editorHtml;
   const dialog = template.content.querySelector("dialog")!;
   const previewDialog = template.content.querySelector<HTMLDialogElement>("#showcase-queue-preview")!;
+  const exportDialog = template.content.querySelector<HTMLDialogElement>("#showcase-export-all-dialog")!;
   const form = dialog.querySelector<HTMLFormElement>("#showcase-editor-form")!;
   const fields = dialog.querySelector<HTMLFieldSetElement>("#showcase-editor-fields")!;
   const status = dialog.querySelector<HTMLElement>("#showcase-editor-status")!;
@@ -70,8 +72,25 @@ export async function initShowcaseEditor(): Promise<void> {
   }, { once: true });
   closePopupOnBackdrop(dialog, () => void close());
   closePopupOnBackdrop(previewDialog);
+  closePopupOnBackdrop(exportDialog, () => { if (!exportingAll) exportDialog.close(); });
   previewDialog.querySelector<HTMLButtonElement>("#showcase-queue-preview-close")!.onclick = () => previewDialog.close();
-  document.body.append(dialog, previewDialog);
+  const exportAllButton = dialog.querySelector<HTMLButtonElement>("#showcase-export-all-demo-videos")!;
+  const exportProgress = exportDialog.querySelector<HTMLProgressElement>("#showcase-export-all-progress")!;
+  const exportStatus = exportDialog.querySelector<HTMLOutputElement>("#showcase-export-all-status")!;
+  const exportStart = exportDialog.querySelector<HTMLButtonElement>("#showcase-export-all-start")!;
+  const exportClose = exportDialog.querySelector<HTMLButtonElement>("#showcase-export-all-close")!;
+  let exportingAll = false;
+  exportAllButton.onclick = () => {
+    exportProgress.value = 0;
+    exportProgress.max = 1;
+    exportStatus.textContent = "";
+    exportStart.disabled = false;
+    exportStart.hidden = false;
+    exportDialog.showModal();
+  };
+  exportClose.onclick = () => { if (!exportingAll) exportDialog.close(); };
+  exportDialog.addEventListener("cancel", event => { if (exportingAll) event.preventDefault(); });
+  document.body.append(dialog, previewDialog, exportDialog);
   dialog.showModal();
 
   try {
@@ -93,6 +112,149 @@ export async function initShowcaseEditor(): Promise<void> {
     const catalog = new Map(config.catalog.map(item => [showcaseEntryKey(item), item]));
     const momentById = new Map(moments.map(moment => [moment.id, moment]));
     const queue = config.queue.filter(entry => entry.kind === "moment" ? momentById.has(entry.id) : catalog.has(showcaseEntryKey(entry)));
+    exportStart.onclick = () => void exportAllDemoVideos();
+    async function exportAllDemoVideos() {
+      if (exportingAll) return;
+      const demos = queue.filter(entry => entry.kind === "demo")
+        .map(entry => catalog.get(showcaseEntryKey(entry)))
+        .filter((item): item is ShowcaseCatalogItem => item?.kind === "demo");
+      if (!demos.length) { exportStatus.textContent = "There are no demos in the showcase queue."; return; }
+      exportingAll = true;
+      const picker = (window as Window & { showDirectoryPicker?: (options?: { mode?: "readwrite" }) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
+      let outputFolder: FileSystemDirectoryHandle | null = null;
+      if (picker) {
+        try {
+          outputFolder = await picker.call(window, { mode: "readwrite" });
+        } catch (cause) {
+          if (!(cause instanceof DOMException && cause.name === "AbortError")) exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
+          exportingAll = false;
+          return;
+        }
+      }
+      const jobs = demos.length * 4;
+      const choices = [
+        { videoFormat: "mp4" as const, bitrate: 40_000_000 },
+        { videoFormat: "webm" as const, bitrate: 40_000_000 },
+        { videoFormat: "mp4" as const, bitrate: 10_000_000 },
+        { videoFormat: "webm" as const, bitrate: 10_000_000 },
+      ];
+      exportStart.disabled = true;
+      exportClose.disabled = true;
+      exportStart.hidden = true;
+      exportProgress.max = jobs;
+      let processed = 0;
+      let saved = 0;
+      const skipped: string[] = [];
+      const iframe = document.createElement("iframe");
+      iframe.hidden = true;
+      iframe.title = "Showcase demo video export";
+      iframe.allow = "camera 'none'; microphone 'none'";
+      document.body.append(iframe);
+      try {
+        for (let demoIndex = 0; demoIndex < demos.length; demoIndex++) {
+          const demo = demos[demoIndex];
+          const requestId = randomUUID();
+          let length: number;
+          const frameUrl = new URL(`/demo/${encodeURIComponent(demo.id)}`, location.origin);
+          frameUrl.searchParams.set("kiosk", "");
+          frameUrl.searchParams.set("showcaseExport", "1");
+          const ready = new Promise<number>((resolve, reject) => {
+            const timeout = window.setTimeout(() => { cleanup(); reject(new Error(`Timed out loading ${demo.title}`)); }, 120_000);
+            const cleanup = () => { window.clearTimeout(timeout); window.removeEventListener("message", onMessage); };
+            const onMessage = (event: MessageEvent) => {
+              if (event.source !== iframe.contentWindow || event.origin !== location.origin) return;
+              if (event.data?.type === "showcase-export-ready" && event.data.demoId === demo.id) { cleanup(); resolve(event.data.length); }
+            };
+            window.addEventListener("message", onMessage);
+          });
+          iframe.src = frameUrl.href;
+          try {
+            length = await ready;
+          } catch (cause) {
+            skipped.push(`${demo.id}: ${cause instanceof Error ? cause.message : String(cause)}`);
+            processed += choices.length;
+            exportProgress.value = processed;
+            continue;
+          }
+          for (const choice of choices) {
+            const formatLabel = `${choice.videoFormat.toUpperCase()} ${choice.bitrate / 1_000_000} Mbps`;
+            const filename = `${demo.shortId ?? demo.id}-1920x1080-${choice.bitrate}.${choice.videoFormat}`;
+            if (outputFolder) {
+              try {
+                await outputFolder.getFileHandle(filename);
+                skipped.push(`${filename}: already exists`);
+                processed++;
+                exportProgress.value = processed;
+                continue;
+              } catch (cause) {
+                if (!(cause instanceof DOMException && cause.name === "NotFoundError")) {
+                  skipped.push(`${filename}: ${cause instanceof Error ? cause.message : String(cause)}`);
+                  processed++;
+                  exportProgress.value = processed;
+                  continue;
+                }
+              }
+            }
+            const settings: CaptureSettings = { ...DEFAULT_SETTINGS, width: 1920, height: 1080, length, bitrate: choice.bitrate, videoFormat: choice.videoFormat, fullRes: true, overrideAspect: true, crop: "contain" };
+            const support = await canEncode(settings);
+            if (!support.ok) {
+              skipped.push(`${filename}: ${support.reason}`);
+              processed++;
+              exportProgress.value = processed;
+              continue;
+            }
+            exportStatus.textContent = `${demoIndex + 1} / ${demos.length}: ${demo.title} — ${formatLabel}`;
+            try {
+              const blob = await new Promise<Blob>((resolve, reject) => {
+              const timeout = window.setTimeout(() => { cleanup(); reject(new Error(`Timed out exporting ${demo.title} (${formatLabel})`)); }, 60 * 60 * 1000);
+              const cleanup = () => { window.clearTimeout(timeout); window.removeEventListener("message", onMessage); };
+              const onMessage = (event: MessageEvent) => {
+                if (event.source !== iframe.contentWindow || event.origin !== location.origin || event.data?.requestId !== requestId) return;
+                if (event.data.type === "showcase-export-progress") {
+                  exportProgress.value = processed + event.data.frame / Math.max(1, event.data.total);
+                  exportStatus.textContent = `${demoIndex + 1} / ${demos.length}: ${demo.title} — ${formatLabel} (${event.data.frame} / ${event.data.total})`;
+                } else if (event.data.type === "showcase-export-result") { cleanup(); resolve(event.data.blob as Blob); }
+                else if (event.data.type === "showcase-export-error") { cleanup(); reject(new Error(`${demo.title} (${formatLabel}): ${event.data.message}`)); }
+              };
+              window.addEventListener("message", onMessage);
+              iframe.contentWindow?.postMessage({ type: "showcase-export-video", requestId, settings }, location.origin);
+              });
+              if (outputFolder) {
+                try {
+                  await outputFolder.getFileHandle(filename);
+                  skipped.push(`${filename}: already exists`);
+                  processed++;
+                  exportProgress.value = processed;
+                  continue;
+                } catch (cause) {
+                  if (!(cause instanceof DOMException && cause.name === "NotFoundError")) throw cause;
+                }
+                const file = await outputFolder.getFileHandle(filename, { create: true });
+                const writable = await file.createWritable();
+                await writable.write(blob);
+                await writable.close();
+              } else {
+                downloadBlob(blob, filename, exportDialog);
+              }
+              saved++;
+            } catch (cause) {
+              skipped.push(`${filename}: ${cause instanceof Error ? cause.message : String(cause)}`);
+            }
+            processed++;
+            exportProgress.value = processed;
+          }
+        }
+        exportStatus.textContent = `Saved ${saved} videos; skipped ${skipped.length}. ${skipped.join("; ")}`;
+      } catch (cause) {
+        exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
+      } finally {
+        iframe.remove();
+        exportingAll = false;
+        exportClose.disabled = false;
+        exportStart.hidden = false;
+        exportStart.disabled = false;
+      }
+    }
     const addSketch = dialog.querySelector<HTMLButtonElement>("#showcase-add-sketch")!;
     const addNew = dialog.querySelector<HTMLButtonElement>("#showcase-add-new")!;
     const momentList = dialog.querySelector<HTMLElement>("#showcase-moments")!;
@@ -372,6 +534,7 @@ export async function initShowcaseEditor(): Promise<void> {
         const name = row.insertCell();
         name.textContent = title;
         if (moment) momentTitles.set(moment.id, name);
+        row.insertCell().textContent = item?.shortId ?? entry.id;
         row.insertCell().textContent = item?.sourceSketchTitle ?? "";
         row.insertCell().textContent = item?.ownerName ?? "";
         row.insertCell().textContent = entry.kind === "moment" ? "Moment" : entry.kind === "demo" ? "Demo" : "Sketch";
