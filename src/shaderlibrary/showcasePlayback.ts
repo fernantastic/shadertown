@@ -68,6 +68,8 @@ export async function initShowcase(): Promise<void> {
   const params = new URLSearchParams(location.search);
   let token = params.get("public") ?? "";
   const demosOnly = params.has("demosonly");
+  const bestVideo = params.has("bestvideo");
+  const noVideo = params.has("novideo");
   const start = document.getElementById("showcase-start")!;
   const stage = document.getElementById("showcase-stage")!;
   const navigatorPanel = document.getElementById("showcase-navigator")!;
@@ -452,14 +454,20 @@ export async function initShowcase(): Promise<void> {
           player.hidden = false;
           player.src = url.href;
         };
-        if (item.kind === "demo") {
-          showStream(slug, item.title, readyRun, hasStream => {
-            if (hasStream || item.hasStreamVideo || (settings.playDemoVideo && item.hasVideo)) {
-              showVideo(slug, item.title, readyRun);
-            } else {
-              showRealtime();
-            }
-          }, showRealtime);
+        if (noVideo) {
+          showRealtime();
+        } else if (item.kind === "demo") {
+          if (bestVideo) {
+            showVideo(slug, item.title, readyRun);
+          } else {
+            showStream(slug, item.title, readyRun, hasStream => {
+              if (hasStream || item.hasStreamVideo || (settings.playDemoVideo && item.hasVideo)) {
+                showVideo(slug, item.title, readyRun);
+              } else {
+                showRealtime();
+              }
+            }, showRealtime);
+          }
         } else {
           showRealtime();
         }

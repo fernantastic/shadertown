@@ -10,3 +10,4 @@
 - [Audio and BPM](audio)
 - [Experimental Features](experimental)
 - [About](about)
+- [Showcase](showcase)
