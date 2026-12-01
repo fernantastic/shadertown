@@ -28,7 +28,8 @@ export async function handleShowcaseRunner(request: Request, env: Env, action: s
         JOIN showcase_export_candidates c ON c.id = j.demo_id AND c.revision = j.revision
         WHERE j.paused = 0 AND j.error IS NULL AND (j.published_revision IS NOT j.revision OR j.stream_uid IS NULL OR j.reencode = 1)
         AND j.master_revision IS NOT j.revision
-        AND NOT EXISTS (SELECT 1 FROM showcase_video_exports WHERE expires > unixepoch())
+        AND (j.expires IS NULL OR j.expires <= unixepoch())
+        AND (SELECT COUNT(*) FROM showcase_video_exports WHERE expires > unixepoch()) < 2
         ORDER BY j.priority DESC, j.demo_id LIMIT 1)
       RETURNING demo_id, revision, lease`).bind(lease).first();
     return Response.json({ job }, { headers: { "Cache-Control": "no-store" } });

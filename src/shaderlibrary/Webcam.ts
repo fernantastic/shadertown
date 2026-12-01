@@ -1,4 +1,4 @@
-import { isShowcasePlaybackSlug } from "../publicLinks";
+import { usesBlackWebcamTexture } from "../publicLinks";
 
 let activeWebcam: Webcam | null = null;
 
@@ -15,7 +15,7 @@ export class Webcam {
   private video: HTMLVideoElement | null = null;
   private stream: MediaStream | null = null;
   private request: Promise<void> | null = null;
-  private readonly blocked = isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"));
+  private readonly blocked = usesBlackWebcamTexture(new URLSearchParams(location.search).get("public"));
   private unavailable = false;
   private frameReady = false;
   private generation = 0;

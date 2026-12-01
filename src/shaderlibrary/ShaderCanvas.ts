@@ -1,5 +1,5 @@
 import type { DemoSketchAudioSettings } from "./demoAudioClip";
-import { isShowcasePlaybackSlug } from "../publicLinks";
+import { usesBlackWebcamTexture } from "../publicLinks";
 import { removeUniformDeclarations, scanUniformDeclarations } from "./shaderDeclarations";
 import { normalizeSketchPlayback, sketchPlaybackFade } from "./sketchSettings";
 import type { Interaction } from "./Interaction";
@@ -1171,7 +1171,7 @@ export class ShaderCanvas {
     }
     if (key === WEBCAM_TEXTURE_KEY) {
       this.webcam.activate(uniformName);
-      const placeholder = isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"))
+      const placeholder = usesBlackWebcamTexture(new URLSearchParams(location.search).get("public"))
         ? 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="1" height="1"%3E%3Cpath fill="black" d="M0 0h1v1H0z"/%3E%3C/svg%3E'
         : NO_WEBCAM_URL;
       void this.setTexture(uniformName, placeholder);

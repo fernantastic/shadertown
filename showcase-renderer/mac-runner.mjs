@@ -110,28 +110,49 @@ async function render(job) {
   }
 }
 
-let idleSince = Date.now();
-while (!shutdown.signal.aborted) {
+async function runQueue() {
+  const renders = new Set();
+  let idleSince = Date.now();
   try {
-    const { job } = await queue("claim");
-    if (job) {
-      await render(job);
-      idleSince = Date.now();
+    while (!shutdown.signal.aborted) {
+      try {
+        if (renders.size === 2) {
+          await Promise.race(renders);
+          continue;
+        }
+
+        const { job } = await queue("claim");
+        if (job) {
+          const task = render(job).finally(() => {
+            renders.delete(task);
+            idleSince = Date.now();
+          });
+          renders.add(task);
+          continue;
+        }
+        if (shutdown.signal.aborted) break;
+
+        const { pending, failed } = await queue("stream");
+        if (!watch && pending === 0 && renders.size === 0) {
+          console.log(failed ? `${failed} export(s) need attention in the showcase queue.` : "Showcase export queue drained.");
+          process.exitCode = failed ? 1 : 0;
+          break;
+        }
+        if (!watch && renders.size === 0 && Date.now() - idleSince > 20 * 60 * 1000) {
+          throw new Error(`${pending} export(s) still pending`);
+        }
+        await sleep(pending || renders.size ? 15000 : 60000, undefined, { signal: shutdown.signal });
+      } catch (error) {
+        if (shutdown.signal.aborted) break;
+        if (!watch || [404, 405, 503].includes(error.status)) throw error;
+        console.error(error.message);
+        await sleep(60000, undefined, { signal: shutdown.signal }).catch(() => {});
+      }
     }
-    if (shutdown.signal.aborted) break;
-    const { pending, failed } = await queue("stream");
-    if (!watch && pending === 0) {
-      console.log(failed ? `${failed} export(s) need attention in the showcase queue.` : "Showcase export queue drained.");
-      process.exitCode = failed ? 1 : 0;
-      break;
-    }
-    if (job) continue;
-    if (!watch && Date.now() - idleSince > 20 * 60 * 1000) throw new Error(`${pending} export(s) still pending`);
-    await sleep(pending ? 15000 : 60000, undefined, { signal: shutdown.signal });
-  } catch (error) {
-    if (shutdown.signal.aborted) break;
-    if (!watch || [404, 405, 503].includes(error.status)) throw error;
-    console.error(error.message);
-    await sleep(60000, undefined, { signal: shutdown.signal }).catch(() => {});
+  } finally {
+    shutdown.abort();
+    await Promise.allSettled(renders);
   }
 }
+
+await runQueue();
