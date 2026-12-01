@@ -38,6 +38,7 @@ export async function advanceStream(env) {
       const video = await streamRequest(env, job.stream_pending);
       if (video.status?.state === "error") throw new Error(video.status.errorReasonText || "Cloudflare Stream could not encode the video");
       if (!video.readyToStream || video.status?.state !== "ready") continue;
+      if (video.status.pctComplete && Number(video.status.pctComplete) < 100) continue;
       await env.DB.prepare(`UPDATE showcase_video_exports
         SET stream_uid = stream_pending, published_revision = revision, reencode = 0, stream_pending = NULL,
           master_token = NULL, master_expires = NULL

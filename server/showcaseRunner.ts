@@ -17,8 +17,11 @@ export async function handleShowcaseRunner(request: Request, env: Env, action: s
     return Response.json({ error: "Showcase runner storage or Stream is not configured" }, { status: 503 });
   }
 
+  const checkIn = env.DB.prepare(`INSERT INTO showcase_runner_status (id, last_seen) VALUES (1, unixepoch())
+    ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen`);
+
   if (action === "claim") {
-    await enqueueExports(env.DB).run();
+    await env.DB.batch([checkIn, enqueueExports(env.DB)]);
     const lease = crypto.randomUUID();
     const job = await env.DB.prepare(`UPDATE showcase_video_exports SET lease = ?, leased_revision = revision, expires = unixepoch() + 120
       WHERE demo_id = (SELECT j.demo_id FROM showcase_video_exports j
@@ -32,6 +35,7 @@ export async function handleShowcaseRunner(request: Request, env: Env, action: s
   }
 
   if (action === "stream") {
+    await checkIn.run();
     await advanceStream({ ...env, APP_ORIGIN: new URL(request.url).origin });
     const status = await env.DB.prepare(`SELECT
       COUNT(CASE WHEN j.error IS NULL THEN 1 END) AS pending,
@@ -50,8 +54,10 @@ export async function handleShowcaseRunner(request: Request, env: Env, action: s
     AND EXISTS (SELECT 1 FROM showcase_export_candidates WHERE id = demo_id AND revision = leased_revision)`;
 
   if (action === "heartbeat") {
-    const result = await env.DB.prepare(`UPDATE showcase_video_exports SET expires = unixepoch() + 120 WHERE ${activeJob}`)
-      .bind(lease).run();
+    const [result] = await env.DB.batch([
+      env.DB.prepare(`UPDATE showcase_video_exports SET expires = unixepoch() + 120 WHERE ${activeJob}`).bind(lease),
+      checkIn,
+    ]);
     return new Response(null, { status: result.meta.changes ? 204 : 409 });
   }
 

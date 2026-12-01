@@ -19,7 +19,7 @@ export const exportScope = `JOIN showcase_video_exports job ON job.demo_id = d.i
 export async function exportQueue(request: Request, env: Env) {
   if (request.method === "GET") {
     await enqueueExports(env.DB).run();
-    const [queue, demos] = await env.DB.batch([
+    const [queue, demos, runner] = await env.DB.batch([
       env.DB.prepare(`SELECT d.id, d.short_id AS shortId, d.title, r.edit_version AS version,
         p.edit_version AS published, j.paused, j.error,
         COALESCE(j.expires > unixepoch(), 0) AS running,
@@ -35,8 +35,9 @@ export async function exportQueue(request: Request, env: Env) {
         (j.stream_uid IS NOT NULL OR j.object_key IS NOT NULL) AS hasVideo
         FROM demos d LEFT JOIN showcase_video_exports j ON j.demo_id = d.id
         WHERE d.deleted_at IS NULL ORDER BY d.title COLLATE NOCASE, d.id`),
+      env.DB.prepare("SELECT last_seen >= unixepoch() - 180 AS active FROM showcase_runner_status WHERE id = 1"),
     ]);
-    return Response.json({ queue: queue.results, demos: demos.results }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ queue: queue.results, demos: demos.results, runnerActive: Boolean(runner.results[0]?.active) }, { headers: { "Cache-Control": "no-store" } });
   }
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const body = await request.json<{ id?: string; action?: string }>().catch(() => null);

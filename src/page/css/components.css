@@ -2228,6 +2228,18 @@ button,
     --button-bright-color: var(--accent-color);
     --button-bright-border: var(--accent-color);
 }
+
+.demo-playback-popup .popup-header-actions button[aria-pressed="true"] {
+    filter: invert(1);
+}
+
+.demo-playback-popup .popup-header-actions button[aria-pressed="false"] {
+    border-style: dashed;
+}
+
+.demo-playback-action-separator {
+    border-inline-start: 1px solid var(--border-color);
+}
 .icons-page-header {
     display: flex;
     align-items: flex-start;

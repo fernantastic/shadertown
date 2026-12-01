@@ -442,8 +442,13 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   realtime.type = video.type = "button";
   realtime.textContent = "REALTIME";
   video.textContent = "VIDEO";
+  realtime.setAttribute("aria-pressed", "true");
+  video.setAttribute("aria-pressed", "false");
   video.disabled = true;
-  headerActions.append(realtime, video, edit);
+  const separator = document.createElement("span");
+  separator.className = "demo-playback-action-separator";
+  separator.setAttribute("aria-hidden", "true");
+  headerActions.append(realtime, video, separator, edit);
   if (owned || browseIsAdmin) {
     let publicLink: string | null = null;
     const share = document.createElement("button");
@@ -498,8 +503,6 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
     if (next === "video" && !videoUrl) return;
     mode = next;
     if (remember) sessionStorage.setItem(preference, mode);
-    realtime.classList.toggle("button-dark", mode === "realtime");
-    video.classList.toggle("button-dark", mode === "video");
     realtime.setAttribute("aria-pressed", String(mode === "realtime"));
     video.setAttribute("aria-pressed", String(mode === "video"));
     const source = mode === "video" ? videoUrl! : url.href;

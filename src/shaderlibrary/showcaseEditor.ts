@@ -110,6 +110,8 @@ export async function initShowcaseEditor(): Promise<void> {
     const endpoint = "/api/admin/showcase/exports";
     const actions = document.createElement("div");
     actions.className = "popup-settings-actions";
+    const runnerStatus = document.createElement("output");
+    runnerStatus.setAttribute("role", "status");
     const makeTable = (title: string, columns: string[]) => {
       const section = document.createElement("section");
       const heading = document.createElement("h3");
@@ -131,6 +133,7 @@ export async function initShowcaseEditor(): Promise<void> {
       exportDialog.insertBefore(section, exportProgress);
       return table.createTBody();
     };
+    exportDialog.insertBefore(runnerStatus, exportProgress);
     exportDialog.insertBefore(actions, exportProgress);
     const queueTable = makeTable("Queue", ["Demo", "Revision", "Published", "Status", "Video", "Actions"]);
     const demoTable = makeTable("Demos", ["Demo", "Video"]);
@@ -185,7 +188,9 @@ export async function initShowcaseEditor(): Promise<void> {
       try {
         const response = await fetch(endpoint);
         if (!response.ok) throw new Error("Could not load export queue");
-        const { queue, demos } = await response.json() as { queue: ExportJob[]; demos: ExportDemo[] };
+        const { queue, demos, runnerActive } = await response.json() as { queue: ExportJob[]; demos: ExportDemo[]; runnerActive: boolean };
+        const statusText = runnerActive ? "Runner active" : "Runner inactive";
+        if (runnerStatus.textContent !== statusText) runnerStatus.textContent = statusText;
         queueTable.replaceChildren();
         for (const job of queue) {
           const row = queueTable.insertRow();
@@ -217,6 +222,9 @@ export async function initShowcaseEditor(): Promise<void> {
         retryFailed.disabled = !queue.some(job => job.error && !job.paused);
         resumePaused.disabled = !queue.some(job => job.paused);
         exportStatus.textContent = queue.length ? "" : "No export jobs";
+      } catch (cause) {
+        runnerStatus.textContent = "Runner status unavailable";
+        throw cause;
       } finally {
         refreshing = false;
       }
@@ -226,6 +234,7 @@ export async function initShowcaseEditor(): Promise<void> {
     const resumePaused = actionButton(actions, "Resume paused", "resume-paused");
     exportAllButton.onclick = () => {
       exportTitle.textContent = "Video export queue";
+      runnerStatus.textContent = "Checking runner status…";
       exportDialog.querySelector("p")!.hidden = true;
       exportProgress.hidden = exportUpload.hidden = exportStart.hidden = true;
       exportDialog.showModal();

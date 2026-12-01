@@ -3095,6 +3095,10 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     border: 0;
 }
 
+.demo-playback-action-separator {
+    margin-inline: var(--control-margin);
+}
+
 .demo-buffering {
     position: absolute;
     inset: 0;
