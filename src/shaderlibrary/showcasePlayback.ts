@@ -158,6 +158,7 @@ export async function initShowcase(): Promise<void> {
     const previous = document.querySelector<HTMLButtonElement>("#showcase-previous")!;
     const next = document.querySelector<HTMLButtonElement>("#showcase-next")!;
     const playPrevious = document.querySelector<HTMLButtonElement>("#play-prev")!;
+    const currentShortId = document.querySelector<HTMLElement>("#showcase-current-short-id")!;
     const playPause = document.querySelector<HTMLButtonElement>("#play-playpause")!;
     const playNext = document.querySelector<HTMLButtonElement>("#play-next")!;
     const momentTitle = document.getElementById("showcase-title")!;
@@ -400,6 +401,7 @@ export async function initShowcase(): Promise<void> {
     function showCurrent(restartItem = false) {
       const group = groups[groupIndex];
       const item = group.items[cursors[groupIndex].index];
+      currentShortId.textContent = item.shortId;
       const key = showcaseEntryKey(item);
       momentTitle.textContent = group.moment?.title ?? "Class Showcase";
       momentDescription.textContent = group.moment?.description ?? "";
@@ -557,10 +559,16 @@ export async function initShowcase(): Promise<void> {
     playPrevious.disabled = playNext.disabled = previous.disabled;
     playPrevious.onclick = () => step(-1);
     playNext.onclick = () => step(1);
+    const playPauseIcon = playPause.querySelector<SVGSVGElement>("svg")!;
+    const updatePlayPauseIcon = () => {
+      playPauseIcon.innerHTML = isPlaying
+        ? '<path d="M7 5h3v14H7zM14 5h3v14h-3z" />'
+        : '<path d="M6 4.5 20 12 6 19.5z" />';
+    };
+    updatePlayPauseIcon();
     playPause.onclick = () => {
       isPlaying = !isPlaying;
-      const icon = playPause.querySelector<HTMLElement>("[data-icon]")!;
-      icon.dataset.icon = isPlaying ? "symbol next" : "symbol play";
+      updatePlayPauseIcon();
       playPause.setAttribute("aria-label", isPlaying ? "Pause" : "Play");
       playPause.title = isPlaying ? "Pause" : "Play";
       lastTick = performance.now();

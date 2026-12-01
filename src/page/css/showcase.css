@@ -241,10 +241,11 @@ html.showcase-cursor-idle * {
     border: none;
     font-size: 1.5em;
 }
-.showcase-playcontrols .icon-label {
+.showcase-playcontrols svg {
     width: 1.275em;
     height: 1.275em;
     margin: 0;
+    fill: currentColor;
 }
 .showcase-playcontrols button:hover:not(:disabled) {
     filter: none;
@@ -253,4 +254,8 @@ html.showcase-cursor-idle * {
 }
 .showcase-playcontrols button:disabled {
     opacity: 1;
+}
+.showcase-playcontrols #showcase-current-short-id {
+    color: black;
+    font-size: 0.65rem;
 }
