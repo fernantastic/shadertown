@@ -584,7 +584,7 @@ export async function initShowcaseEditor(): Promise<void> {
       if (item?.kind !== "demo") return;
       const result = videoChecks.get(showcaseEntryKey(item));
       cell.textContent = result === "ready" || (result === undefined && item.hasVideo) ? "✓" : result === "invalid" ? "!" : result === "error" ? "?" : "";
-      cell.title = result === "invalid" ? "The 10 Mbps file has an invalid MP4 header"
+      cell.title = result === "invalid" ? "Video export is invalid"
         : result === "missing" ? "10 Mbps MP4 missing"
         : result === "error" ? "Video check failed"
         : cell.textContent ? "Video available" : "";

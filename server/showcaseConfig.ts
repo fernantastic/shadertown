@@ -49,7 +49,7 @@ async function videoKey(env: Env, shortId: string) {
 
 async function showcaseVideoIds(env: Env, includeStream = true): Promise<Set<string>> {
   if (!legacyVideo) {
-    const rows = await env.DB.prepare("SELECT short_id FROM demos JOIN showcase_video_exports ON demo_id = demos.id WHERE object_key IS NOT NULL OR (? AND stream_uid IS NOT NULL)")
+    const rows = await env.DB.prepare("SELECT short_id FROM demos JOIN showcase_video_exports ON demo_id = demos.id WHERE error IS NULL AND (object_key IS NOT NULL OR (? AND stream_uid IS NOT NULL))")
       .bind(Number(includeStream)).all<{ short_id: string }>();
     return new Set(rows.results.map(row => row.short_id));
   }
@@ -76,9 +76,11 @@ export async function checkShowcaseVideo(env: Env, user: AppUser, shortId: strin
   if (!env.VIDEO_EXPORTS) return fail("Video export storage is unavailable", 503);
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(shortId)) return fail("Invalid demo ID", 400);
 
-  if (!legacyVideo && await env.DB.prepare(`SELECT 1 FROM showcase_video_exports j
-    JOIN demos d ON d.id = j.demo_id WHERE d.short_id = ? AND j.stream_uid IS NOT NULL`).bind(shortId).first()) {
-    return Response.json({ status: "ready" }, { headers });
+  if (!legacyVideo) {
+    const exported = await env.DB.prepare(`SELECT j.error, j.stream_uid FROM showcase_video_exports j
+      JOIN demos d ON d.id = j.demo_id WHERE d.short_id = ?`).bind(shortId).first<{ error: string | null; stream_uid: string | null }>();
+    if (exported && exported.error !== null) return Response.json({ status: "invalid" }, { headers });
+    if (exported?.stream_uid) return Response.json({ status: "ready" }, { headers });
   }
   const key = await videoKey(env, shortId);
   if (!key) return Response.json({ status: "missing" }, { headers });
@@ -97,7 +99,7 @@ async function showcaseVideoDemo(env: Env, slug: string) {
   const link = parseShowcasePlaybackSlug(slug);
   if (!link) return null;
   return env.DB.prepare(`
-    SELECT d.id, d.short_id,
+    SELECT d.id, d.short_id, video.error,
       CASE WHEN video.stream_uid IS NOT NULL AND video.master_revision = video.published_revision
         THEN video.master_key END AS published_master_key
     FROM demos d
@@ -106,7 +108,7 @@ async function showcaseVideoDemo(env: Env, slug: string) {
     LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
     WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
       AND (video.stream_uid IS NOT NULL OR json_type(config.settings_json, '$.playDemoVideo') = 'true')
-  `).bind(link[1], link[2]).first<{ id: string; short_id: string; published_master_key: string | null }>();
+  `).bind(link[1], link[2]).first<{ id: string; short_id: string; published_master_key: string | null; error: string | null }>();
 }
 
 export async function serveShowcaseStream(env: Env, slug: string): Promise<Response> {
@@ -117,8 +119,9 @@ export async function serveShowcaseStream(env: Env, slug: string): Promise<Respo
 
 export async function demoVideoResponse(env: Env, id: string, shortId: string, request?: Request, includeMaster = false): Promise<Response> {
   const mode = request && new URL(request.url).searchParams;
-  const exported = legacyVideo && request ? null : await env.DB.prepare("SELECT stream_uid, master_key FROM showcase_video_exports WHERE demo_id = ?")
-    .bind(id).first<{ stream_uid: string | null; master_key: string | null }>();
+  const exported = legacyVideo && request ? null : await env.DB.prepare("SELECT stream_uid, master_key, error FROM showcase_video_exports WHERE demo_id = ?")
+    .bind(id).first<{ stream_uid: string | null; master_key: string | null; error: string | null }>();
+  if (exported && exported.error !== null) return fail("Video export failed", 409);
   const master = includeMaster ? exported?.master_key : null;
   if (request && mode?.has("master")) {
     return master && env.VIDEO_EXPORTS ? serveMp4(request, env.VIDEO_EXPORTS, master) : fail("Video unavailable", 404);
@@ -167,6 +170,7 @@ export async function serveShowcaseVideo(request: Request, env: Env, slug: strin
   const bucket = env.VIDEO_EXPORTS;
   const demo = await showcaseVideoDemo(env, slug);
   if (!demo || !bucket) return fail("Showcase video unavailable", 404);
+  if (demo.error !== null) return fail("Video export failed", 409);
 
   if (demo.published_master_key) {
     const response = await serveMp4(request, bucket, demo.published_master_key);
@@ -246,7 +250,7 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
       FROM sketches k JOIN users u ON u.id = k.owner_id LEFT JOIN sections s ON s.id = u.section_id
       WHERE ${showcasePlaybackCondition("k")}
       UNION ALL
-      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.username, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.stream_uid IS NOT NULL, d.updated_at
+      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.username, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.error IS NULL AND video.stream_uid IS NOT NULL, d.updated_at
       FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id
       LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
       WHERE ${showcasePlaybackCondition("d")}

@@ -24,15 +24,15 @@ export async function exportQueue(request: Request, env: Env) {
         p.edit_version AS published, j.paused, j.error,
         COALESCE(j.expires > unixepoch(), 0) AS running,
         j.stream_pending IS NOT NULL AND j.master_revision = j.revision AS encoding,
-        (j.published_revision IS j.revision AND j.stream_uid IS NOT NULL AND j.reencode = 0) AS ready,
-        (j.stream_uid IS NOT NULL OR j.object_key IS NOT NULL) AS hasVideo
+        (j.error IS NULL AND j.published_revision IS j.revision AND j.stream_uid IS NOT NULL AND j.reencode = 0) AS ready,
+        (j.error IS NULL AND (j.stream_uid IS NOT NULL OR j.object_key IS NOT NULL)) AS hasVideo
         FROM showcase_video_exports j JOIN showcase_export_candidates c ON c.id = j.demo_id
         JOIN demos d ON d.id = j.demo_id JOIN demo_revisions r ON r.id = j.revision
         LEFT JOIN demo_revisions p ON p.id = j.published_revision
         ORDER BY running DESC, CASE WHEN ready THEN 3 WHEN j.error IS NOT NULL THEN 2 WHEN j.paused THEN 1 ELSE 0 END,
           j.priority DESC, d.id`),
       env.DB.prepare(`SELECT d.id, d.short_id AS shortId, d.title,
-        (j.stream_uid IS NOT NULL OR j.object_key IS NOT NULL) AS hasVideo
+        (j.error IS NULL AND (j.stream_uid IS NOT NULL OR j.object_key IS NOT NULL)) AS hasVideo
         FROM showcase_export_candidates c JOIN demos d ON d.id = c.id
         LEFT JOIN showcase_video_exports j ON j.demo_id = d.id
         ORDER BY d.title COLLATE NOCASE, d.id`),

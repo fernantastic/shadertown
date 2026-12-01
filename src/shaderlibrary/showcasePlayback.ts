@@ -327,7 +327,7 @@ export async function initShowcase(): Promise<void> {
       if (isPlaying) activeVideo.play();
     }
 
-    function showStream(slug: string, title: string, run: string, fallback: (hasStream: boolean) => void) {
+    function showStream(slug: string, title: string, run: string, fallback: (hasStream: boolean) => void, realtime: () => void) {
       const controller = new AbortController();
       const { signal } = controller;
       const frame = document.createElement("iframe");
@@ -379,6 +379,12 @@ export async function initShowcase(): Promise<void> {
       if (isPlaying) status.textContent = "Buffering video…";
       void (async () => {
         const response = await fetch(`/api/public-showcase/stream/${encodeURIComponent(slug)}`, { signal });
+        if (signal.aborted) return;
+        if (response.status === 409) {
+          clearVideo();
+          realtime();
+          return;
+        }
         if (!response.ok) throw new Error("Stream video unavailable");
         const { url } = await response.json() as { url: string | null };
         if (!url) return unavailable();
@@ -453,7 +459,7 @@ export async function initShowcase(): Promise<void> {
             } else {
               showRealtime();
             }
-          });
+          }, showRealtime);
         } else {
           showRealtime();
         }
