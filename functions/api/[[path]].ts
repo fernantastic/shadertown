@@ -1,7 +1,7 @@
 import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
 import { exportQueue, exportScope, legacyVideo } from "../../server/showcaseExports";
-import { checkShowcaseVideo, serveShowcaseMaster, serveShowcaseStream, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcasePlaybackCondition, showcasePublisherCondition, showcaseDemoClipCondition } from "../../server/showcaseConfig";
+import { checkShowcaseVideo, serveShowcaseMaster, serveShowcaseStream, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
 import { proxyAudioSource } from "../../server/audioSource";
 import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
@@ -581,7 +581,7 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
         JOIN sketches k ON k.id = json_extract(item.value, '$.sketchId')
         JOIN sketch_revisions r ON r.sketch_id = k.id
           AND (r.id = k.saved_revision_id ${renderLease !== null ? "OR r.compiled = 1" : ""})
-        WHERE ${showcaseDemo ? showcaseDemoClipCondition : "k.deleted_at IS NULL"} ${renderLease !== null ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
+        WHERE k.deleted_at IS NULL ${renderLease !== null ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
           AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
       )
     )

@@ -24,18 +24,9 @@ function readConfig(row: ConfigRow): ShowcaseConfig {
 
 export const showcasePublisherCondition = "publisher.showcase_public_slug = ? AND publisher.role = 'admin'";
 
-export function showcaseClassCondition(alias: "k" | "d"): string {
-  return `${alias}.visibility = 'class' AND ${alias}.editable_by != 'everyone' AND ${alias}.deleted_at IS NULL`;
-}
-
-export const showcaseDemoClipCondition = `k.deleted_at IS NULL AND (
-  (k.visibility IN ('class', 'professor') AND k.editable_by != 'everyone')
-  OR d.public_slug IS NOT NULL
-)`;
-
 export function showcasePlaybackCondition(alias: "k" | "d"): string {
   const kind = alias === "k" ? "sketch" : "demo";
-  return `${showcaseClassCondition(alias)} AND EXISTS (
+  return `${alias}.deleted_at IS NULL AND EXISTS (
     SELECT 1 FROM showcase_config config, json_each(config.queue_json) entry
     WHERE config.id = 1 AND json_extract(entry.value, '$.kind') = '${kind}'
       AND json_extract(entry.value, '$.id') = ${alias}.id
@@ -121,21 +112,36 @@ export async function serveShowcaseStream(env: Env, slug: string): Promise<Respo
   return demoVideoResponse(env, demo.id, demo.short_id);
 }
 
-export async function demoVideoResponse(env: Env, id: string, shortId: string, request?: Request): Promise<Response> {
-  const uid = legacyVideo && request ? null : await env.DB.prepare("SELECT stream_uid FROM showcase_video_exports WHERE demo_id = ?")
-    .bind(id).first<string>("stream_uid");
+export async function demoVideoResponse(env: Env, id: string, shortId: string, request?: Request, includeMaster = false): Promise<Response> {
   const mode = request && new URL(request.url).searchParams;
+  const exported = legacyVideo && request ? null : await env.DB.prepare("SELECT stream_uid, master_key FROM showcase_video_exports WHERE demo_id = ?")
+    .bind(id).first<{ stream_uid: string | null; master_key: string | null }>();
+  const master = includeMaster ? exported?.master_key : null;
+  if (request && mode?.has("master")) {
+    return master && env.VIDEO_EXPORTS ? serveMp4(request, env.VIDEO_EXPORTS, master) : fail("Video unavailable", 404);
+  }
   if (mode && mode.has("file")) {
     const key = await videoKey(env, shortId);
     return key && env.VIDEO_EXPORTS ? serveMp4(request, env.VIDEO_EXPORTS, key) : fail("Video unavailable", 404);
   }
   let url: URL | null = null;
+  let masterUrl: URL | null = null;
+  if (request && master && env.VIDEO_EXPORTS && (await env.VIDEO_EXPORTS.head(master))?.size) {
+    masterUrl = new URL(request.url);
+    masterUrl.search = "?master";
+  }
+  const uid = exported?.stream_uid;
   const host = env.STREAM_CUSTOMER_HOST;
   if (uid && host && /^customer-[a-z0-9]+\.cloudflarestream\.com$/i.test(host) && env.STREAM_API_TOKEN && env.STREAM_ACCOUNT_ID) {
-    const { token } = await streamRequest<{ token: string }>(env, uid + "/token", "POST");
-    url = new URL("/" + encodeURIComponent(token) + "/iframe", "https://" + host);
-    url.searchParams.set("controls", request ? "true" : "false");
-    if (request) url.searchParams.set("autoplay", "true");
+    const signed = await streamRequest<{ token: string }>(env, uid + "/token", "POST").catch(error => {
+      if (!masterUrl) throw error;
+      return null;
+    });
+    if (signed) {
+      url = new URL("/" + encodeURIComponent(signed.token) + "/iframe", "https://" + host);
+      url.searchParams.set("controls", request ? "true" : "false");
+      if (request) url.searchParams.set("autoplay", "true");
+    }
   } else if (request && env.VIDEO_EXPORTS) {
     const key = await videoKey(env, shortId);
     if (key && (await env.VIDEO_EXPORTS.head(key))?.size) {
@@ -144,7 +150,7 @@ export async function demoVideoResponse(env: Env, id: string, shortId: string, r
     }
   }
   if (mode && mode.has("open")) return url ? new Response(null, { status: 302, headers: { ...headers, Location: url.href } }) : fail("Video unavailable", 404);
-  return Response.json({ url: url?.href ?? null }, { headers });
+  return Response.json({ url: url?.href ?? null, masterUrl: masterUrl?.href ?? null }, { headers });
 }
 
 export async function serveShowcaseMaster(request: Request, env: Env, token: string): Promise<Response> {
@@ -231,12 +237,12 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
     WITH items(kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo, savedAt) AS (
       SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', 0, k.saved_at
       FROM sketches k JOIN users u ON u.id = k.owner_id LEFT JOIN sections s ON s.id = u.section_id
-      WHERE ${showcaseClassCondition("k")}
+      WHERE ${showcasePlaybackCondition("k")}
       UNION ALL
       SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.stream_uid IS NOT NULL, d.updated_at
       FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id
       LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
-      WHERE ${showcaseClassCondition("d")}
+      WHERE ${showcasePlaybackCondition("d")}
     )
     SELECT kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo FROM items
     WHERE EXISTS (SELECT 1 FROM users publisher WHERE ${showcasePublisherCondition})

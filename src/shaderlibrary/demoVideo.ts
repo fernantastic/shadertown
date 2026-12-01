@@ -26,12 +26,15 @@ export function loadStreamSdk(): Promise<StreamFactory> {
   return streamSdk;
 }
 
-export async function fetchDemoVideo(id: string, token?: string | null, signal?: AbortSignal): Promise<string | null> {
+export async function fetchDemoPlayback(id: string, token?: string | null, signal?: AbortSignal): Promise<{ url: string | null; masterUrl: string | null }> {
   const endpoint = token ? "public-demos" : "demos";
   const response = await fetch(`/api/${endpoint}/${encodeURIComponent(token ?? id)}/video`, { signal });
-  if (!response.ok) return null;
-  const { url } = await response.json() as { url: string | null };
-  return url;
+  if (!response.ok) return { url: null, masterUrl: null };
+  return await response.json();
+}
+
+export async function fetchDemoVideo(id: string, token?: string | null): Promise<string | null> {
+  return (await fetchDemoPlayback(id, token)).url;
 }
 
 export function watchDemoVideo(frame: HTMLIFrameElement, url: string, onError: () => void): void {

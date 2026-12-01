@@ -3105,11 +3105,15 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     display: none;
 }
 
-.demo-playback-popup iframe {
+.demo-playback-popup :is(iframe, .demo-playback-master) {
     flex: 1 1 0;
     width: 100%;
     min-height: 0;
     border: 0;
+}
+
+.demo-playback-master {
+    object-fit: contain;
 }
 
 .demo-playback-action-separator {

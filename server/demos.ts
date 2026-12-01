@@ -2,7 +2,7 @@ import { enqueueExports, exportScope, legacyVideo } from "./showcaseExports";
 import { validMutedAudioUniforms, validSketchAudioOverrides } from "../src/shaderlibrary/demoAudioClip";
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { createPublicLink, revokePublicLink } from "./publicLinks";
-import { demoVideoResponse, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
+import { demoVideoResponse, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
 import { parseShowcasePlaybackSlug, sharePath } from "../src/publicLinks";
 import { allowedDemoSketches, demoSketchCondition } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
@@ -109,7 +109,7 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   if (showcase || render) {
     const accessible = await env.DB.prepare(`
       SELECT 1 FROM sketches k JOIN demos d ON d.id = ?
-      WHERE k.id = ? AND ${render ? "k.deleted_at IS NULL" : `${showcaseDemoClipCondition} AND ${demoSketchCondition("d.owner_id")}`}
+      WHERE k.id = ? AND k.deleted_at IS NULL ${render ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
     `).bind(row.id, parts[2]).first();
     if (!accessible) return fail();
   } else if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) {
@@ -151,11 +151,11 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     source_demo_id: null, source_revision_id: null, created_at: now, updated_at: now,
   } : await env.DB.prepare(`${demoQuery} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
   if (!row) return fail("Demo not found", 404);
-  if (parts.length === 2 && parts[1] === "video" && request.method === "GET") {
+  if (parts.length === 2 && parts[1] === "video" && (request.method === "GET" || request.method === "HEAD")) {
     const accessible = user.role === "admin" || user.id === row.owner_id || row.visibility === "professor" ||
       (row.visibility === "class" && (!row.section_id || row.section_id === user.sectionId));
     if (row.deleted_at || !accessible) return fail("Demo not found", 404);
-    return await demoVideoResponse(env, row.id, row.short_id, request);
+    return await demoVideoResponse(env, row.id, row.short_id, request, true);
   }
   if (parts.length === 2 && parts[1] === "revisions") {
     if (request.method !== "GET") return fail("Method not allowed", 405);

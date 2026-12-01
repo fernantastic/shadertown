@@ -112,7 +112,7 @@ export async function initShowcaseEditor(): Promise<void> {
     actions.className = "popup-settings-actions";
     const runnerStatus = document.createElement("output");
     runnerStatus.setAttribute("role", "status");
-    const makeTable = (title: string, columns: string[]) => {
+    const makeTable = (title: string, columns: string[], headerActions?: HTMLElement) => {
       const section = document.createElement("section");
       const heading = document.createElement("h3");
       heading.textContent = title;
@@ -129,14 +129,46 @@ export async function initShowcaseEditor(): Promise<void> {
         header.append(cell);
       }
       scroll.append(table);
-      section.append(heading, scroll);
+      if (headerActions) {
+        const header = document.createElement("div");
+        header.className = "revision-header";
+        header.append(heading, headerActions);
+        section.append(header, scroll);
+      } else {
+        section.append(heading, scroll);
+      }
       exportDialog.insertBefore(section, exportProgress);
       return table.createTBody();
     };
     exportDialog.insertBefore(runnerStatus, exportProgress);
     exportDialog.insertBefore(actions, exportProgress);
     const queueTable = makeTable("Queue", ["Demo", "Revision", "Published", "Status", "Video", "Actions"]);
-    const demoTable = makeTable("Demos", ["Demo", "Video"]);
+    const demoActions = document.createElement("div");
+    const demoTable = makeTable("Demos", ["", "Demo", "Video"], demoActions);
+    const selectedDemos = new Set<string>();
+    let eligibleDemos: ExportDemo[] = [];
+    let reexporting = false;
+    const selectAllDemos = document.createElement("input");
+    selectAllDemos.type = "checkbox";
+    selectAllDemos.setAttribute("aria-label", "Select all eligible demos");
+    demoTable.previousElementSibling?.querySelector("th")?.append(selectAllDemos);
+    const updateDemoSelection = () => {
+      selectAllDemos.disabled = !eligibleDemos.length;
+      selectAllDemos.checked = eligibleDemos.length > 0 && selectedDemos.size === eligibleDemos.length;
+      selectAllDemos.indeterminate = selectedDemos.size > 0 && !selectAllDemos.checked;
+      reexportAll.disabled = reexporting || !eligibleDemos.length;
+      reexportSelected.disabled = reexporting || !selectedDemos.size;
+      for (const checkbox of demoTable.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) {
+        checkbox.checked = selectedDemos.has(checkbox.value);
+      }
+    };
+    selectAllDemos.onchange = () => {
+      selectedDemos.clear();
+      if (selectAllDemos.checked) {
+        for (const demo of eligibleDemos) selectedDemos.add(demo.id);
+      }
+      updateDemoSelection();
+    };
     const demoLink = (row: HTMLTableRowElement, demo: ExportDemo) => {
       const link = document.createElement("a");
       link.href = `/browse?demo=${encodeURIComponent(demo.shortId ?? demo.id)}`;
@@ -161,6 +193,10 @@ export async function initShowcaseEditor(): Promise<void> {
       cell.append(link);
     };
     let refreshing = false;
+    const postAction = async (data: { action: string; id?: string; ids?: string[] }) => {
+      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      if (!response.ok) throw new Error("Could not update export queue");
+    };
     const actionButton = (parent: HTMLElement, label: string, action?: string, id?: string) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -168,10 +204,7 @@ export async function initShowcaseEditor(): Promise<void> {
       button.onclick = async () => {
         button.disabled = true;
         try {
-          if (action) {
-            const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id }) });
-            if (!response.ok) throw new Error("Could not update export queue");
-          }
+          if (action) await postAction({ action, id });
           await refresh();
         } catch (cause) {
           exportStatus.textContent = String(cause);
@@ -212,12 +245,28 @@ export async function initShowcaseEditor(): Promise<void> {
             error.textContent = job.error;
           }
         }
-        demoTable.replaceChildren();
-        for (const demo of demos) {
-          const row = demoTable.insertRow();
-          demoLink(row, demo);
-          videoLink(row, demo);
+        if (JSON.stringify(eligibleDemos) !== JSON.stringify(demos)) {
+          eligibleDemos = demos;
+          const eligibleIds = new Set(demos.map(demo => demo.id));
+          for (const id of selectedDemos) if (!eligibleIds.has(id)) selectedDemos.delete(id);
+          demoTable.replaceChildren();
+          for (const demo of demos) {
+            const row = demoTable.insertRow();
+            const checkbox = document.createElement("input");
+            checkbox.type = "checkbox";
+            checkbox.value = demo.id;
+            checkbox.setAttribute("aria-label", `Select ${demo.title}`);
+            checkbox.onchange = () => {
+              if (checkbox.checked) selectedDemos.add(demo.id);
+              else selectedDemos.delete(demo.id);
+              updateDemoSelection();
+            };
+            row.insertCell().append(checkbox);
+            demoLink(row, demo);
+            videoLink(row, demo);
+          }
         }
+        updateDemoSelection();
         refreshVideoTicks(demos);
         retryFailed.disabled = !queue.some(job => job.error && !job.paused);
         resumePaused.disabled = !queue.some(job => job.paused);
@@ -232,6 +281,25 @@ export async function initShowcaseEditor(): Promise<void> {
     actionButton(actions, "Refresh");
     const retryFailed = actionButton(actions, "Retry failed", "retry-failed");
     const resumePaused = actionButton(actions, "Resume paused", "resume-paused");
+    const reexportAll = actionButton(actions, "Re-export all");
+    const reexportSelected = actionButton(demoActions, "Re-export");
+    const reexport = async (all: boolean) => {
+      reexporting = true;
+      updateDemoSelection();
+      try {
+        await postAction(all ? { action: "reexport-all" } : { action: "reexport-selected", ids: [...selectedDemos] });
+        if (!all) selectedDemos.clear();
+        await refresh();
+      } catch (cause) {
+        exportStatus.textContent = String(cause);
+      } finally {
+        reexporting = false;
+        updateDemoSelection();
+      }
+    };
+    reexportAll.onclick = () => void reexport(true);
+    reexportSelected.onclick = () => void reexport(false);
+    updateDemoSelection();
     exportAllButton.onclick = () => {
       exportTitle.textContent = "Video export queue";
       runnerStatus.textContent = "Checking runner status…";

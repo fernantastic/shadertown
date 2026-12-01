@@ -33,15 +33,32 @@ export async function exportQueue(request: Request, env: Env) {
           j.priority DESC, d.id`),
       env.DB.prepare(`SELECT d.id, d.short_id AS shortId, d.title,
         (j.stream_uid IS NOT NULL OR j.object_key IS NOT NULL) AS hasVideo
-        FROM demos d LEFT JOIN showcase_video_exports j ON j.demo_id = d.id
-        WHERE d.deleted_at IS NULL ORDER BY d.title COLLATE NOCASE, d.id`),
+        FROM showcase_export_candidates c JOIN demos d ON d.id = c.id
+        LEFT JOIN showcase_video_exports j ON j.demo_id = d.id
+        ORDER BY d.title COLLATE NOCASE, d.id`),
       env.DB.prepare("SELECT last_seen >= unixepoch() - 180 AS active FROM showcase_runner_status WHERE id = 1"),
     ]);
     return Response.json({ queue: queue.results, demos: demos.results, runnerActive: Boolean(runner.results[0]?.active) }, { headers: { "Cache-Control": "no-store" } });
   }
   if (request.method !== "POST") return new Response(null, { status: 405 });
-  const body = await request.json<{ id?: string; action?: string }>().catch(() => null);
+  const body = await request.json<{ id?: string; ids?: string[]; action?: string }>().catch(() => null);
   const action = body?.action;
+  if (action === "reexport-all" || action === "reexport-selected") {
+    const all = action === "reexport-all";
+    const ids = body?.ids;
+    if (!all && (!Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string"))) {
+      return new Response(null, { status: 400 });
+    }
+    const scope = all ? "" : "AND demo_id IN (SELECT value FROM json_each(?))";
+    const [, result] = await env.DB.batch([
+      enqueueExports(env.DB),
+      env.DB.prepare(`UPDATE showcase_video_exports SET paused = 0, priority = ${all ? "priority" : "MAX(priority, ?)"}, error = NULL,
+        reencode = 1, master_revision = NULL, stream_pending = NULL, master_token = NULL, master_expires = NULL
+        WHERE EXISTS (SELECT 1 FROM showcase_export_candidates WHERE id = demo_id AND revision = showcase_video_exports.revision)
+        ${scope}`).bind(...(all ? [] : [Date.now(), JSON.stringify(ids)])),
+    ]);
+    return Response.json({ queued: result.meta.changes }, { headers: { "Cache-Control": "no-store" } });
+  }
   if (action === "retry-failed" || action === "resume-paused") {
     await env.DB.prepare(`UPDATE showcase_video_exports SET paused = 0,
       stream_pending = CASE WHEN error IS NOT NULL THEN NULL ELSE stream_pending END, error = NULL

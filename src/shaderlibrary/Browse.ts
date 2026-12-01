@@ -1,4 +1,4 @@
-import { fetchDemoVideo, watchDemoVideo } from "./demoVideo";
+import { fetchDemoPlayback, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
@@ -439,16 +439,19 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   edit.onclick = () => { window.location.href = href; };
   const realtime = document.createElement("button");
   const video = document.createElement("button");
-  realtime.type = video.type = "button";
+  const best = document.createElement("button");
+  realtime.type = video.type = best.type = "button";
   realtime.textContent = "REALTIME";
   video.textContent = "VIDEO";
-  realtime.setAttribute("aria-pressed", "true");
+  best.textContent = "VIDEO (BEST)";
+  realtime.setAttribute("aria-pressed", "false");
   video.setAttribute("aria-pressed", "false");
-  video.disabled = true;
+  best.setAttribute("aria-pressed", "false");
+  video.disabled = best.disabled = true;
   const separator = document.createElement("span");
   separator.className = "demo-playback-action-separator";
   separator.setAttribute("aria-hidden", "true");
-  headerActions.append(realtime, video, separator, edit);
+  headerActions.append(realtime, video, best, separator, edit);
   if (owned || browseIsAdmin) {
     let publicLink: string | null = null;
     const share = document.createElement("button");
@@ -492,49 +495,79 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   frame.title = "Demo playback";
   frame.allowFullscreen = true;
   frame.allow = "autoplay; fullscreen";
+  const masterPlayer = document.createElement("video");
+  masterPlayer.className = "demo-playback-master";
+  masterPlayer.controls = true;
+  masterPlayer.autoplay = true;
+  masterPlayer.playsInline = true;
+  masterPlayer.hidden = true;
+  masterPlayer.setAttribute("aria-label", title);
   const url = new URL(href, location.href);
   url.searchParams.set("kiosk", "");
   url.searchParams.set("realtime", "");
   const preference = "restofus-demo-playback-mode";
   const lookup = new AbortController();
   let videoUrl: string | null = null;
-  let mode: "realtime" | "video" = "realtime";
-  const setMode = (next: typeof mode, remember = false) => {
-    if (next === "video" && !videoUrl) return;
-    mode = next;
+  let masterUrl: string | null = null;
+  const clearMaster = () => {
+    if (!masterPlayer.hasAttribute("src")) return;
+    masterPlayer.removeAttribute("src");
+    masterPlayer.load();
+  };
+  const setMode = (requested: "realtime" | "video" | "best", remember = false) => {
+    const masterSource = requested === "best" ? masterUrl : null;
+    const source = requested !== "realtime" ? videoUrl : null;
+    const mode = masterSource ? "best" : source ? "video" : "realtime";
     if (remember) sessionStorage.setItem(preference, mode);
+    video.disabled = !videoUrl;
+    best.disabled = !masterUrl;
     realtime.setAttribute("aria-pressed", String(mode === "realtime"));
     video.setAttribute("aria-pressed", String(mode === "video"));
-    const source = mode === "video" ? videoUrl! : url.href;
-    if (frame.src === source) return;
-    frame.src = source;
-    if (mode === "video") watchDemoVideo(frame, source, () => setMode("realtime"));
+    best.setAttribute("aria-pressed", String(mode === "best"));
+    frame.hidden = Boolean(masterSource);
+    masterPlayer.hidden = !masterSource;
+    if (masterSource) {
+      frame.removeAttribute("src");
+      if (masterPlayer.src !== masterSource) masterPlayer.src = masterSource;
+      return;
+    }
+    clearMaster();
+    const playbackUrl = source ?? url.href;
+    if (frame.src === playbackUrl) return;
+    frame.src = playbackUrl;
+    if (source) watchDemoVideo(frame, source, () => {
+      videoUrl = null;
+      setMode("realtime");
+    });
   };
+  masterPlayer.addEventListener("error", () => {
+    if (masterPlayer.hidden) return;
+    masterUrl = null;
+    setMode("video");
+  });
   realtime.onclick = () => setMode("realtime", true);
   video.onclick = () => setMode("video", true);
-  void fetchDemoVideo(demoId, url.searchParams.get("public"), lookup.signal).catch(() => null).then(result => {
+  best.onclick = () => setMode("best", true);
+  void fetchDemoPlayback(demoId, url.searchParams.get("public"), lookup.signal).catch(() => null).then(result => {
     if (lookup.signal.aborted) return;
-    videoUrl = result;
-    video.disabled = !videoUrl;
-    setMode(videoUrl && sessionStorage.getItem(preference) !== "realtime" ? "video" : "realtime");
+    videoUrl = result?.url ?? null;
+    masterUrl = result?.masterUrl ?? null;
+    const savedMode = sessionStorage.getItem(preference);
+    setMode(savedMode === "realtime" || savedMode === "best" ? savedMode : "video");
   });
   const fit = () => {
     if (!dialog.open) return;
     const style = getComputedStyle(dialog);
     const horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
     const vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth) + header.getBoundingClientRect().height + parseFloat(style.rowGap);
-    const controls = frame.contentDocument?.getElementById("timecontrols-panel")?.getBoundingClientRect().height ?? 0;
-    const width = Math.max(horizontal + 1, Math.min(window.innerWidth * 0.95, parseFloat(style.maxWidth), Math.max(1, window.innerHeight * 0.95 - vertical - controls) * aspect + horizontal));
+    const width = Math.max(horizontal + 1, Math.min(window.innerWidth * 0.95, parseFloat(style.maxWidth), Math.max(1, window.innerHeight * 0.95 - vertical) * aspect + horizontal));
     dialog.style.setProperty("--demo-playback-width", `${width}px`);
-    dialog.style.setProperty("--demo-playback-height", `${(width - horizontal) / aspect + vertical + controls}px`);
+    dialog.style.setProperty("--demo-playback-height", `${(width - horizontal) / aspect + vertical}px`);
   };
   const observer = new ResizeObserver(fit);
   observer.observe(header);
   window.addEventListener("resize", fit);
   frame.addEventListener("load", () => {
-    const controls = frame.contentDocument?.getElementById("timecontrols-panel");
-    if (controls) observer.observe(controls);
-    fit();
     if (!frame.contentDocument) return;
     frame.contentWindow?.addEventListener("keydown", event => {
       if (event.key === "Escape" && !frame.contentDocument?.fullscreenElement) dialog.close();
@@ -552,10 +585,11 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
     lookup.abort();
     observer.disconnect();
     window.removeEventListener("resize", fit);
+    clearMaster();
     frame.remove();
     dialog.remove();
   }, { once: true });
-  dialog.append(header, frame);
+  dialog.append(header, frame, masterPlayer);
   document.body.append(dialog);
   closePopupOnBackdrop(dialog);
   dialog.showModal();
