@@ -503,8 +503,8 @@ export async function loadDemo(id: string, token?: string | null, revisionId?: s
   return (await responseJson<{ demo: DemoRecord }>(await fetch(path, options))).demo;
 }
 
-export async function loadDemoSketch(token: string, id: string): Promise<SketchPackage> {
-  return (await responseJson<{ sketch: SketchPackage }>(await fetch(`/api/public-demos/${encodeURIComponent(token)}/sketches/${encodeURIComponent(id)}`))).sketch;
+export async function loadDemoSketch(token: string, id: string): Promise<SketchPackage | null> {
+  return (await responseJson<{ sketch: SketchPackage | null }>(await fetch(`/api/public-demos/${encodeURIComponent(token)}/sketches/${encodeURIComponent(id)}`))).sketch;
 }
 
 export async function loadLastCompiledDemoSketch(id: string, token: string | null, signal: AbortSignal, before?: string): Promise<SketchPackage> {

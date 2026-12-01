@@ -581,8 +581,8 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
         JOIN sketches k ON k.id = json_extract(item.value, '$.sketchId')
         JOIN sketch_revisions r ON r.sketch_id = k.id
           AND (r.id = k.saved_revision_id ${renderLease !== null ? "OR (r.compiled = 1 AND r.kind != 'autosave')" : ""})
-        WHERE k.deleted_at IS NULL ${renderLease !== null ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
-          AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
+        WHERE EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
+          ${renderLease !== null ? "" : `AND k.deleted_at IS NULL AND ${demoSketchCondition("d.owner_id")}`}
       )
     )
   `).bind(...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [renderLease ?? demo]), source, source).first());

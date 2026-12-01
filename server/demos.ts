@@ -106,18 +106,23 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
-  if (showcase || render) {
+  if (showcase) {
     const accessible = await env.DB.prepare(`
       SELECT 1 FROM sketches k JOIN demos d ON d.id = ?
-      WHERE k.id = ? AND k.deleted_at IS NULL ${render ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
+      WHERE k.id = ? AND k.deleted_at IS NULL AND ${demoSketchCondition("d.owner_id")}
     `).bind(row.id, parts[2]).first();
     if (!accessible) return fail();
-  } else if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) {
+  } else if (!render && !(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) {
     return fail();
   }
   if (parts.length === 3) {
     const params = new URL(request.url).searchParams;
-    return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`, params.has("lastCompiled"), params.get("revision") ?? undefined);
+    const lastCompiled = params.has("lastCompiled");
+    const response = await resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`, lastCompiled, params.get("revision") ?? undefined);
+    if (render && !lastCompiled && response.status === 404) {
+      return Response.json({ sketch: null }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+    return response;
   }
   if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();
