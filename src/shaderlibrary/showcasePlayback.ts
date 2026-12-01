@@ -151,6 +151,7 @@ export async function initShowcase(): Promise<void> {
     const momentDescription = document.getElementById("showcase-description")!;
     const itemTitle = document.getElementById("showcase-item-title")!;
     const itemUser = document.getElementById("showcase-item-user")!;
+    const studentLabel = document.getElementById("showcase-student-label")!;
     const itemNote = document.getElementById("showcase-item-note")!;
     const momentTimer = document.getElementById("showcase-moment-timer")!;
     const itemTimer = document.getElementById("showcase-item-timer")!;
@@ -383,7 +384,8 @@ export async function initShowcase(): Promise<void> {
       momentTitle.textContent = group.moment?.title ?? "Class Showcase";
       momentDescription.textContent = group.moment?.description ?? "";
       itemTitle.textContent = item.title;
-      itemUser.textContent = item.ownerName;
+      studentLabel.hidden = item.ownerName === "fernandoramallo" || item.ownerName === "jonbro";
+      itemUser.textContent = item.ownerName === "jonbro" ? `${item.ownerName} (TA)` : item.ownerName;
       itemNote.textContent = item.note;
       for (const [index, button] of momentButtons.entries()) {
         button?.setAttribute("aria-current", index === groupIndex ? "true" : "false");
