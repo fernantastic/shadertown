@@ -4203,7 +4203,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             let soundtrackTracks: CaptureAudioTrack[] = [];
             const size = { width: settings.width, height: settings.height };
             const aspect = shaderCanvas.basePixelSize();
-            const referenceAspect = aspect.width / aspect.height;
+            const referenceAspect = initialParams.get("public")?.startsWith("render.") ? settings.referenceAspect : aspect.width / aspect.height;
             capturing = true;
             reset();
             let previousSlot = -1;

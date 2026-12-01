@@ -3106,7 +3106,7 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
 }
 
 .demo-playback-popup iframe {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     width: 100%;
     min-height: 0;
     border: 0;

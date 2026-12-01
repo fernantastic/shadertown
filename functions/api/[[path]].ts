@@ -1,7 +1,7 @@
 import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
 import { exportQueue, exportScope, legacyVideo } from "../../server/showcaseExports";
-import { checkShowcaseVideo, serveShowcaseMaster, serveShowcaseStream, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
+import { checkShowcaseVideo, serveShowcaseMaster, serveShowcaseStream, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcasePlaybackCondition, showcasePublisherCondition, showcaseDemoClipCondition } from "../../server/showcaseConfig";
 import { proxyAudioSource } from "../../server/audioSource";
 import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
@@ -568,10 +568,10 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
     `).bind(sketch, source).first());
   }
   const showcaseDemo = demo ? parseShowcasePlaybackSlug(demo) : null;
+  const renderLease = !legacyVideo && demo?.startsWith("render.") ? demo.slice(7) : null;
   const demoScope = showcaseDemo
     ? `JOIN users publisher ON ${showcasePublisherCondition} WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}`
-    : demo?.startsWith("render.") && !legacyVideo ? exportScope : "WHERE d.public_slug = ? AND d.deleted_at IS NULL";
-  const sketchScope = showcaseDemo || demo?.startsWith("render.") ? showcaseDemoClipCondition : "k.deleted_at IS NULL";
+    : renderLease !== null ? exportScope : "WHERE d.public_slug = ? AND d.deleted_at IS NULL";
   return Boolean(await env.DB.prepare(`
     SELECT 1 FROM demos d ${demoScope} AND (
       EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json), json(d.items_json)))
@@ -579,12 +579,13 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
       OR EXISTS (
         SELECT 1 FROM json_each(d.items_json) item
         JOIN sketches k ON k.id = json_extract(item.value, '$.sketchId')
-        JOIN sketch_revisions r ON r.id = k.saved_revision_id
-        WHERE ${sketchScope} AND ${demoSketchCondition("d.owner_id")}
+        JOIN sketch_revisions r ON r.sketch_id = k.id
+          AND (r.id = k.saved_revision_id ${renderLease !== null ? "OR r.compiled = 1" : ""})
+        WHERE ${showcaseDemo ? showcaseDemoClipCondition : "k.deleted_at IS NULL"} ${renderLease !== null ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
           AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
       )
     )
-  `).bind(...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [demo?.startsWith("render.") ? demo.slice(7) : demo]), source, source).first());
+  `).bind(...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [renderLease ?? demo]), source, source).first());
 }
 
 async function proxyTextureSource(request: Request): Promise<Response> {
@@ -1269,10 +1270,10 @@ async function getPublicSketch(env: Env, slug: string): Promise<Response> {
   return getReadonlySketch(env, publicRow.id, `/api/public/${encodeURIComponent(slug)}/thumbnail`);
 }
 
-async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string, lastCompiled = false, before?: string): Promise<Response> {
+async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string, lastCompiled = false, before?: string, publishedOnly = true): Promise<Response> {
   const sketch = await sketchById(env, id);
   if (!sketch) return error("Sketch not found", 404);
-  const revision = lastCompiled ? await demoFallbackRevision(env, sketch, true, before) : await env.DB.prepare(
+  const revision = lastCompiled ? await demoFallbackRevision(env, sketch, publishedOnly, before) : await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
   ).bind(sketch.saved_revision_id, sketch.id).first<Record<string, string>>();
@@ -1787,7 +1788,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return multipartVideo(request, env.VIDEO_EXPORTS, url, showcaseMasterKey(job.id, job.revision, token), "mp4");
     }
     if (parts[0] === "public-demos") return handlePublicDemo(request, env, parts.slice(1), {
-      sketch: (id, thumbnailUrl, lastCompiled, before) => getReadonlySketch(env, id, thumbnailUrl, lastCompiled, before),
+      sketch: (id, thumbnailUrl, lastCompiled, before, render) => getReadonlySketch(env, id, thumbnailUrl, lastCompiled, before, !render),
       thumbnail: id => thumbnailResponse(env, id),
     });
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") {

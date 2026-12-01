@@ -5,11 +5,14 @@ async function renderDemo(job) {
       if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
       const data = event.data;
       if (data.type === "showcase-export-ready" && data.run === job.lease) {
+        const aspect = Number.isFinite(data.aspect) && data.aspect > 0 ? data.aspect : 16 / 9;
+        const width = Math.max(2, Math.min(1920, Math.round(1080 * aspect / 2) * 2));
+        const height = Math.max(2, Math.min(1080, Math.round(width / aspect / 2) * 2));
         frame.contentWindow.postMessage({
           type: "showcase-export-video", requestId: job.lease,
-          settings: { width: 1920, height: 1080, fps: 60, length: data.length,
+          settings: { width, height, fps: 60, length: data.length,
             bitrate: 40000000, audioBitrate: 192000, audioFormat: "aac", fullRes: true,
-            videoFormat: "mp4", format: "mp4", overrideAspect: true, crop: "contain", referenceAspect: 16 / 9 }
+            videoFormat: "mp4", format: "mp4", overrideAspect: true, crop: "cover", referenceAspect: aspect }
         }, location.origin);
       }
       if (data.type === "showcase-export-load-error" || data.type === "showcase-export-error") reject(new Error(data.message));

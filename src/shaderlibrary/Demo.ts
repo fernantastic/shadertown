@@ -522,6 +522,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       sketchLoadErrors.delete(id);
       return sketch;
     } catch (cause) {
+      if (showcaseExport) throw new Error(`${id}: ${cause instanceof Error ? cause.message : String(cause)}`);
       if (offline) sketchLoadErrors.set(id, cause instanceof Error ? cause.message : String(cause));
       return null;
     }
@@ -3115,7 +3116,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       }
     };
     window.addEventListener("message", onExport);
-    window.parent.postMessage({ type: "showcase-export-ready", run: showcaseExport, demoId: demo.id, length: totalDuration() }, parentOrigin);
+    window.parent.postMessage({ type: "showcase-export-ready", run: showcaseExport, demoId: demo.id, length: totalDuration(), aspect: demo.render?.aspect }, parentOrigin);
   }
   if (recovered) status.textContent = "Buffered; recovered unsaved demo changes";
 }

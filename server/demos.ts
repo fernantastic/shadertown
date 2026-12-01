@@ -77,19 +77,20 @@ export async function demoThumbnail(env: Env, id: string): Promise<Response> {
 }
 
 export async function handlePublicDemo(request: Request, env: Env, parts: string[], resources: {
-  sketch(id: string, thumbnailUrl: string, lastCompiled: boolean, before?: string): Promise<Response>;
+  sketch(id: string, thumbnailUrl: string, lastCompiled: boolean, before: string | undefined, render: boolean): Promise<Response>;
   thumbnail(id: string): Promise<Response>;
 }): Promise<Response> {
   const fail = () => Response.json({ error: "Demo not found" }, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405 });
   if (!parts[0]) return fail();
   const showcase = parseShowcasePlaybackSlug(parts[0]);
+  const render = !legacyVideo && parts[0].startsWith("render.");
   const row = showcase
     ? await env.DB.prepare(`
       ${demoQuery} JOIN users publisher ON ${showcasePublisherCondition}
       WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
     `).bind(showcase[1], showcase[2]).first<DemoRow>()
-    : parts[0].startsWith("render.") && !legacyVideo
+    : render
       ? await env.DB.prepare(`${demoQuery} ${exportScope}`).bind(parts[0].slice(7)).first<DemoRow>()
       : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
   if (!row) return fail();
@@ -105,10 +106,10 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
-  if (showcase || parts[0].startsWith("render.")) {
+  if (showcase || render) {
     const accessible = await env.DB.prepare(`
       SELECT 1 FROM sketches k JOIN demos d ON d.id = ?
-      WHERE k.id = ? AND ${demoSketchCondition("d.owner_id")} AND ${showcaseDemoClipCondition}
+      WHERE k.id = ? AND ${render ? "k.deleted_at IS NULL" : `${showcaseDemoClipCondition} AND ${demoSketchCondition("d.owner_id")}`}
     `).bind(row.id, parts[2]).first();
     if (!accessible) return fail();
   } else if (!(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) {
@@ -116,7 +117,7 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   }
   if (parts.length === 3) {
     const params = new URL(request.url).searchParams;
-    return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`, params.has("lastCompiled"), params.get("revision") ?? undefined);
+    return resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`, params.has("lastCompiled"), params.get("revision") ?? undefined, render);
   }
   if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();
