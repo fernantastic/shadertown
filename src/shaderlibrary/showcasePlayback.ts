@@ -155,31 +155,20 @@ export async function initShowcase(): Promise<void> {
     const itemNote = document.getElementById("showcase-item-note")!;
     const momentTimer = document.getElementById("showcase-moment-timer")!;
     const itemTimer = document.getElementById("showcase-item-timer")!;
-    const progress = document.getElementById("showcase-progress")!;
-    const timelineMarkers = document.getElementById("showcase-progress-markers")!;
-    const position = document.getElementById("showcase-progress-position")!;
-    const timelinePosition = (index: number, offset: number) => `${100 * (index + offset) / groups.length}%`;
-    const itemOffset = (group: PublicShowcaseGroup, index: number) => (index + 1) / (group.items.length + 1);
-    const addMarker = (className: string, index: number, offset: number) => {
-      const dot = document.createElement(className === "showcase-progress-moment" ? "button" : "span");
-      dot.className = className;
-      dot.style.left = timelinePosition(index, offset);
-      if (dot instanceof HTMLButtonElement) {
-        const title = groups[index].moment?.title ?? "Class Showcase";
-        dot.type = "button";
-        dot.setAttribute("aria-label", `Go to ${title}`);
-        dot.title = title;
-      }
-      timelineMarkers.append(dot);
-      return dot;
-    };
-    const momentMarkers = groups.map((group, index) => {
-      const marker = group.moment ? addMarker("showcase-progress-moment", index, 0) : null;
-      for (const itemIndex of group.items.keys()) {
-        addMarker("showcase-progress-item", index, itemOffset(group, itemIndex));
-      }
-      return marker;
+    const progressTrack = document.getElementById("showcase-progress-track")!;
+    const separator = document.createElement("span");
+    separator.setAttribute("aria-hidden", "true");
+    separator.textContent = "·";
+    const momentButtons = groups.map(({ moment }) => {
+      if (!moment) return null;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = moment.label?.trim() || moment.title;
+      button.title = moment.title;
+      progressTrack.append(separator.cloneNode(true), button);
+      return button;
     });
+    if (progressTrack.childElementCount) progressTrack.append(separator);
     const codeMount = document.getElementById("showcase-code")!;
     let codeEditor: MonacoEditor.IStandaloneCodeEditor | undefined;
     let editorPromise: Promise<MonacoEditor.IStandaloneCodeEditor> | undefined;
@@ -248,8 +237,6 @@ export async function initShowcase(): Promise<void> {
       const itemText = group.items[cursor.index].kind === "demo" ? "Demo" : `Sketch ${Math.ceil(cursor.remaining / 1000)}s`;
       if (momentTimer.textContent !== momentText) momentTimer.textContent = momentText;
       if (itemTimer.textContent !== itemText) itemTimer.textContent = itemText;
-      const itemProgress = 1 - cursor.remaining / itemDuration;
-      position.style.left = timelinePosition(groupIndex, itemOffset(group, cursor.index + itemProgress));
     }
 
     function clearVideo() {
@@ -399,7 +386,9 @@ export async function initShowcase(): Promise<void> {
       itemTitle.textContent = item.title;
       itemUser.textContent = item.ownerName;
       itemNote.textContent = item.note;
-      for (const [index, marker] of momentMarkers.entries()) marker?.classList.toggle("current", index === groupIndex);
+      for (const [index, button] of momentButtons.entries()) {
+        button?.setAttribute("aria-current", index === groupIndex ? "true" : "false");
+      }
       if (restartItem || activeItem !== key) {
         clearVideo();
         const slug = showcasePlaybackSlug(token, item.shortId);
@@ -512,8 +501,8 @@ export async function initShowcase(): Promise<void> {
       persist();
     }
 
-    for (const [index, marker] of momentMarkers.entries()) {
-      marker?.addEventListener("click", () => {
+    for (const [index, button] of momentButtons.entries()) {
+      button?.addEventListener("click", () => {
         groupIndex = index;
         momentRemaining = momentDuration;
         piecesShown = 0;
@@ -548,7 +537,7 @@ export async function initShowcase(): Promise<void> {
       }
     };
     document.getElementById("showcase-timers")!.hidden = false;
-    progress.hidden = false;
+    progressTrack.hidden = !progressTrack.childElementCount;
     showCurrent();
     persist();
     let timer = window.setInterval(tick, 100);

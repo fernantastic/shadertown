@@ -27,6 +27,7 @@ export function showcaseFrameOverrides(params: URLSearchParams): { aspect?: Show
 export interface ShowcaseMoment {
   id: string;
   title: string;
+  label?: string;
   description: string;
   minimumPieces?: number;
 }

@@ -202,6 +202,7 @@ function validMoment(value: unknown): value is ShowcaseMoment {
   const moment = value as Partial<ShowcaseMoment>;
   return typeof moment.id === "string" && moment.id.length > 0 && moment.id.length <= 128
     && typeof moment.title === "string" && moment.title.trim().length > 0 && moment.title.length <= 120
+    && (moment.label === undefined || typeof moment.label === "string" && moment.label.length <= 120)
     && typeof moment.description === "string" && moment.description.length <= 4000
     && (moment.minimumPieces === undefined || Number.isSafeInteger(moment.minimumPieces) && moment.minimumPieces >= 0);
 }
@@ -306,8 +307,8 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
   const keys = new Set(body.queue.map(showcaseEntryKey));
   if (ids.size !== body.moments.length || keys.size !== body.queue.length
     || body.queue.some(entry => entry.kind === "moment" && !ids.has(entry.id))) return fail("Invalid showcase queue", 400);
-  const moments = body.moments.map(({ id, title, description, minimumPieces }) =>
-    ({ id, title: title.trim(), description, minimumPieces: minimumPieces ?? 0 }));
+  const moments = body.moments.map(({ id, title, label, description, minimumPieces }) =>
+    ({ id, title: title.trim(), label: label?.trim() ?? "", description, minimumPieces: minimumPieces ?? 0 }));
   const queue = body.queue.map(({ kind, id, skipped, aspect, quality }) =>
     kind === "moment" ? { kind, id } : { kind, id, skipped: skipped === true, aspect, quality });
   const saved = await env.DB.prepare(`

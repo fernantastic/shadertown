@@ -2001,6 +2001,15 @@
     border-top: 1px solid var(--border-color);
 }
 
+#showcase-progress-track > button[aria-current="true"] {
+    filter: invert(1);
+}
+
+#showcase-progress-track > button:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -4px;
+}
+
 .showcase-drag-handle {
     cursor: grab;
     touch-action: none;

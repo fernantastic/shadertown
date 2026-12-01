@@ -2000,6 +2000,23 @@ main {
     min-width: 0;
 }
 
+#showcase-progress-track {
+    display: flex;
+    flex: none;
+    margin-block-end: var(--page-padding);
+    overflow-x: auto;
+}
+
+#showcase-progress-track > button {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#showcase-progress-track > span {
+    align-self: center;
+}
+
 .showcase-queue-actions {
     white-space: nowrap;
 }

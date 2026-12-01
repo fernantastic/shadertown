@@ -943,6 +943,15 @@ export async function initShowcaseEditor(): Promise<void> {
           if (queueTitle) queueTitle.textContent = title.value.trim() || "Untitled Moment";
         };
         titleLabel.append("Title", title);
+        const labelField = document.createElement("label");
+        const label = document.createElement("input");
+        label.value = moment.label ?? "";
+        label.maxLength = 120;
+        label.oninput = () => {
+          moment.label = label.value;
+          changed();
+        };
+        labelField.append("Label", label);
         const descriptionLabel = document.createElement("label");
         const description = document.createElement("textarea");
         description.rows = 2;
@@ -977,7 +986,7 @@ export async function initShowcaseEditor(): Promise<void> {
           renderMoments();
           renderQueue();
         };
-        entry.append(titleLabel, descriptionLabel, minimumLabel, remove);
+        entry.append(titleLabel, labelField, descriptionLabel, minimumLabel, remove);
         momentList.append(entry);
         if (moment.id === focusId) title.focus();
       }
@@ -1017,7 +1026,7 @@ export async function initShowcaseEditor(): Promise<void> {
     addNew.onclick = () => void withAvailableItems(items => addItems(items.filter(item => item.visibility === "class")));
 
     dialog.querySelector<HTMLButtonElement>("#showcase-add-moment")!.onclick = () => {
-      const moment = { id: randomUUID(), title: "", description: "" };
+      const moment = { id: randomUUID(), title: "", label: "", description: "" };
       moments.push(moment);
       momentById.set(moment.id, moment);
       changed();
