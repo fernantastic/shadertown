@@ -81,6 +81,7 @@ export interface PublicShowcaseItem {
   hasStreamVideo?: boolean;
   title: string;
   ownerName: string;
+  ownerUsername: string;
   sectionId: string | null;
   sectionName: string | null;
   note: string;

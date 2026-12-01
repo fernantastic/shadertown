@@ -234,17 +234,17 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
   if (!row) return fail("Showcase link unavailable", 404);
 
   const { results } = await env.DB.prepare(`
-    WITH items(kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo, savedAt) AS (
-      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', 0, k.saved_at
+    WITH items(kind, id, shortId, title, ownerName, ownerUsername, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo, savedAt) AS (
+      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, u.username, u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', 0, k.saved_at
       FROM sketches k JOIN users u ON u.id = k.owner_id LEFT JOIN sections s ON s.id = u.section_id
       WHERE ${showcasePlaybackCondition("k")}
       UNION ALL
-      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.stream_uid IS NOT NULL, d.updated_at
+      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.username, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.stream_uid IS NOT NULL, d.updated_at
       FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id
       LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
       WHERE ${showcasePlaybackCondition("d")}
     )
-    SELECT kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo FROM items
+    SELECT kind, id, shortId, title, ownerName, ownerUsername, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo FROM items
     WHERE EXISTS (SELECT 1 FROM users publisher WHERE ${showcasePublisherCondition})
     ORDER BY savedAt DESC, kind, id
   `).bind(token, token, token).all<Omit<PublicShowcaseItem, "hasStreamVideo"> & { hasStreamVideo: number }>();

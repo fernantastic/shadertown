@@ -396,8 +396,8 @@ export async function initShowcase(): Promise<void> {
       momentTitle.textContent = group.moment?.title ?? "Class Showcase";
       momentDescription.textContent = group.moment?.description ?? "";
       itemTitle.textContent = item.title;
-      studentLabel.hidden = item.ownerName === "fernandoramallo" || item.ownerName === "jonbro";
-      itemUser.textContent = item.ownerName === "jonbro" ? `${item.ownerName} (TA)` : item.ownerName;
+      studentLabel.hidden = item.ownerUsername === "fernandoramallo" || item.ownerUsername === "jonbro";
+      itemUser.textContent = item.ownerUsername === "jonbro" ? `${item.ownerName} (TA)` : item.ownerName;
       itemNote.textContent = item.note;
       for (const [index, button] of momentButtons.entries()) {
         button?.setAttribute("aria-current", index === groupIndex ? "true" : "false");
