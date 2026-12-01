@@ -5,7 +5,7 @@ export async function advanceStream(env) {
     FROM showcase_video_exports j
     JOIN showcase_export_candidates c ON c.id = j.demo_id AND c.revision = j.revision
     WHERE j.paused = 0 AND j.error IS NULL AND j.master_revision = j.revision
-      AND (j.published_revision IS NOT j.revision OR j.stream_uid IS NULL)
+      AND (j.published_revision IS NOT j.revision OR j.stream_uid IS NULL OR j.reencode = 1)
     ORDER BY j.priority DESC, j.demo_id LIMIT 10`).all();
   for (const job of results) {
     try {
@@ -39,7 +39,7 @@ export async function advanceStream(env) {
       if (video.status?.state === "error") throw new Error(video.status.errorReasonText || "Cloudflare Stream could not encode the video");
       if (!video.readyToStream || video.status?.state !== "ready") continue;
       await env.DB.prepare(`UPDATE showcase_video_exports
-        SET stream_uid = stream_pending, published_revision = revision, stream_pending = NULL,
+        SET stream_uid = stream_pending, published_revision = revision, reencode = 0, stream_pending = NULL,
           master_token = NULL, master_expires = NULL
         WHERE demo_id = ? AND revision = ? AND paused = 0 AND stream_pending = ?
           AND EXISTS (SELECT 1 FROM showcase_export_candidates WHERE id = demo_id AND revision = ?)`)

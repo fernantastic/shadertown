@@ -1,3 +1,4 @@
+import { fetchDemoVideo, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
 import * as Online from "../online";
 import { randomUUID } from "../uuid";
@@ -436,7 +437,13 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   icon.dataset.icon = "pencil";
   edit.append(icon, owned ? "EDIT DEMO" : "SHOW IN EDITOR");
   edit.onclick = () => { window.location.href = href; };
-  headerActions.append(edit);
+  const realtime = document.createElement("button");
+  const video = document.createElement("button");
+  realtime.type = video.type = "button";
+  realtime.textContent = "REALTIME";
+  video.textContent = "VIDEO";
+  video.disabled = true;
+  headerActions.append(realtime, video, edit);
   if (owned || browseIsAdmin) {
     let publicLink: string | null = null;
     const share = document.createElement("button");
@@ -482,7 +489,32 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   frame.allow = "autoplay; fullscreen";
   const url = new URL(href, location.href);
   url.searchParams.set("kiosk", "");
-  frame.src = url.toString();
+  url.searchParams.set("realtime", "");
+  const preference = "restofus-demo-playback-mode";
+  const lookup = new AbortController();
+  let videoUrl: string | null = null;
+  let mode: "realtime" | "video" = "realtime";
+  const setMode = (next: typeof mode, remember = false) => {
+    if (next === "video" && !videoUrl) return;
+    mode = next;
+    if (remember) sessionStorage.setItem(preference, mode);
+    realtime.classList.toggle("button-dark", mode === "realtime");
+    video.classList.toggle("button-dark", mode === "video");
+    realtime.setAttribute("aria-pressed", String(mode === "realtime"));
+    video.setAttribute("aria-pressed", String(mode === "video"));
+    const source = mode === "video" ? videoUrl! : url.href;
+    if (frame.src === source) return;
+    frame.src = source;
+    if (mode === "video") watchDemoVideo(frame, source, () => setMode("realtime"));
+  };
+  realtime.onclick = () => setMode("realtime", true);
+  video.onclick = () => setMode("video", true);
+  void fetchDemoVideo(demoId, url.searchParams.get("public"), lookup.signal).catch(() => null).then(result => {
+    if (lookup.signal.aborted) return;
+    videoUrl = result;
+    video.disabled = !videoUrl;
+    setMode(videoUrl && sessionStorage.getItem(preference) !== "realtime" ? "video" : "realtime");
+  });
   const fit = () => {
     if (!dialog.open) return;
     const style = getComputedStyle(dialog);
@@ -500,6 +532,7 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
     const controls = frame.contentDocument?.getElementById("timecontrols-panel");
     if (controls) observer.observe(controls);
     fit();
+    if (!frame.contentDocument) return;
     frame.contentWindow?.addEventListener("keydown", event => {
       if (event.key === "Escape" && !frame.contentDocument?.fullscreenElement) dialog.close();
     });
@@ -513,6 +546,7 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
         history.replaceState(history.state, "", browseUrl);
       }
     }
+    lookup.abort();
     observer.disconnect();
     window.removeEventListener("resize", fit);
     frame.remove();

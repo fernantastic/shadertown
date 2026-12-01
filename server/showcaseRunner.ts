@@ -23,7 +23,7 @@ export async function handleShowcaseRunner(request: Request, env: Env, action: s
     const job = await env.DB.prepare(`UPDATE showcase_video_exports SET lease = ?, leased_revision = revision, expires = unixepoch() + 120
       WHERE demo_id = (SELECT j.demo_id FROM showcase_video_exports j
         JOIN showcase_export_candidates c ON c.id = j.demo_id AND c.revision = j.revision
-        WHERE j.paused = 0 AND j.error IS NULL AND (j.published_revision IS NOT j.revision OR j.stream_uid IS NULL)
+        WHERE j.paused = 0 AND j.error IS NULL AND (j.published_revision IS NOT j.revision OR j.stream_uid IS NULL OR j.reencode = 1)
         AND j.master_revision IS NOT j.revision
         AND NOT EXISTS (SELECT 1 FROM showcase_video_exports WHERE expires > unixepoch())
         ORDER BY j.priority DESC, j.demo_id LIMIT 1)
@@ -38,7 +38,7 @@ export async function handleShowcaseRunner(request: Request, env: Env, action: s
       COUNT(CASE WHEN j.error IS NOT NULL THEN 1 END) AS failed
       FROM showcase_video_exports j
       JOIN showcase_export_candidates c ON c.id = j.demo_id AND c.revision = j.revision
-      WHERE j.paused = 0 AND (j.published_revision IS NOT j.revision OR j.stream_uid IS NULL)`).first();
+      WHERE j.paused = 0 AND (j.published_revision IS NOT j.revision OR j.stream_uid IS NULL OR j.reencode = 1)`).first();
     return Response.json(status, { headers: { "Cache-Control": "no-store" } });
   }
 

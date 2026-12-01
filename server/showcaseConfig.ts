@@ -115,17 +115,33 @@ async function showcaseVideoDemo(env: Env, slug: string) {
 export async function serveShowcaseStream(env: Env, slug: string): Promise<Response> {
   const demo = await showcaseVideoDemo(env, slug);
   if (!demo) return fail("Showcase video unavailable", 404);
+  return demoVideoResponse(env, demo.id, demo.short_id);
+}
+
+export async function demoVideoResponse(env: Env, id: string, shortId: string, request?: Request): Promise<Response> {
   const uid = legacyVideo ? null : await env.DB.prepare("SELECT stream_uid FROM showcase_video_exports WHERE demo_id = ?")
-    .bind(demo.id).first<string>("stream_uid");
-  if (!uid) return Response.json({ url: null }, { headers });
-  const host = env.STREAM_CUSTOMER_HOST;
-  if (!host || !/^customer-[a-z0-9]+\.cloudflarestream\.com$/i.test(host) || !env.STREAM_API_TOKEN || !env.STREAM_ACCOUNT_ID) {
-    return fail("Cloudflare Stream is unavailable", 503);
+    .bind(id).first<string>("stream_uid");
+  const mode = request && new URL(request.url).searchParams;
+  if (mode && mode.has("file")) {
+    const key = await videoKey(env, shortId);
+    return key && env.VIDEO_EXPORTS ? serveMp4(request, env.VIDEO_EXPORTS, key) : fail("Video unavailable", 404);
   }
-  const { token } = await streamRequest<{ token: string }>(env, uid + "/token", "POST");
-  const url = new URL("/" + encodeURIComponent(token) + "/iframe", "https://" + host);
-  url.searchParams.set("controls", "false");
-  return Response.json({ url: url.href }, { headers });
+  let url: URL | null = null;
+  const host = env.STREAM_CUSTOMER_HOST;
+  if (uid && host && /^customer-[a-z0-9]+\.cloudflarestream\.com$/i.test(host) && env.STREAM_API_TOKEN && env.STREAM_ACCOUNT_ID) {
+    const { token } = await streamRequest<{ token: string }>(env, uid + "/token", "POST");
+    url = new URL("/" + encodeURIComponent(token) + "/iframe", "https://" + host);
+    url.searchParams.set("controls", request ? "true" : "false");
+    if (request) url.searchParams.set("autoplay", "true");
+  } else if (request && env.VIDEO_EXPORTS) {
+    const key = await videoKey(env, shortId);
+    if (key && (await env.VIDEO_EXPORTS.head(key))?.size) {
+      url = new URL(request.url);
+      url.search = "?file";
+    }
+  }
+  if (mode && mode.has("open")) return url ? new Response(null, { status: 302, headers: { ...headers, Location: url.href } }) : fail("Video unavailable", 404);
+  return Response.json({ url: url?.href ?? null }, { headers });
 }
 
 export async function serveShowcaseMaster(request: Request, env: Env, token: string): Promise<Response> {

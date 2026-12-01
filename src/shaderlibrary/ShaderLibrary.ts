@@ -135,12 +135,32 @@ class ShaderLibrary extends HTMLElement {
       await initLibrary2();
       return;
     }
+    const demo = /^\/demo\/([^/]+)\/?$/.exec(location.pathname);
+    const params = new URLSearchParams(location.search);
+    const token = params.get("public");
+    if (demo && token && !token.startsWith("showcase.") && !token.startsWith("render.") && !params.has("realtime") && !params.has("showcaseExport")) {
+      const { fetchDemoVideo, watchDemoVideo } = await import("./demoVideo");
+      const video = await fetchDemoVideo(decodeURIComponent(demo[1]), token).catch(() => null);
+      if (video) {
+        const frame = document.createElement("iframe");
+        frame.className = "demo-link-video";
+        frame.title = "Demo video";
+        frame.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture";
+        frame.allowFullscreen = true;
+        frame.src = video;
+        this.replaceChildren(frame);
+        watchDemoVideo(frame, video, () => {
+          const realtime = new URL(location.href);
+          realtime.searchParams.set("realtime", "");
+          location.replace(realtime.href);
+        });
+        return;
+      }
+    }
     const { loadDepotTextures } = await import("./utils/textures");
     await loadDepotTextures();
     const ctx = createMainAppContext(this);
     const { initApp, initDemoPlayback } = await import("./Main");
-    const demo = /^\/demo\/[^/]+\/?$/.test(window.location.pathname);
-    const params = new URLSearchParams(window.location.search);
     if (demo && (params.has("kiosk") || params.has("viewer") || document.body.classList.contains("demo-viewer"))) {
       await initDemoPlayback(ctx);
     } else {

@@ -2,12 +2,13 @@ import { enqueueExports, exportScope, legacyVideo } from "./showcaseExports";
 import { validMutedAudioUniforms, validSketchAudioOverrides } from "../src/shaderlibrary/demoAudioClip";
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { createPublicLink, revokePublicLink } from "./publicLinks";
-import { showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
+import { demoVideoResponse, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "./showcaseConfig";
 import { parseShowcasePlaybackSlug, sharePath } from "../src/publicLinks";
 import { allowedDemoSketches, demoSketchCondition } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
 interface DemoRow {
+  deleted_at?: string | null;
   thumbnail_manual: number;
   id: string;
   short_id: string;
@@ -97,6 +98,9 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
     const viewer: AppUser = { id: "", username: "", displayName: "Guest", role: "student", sectionId: null, sectionName: null, className: "" };
     return Response.json({ demo: { ...summary(row, viewer), editable: false, manageable: false, owned: false, publicLink: null, thumbnailUrl: `${prefix}/thumbnail` } }, { headers: { "Cache-Control": "private, no-store" } });
   }
+  if (parts.length === 2 && parts[1] === "video" && !showcase && !parts[0].startsWith("render.") && !row.deleted_at) {
+    return await demoVideoResponse(env, row.id, row.short_id, request);
+  }
   if (parts.length === 2 && parts[1] === "thumbnail") return demoThumbnail(env, row.id);
   if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
@@ -146,6 +150,12 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     source_demo_id: null, source_revision_id: null, created_at: now, updated_at: now,
   } : await env.DB.prepare(`${demoQuery} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
   if (!row) return fail("Demo not found", 404);
+  if (parts.length === 2 && parts[1] === "video" && request.method === "GET") {
+    const accessible = user.role === "admin" || user.id === row.owner_id || row.visibility === "professor" ||
+      (row.visibility === "class" && (!row.section_id || row.section_id === user.sectionId));
+    if (row.deleted_at || !accessible) return fail("Demo not found", 404);
+    return await demoVideoResponse(env, row.id, row.short_id, request);
+  }
   if (parts.length === 2 && parts[1] === "revisions") {
     if (request.method !== "GET") return fail("Method not allowed", 405);
     const revisions = await env.DB.prepare("SELECT r.id, r.action, r.created_at AS createdAt, COALESCE(u.display_name, 'Unknown') AS createdByName, r.edit_version = ? AS saved FROM demo_revisions r LEFT JOIN users u ON u.id = r.created_by WHERE r.demo_id = ? ORDER BY r.edit_version DESC").bind(row.edit_version, row.id).all();

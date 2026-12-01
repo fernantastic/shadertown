@@ -6,33 +6,7 @@ import { interleaveShowcaseItemsBySection, showcaseDemoCompletionMessage, showca
 import { GLSL_LANGUAGE_ID } from "./editor/glslLanguage";
 import { loadMonaco } from "./editor/loadMonaco";
 
-interface StreamPlayer extends EventTarget {
-  currentTime: number;
-  duration: number;
-  play(): Promise<void> | void;
-  pause(): void;
-}
-
-type StreamFactory = (frame: HTMLIFrameElement) => StreamPlayer;
-let streamSdk: Promise<StreamFactory> | undefined;
-
-function loadStreamSdk(): Promise<StreamFactory> {
-  streamSdk ??= new Promise<StreamFactory>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://embed.cloudflarestream.com/embed/sdk.latest.js";
-    script.onload = () => {
-      const factory = (window as Window & { Stream?: StreamFactory }).Stream;
-      if (factory) resolve(factory);
-      else reject(new Error("Stream player unavailable"));
-    };
-    script.onerror = () => reject(new Error("Stream player unavailable"));
-    document.head.append(script);
-  }).catch(error => {
-    streamSdk = undefined;
-    throw error;
-  });
-  return streamSdk;
-}
+import { loadStreamSdk, type StreamPlayer } from "./demoVideo";
 
 interface ItemCursor {
   key: string;

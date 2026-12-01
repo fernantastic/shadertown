@@ -99,40 +99,131 @@ export async function initShowcaseEditor(): Promise<void> {
     exportStart.hidden = false;
     exportDialog.showModal();
   };
+  type ExportDemo = { id: string; shortId: string; title: string; hasVideo: number };
+  type ExportJob = ExportDemo & { version: number; published: number | null; paused: number; running: number; encoding: number; ready: number; error: string | null };
+  let refreshVideoTicks = (_demos: ExportDemo[]) => {};
   if (features.useLegacyVideoExportAndPlay) {
     exportAllButton.onclick = () => openVideoExport(null);
   } else {
     exportAllButton.textContent = "Video export queue";
-    const table = document.createElement("table");
-    exportDialog.insertBefore(table, exportProgress);
+    exportDialog.classList.add("showcase-video-queue-popup");
     const endpoint = "/api/admin/showcase/exports";
-    const refresh = async () => {
-      const response = await fetch(endpoint);
-      if (!response.ok) throw new Error("Could not load export queue");
-      const jobs = await response.json() as Array<{ id: string; title: string; version: number; published: number | null; paused: number; running: number; encoding: number; error: string | null }>;
-      table.replaceChildren();
-      for (const job of jobs) {
-        const row = table.insertRow();
-        row.insertCell().textContent = job.title;
-        row.insertCell().textContent = `Revision ${job.version}`;
-        row.insertCell().textContent = job.paused ? "Paused" : job.running ? "Rendering" : job.error ?? (job.encoding ? "Encoding" : job.version === job.published ? "Ready" : "Waiting");
-        row.insertCell().textContent = job.published === null ? "" : `Published r${job.published}`;
-        const button = document.createElement("button");
-        button.type = "button";
-        const action = job.paused || job.error ? "retry" : "pause";
-        button.textContent = job.paused ? "Resume" : job.error ? "Retry" : "Pause";
-        button.onclick = async () => {
-          button.disabled = true;
-          try {
-            const result = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id, action }) });
-            if (!result.ok) throw new Error("Could not update export queue");
-            await refresh();
-          } catch (cause) { exportStatus.textContent = String(cause); button.disabled = false; }
-        };
-        row.insertCell().append(button);
+    const actions = document.createElement("div");
+    actions.className = "popup-settings-actions";
+    const makeTable = (title: string, columns: string[]) => {
+      const section = document.createElement("section");
+      const heading = document.createElement("h3");
+      heading.textContent = title;
+      const scroll = document.createElement("div");
+      scroll.className = "export-table-scroll";
+      const table = document.createElement("table");
+      table.className = "export-table";
+      table.setAttribute("aria-label", title);
+      const header = table.createTHead().insertRow();
+      for (const column of columns) {
+        const cell = document.createElement("th");
+        cell.scope = "col";
+        cell.textContent = column;
+        header.append(cell);
       }
-      exportStatus.textContent = jobs.length ? "" : "No export jobs";
+      scroll.append(table);
+      section.append(heading, scroll);
+      exportDialog.insertBefore(section, exportProgress);
+      return table.createTBody();
     };
+    exportDialog.insertBefore(actions, exportProgress);
+    const queueTable = makeTable("Queue", ["Demo", "Revision", "Published", "Status", "Video", "Actions"]);
+    const demoTable = makeTable("Demos", ["Demo", "Video"]);
+    const demoLink = (row: HTMLTableRowElement, demo: ExportDemo) => {
+      const link = document.createElement("a");
+      link.href = `/browse?demo=${encodeURIComponent(demo.shortId ?? demo.id)}`;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = demo.title;
+      row.insertCell().append(link);
+    };
+    const videoLink = (row: HTMLTableRowElement, demo: ExportDemo) => {
+      const cell = row.insertCell();
+      if (!demo.hasVideo) {
+        cell.textContent = "—";
+        cell.setAttribute("aria-label", "No video");
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = `/api/demos/${encodeURIComponent(demo.shortId ?? demo.id)}/video?open`;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "✓";
+      link.setAttribute("aria-label", `Open video for ${demo.title}`);
+      cell.append(link);
+    };
+    let refreshing = false;
+    const actionButton = (parent: HTMLElement, label: string, action?: string, id?: string) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          if (action) {
+            const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, id }) });
+            if (!response.ok) throw new Error("Could not update export queue");
+          }
+          await refresh();
+        } catch (cause) {
+          exportStatus.textContent = String(cause);
+        } finally {
+          button.disabled = false;
+        }
+      };
+      parent.append(button);
+      return button;
+    };
+    const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const response = await fetch(endpoint);
+        if (!response.ok) throw new Error("Could not load export queue");
+        const { queue, demos } = await response.json() as { queue: ExportJob[]; demos: ExportDemo[] };
+        queueTable.replaceChildren();
+        for (const job of queue) {
+          const row = queueTable.insertRow();
+          demoLink(row, job);
+          row.insertCell().textContent = String(job.version);
+          row.insertCell().textContent = job.published === null ? "" : String(job.published);
+          row.insertCell().textContent = job.paused ? "Paused" : job.running ? "Rendering" : job.error ? "Failed" : job.encoding ? "Encoding" : job.ready ? "Ready" : "Waiting";
+          videoLink(row, job);
+          const controls = row.insertCell();
+          if (job.ready) actionButton(controls, "Re-encode", "reencode", job.id);
+          else if (job.error || job.paused) actionButton(controls, job.paused ? "Resume" : "Retry", "retry", job.id);
+          else {
+            if (!job.running) actionButton(controls, "Move up", "promote", job.id);
+            actionButton(controls, "Pause", "pause", job.id);
+          }
+          if (job.error) {
+            const error = queueTable.insertRow().insertCell();
+            error.colSpan = 6;
+            error.textContent = job.error;
+          }
+        }
+        demoTable.replaceChildren();
+        for (const demo of demos) {
+          const row = demoTable.insertRow();
+          demoLink(row, demo);
+          videoLink(row, demo);
+        }
+        refreshVideoTicks(demos);
+        retryFailed.disabled = !queue.some(job => job.error && !job.paused);
+        resumePaused.disabled = !queue.some(job => job.paused);
+        exportStatus.textContent = queue.length ? "" : "No export jobs";
+      } finally {
+        refreshing = false;
+      }
+    };
+    actionButton(actions, "Refresh");
+    const retryFailed = actionButton(actions, "Retry failed", "retry-failed");
+    const resumePaused = actionButton(actions, "Resume paused", "resume-paused");
     exportAllButton.onclick = () => {
       exportTitle.textContent = "Video export queue";
       exportDialog.querySelector("p")!.hidden = true;
@@ -419,8 +510,20 @@ export async function initShowcaseEditor(): Promise<void> {
       cell.title = result === "invalid" ? "The 10 Mbps file has an invalid MP4 header"
         : result === "missing" ? "10 Mbps MP4 missing"
         : result === "error" ? "Video check failed"
-        : cell.textContent ? "10 Mbps MP4 available" : "";
+        : cell.textContent ? "Video available" : "";
     }
+
+    refreshVideoTicks = demos => {
+      for (const demo of demos) {
+        const key = showcaseEntryKey({ kind: "demo", id: demo.id });
+        const item = catalog.get(key);
+        if (!item) continue;
+        item.hasVideo = Boolean(demo.hasVideo);
+        videoChecks.delete(key);
+        const row = renderedRows.get(key);
+        if (row) updateVideoCell(row.videoCell, item);
+      }
+    };
 
     checkVideosButton.onclick = async () => {
       const demos = queue.flatMap(entry => {
