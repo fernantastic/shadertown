@@ -56,9 +56,10 @@ async function videoKey(env: Env, shortId: string) {
   return env.DB.prepare("SELECT object_key FROM showcase_video_exports JOIN demos ON demos.id = demo_id WHERE short_id = ?").bind(shortId).first<string>("object_key");
 }
 
-async function showcaseVideoIds(env: Env): Promise<Set<string>> {
+async function showcaseVideoIds(env: Env, includeStream = true): Promise<Set<string>> {
   if (!legacyVideo) {
-    const rows = await env.DB.prepare("SELECT short_id FROM demos JOIN showcase_video_exports ON demo_id = demos.id WHERE object_key IS NOT NULL OR stream_uid IS NOT NULL").all<{ short_id: string }>();
+    const rows = await env.DB.prepare("SELECT short_id FROM demos JOIN showcase_video_exports ON demo_id = demos.id WHERE object_key IS NOT NULL OR (? AND stream_uid IS NOT NULL)")
+      .bind(Number(includeStream)).all<{ short_id: string }>();
     return new Set(rows.results.map(row => row.short_id));
   }
   const bucket = env.VIDEO_EXPORTS;
@@ -107,8 +108,10 @@ async function showcaseVideoDemo(env: Env, slug: string) {
   return env.DB.prepare(`
     SELECT d.id, d.short_id FROM demos d
     JOIN users publisher ON ${showcasePublisherCondition}
-    JOIN showcase_config config ON config.id = 1 AND json_type(config.settings_json, '$.playDemoVideo') = 'true'
+    JOIN showcase_config config ON config.id = 1
+    LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
     WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
+      AND (video.stream_uid IS NOT NULL OR json_type(config.settings_json, '$.playDemoVideo') = 'true')
   `).bind(link[1], link[2]).first<{ id: string; short_id: string }>();
 }
 
@@ -119,7 +122,7 @@ export async function serveShowcaseStream(env: Env, slug: string): Promise<Respo
 }
 
 export async function demoVideoResponse(env: Env, id: string, shortId: string, request?: Request): Promise<Response> {
-  const uid = legacyVideo ? null : await env.DB.prepare("SELECT stream_uid FROM showcase_video_exports WHERE demo_id = ?")
+  const uid = legacyVideo && request ? null : await env.DB.prepare("SELECT stream_uid FROM showcase_video_exports WHERE demo_id = ?")
     .bind(id).first<string>("stream_uid");
   const mode = request && new URL(request.url).searchParams;
   if (mode && mode.has("file")) {
@@ -225,23 +228,24 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
   if (!row) return fail("Showcase link unavailable", 404);
 
   const { results } = await env.DB.prepare(`
-    WITH items(kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, savedAt) AS (
-      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', k.saved_at
+    WITH items(kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo, savedAt) AS (
+      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', 0, k.saved_at
       FROM sketches k JOIN users u ON u.id = k.owner_id LEFT JOIN sections s ON s.id = u.section_id
       WHERE ${showcaseClassCondition("k")}
       UNION ALL
-      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', d.updated_at
+      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.stream_uid IS NOT NULL, d.updated_at
       FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id
+      LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
       WHERE ${showcaseClassCondition("d")}
     )
-    SELECT kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl FROM items
+    SELECT kind, id, shortId, title, ownerName, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo FROM items
     WHERE EXISTS (SELECT 1 FROM users publisher WHERE ${showcasePublisherCondition})
     ORDER BY savedAt DESC, kind, id
-  `).bind(token, token, token).all<PublicShowcaseItem>();
+  `).bind(token, token, token).all<Omit<PublicShowcaseItem, "hasStreamVideo"> & { hasStreamVideo: number }>();
 
   const config = readConfig(row);
   const videos = config.settings.playDemoVideo
-    ? await showcaseVideoIds(env).catch(() => new Set<string>()) : new Set<string>();
+    ? await showcaseVideoIds(env, false).catch(() => new Set<string>()) : new Set<string>();
   const moments = new Map(config.moments.map(moment => [moment.id, moment]));
   const items = new Map(results.map(item => [showcaseEntryKey(item), item]));
   let current: PublicShowcaseGroup = { moment: null, items: [] };
@@ -254,7 +258,13 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
       groups.push(current);
     } else if (!entry.skipped) {
       const item = items.get(showcaseEntryKey(entry));
-      if (item) current.items.push({ ...item, aspect: entry.aspect, quality: entry.quality, hasVideo: item.kind === "demo" && videos.has(item.shortId) });
+      if (item) current.items.push({
+        ...item,
+        aspect: entry.aspect,
+        quality: entry.quality,
+        hasStreamVideo: Boolean(item.hasStreamVideo),
+        hasVideo: item.kind === "demo" && videos.has(item.shortId),
+      });
     }
   }
   const payload: PublicShowcase = { settings: config.settings, groups: groups.filter(group => group.items.length) };

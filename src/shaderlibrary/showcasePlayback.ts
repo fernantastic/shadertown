@@ -1,4 +1,3 @@
-import features from "../../public/features.json";
 import type { editor as MonacoEditor } from "monaco-editor";
 import { loadPublicShowcase, loadPublicSketch } from "../online";
 import { sharePath, showcasePlaybackSlug } from "../publicLinks";
@@ -412,9 +411,10 @@ export async function initShowcase(): Promise<void> {
           player.hidden = false;
           player.src = url.href;
         };
-        if (item.kind === "demo" && settings.playDemoVideo && item.hasVideo) {
-          const play = features.useLegacyVideoExportAndPlay ? showVideo : showStream;
-          play(slug, item.title, readyRun, showRealtime);
+        if (item.kind === "demo" && item.hasStreamVideo) {
+          showStream(slug, item.title, readyRun, showRealtime);
+        } else if (item.kind === "demo" && settings.playDemoVideo && item.hasVideo) {
+          showVideo(slug, item.title, readyRun, showRealtime);
         } else {
           showRealtime();
         }
