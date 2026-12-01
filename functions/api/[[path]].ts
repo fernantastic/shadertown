@@ -1761,10 +1761,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       const link = await env.DB.prepare("SELECT showcase_public_slug AS token FROM users WHERE username = ? COLLATE NOCASE AND role = 'admin'")
         .bind("fernandoramallo").first<{ token: string | null }>();
       if (!link?.token) return error("Showcase not found", 404, showcaseCacheHeaders);
-      return new Response(null, {
-        status: 302,
-        headers: { ...showcaseCacheHeaders, Location: `/showcase?public=${encodeURIComponent(link.token)}` },
-      });
+      return json({ token: link.token }, 200, showcaseCacheHeaders);
     }
     if (request.method === "GET" && parts[0] === "public-showcase" && parts[1] === "stream" && parts.length === 3) {
       return await serveShowcaseStream(env, parts[2]);

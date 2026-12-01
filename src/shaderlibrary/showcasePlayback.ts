@@ -65,11 +65,9 @@ function setupShowcaseCursor(player: HTMLIFrameElement): void {
 export async function initShowcase(): Promise<void> {
   document.title = `Class Showcase - ${document.title}`;
   const status = document.getElementById("showcase-status")!;
-  const token = new URLSearchParams(location.search).get("public") ?? "";
-  if (!token) {
-    location.replace("/api/public-showcase/link");
-    return;
-  }
+  const params = new URLSearchParams(location.search);
+  let token = params.get("public") ?? "";
+  const demosOnly = params.has("demosonly");
   const start = document.getElementById("showcase-start")!;
   const stage = document.getElementById("showcase-stage")!;
   const navigatorPanel = document.getElementById("showcase-navigator")!;
@@ -94,11 +92,21 @@ export async function initShowcase(): Promise<void> {
   };
 
   try {
+    if (!token) {
+      const response = await fetch("/api/public-showcase/link");
+      if (!response.ok) throw new Error("Showcase not found");
+      const link = await response.json() as { token: string };
+      token = link.token;
+    }
     const showcase = await loadPublicShowcase(token);
     const { settings } = showcase;
-    const groups = showcase.groups.map(group => ({
+    const sourceGroups = demosOnly ? [{
+      moment: [...showcase.groups].reverse().find(group => group.moment)?.moment ?? null,
+      items: showcase.groups.flatMap(group => group.items).filter(item => item.kind === "demo"),
+    }] : showcase.groups;
+    const groups = sourceGroups.filter(group => group.items.length).map(group => ({
       ...group,
-      items: group.moment ? interleaveShowcaseItemsBySection(group.items) : shuffleShowcaseItems(group.items),
+      items: demosOnly ? group.items : group.moment ? interleaveShowcaseItemsBySection(group.items) : shuffleShowcaseItems(group.items),
     }));
     if (!groups.length) {
       closeStart();
@@ -116,7 +124,7 @@ export async function initShowcase(): Promise<void> {
       if (fullscreen.disabled) begin.focus();
     });
 
-    const storageKey = `restofus-showcase-playback:${token}`;
+    const storageKey = `restofus-showcase-playback:${token}${demosOnly ? ":demosonly" : ""}`;
     const stored = restorePlayback(storageKey);
     const itemDuration = settings.itemDuration * 1000;
     const momentDuration = settings.momentDuration * 1000;
@@ -547,7 +555,7 @@ export async function initShowcase(): Promise<void> {
       }
     };
     document.getElementById("showcase-timers")!.hidden = false;
-    progressTrack.hidden = !progressTrack.childElementCount;
+    progressTrack.hidden = demosOnly || !progressTrack.childElementCount;
     showCurrent();
     persist();
     let timer = window.setInterval(tick, 100);
