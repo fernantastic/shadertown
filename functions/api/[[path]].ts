@@ -580,7 +580,7 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
         SELECT 1 FROM json_each(d.items_json) item
         JOIN sketches k ON k.id = json_extract(item.value, '$.sketchId')
         JOIN sketch_revisions r ON r.sketch_id = k.id
-          AND (r.id = k.saved_revision_id ${renderLease !== null ? "OR r.compiled = 1" : ""})
+          AND (r.id = k.saved_revision_id ${renderLease !== null ? "OR (r.compiled = 1 AND r.kind != 'autosave')" : ""})
         WHERE k.deleted_at IS NULL ${renderLease !== null ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
           AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
       )
@@ -1270,10 +1270,10 @@ async function getPublicSketch(env: Env, slug: string): Promise<Response> {
   return getReadonlySketch(env, publicRow.id, `/api/public/${encodeURIComponent(slug)}/thumbnail`);
 }
 
-async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string, lastCompiled = false, before?: string, publishedOnly = true): Promise<Response> {
+async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string, lastCompiled = false, before?: string): Promise<Response> {
   const sketch = await sketchById(env, id);
   if (!sketch) return error("Sketch not found", 404);
-  const revision = lastCompiled ? await demoFallbackRevision(env, sketch, publishedOnly, before) : await env.DB.prepare(
+  const revision = lastCompiled ? await demoFallbackRevision(env, sketch, true, before) : await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
   ).bind(sketch.saved_revision_id, sketch.id).first<Record<string, string>>();
@@ -1788,7 +1788,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return multipartVideo(request, env.VIDEO_EXPORTS, url, showcaseMasterKey(job.id, job.revision, token), "mp4");
     }
     if (parts[0] === "public-demos") return handlePublicDemo(request, env, parts.slice(1), {
-      sketch: (id, thumbnailUrl, lastCompiled, before, render) => getReadonlySketch(env, id, thumbnailUrl, lastCompiled, before, !render),
+      sketch: (id, thumbnailUrl, lastCompiled, before) => getReadonlySketch(env, id, thumbnailUrl, lastCompiled, before),
       thumbnail: id => thumbnailResponse(env, id),
     });
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") {
