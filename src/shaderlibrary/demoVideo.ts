@@ -3,6 +3,7 @@ export interface StreamPlayer extends EventTarget {
   duration: number;
   play(): Promise<void> | void;
   pause(): void;
+  destroy?(): void;
 }
 
 type StreamFactory = (frame: HTMLIFrameElement) => StreamPlayer;

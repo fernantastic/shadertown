@@ -327,7 +327,7 @@ export async function initShowcase(): Promise<void> {
       if (isPlaying) activeVideo.play();
     }
 
-    function showStream(slug: string, title: string, run: string, fallback: () => void) {
+    function showStream(slug: string, title: string, run: string, fallback: (hasStream: boolean) => void) {
       const controller = new AbortController();
       const { signal } = controller;
       const frame = document.createElement("iframe");
@@ -335,28 +335,38 @@ export async function initShowcase(): Promise<void> {
       frame.title = title;
       frame.allow = "autoplay; encrypted-media; picture-in-picture";
       let stream: StreamPlayer | undefined;
+      let hasStream = false;
       let lastProgress = performance.now();
       let playbackTime = 0;
       const unavailable = () => {
         if (signal.aborted) return;
         clearVideo();
-        fallback();
+        fallback(hasStream);
       };
       const failed = () => {
         if (signal.aborted) return;
+        if (playbackTime === 0) {
+          unavailable();
+          return;
+        }
         clearVideo();
         completeDemo(null);
       };
       activeVideo = {
         dispose() {
           controller.abort();
+          stream?.destroy?.();
           frame.remove();
         },
         play() {
           lastProgress = performance.now();
-          if (stream) void Promise.resolve().then(() => stream?.play()).catch(() => {
-            if (isPlaying) failed();
-          });
+          try {
+            if (stream) void Promise.resolve(stream.play()).catch(() => {
+              if (isPlaying) failed();
+            });
+          } catch {
+            failed();
+          }
         },
         pause: () => stream?.pause(),
         checkBuffer(now) {
@@ -372,6 +382,7 @@ export async function initShowcase(): Promise<void> {
         if (!response.ok) throw new Error("Stream video unavailable");
         const { url } = await response.json() as { url: string | null };
         if (!url) return unavailable();
+        hasStream = true;
         const factory = await loadStreamSdk();
         if (signal.aborted) return;
         frame.src = url;
@@ -436,8 +447,8 @@ export async function initShowcase(): Promise<void> {
           player.src = url.href;
         };
         if (item.kind === "demo") {
-          showStream(slug, item.title, readyRun, () => {
-            if (item.hasStreamVideo || (settings.playDemoVideo && item.hasVideo)) {
+          showStream(slug, item.title, readyRun, hasStream => {
+            if (hasStream || item.hasStreamVideo || (settings.playDemoVideo && item.hasVideo)) {
               showVideo(slug, item.title, readyRun);
             } else {
               showRealtime();
