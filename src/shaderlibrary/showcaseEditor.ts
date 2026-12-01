@@ -1,3 +1,4 @@
+import features from "../../public/features.json";
 import editorHtml from "../page/showcase-editor.html?raw";
 import * as Online from "../online";
 import { sharePath } from "../publicLinks";
@@ -98,7 +99,51 @@ export async function initShowcaseEditor(): Promise<void> {
     exportStart.hidden = false;
     exportDialog.showModal();
   };
-  exportAllButton.onclick = () => openVideoExport(null);
+  if (features.useLegacyVideoExportAndPlay) {
+    exportAllButton.onclick = () => openVideoExport(null);
+  } else {
+    exportAllButton.textContent = "Video export queue";
+    const table = document.createElement("table");
+    exportDialog.insertBefore(table, exportProgress);
+    const endpoint = "/api/admin/showcase/exports";
+    const refresh = async () => {
+      const response = await fetch(endpoint);
+      if (!response.ok) throw new Error("Could not load export queue");
+      const jobs = await response.json() as Array<{ id: string; title: string; version: number; published: number | null; paused: number; running: number; encoding: number; error: string | null }>;
+      table.replaceChildren();
+      for (const job of jobs) {
+        const row = table.insertRow();
+        row.insertCell().textContent = job.title;
+        row.insertCell().textContent = `Revision ${job.version}`;
+        row.insertCell().textContent = job.paused ? "Paused" : job.running ? "Rendering" : job.error ?? (job.encoding ? "Encoding" : job.version === job.published ? "Ready" : "Waiting");
+        row.insertCell().textContent = job.published === null ? "" : `Published r${job.published}`;
+        const button = document.createElement("button");
+        button.type = "button";
+        const action = job.paused || job.error ? "retry" : "pause";
+        button.textContent = job.paused ? "Resume" : job.error ? "Retry" : "Pause";
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            const result = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: job.id, action }) });
+            if (!result.ok) throw new Error("Could not update export queue");
+            await refresh();
+          } catch (cause) { exportStatus.textContent = String(cause); button.disabled = false; }
+        };
+        row.insertCell().append(button);
+      }
+      exportStatus.textContent = jobs.length ? "" : "No export jobs";
+    };
+    exportAllButton.onclick = () => {
+      exportTitle.textContent = "Video export queue";
+      exportDialog.querySelector("p")!.hidden = true;
+      exportProgress.hidden = exportUpload.hidden = exportStart.hidden = true;
+      exportDialog.showModal();
+      const update = () => void refresh().catch(cause => { exportStatus.textContent = String(cause); });
+      update();
+      const timer = window.setInterval(update, 5000);
+      exportDialog.addEventListener("close", () => clearInterval(timer), { once: true });
+    };
+  }
   exportClose.onclick = () => { if (!exportingAll) exportDialog.close(); };
   exportCancel.onclick = () => cancelExport?.();
   exportDialog.addEventListener("cancel", event => { if (exportingAll) { event.preventDefault(); cancelExport?.(); } });
@@ -716,7 +761,7 @@ export async function initShowcaseEditor(): Promise<void> {
         const videoCell = row.insertCell();
         updateVideoCell(videoCell, item);
         const exportCell = row.insertCell();
-        if (item?.kind === "demo") {
+        if (features.useLegacyVideoExportAndPlay && item?.kind === "demo") {
           const exportButton = document.createElement("button");
           exportButton.type = "button";
           exportButton.className = "showcase-queue-export";

@@ -53,7 +53,9 @@ async function mediaBytes(url: string, refresh: boolean): Promise<{ type: string
     const remote = /^https?:$/i.test(new URL(url, location.href).protocol) && new URL(url, location.href).origin !== location.origin;
     let response: Response | undefined;
     if (remote) {
-      const proxyUrl = `/api/texture-source?url=${encodeURIComponent(url)}${refresh ? "&refresh=1" : ""}`;
+      const demo = new URLSearchParams(location.search).get("public");
+      const scope = demo?.startsWith("render.") ? `&demo=${encodeURIComponent(demo)}` : "";
+      const proxyUrl = `/api/texture-source?url=${encodeURIComponent(url)}${scope}${refresh ? "&refresh=1" : ""}`;
       try {
         response = await fetch(proxyUrl, { cache: refresh ? "no-cache" : "default" });
       } catch { }

@@ -1,0 +1,16 @@
+{
+  "name": "restofus-showcase-renderer",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "APP_ORIGIN": "https://restofus-tool.pages.dev" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "restofus-f26",
+    "database_id": "4442ef1f-38e0-4f6a-a178-432f35537dab"
+  }],
+  "r2_buckets": [{ "binding": "VIDEO_EXPORTS", "bucket_name": "restofus-exports" }]
+}

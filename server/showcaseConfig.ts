@@ -1,3 +1,5 @@
+import { streamRequest } from "./showcaseStream";
+import { legacyVideo } from "./showcaseExports";
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { parseShowcasePlaybackSlug } from "../src/publicLinks";
 import { defaultShowcaseSettings, validShowcaseDuration, validShowcaseAspect, validShowcaseQuality, showcaseEntryKey, type PublicShowcase, type PublicShowcaseGroup, type PublicShowcaseItem, type ShowcaseCatalogItem, type ShowcaseConfig, type ShowcaseMoment, type ShowcaseQueueEntry } from "../src/showcaseConfig";
@@ -49,7 +51,17 @@ function showcaseVideoKey(shortId: string): string {
   return `${videoPrefix}${shortId}${videoSuffix}`;
 }
 
-async function showcaseVideoIds(bucket?: R2Bucket): Promise<Set<string>> {
+async function videoKey(env: Env, shortId: string) {
+  if (legacyVideo) return showcaseVideoKey(shortId);
+  return env.DB.prepare("SELECT object_key FROM showcase_video_exports JOIN demos ON demos.id = demo_id WHERE short_id = ?").bind(shortId).first<string>("object_key");
+}
+
+async function showcaseVideoIds(env: Env): Promise<Set<string>> {
+  if (!legacyVideo) {
+    const rows = await env.DB.prepare("SELECT short_id FROM demos JOIN showcase_video_exports ON demo_id = demos.id WHERE object_key IS NOT NULL OR stream_uid IS NOT NULL").all<{ short_id: string }>();
+    return new Set(rows.results.map(row => row.short_id));
+  }
+  const bucket = env.VIDEO_EXPORTS;
   const ids = new Set<string>();
   if (!bucket) return ids;
   let cursor: string | undefined;
@@ -72,7 +84,12 @@ export async function checkShowcaseVideo(env: Env, user: AppUser, shortId: strin
   if (!env.VIDEO_EXPORTS) return fail("Video export storage is unavailable", 503);
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(shortId)) return fail("Invalid demo ID", 400);
 
-  const key = showcaseVideoKey(shortId);
+  if (!legacyVideo && await env.DB.prepare(`SELECT 1 FROM showcase_video_exports j
+    JOIN demos d ON d.id = j.demo_id WHERE d.short_id = ? AND j.stream_uid IS NOT NULL`).bind(shortId).first()) {
+    return Response.json({ status: "ready" }, { headers });
+  }
+  const key = await videoKey(env, shortId);
+  if (!key) return Response.json({ status: "missing" }, { headers });
   const object = await env.VIDEO_EXPORTS.head(key);
   if (!object) return Response.json({ status: "missing" }, { headers });
   if (object.size < 16) return Response.json({ status: "invalid" }, { headers });
@@ -84,19 +101,51 @@ export async function checkShowcaseVideo(env: Env, user: AppUser, shortId: strin
   return Response.json({ status: valid ? "ready" : "invalid" }, { headers });
 }
 
-export async function serveShowcaseVideo(request: Request, env: Env, slug: string): Promise<Response> {
+async function showcaseVideoDemo(env: Env, slug: string) {
   const link = parseShowcasePlaybackSlug(slug);
-  const bucket = env.VIDEO_EXPORTS;
-  if (!link || !bucket) return fail("Showcase video unavailable", 404);
-  const demo = await env.DB.prepare(`
-    SELECT d.short_id FROM demos d
+  if (!link) return null;
+  return env.DB.prepare(`
+    SELECT d.id, d.short_id FROM demos d
     JOIN users publisher ON ${showcasePublisherCondition}
     JOIN showcase_config config ON config.id = 1 AND json_type(config.settings_json, '$.playDemoVideo') = 'true'
     WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
-  `).bind(link[1], link[2]).first<{ short_id: string }>();
-  if (!demo) return fail("Showcase video unavailable", 404);
+  `).bind(link[1], link[2]).first<{ id: string; short_id: string }>();
+}
 
-  const key = showcaseVideoKey(demo.short_id);
+export async function serveShowcaseStream(env: Env, slug: string): Promise<Response> {
+  const demo = await showcaseVideoDemo(env, slug);
+  if (!demo) return fail("Showcase video unavailable", 404);
+  const uid = legacyVideo ? null : await env.DB.prepare("SELECT stream_uid FROM showcase_video_exports WHERE demo_id = ?")
+    .bind(demo.id).first<string>("stream_uid");
+  if (!uid) return Response.json({ url: null }, { headers });
+  const host = env.STREAM_CUSTOMER_HOST;
+  if (!host || !/^customer-[a-z0-9]+\.cloudflarestream\.com$/i.test(host) || !env.STREAM_API_TOKEN || !env.STREAM_ACCOUNT_ID) {
+    return fail("Cloudflare Stream is unavailable", 503);
+  }
+  const { token } = await streamRequest<{ token: string }>(env, uid + "/token", "POST");
+  const url = new URL("/" + encodeURIComponent(token) + "/iframe", "https://" + host);
+  url.searchParams.set("controls", "false");
+  return Response.json({ url: url.href }, { headers });
+}
+
+export async function serveShowcaseMaster(request: Request, env: Env, token: string): Promise<Response> {
+  if (legacyVideo || !env.VIDEO_EXPORTS || !/^[a-f0-9-]{36}$/.test(token)) return fail("Video unavailable", 404);
+  const key = await env.DB.prepare(`SELECT master_key FROM showcase_video_exports
+    WHERE master_token = ? AND master_expires > unixepoch() AND master_revision = revision`).bind(token).first<string>("master_key");
+  return key ? serveMp4(request, env.VIDEO_EXPORTS, key) : fail("Video unavailable", 404);
+}
+
+export async function serveShowcaseVideo(request: Request, env: Env, slug: string): Promise<Response> {
+  const bucket = env.VIDEO_EXPORTS;
+  const demo = await showcaseVideoDemo(env, slug);
+  if (!demo || !bucket) return fail("Showcase video unavailable", 404);
+
+  const key = await videoKey(env, demo.short_id);
+  if (!key) return fail("Showcase video unavailable", 404);
+  return serveMp4(request, bucket, key);
+}
+
+async function serveMp4(request: Request, bucket: R2Bucket, key: string): Promise<Response> {
   const object = await bucket.head(key);
   if (!object?.size) return fail("Showcase video unavailable", 404);
   const responseHeaders = new Headers(headers);
@@ -175,7 +224,7 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
 
   const config = readConfig(row);
   const videos = config.settings.playDemoVideo
-    ? await showcaseVideoIds(env.VIDEO_EXPORTS).catch(() => new Set<string>()) : new Set<string>();
+    ? await showcaseVideoIds(env).catch(() => new Set<string>()) : new Set<string>();
   const moments = new Map(config.moments.map(moment => [moment.id, moment]));
   const items = new Map(results.map(item => [showcaseEntryKey(item), item]));
   let current: PublicShowcaseGroup = { moment: null, items: [] };
@@ -220,7 +269,7 @@ export async function handleShowcaseConfig(request: Request, env: Env, user: App
       FROM catalog
       ORDER BY savedAt DESC, kind, id
     `).bind(user.id).all<Omit<ShowcaseCatalogItem, "owned"> & { owned: number }>();
-    const videos = await showcaseVideoIds(env.VIDEO_EXPORTS).catch(() => new Set<string>());
+    const videos = await showcaseVideoIds(env).catch(() => new Set<string>());
     return Response.json({
       ...readConfig(config), catalog: catalog.map(item => ({
         ...item, owned: Boolean(item.owned), hasVideo: item.kind === "demo" && videos.has(item.shortId ?? item.id),

@@ -532,9 +532,19 @@ export async function captureToMp4(
     let audioCodec: "aac" | "opus" | undefined;
     if (audio.length) {
       const codecs: Array<"aac" | "opus"> = settings.audioFormat && settings.audioFormat !== "auto" ? [settings.audioFormat] : webm ? ["opus"] : ["aac", "opus"];
+      const audioConfig = { numberOfChannels: 2, sampleRate: 48000, bitrate: audioBitrate };
       for (const codec of codecs) {
         if (webm && codec !== "opus") continue;
-        if (await canEncodeAudio(codec, { numberOfChannels: 2, sampleRate: 48000, bitrate: audioBitrate })) { audioCodec = codec; break; }
+        let supported = await canEncodeAudio(codec, audioConfig);
+        if (!supported && codec === "aac") {
+          const { registerAacEncoder } = await import("@mediabunny/aac-encoder");
+          registerAacEncoder();
+          supported = await canEncodeAudio(codec, audioConfig);
+        }
+        if (supported) {
+          audioCodec = codec;
+          break;
+        }
       }
       if (!audioCodec) {
         throw new Error("This browser cannot encode the selected audio format in this video container. Try Auto audio format or another browser.");

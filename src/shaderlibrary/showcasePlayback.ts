@@ -1,9 +1,38 @@
+import features from "../../public/features.json";
 import type { editor as MonacoEditor } from "monaco-editor";
 import { loadPublicShowcase, loadPublicSketch } from "../online";
 import { sharePath, showcasePlaybackSlug } from "../publicLinks";
 import { interleaveShowcaseItemsBySection, showcaseDemoCompletionMessage, showcaseEntryKey, shuffleShowcaseItems, type PublicShowcaseGroup } from "../showcaseConfig";
 import { GLSL_LANGUAGE_ID } from "./editor/glslLanguage";
 import { loadMonaco } from "./editor/loadMonaco";
+
+interface StreamPlayer extends EventTarget {
+  currentTime: number;
+  duration: number;
+  play(): Promise<void> | void;
+  pause(): void;
+}
+
+type StreamFactory = (frame: HTMLIFrameElement) => StreamPlayer;
+let streamSdk: Promise<StreamFactory> | undefined;
+
+function loadStreamSdk(): Promise<StreamFactory> {
+  streamSdk ??= new Promise<StreamFactory>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://embed.cloudflarestream.com/embed/sdk.latest.js";
+    script.onload = () => {
+      const factory = (window as Window & { Stream?: StreamFactory }).Stream;
+      if (factory) resolve(factory);
+      else reject(new Error("Stream player unavailable"));
+    };
+    script.onerror = () => reject(new Error("Stream player unavailable"));
+    document.head.append(script);
+  }).catch(error => {
+    streamSdk = undefined;
+    throw error;
+  });
+  return streamSdk;
+}
 
 interface ItemCursor {
   key: string;
@@ -134,7 +163,7 @@ export async function initShowcase(): Promise<void> {
     let demoUnavailable = false;
     let isPlaying = true;
     let activeVideo: {
-      element: HTMLVideoElement;
+      pause: () => void;
       dispose: () => void;
       play: () => void;
       checkBuffer: (now: number) => void;
@@ -279,7 +308,7 @@ export async function initShowcase(): Promise<void> {
         fallback();
       };
       activeVideo = {
-        element,
+        pause: () => element.pause(),
         dispose() {
           listeners.abort();
           element.pause();
@@ -323,6 +352,70 @@ export async function initShowcase(): Promise<void> {
       if (isPlaying) activeVideo.play();
     }
 
+    function showStream(slug: string, title: string, run: string, fallback: () => void) {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const frame = document.createElement("iframe");
+      frame.className = "showcase-video";
+      frame.title = title;
+      frame.allow = "autoplay; encrypted-media; picture-in-picture";
+      let stream: StreamPlayer | undefined;
+      let lastProgress = performance.now();
+      let playbackTime = 0;
+      const unavailable = () => {
+        if (signal.aborted) return;
+        clearVideo();
+        showVideo(slug, title, run, fallback);
+      };
+      activeVideo = {
+        dispose() {
+          controller.abort();
+          frame.remove();
+        },
+        play() {
+          lastProgress = performance.now();
+          if (stream) Promise.resolve(stream.play()).catch(unavailable);
+        },
+        pause: () => stream?.pause(),
+        checkBuffer(now) {
+          if (now - lastProgress >= 30000) unavailable();
+        },
+      };
+      player.hidden = true;
+      player.removeAttribute("src");
+      if (isPlaying) status.textContent = "Buffering video…";
+      void (async () => {
+        const response = await fetch(`/api/public-showcase/stream/${encodeURIComponent(slug)}`, { signal });
+        if (!response.ok) throw new Error("Stream video unavailable");
+        const { url } = await response.json() as { url: string | null };
+        if (!url) return unavailable();
+        const factory = await loadStreamSdk();
+        if (signal.aborted) return;
+        frame.src = url;
+        playerWrap.insertBefore(frame, thumbnail);
+        stream = factory(frame);
+        stream.addEventListener("playing", () => {
+          if (signal.aborted) return;
+          status.textContent = "";
+          revealPlayer(run);
+          if (!isPlaying) stream?.pause();
+        });
+        stream.addEventListener("timeupdate", () => {
+          if (!signal.aborted && stream && stream.currentTime > playbackTime) {
+            playbackTime = stream.currentTime;
+            lastProgress = performance.now();
+          }
+        });
+        stream.addEventListener("error", unavailable);
+        stream.addEventListener("ended", () => {
+          if (signal.aborted) return;
+          if (stream && Number.isFinite(stream.duration) && stream.duration > 0) completeDemo(stream.duration);
+          else unavailable();
+        });
+        if (isPlaying) activeVideo?.play();
+      })().catch(unavailable);
+    }
+
     function showCurrent(restartItem = false) {
       const group = groups[groupIndex];
       const item = group.items[cursors[groupIndex].index];
@@ -357,7 +450,8 @@ export async function initShowcase(): Promise<void> {
           player.src = url.href;
         };
         if (item.kind === "demo" && settings.playDemoVideo && item.hasVideo) {
-          showVideo(slug, item.title, readyRun, showRealtime);
+          const play = features.useLegacyVideoExportAndPlay ? showVideo : showStream;
+          play(slug, item.title, readyRun, showRealtime);
         } else {
           showRealtime();
         }
@@ -474,7 +568,7 @@ export async function initShowcase(): Promise<void> {
       if (activeVideo) {
         if (isPlaying) activeVideo.play();
         else {
-          activeVideo.element.pause();
+          activeVideo.pause();
           status.textContent = "";
         }
       }

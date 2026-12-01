@@ -73,7 +73,47 @@ npx --yes pnpm@11.21.0 db:migrate:local     # Apply local database migrations
 npx --yes pnpm@11.21.0 reset:local-password # Reset a local password
 ~~~
 
-## Upload showcase videos
+## Automatic showcase video exports
+
+The Mac runner claims jobs from the showcase export queue and uses local Chrome to render one 1080p60 MP4 per demo revision. It uploads the master to the app's R2 bucket, and Cloudflare Stream prepares the playback versions. Manage paused or failed jobs in **Configure Showcase → Video export queue**.
+
+### Set up the app
+
+1. Apply D1 migrations `0035_showcase_video_exports.sql` and `0036_showcase_stream.sql` in the environment you want to render for, and deploy the app with its `VIDEO_EXPORTS` R2 binding. For a test deployment, use its own D1 database and R2 bucket.
+2. Enable Cloudflare Stream and configure the app with `STREAM_ACCOUNT_ID`, `STREAM_CUSTOMER_HOST` (the `customer-<code>.cloudflarestream.com` hostname), and the secret `STREAM_API_TOKEN` with Stream Write access.
+3. Keep `useLegacyVideoExportAndPlay` set to `false` in `public/features.json`. Enable **Play demo video** in the showcase settings when the player should prefer video.
+4. Generate a runner token on the Mac and keep it outside the repository. Add the same value as the app's `SHOWCASE_RUNNER_TOKEN` secret in Cloudflare. The following command targets the main Pages project, `restofus-tool`. For an isolated Pages project, substitute its project name.
+
+~~~bash
+mkdir -p "$HOME/.config/restofus"
+(umask 077; openssl rand -hex 32 > "$HOME/.config/restofus/showcase-runner-token")
+pnpm exec wrangler pages secret put SHOWCASE_RUNNER_TOKEN \
+  --project-name restofus-tool < "$HOME/.config/restofus/showcase-runner-token"
+~~~
+
+Generate the token once. Reuse the same file on subsequent runs.
+
+For the isolated `restofus-af0jh-render-check` Worker, use `pnpm exec wrangler secret put SHOWCASE_RUNNER_TOKEN --name restofus-af0jh-render-check < "$HOME/.config/restofus/showcase-runner-token"`.
+
+### Export the queue once
+
+On the Mac, clone the repository and run this from its root. Use the HTTPS origin of the deployment where you set the secret. This example targets the main Pages app.
+
+~~~bash
+export SHOWCASE_ORIGIN="https://restofus-tool.pages.dev"
+export SHOWCASE_RUNNER_TOKEN_FILE="$HOME/.config/restofus/showcase-runner-token"
+./showcase-renderer/run-mac.sh
+~~~
+
+The launcher installs missing Chrome and a supported Node.js version through Homebrew, then installs the locked npm dependencies. Install [Homebrew](https://brew.sh/) first if the Mac needs Chrome or Node.js. Set `SHOWCASE_CHROME_PATH` to use a Chrome executable in another location.
+
+The one-time command processes waiting exports, checks Stream until they are ready, and exits. Check the export queue for any failed jobs it reports.
+
+### Keep the Mac running exports
+
+Run `./showcase-renderer/run-mac.sh --watch` with the same environment variables to keep polling. On an always-on Mac, run watch mode under a per-user `launchd` agent. Set the same two environment variables in the agent, use absolute paths for the script and token file, and run it under a logged-in user that can launch Chrome. A scheduler can also invoke the one-time command periodically.
+
+## Upload showcase videos manually
 
 In Zed, run **Showcase: Upload Videos to R2** from the task picker and enter the path to your export folder. You can also run `pnpm upload:showcase-videos ~/Desktop/showcase` from the repository root.
 

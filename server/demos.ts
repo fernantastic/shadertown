@@ -1,3 +1,4 @@
+import { enqueueExports, exportScope, legacyVideo } from "./showcaseExports";
 import { validMutedAudioUniforms, validSketchAudioOverrides } from "../src/shaderlibrary/demoAudioClip";
 import type { AppUser, Env } from "../functions/api/[[path]]";
 import { createPublicLink, revokePublicLink } from "./publicLinks";
@@ -87,7 +88,9 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
       ${demoQuery} JOIN users publisher ON ${showcasePublisherCondition}
       WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
     `).bind(showcase[1], showcase[2]).first<DemoRow>()
-    : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
+    : parts[0].startsWith("render.") && !legacyVideo
+      ? await env.DB.prepare(`${demoQuery} ${exportScope}`).bind(parts[0].slice(7)).first<DemoRow>()
+      : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
   if (!row) return fail();
   const prefix = `/api/public-demos/${encodeURIComponent(parts[0])}`;
   if (parts.length === 1) {
@@ -98,7 +101,7 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
   if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
-  if (showcase) {
+  if (showcase || parts[0].startsWith("render.")) {
     const accessible = await env.DB.prepare(`
       SELECT 1 FROM sketches k JOIN demos d ON d.id = ?
       WHERE k.id = ? AND ${demoSketchCondition("d.owner_id")} AND ${showcaseDemoClipCondition}
@@ -343,6 +346,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     statement,
     revisionStatement(env, row.id, (row.edit_version ?? 0) + 1, creating ? "create" : initialAction ?? (body.restoreRevisionId ? "restore" : "save"), user.id),
   ];
+  if (!legacyVideo) statements.push(enqueueExports(env.DB, row.id));
   if (creating) statements.unshift(env.DB.prepare("INSERT INTO demos (id, owner_id, section_id, class, title, created_at, updated_at, default_duration, fade_in_duration, fade_out_duration, render_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(row.id, user.id, user.sectionId, user.className, row.title, now, now, DEMO_DEFAULT_DURATION, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT, row.render_json));
   const results = await env.DB.batch(statements);

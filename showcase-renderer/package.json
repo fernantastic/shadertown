@@ -1,0 +1,11 @@
+{
+  "name": "restofus-showcase-renderer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "puppeteer-core": "^25.19.0"
+  },
+  "scripts": {
+    "render": "./run-mac.sh"
+  }
+}

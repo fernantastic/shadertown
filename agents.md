@@ -20,6 +20,8 @@ always build before deploying
 
 do not use computer use or playwright unless specifically asked
 
+Use the Mac runner for showcase demo exports. Never use Cloudflare Browser Run for showcase exports, smoke tests, or playback verification. Use local Playwright for browser smoke tests when requested.
+
 
 CSS instructions
 

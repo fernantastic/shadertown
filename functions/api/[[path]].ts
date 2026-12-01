@@ -1,5 +1,7 @@
+import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
-import { checkShowcaseVideo, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
+import { exportQueue, exportScope, legacyVideo } from "../../server/showcaseExports";
+import { checkShowcaseVideo, serveShowcaseMaster, serveShowcaseStream, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcaseDemoClipCondition, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
 import { proxyAudioSource } from "../../server/audioSource";
 import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
@@ -12,6 +14,10 @@ export interface Env {
   ROOMS: DurableObjectNamespace;
   TEXTURES: R2Bucket;
   VIDEO_EXPORTS?: R2Bucket;
+  STREAM_API_TOKEN?: string;
+  STREAM_ACCOUNT_ID?: string;
+  STREAM_CUSTOMER_HOST?: string;
+  SHOWCASE_RUNNER_TOKEN?: string;
 }
 
 export interface AppUser {
@@ -564,8 +570,8 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
   const showcaseDemo = demo ? parseShowcasePlaybackSlug(demo) : null;
   const demoScope = showcaseDemo
     ? `JOIN users publisher ON ${showcasePublisherCondition} WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}`
-    : "WHERE d.public_slug = ? AND d.deleted_at IS NULL";
-  const sketchScope = showcaseDemo ? showcaseDemoClipCondition : "k.deleted_at IS NULL";
+    : demo?.startsWith("render.") && !legacyVideo ? exportScope : "WHERE d.public_slug = ? AND d.deleted_at IS NULL";
+  const sketchScope = showcaseDemo || demo?.startsWith("render.") ? showcaseDemoClipCondition : "k.deleted_at IS NULL";
   return Boolean(await env.DB.prepare(`
     SELECT 1 FROM demos d ${demoScope} AND (
       EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json), json(d.items_json)))
@@ -578,7 +584,7 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
           AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
       )
     )
-  `).bind(...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [demo]), source, source).first());
+  `).bind(...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [demo?.startsWith("render.") ? demo.slice(7) : demo]), source, source).first());
 }
 
 async function proxyTextureSource(request: Request): Promise<Response> {
@@ -990,15 +996,19 @@ async function uploadVideoExport(request: Request, env: Env, user: AppUser, url:
     || !/^[a-f0-9-]{36}$/.test(batch)) return error("Invalid video export key");
 
   const key = `showcase/${user.id}/${batch}/${filename}`;
+  return multipartVideo(request, env.VIDEO_EXPORTS, url, key, format);
+}
+
+async function multipartVideo(request: Request, bucket: R2Bucket, url: URL, key: string, format: string) {
   const uploadId = url.searchParams.get("uploadId");
   if (!uploadId && request.method === "POST") {
-    const upload = await env.VIDEO_EXPORTS.createMultipartUpload(key, {
+    const upload = await bucket.createMultipartUpload(key, {
       httpMetadata: { contentType: `video/${format}` },
     });
     return json({ uploadId: upload.uploadId }, 201);
   }
   if (!uploadId) return error("Missing upload ID");
-  const upload = env.VIDEO_EXPORTS.resumeMultipartUpload(key, uploadId);
+  const upload = bucket.resumeMultipartUpload(key, uploadId);
   if (request.method === "DELETE") {
     await upload.abort();
     return new Response(null, { status: 204 });
@@ -1746,6 +1756,12 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts.join("/") === "public-showcase") {
       return await loadPublicShowcase(env, url.searchParams.get("public") ?? "");
     }
+    if (request.method === "GET" && parts[0] === "public-showcase" && parts[1] === "stream" && parts.length === 3) {
+      return await serveShowcaseStream(env, parts[2]);
+    }
+    if ((request.method === "GET" || request.method === "HEAD") && parts[0] === "showcase-master" && parts.length === 2) {
+      return await serveShowcaseMaster(request, env, parts[1]);
+    }
     if ((request.method === "GET" || request.method === "HEAD") && parts[0] === "public-showcase"
       && parts[1] === "video" && parts.length === 3) {
       return await serveShowcaseVideo(request, env, parts[2]);
@@ -1759,6 +1775,17 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return thumbnailResponse(env, parts[1], true);
     }
     if (request.method === "GET" && parts[0] === "demo-previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) return demoThumbnail(env, parts[1]);
+    if (parts[0] === "showcase-runner" && parts.length === 2) {
+      return await handleShowcaseRunner(request, env, parts[1]);
+    }
+    if (!legacyVideo && parts.join("/") === "showcase-render-upload" && env.VIDEO_EXPORTS) {
+      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+      if (!token) return error("Forbidden", 403);
+      const job = await env.DB.prepare(`SELECT d.id, job.revision FROM demos d ${exportScope}`)
+        .bind(token).first<{ id: string; revision: string }>();
+      if (!job) return error("Export expired", 409);
+      return multipartVideo(request, env.VIDEO_EXPORTS, url, showcaseMasterKey(job.id, job.revision, token), "mp4");
+    }
     if (parts[0] === "public-demos") return handlePublicDemo(request, env, parts.slice(1), {
       sketch: (id, thumbnailUrl, lastCompiled, before) => getReadonlySketch(env, id, thumbnailUrl, lastCompiled, before),
       thumbnail: id => thumbnailResponse(env, id),
@@ -1770,10 +1797,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       }
       return proxyAudioSource(request, allowedRemoteMediaUrl);
     }
+    if (!legacyVideo && parts.join("/") === "texture-source" && request.method === "GET" && url.searchParams.get("demo")?.startsWith("render.")
+      && await canProxyPublicAudio(env, url, url.searchParams.get("url") ?? "")) return proxyTextureSource(request);
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request);
     if (parts.join("/") === "admin/showcase/video-export") return await uploadVideoExport(request, env, user, url);
+    if (!legacyVideo && parts.join("/") === "admin/showcase/exports") return user.role === "admin" ? exportQueue(request, env) : error("Forbidden", 403);
     if (parts.join("/") === "admin/showcase/config") return await handleShowcaseConfig(request, env, user);
     if (request.method === "GET" && parts.join("/") === "admin/showcase/video-check") {
       return await checkShowcaseVideo(env, user, url.searchParams.get("demo") ?? "");
