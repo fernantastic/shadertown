@@ -1,4 +1,4 @@
-import { showcaseDemoCompletionMessage, showcaseFrameOverrides } from "../showcaseConfig";
+import { showcaseDemoCompletionMessage, showcaseDemoProgressMessage, showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
 import { DemoUniforms, demoUniformControls } from "./demoUniforms";
 import { mutateGroup, randomizeGroup } from "./tweaking/randomize";
@@ -3057,7 +3057,7 @@ function restorePendingThumbnail(): void {
 /** Restore all pass settings to their defaults (enabled, default downsample). */
 function applyDownsample(c: ShaderCanvas, sketch: number | null | undefined): void {
   const quality = showcaseOverrides.quality;
-  const value = quality ?? effectiveDownsample(sketch);
+  const value = quality === undefined ? effectiveDownsample(sketch) : Math.min(quality, sketch ?? quality);
   const clearFixedResolution = quality !== undefined && c.fixedPassResolution !== null;
   if (clearFixedResolution) c.fixedPassResolution = null;
   const changed = Object.values(c.passSettings).some((pass) => pass.downsample !== value);
@@ -3913,11 +3913,21 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     const playbackFinished = showcaseRun ? (duration: number | null) => {
       window.parent.postMessage({ type: showcaseDemoCompletionMessage, run: showcaseRun, duration }, location.origin);
     } : undefined;
+    if (playbackFinished) {
+      window.addEventListener("error", event => {
+        if (event instanceof ErrorEvent) playbackFinished(null);
+      });
+      window.addEventListener("unhandledrejection", () => playbackFinished(null));
+      canvasEl.addEventListener("webglcontextlost", () => playbackFinished(null));
+    }
     await initDemo(demoMatch ? decodeURIComponent(demoMatch[1]) : null, {
       playbackReady: showcaseReadyRun ? () => {
         window.parent.postMessage({ type: "showcase-player-ready", run: showcaseReadyRun }, location.origin);
       } : undefined,
       playbackFinished,
+      playbackProgress: showcaseRun ? () => {
+        window.parent.postMessage({ type: showcaseDemoProgressMessage, run: showcaseRun }, location.origin);
+      } : undefined,
       draftsEnabled: demoDraftsEnabled,
       playback: controls => { demoPlayback = controls; },
       flushUniforms: () => { pollDemoUniforms?.(); },

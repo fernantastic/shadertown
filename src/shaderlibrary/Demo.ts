@@ -100,6 +100,7 @@ interface DemoHost {
   flushUniforms(): void;
   visuals(settings: Online.DemoRecord["render"]): void;
   playbackReady?(): void;
+  playbackProgress?(): void;
   playbackFinished?(duration: number | null): void;
 }
 
@@ -2258,6 +2259,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
         status.textContent = "Buffered";
         host.playbackReady?.();
         let previous = performance.now();
+        let lastProgress = previous;
         let prefetchIndex = -1;
         const tick = (now: number) => {
           if (token !== generation || !playing) return;
@@ -2280,6 +2282,10 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
           buffer!.activate(index, localTime, length, true);
           if (token !== generation || !playing) return;
           updateTime(time);
+          if (host.playbackProgress && now - lastProgress >= 1000) {
+            host.playbackProgress();
+            lastProgress = now;
+          }
           if (time >= totalDuration()) {
             stop();
             renderSlots();

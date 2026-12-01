@@ -33,6 +33,7 @@ export interface ShowcaseMoment {
 }
 
 export const showcaseDemoCompletionMessage = "showcase-demo-completion";
+export const showcaseDemoProgressMessage = "showcase-demo-progress";
 
 export interface ShowcaseQueueEntry {
   kind: ShareKind | "moment";
