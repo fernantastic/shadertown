@@ -66,6 +66,10 @@ export async function initShowcase(): Promise<void> {
   document.title = `Class Showcase - ${document.title}`;
   const status = document.getElementById("showcase-status")!;
   const token = new URLSearchParams(location.search).get("public") ?? "";
+  if (!token) {
+    location.replace("/api/public-showcase/link");
+    return;
+  }
   const start = document.getElementById("showcase-start")!;
   const stage = document.getElementById("showcase-stage")!;
   const navigatorPanel = document.getElementById("showcase-navigator")!;
