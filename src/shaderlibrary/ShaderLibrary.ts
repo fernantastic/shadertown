@@ -138,12 +138,14 @@ class ShaderLibrary extends HTMLElement {
     const demo = /^\/demo\/([^/]+)\/?$/.exec(location.pathname);
     const params = new URLSearchParams(location.search);
     const token = params.get("public");
-    if (demo && token && !token.startsWith("showcase.") && !token.startsWith("render.") && !params.has("realtime") && !params.has("showcaseExport")) {
+    const kiosk = params.has("kiosk");
+    const standaloneVideo = token ? !token.startsWith("showcase.") && !token.startsWith("render.") : kiosk && !params.has("revision");
+    if (demo && standaloneVideo && !params.has("realtime") && !params.has("showcaseExport")) {
       const { fetchDemoVideo, watchDemoVideo } = await import("./demoVideo");
       const video = await fetchDemoVideo(decodeURIComponent(demo[1]), token).catch(() => null);
       if (video) {
         const frame = document.createElement("iframe");
-        frame.className = "demo-link-video";
+        frame.className = "demo-link-video demo-video-frame";
         frame.title = "Demo video";
         frame.allow = "autoplay; fullscreen; encrypted-media; picture-in-picture";
         frame.allowFullscreen = true;

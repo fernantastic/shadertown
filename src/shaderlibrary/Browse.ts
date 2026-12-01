@@ -492,6 +492,7 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   header.append(heading, headerActions);
   close.onclick = () => dialog.close();
   const frame = document.createElement("iframe");
+  frame.className = "demo-video-frame";
   frame.title = "Demo playback";
   frame.allowFullscreen = true;
   frame.allow = "autoplay; fullscreen";

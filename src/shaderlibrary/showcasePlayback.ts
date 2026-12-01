@@ -317,7 +317,7 @@ export async function initShowcase(): Promise<void> {
       const controller = new AbortController();
       const { signal } = controller;
       const frame = document.createElement("iframe");
-      frame.className = "showcase-video";
+      frame.className = "showcase-video demo-video-frame";
       frame.title = title;
       frame.allow = "autoplay; encrypted-media; picture-in-picture";
       let stream: StreamPlayer | undefined;
@@ -326,7 +326,7 @@ export async function initShowcase(): Promise<void> {
       const unavailable = () => {
         if (signal.aborted) return;
         clearVideo();
-        showVideo(slug, title, run, fallback);
+        fallback();
       };
       activeVideo = {
         dispose() {
@@ -413,10 +413,14 @@ export async function initShowcase(): Promise<void> {
           player.hidden = false;
           player.src = url.href;
         };
-        if (item.kind === "demo" && item.hasStreamVideo) {
-          showStream(slug, item.title, readyRun, showRealtime);
-        } else if (item.kind === "demo" && settings.playDemoVideo && item.hasVideo) {
-          showVideo(slug, item.title, readyRun, showRealtime);
+        if (item.kind === "demo") {
+          showStream(slug, item.title, readyRun, () => {
+            if (item.hasStreamVideo || (settings.playDemoVideo && item.hasVideo)) {
+              showVideo(slug, item.title, readyRun, showRealtime);
+            } else {
+              showRealtime();
+            }
+          });
         } else {
           showRealtime();
         }

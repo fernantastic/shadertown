@@ -439,7 +439,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     menuAction("Fork", () => { void copy("fork"); }, true),
     menuAction("get video", () => exportVideo.click(), !canExport, "code-capture"),
     menuAction("Revisions", () => { void showRevisions(); }, !demo.owned || !!publicToken || unsaved, "code-revisions"),
-    menuAction("pop out", () => { openPlaybackWindow(); }, false, "code-pop-out"),
+    menuAction("pop out", () => { openPlaybackWindow(demo.render?.aspect); }, false, "code-pop-out"),
     menuAction("export zip", () => {
       host.flushUniforms();
       openExportPopup({ single: { ...demo, type: "demo", loadDemo: async () => structuredClone(demo) } });
