@@ -1,5 +1,7 @@
 import type { Env } from "../functions/api/[[path]]";
 import { serveMp4 } from "./showcaseConfig";
+import { legacyVideo } from "./showcaseExports";
+import { streamCustomerHost } from "./showcaseStream";
 
 type StudioRenderJob = { item_token: string; demo_id: string; revision: string; aspect: string | null; quality: number | null };
 const headers = { "Cache-Control": "no-store" };
@@ -15,6 +17,7 @@ export async function activeStudioRender(env: Env, lease: string) {
 export async function studioRenderAction(request: Request, env: Env, action: string): Promise<Response | null> {
   if (request.method !== "POST" || !env.VIDEO_EXPORTS || !env.SHOWCASE_RUNNER_TOKEN ||
       request.headers.get("Authorization") !== `Bearer ${env.SHOWCASE_RUNNER_TOKEN}`) return null;
+  const legacyRunner = !legacyVideo && Boolean(streamCustomerHost(env));
   if (action === "claim") {
     await env.DB.prepare(`INSERT INTO studio_showcase_runner_state (id, last_seen) VALUES (1, unixepoch())
       ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen`).run();
@@ -25,7 +28,13 @@ export async function studioRenderAction(request: Request, env: Env, action: str
         AND (SELECT COUNT(*) FROM studio_showcase_jobs WHERE expires > unixepoch()) < 2
         ORDER BY priority DESC, item_token LIMIT 1)
       RETURNING demo_id, revision, lease, aspect, quality`).bind(lease).first();
-    return job ? Response.json({ job }, { headers }) : null;
+    return job || !legacyRunner ? Response.json({ job }, { headers }) : null;
+  }
+  if (action === "stream" && !legacyRunner) {
+    const status = await env.DB.prepare(`SELECT COUNT(CASE WHEN error IS NULL THEN 1 END) AS pending,
+      COUNT(CASE WHEN error IS NOT NULL THEN 1 END) AS failed FROM studio_showcase_jobs
+      WHERE object_key IS NULL AND paused = 0`).first<{ pending: number; failed: number }>();
+    return Response.json(status, { headers });
   }
   if (action !== "heartbeat" && action !== "finish") return null;
   const input = await request.clone().json<{ lease?: string; release?: boolean; error?: string }>().catch(() => null);
