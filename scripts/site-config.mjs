@@ -18,5 +18,6 @@ export const site = {
   assetsBucket: `${slug}-assets`,
   exportsBucket: `${slug}-exports`,
   productionOrigin: `https://${slug}.pages.dev`,
+  productionOriginAliases: [`https://${slug}.party`, `https://www.${slug}.party`],
   testingOrigin: `https://testing.${slug}.pages.dev`,
 };

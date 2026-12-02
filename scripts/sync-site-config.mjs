@@ -50,7 +50,10 @@ for (const [path, name] of configs) {
       Object.assign(config.vars, streamVars, { APP_ORIGIN: site.productionOrigin });
     }
     if (path === "wrangler.jsonc") {
-      Object.assign(config.vars, streamVars, { ATPROTO_ORIGIN: site.productionOrigin });
+      Object.assign(config.vars, streamVars, {
+        ATPROTO_ORIGIN: site.productionOrigin,
+        ATPROTO_ORIGIN_ALIASES: site.productionOriginAliases.join(","),
+      });
       Object.assign(config.env.preview, {
         vars: { ...config.env.preview.vars, ATPROTO_ORIGIN: site.testingOrigin },
         durable_objects: config.durable_objects,

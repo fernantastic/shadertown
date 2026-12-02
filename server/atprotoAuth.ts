@@ -18,6 +18,7 @@ const flowHeaders = { "Cache-Control": "no-store", "Referrer-Policy": "no-referr
 export interface AtprotoAuthEnv {
   DB: D1Database;
   ATPROTO_ORIGIN?: string;
+  ATPROTO_ORIGIN_ALIASES?: string;
   ATPROTO_PRIVATE_JWK?: string;
   ATPROTO_ADMIN_DID?: string;
   ATPROTO_STUDIO_ADMIN_DID?: string;
@@ -57,6 +58,11 @@ function workspaceEnabled(env: AtprotoAuthEnv): boolean {
   return Boolean(env.ATPROTO_STORAGE_KEY && env.ATPROTO_ADMIN_DID);
 }
 
+export function workspaceOrigin(env: AtprotoAuthEnv, origin: string): string {
+  if (env.ATPROTO_ORIGIN && env.ATPROTO_ORIGIN_ALIASES?.split(",").includes(origin)) return env.ATPROTO_ORIGIN;
+  return origin;
+}
+
 function workspaceSessionLabel(origin: string, did: string) {
   return `shadertown-oauth-session:${origin}:${did}`;
 }
@@ -93,7 +99,7 @@ async function clientConfig(url: URL, env: AtprotoAuthEnv) {
     const redirect = `http://127.0.0.1${url.port ? `:${url.port}` : ""}${callbackPath}` as const;
     return { origin: url.origin, metadata: buildAtprotoLoopbackClientMetadata({ scope, redirect_uris: [redirect] }) };
   }
-  if (url.protocol !== "https:" || url.port || env.ATPROTO_ORIGIN !== url.origin || !env.ATPROTO_PRIVATE_JWK) return null;
+  if (url.protocol !== "https:" || url.port || env.ATPROTO_ORIGIN !== workspaceOrigin(env, url.origin) || !env.ATPROTO_PRIVATE_JWK) return null;
   const origin = `https://${url.hostname}` as const;
   const key = await JoseKey.fromJWK(env.ATPROTO_PRIVATE_JWK);
   if (!key.isPrivate || !key.kid || !key.algorithms.includes("ES256")) throw new Error("Invalid atproto OAuth client key");
@@ -212,7 +218,8 @@ export async function startAtprotoLogin(request: Request, env: AtprotoAuthEnv): 
     const client = makeClient(config, env.DB, memorySessionStore(), browserToken, (value) => { state = value; });
     const resolved = bluesky ? null : await client.identityResolver.resolve(handle);
     const identity = resolved ? { did: resolved.did, handle } : null;
-    const workspace = !studio && workspaceEnabled(env) && identity?.did === env.ATPROTO_ADMIN_DID;
+    const workspace = !studio && workspaceOrigin(env, config.origin) === config.origin
+      && workspaceEnabled(env) && identity?.did === env.ATPROTO_ADMIN_DID;
     const destination = safeDestination(body.destination);
     const appState: LoginState = { identity, workspace, studio, destination };
     const authorization = await client.authorize(identity?.did ?? blueskyEntryway, {

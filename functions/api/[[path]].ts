@@ -1,7 +1,7 @@
 import { activeStudioRender, studioMasterKey, studioRenderAction, studioShowcaseVideo, studioShowcaseVideoLink, studioVideoReady } from "../../server/studioRenderJobs";
 import { isStudioPublication, serveStudioPublication, serveStudioPublicationAsset, studioSnapshot } from "../../server/studioPublications";
 import site from "../../site.config.json" with { type: "json" };
-import { atprotoOAuthMetadata, clearStudioSession, finishAtprotoLogin, hasStudioCookie, studioIdentity, isLegacyAdministrator, requiredMembershipSpace, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
+import { atprotoOAuthMetadata, clearStudioSession, finishAtprotoLogin, hasStudioCookie, studioIdentity, isLegacyAdministrator, requiredMembershipSpace, startAtprotoLogin, workspaceOrigin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
 import { studioRoute, studioUser } from "../../server/studioRoutes";
 import { studioSketchPrefix } from "../../src/studioIds";
 import { connectWorkspace, exportWorkspacePage, syncWorkspace, workspaceStatus } from "../../server/workspaceSync";
@@ -1838,17 +1838,18 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       const authority = await env.DB.prepare("SELECT atproto_did FROM users WHERE id = ?").bind(user.id).first<string>("atproto_did");
       if (!authority || authority !== env.ATPROTO_ADMIN_DID) return error("Forbidden", 403);
       const headers = { "Cache-Control": "no-store" };
+      const origin = workspaceOrigin(env, url.origin);
       if (request.method === "GET" && parts.length === 2) {
-        return json(await workspaceStatus(env.DB, url.origin), 200, headers);
+        return json(await workspaceStatus(env.DB, origin), 200, headers);
       }
       if (request.method === "POST" && parts[2] === "sync") {
         if (request.headers.get("Origin") !== url.origin) return error("Forbidden", 403);
-        context.waitUntil(syncWorkspace(env, url.origin));
+        context.waitUntil(syncWorkspace(env, origin));
         return json({ queued: true }, 202, headers);
       }
       if (parts[2] === "members") return await manageWorkspaceMembers(request, env, url);
       if (request.method === "GET" && parts[2] === "export") {
-        return json(await exportWorkspacePage(env, url.origin, url.searchParams.get("cursor"), url.searchParams.get("revision")), 200, headers);
+        return json(await exportWorkspacePage(env, origin, url.searchParams.get("cursor"), url.searchParams.get("revision")), 200, headers);
       }
       return error("Not found", 404, headers);
     }

@@ -1,4 +1,4 @@
-import { restoreWorkspaceSession, type AtprotoAuthEnv } from "./atprotoAuth";
+import { restoreWorkspaceSession, workspaceOrigin, type AtprotoAuthEnv } from "./atprotoAuth";
 import { membershipSpace, spaceRequest } from "./atprotoSpaces";
 
 function respond(body: unknown, status = 200) {
@@ -22,12 +22,13 @@ export async function manageWorkspaceMembers(request: Request, env: AtprotoAuthE
     if (did === space.spaceDid) return respond({ error: "The Space authority already has access" }, 400);
   }
 
+  const origin = workspaceOrigin(env, url.origin);
   const lease = crypto.randomUUID();
   const active = await env.DB.prepare(`UPDATE atproto_workspace_sync SET lease = ?, lease_until = unixepoch() + 120
-    WHERE id = 1 AND origin = ? AND lease_until <= unixepoch() RETURNING id`).bind(lease, url.origin).first();
+    WHERE id = 1 AND origin = ? AND lease_until <= unixepoch() RETURNING id`).bind(lease, origin).first();
   if (!active) return respond({ error: "Workspace is unavailable or syncing. Try again shortly." }, 409);
   try {
-    const session = await restoreWorkspaceSession(url.origin, env);
+    const session = await restoreWorkspaceSession(origin, env);
     const target = space.toString();
     if (request.method === "GET") {
       const cursor = url.searchParams.get("cursor");
