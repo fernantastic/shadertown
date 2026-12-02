@@ -35,9 +35,9 @@ Open the URL printed by Vite, not the latest one by Wrangler. Usually [http://12
 
 Open `/spaces` and sign in with any AT Protocol account on a Spaces-enabled PDS. The sign-in screen also offers account creation through Bluesky's OAuth provider. Existing AT Protocol accounts can use their own provider by entering their handle. Shadertown needs `ATPROTO_STORAGE_KEY` and database migration `0043_spaces_sessions.sql` for the encrypted browser sessions. Content, invitations, and saved Space links are stored on account PDSes. [AT Protocol Spaces guide](https://atproto.com/guides/spaces)
 
-1. Create a Space from **Your Spaces**. Your DID is the authority, and its membership is private until you invite someone.
-2. Enter another user's AT Protocol handle under **Invitations**. Share the generated link with them. Each invited author creates and edits their own shaders in their own repository. The owner can remove invitations from the same screen.
-3. Use **New Shader** in the selected Space to open the existing editor. Shader code, tweaks, thumbnails, and revision history are read and written directly through Spaces. Invitees can open the same Space even if they use different PDSes.
+1. In **Spaces**, choose **Create new space**. Your DID owns the Space, and membership is private until you invite someone. Use **Open another space** to switch Spaces or open an invitation link.
+2. In **Space Users**, choose **Invite user** and enter an Atmosphere handle. Use **Copy invite link** on the invited user’s row and share it with them. The owner can remove an invitation from the same row.
+3. **Browse** shows shaders from your active Space. The Space name in the header opens its management page. Use **New Shader** on either page to open the existing editor. Invited authors create and edit their own shaders in their own repositories, even when they use different PDSes.
 4. If you have shaders linked to this DID in the old library, use **Copy my legacy shaders**. Shadertown copies them and their revision history into your private import Space. You can retry interrupted copies. Old public links still use the legacy library.
 
 ### Legacy deployment and archive

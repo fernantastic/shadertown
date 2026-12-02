@@ -2126,7 +2126,7 @@ button,
     border-color: var(--button-bright-border) !important;
 }
 
-#browse-create-actions button {
+:is(#browse-create-actions, .browse-create-actions) button {
     color: var(--button-accent-color) !important;
     background: var(--button-accent-background) !important;
     border-color: var(--button-accent-border) !important;
@@ -2137,7 +2137,6 @@ button,
 
 .header button,
 .header .squarebutton,
-#account-form button,
 #browse-new,
 #browse-new-room,
 #home-new-shader,

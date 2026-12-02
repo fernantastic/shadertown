@@ -1,0 +1,295 @@
+#header-space {
+    max-width: min(12rem, 26vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#header-space[hidden],
+#spaces-page [hidden],
+#account-form [hidden],
+.studio-browse #browse-page [hidden],
+.studio-browse #header-new[hidden] {
+    display: none;
+}
+
+#spaces-page {
+    max-width: 62rem;
+    margin-inline: auto;
+    padding: clamp(1rem, 4vw, 2rem);
+}
+
+.spaces-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .75rem 1rem;
+}
+
+.spaces-heading :is(h1, h2) {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#spaces-status {
+    margin-block: .75rem;
+}
+
+#spaces-status:empty,
+.spaces-popup [role="status"]:empty,
+#account-error:empty,
+#spaces-choices:empty {
+    display: none;
+}
+
+#spaces-account {
+    display: grid;
+    gap: 1.25rem;
+    margin-top: 1.25rem;
+}
+
+.browse-create-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: .6rem;
+}
+
+.spaces-users {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    background: var(--panel-color);
+    min-width: 0;
+}
+
+.spaces-users > header {
+    padding: var(--page-padding);
+    border-bottom: 1px solid var(--border-color);
+}
+
+#spaces-members,
+#spaces-choices {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow: auto;
+    max-height: min(24rem, 55dvh);
+}
+
+.spaces-member {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .6rem 1rem;
+    padding: .8rem var(--page-padding);
+    cursor: default;
+}
+
+.spaces-member + .spaces-member {
+    border-top: 1px solid var(--border-color);
+}
+
+.spaces-member > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.spaces-member small {
+    display: block;
+    margin-top: .2rem;
+}
+
+.spaces-member-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .4rem;
+}
+
+.spaces-member-actions input {
+    width: 100%;
+}
+
+.spaces-popup {
+    width: min(30rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+}
+
+.spaces-popup .popup-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .6rem;
+}
+
+.spaces-popup h2 {
+    margin: 0;
+}
+
+.spaces-popup form {
+    display: grid;
+    gap: .75rem;
+    margin-top: 1rem;
+}
+
+.spaces-popup form label {
+    display: grid;
+    gap: .35rem;
+}
+
+.spaces-popup form input {
+    min-width: 0;
+    width: 100%;
+}
+
+#spaces-choices {
+    display: grid;
+    gap: .35rem;
+    margin-top: .75rem;
+    max-height: min(14rem, 35dvh);
+}
+
+#spaces-choices button {
+    width: 100%;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+#account-scrim {
+    padding: 1rem;
+    overflow: auto;
+    background:
+        radial-gradient(ellipse at 30% 14%, var(--accent-border), transparent 58%),
+        var(--page-background);
+}
+
+#account-form {
+    width: min(100%, 27rem);
+    gap: .8rem;
+    padding: clamp(1rem, 5vw, 1.55rem);
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius);
+    box-shadow: 0 .75rem 3rem var(--page-background);
+}
+
+#account-form h1,
+#account-form h2,
+#account-form p {
+    margin: 0;
+}
+
+#account-form h1 {
+    font-size: var(--font-size-large);
+}
+
+#account-form h2 {
+    font-size: 1.25rem;
+    line-height: 1.25;
+}
+
+#account-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .35rem;
+    padding-bottom: .45rem;
+    border-bottom: 1px solid var(--border-color);
+}
+
+#account-tabs button {
+    min-height: 2.5rem;
+}
+
+#account-tabs [aria-selected="true"],
+.account-panel button[type="submit"]:not(#account-bluesky) {
+    color: var(--button-accent-color) !important;
+    background: var(--button-accent-background) !important;
+    border-color: var(--button-accent-border) !important;
+}
+
+.account-panel {
+    display: grid;
+    gap: .65rem;
+    padding-block: .2rem;
+}
+
+.account-panel label {
+    margin-top: .35rem;
+}
+
+.account-handle-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 2.7rem;
+    gap: .35rem;
+}
+
+#account-handle {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: .55rem;
+}
+
+#account-bluesky,
+#account-create {
+    width: 100%;
+    min-height: 2.55rem;
+}
+
+#account-atmosphere {
+    border-top: 1px solid var(--border-color);
+    padding-top: .75rem;
+}
+
+#account-atmosphere summary {
+    color: var(--accent-color);
+    cursor: pointer;
+}
+
+#account-atmosphere p {
+    margin-top: .55rem;
+}
+
+#account-spaces {
+    font-size: var(--font-size-small);
+}
+
+:is(#account-form, #spaces-page) :is(button, input, a, summary):focus-visible,
+#header-space:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+    :is(.studio-browse, .studio-editor, .page-shell:has(> #spaces-page)) .header {
+        padding-inline: .35rem;
+        gap: .35rem;
+    }
+
+    :is(.studio-browse, .studio-editor, .page-shell:has(> #spaces-page)) .header-left {
+        min-width: 0;
+        overflow-x: auto;
+        white-space: nowrap;
+        scrollbar-width: none;
+        gap: .3rem;
+    }
+
+    :is(.studio-browse, .studio-editor, .page-shell:has(> #spaces-page)) :is(.header-center, .header-spacer) {
+        display: none;
+    }
+
+    :is(.studio-browse, .studio-editor, .page-shell:has(> #spaces-page)) :is(#header-space, #header-browse) {
+        order: -1;
+        flex-shrink: 0;
+    }
+
+    :is(.studio-browse, .studio-editor, .page-shell:has(> #spaces-page)) #header-signin {
+        max-width: 24vw;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}

@@ -1,3 +1,4 @@
+import { chooseStudio, selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
 import { studioSketchPrefix } from "../studioIds";
 import { showcaseDemoCompletionMessage, showcaseDemoProgressMessage, showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
@@ -1045,6 +1046,13 @@ function updateAccountUi(): void {
   const accountName = document.getElementById("header-signin-name");
   if (!account || !accountName) return;
   accountName.textContent = onlineUser.displayName;
+  if (onlineUser.studio && onlineUser.did) {
+    document.body.classList.add("studio-editor");
+    document.getElementById("header-space")!.hidden = false;
+    const did = onlineUser.did;
+    const uri = studioFromSketch(sketchIdFromLocation() ?? "") || selectedStudio(did);
+    if (uri) void studioApi<Studio>(`/info?${studioQuery(uri)}`).then(studio => chooseStudio(did, studio)).catch(() => {});
+  }
   const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
   if (all) all.hidden = onlineUser.role !== "admin";
@@ -1104,7 +1112,7 @@ async function openLibrary(list: Online.SketchList, shouldPushState = true): Pro
     demoPlayback?.setNavigatingAway();
     codePanel?.setNavigatingAway(true);
   }
-  window.location.href = onlineUser.studio ? "/spaces" : `/browse?list=${encodeURIComponent(list)}`;
+  window.location.href = onlineUser.studio ? "/browse" : `/browse?list=${encodeURIComponent(list)}`;
 }
 
 async function showRevisions(): Promise<void> {
@@ -1594,6 +1602,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
           const createdId = randomUUID();
           const createInput: Parameters<typeof Online.createSketch>[0] = {
             id: createdId,
+            space: onlineUser.did ? selectedStudio(onlineUser.did) || undefined : undefined,
             title: current.title,
             shader,
             tweaks: savedTweaks,
@@ -3625,6 +3634,11 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     void openLibrary("my");
+  });
+  document.getElementById("header-space")?.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void navigateAway("/spaces");
   });
   document.getElementById("header-admin")?.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

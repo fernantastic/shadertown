@@ -1,25 +1,48 @@
 <main id="spaces-page">
-  <div class="spaces-heading"><h1>Your Spaces</h1><a href="/login?mode=spaces" id="spaces-signin">Sign in</a><button type="button" id="spaces-signout" hidden>Sign out</button></div>
-  <div id="spaces-status" role="status" aria-live="polite"></div>
+  <header class="spaces-heading">
+    <h1 id="spaces-name">Your Spaces</h1>
+    <a class="squarebutton" href="/login?mode=spaces" id="spaces-signin" hidden>Log in</a>
+    <button type="button" class="squarebutton" id="spaces-signout" hidden>Sign out</button>
+  </header>
+  <p id="spaces-status" role="status">Loading Spaces…</p>
   <div id="spaces-account" hidden>
-    <aside aria-label="Your Spaces">
-      <label>Open Space<select id="spaces-select"></select></label>
-      <form id="spaces-create"><label>Space name<input name="title" maxlength="120" required></label><button>Create Space</button></form>
-      <form id="spaces-join"><label>Invitation link<input name="link" maxlength="4096" required></label><button>Open invitation</button></form>
+    <div class="browse-create-actions">
+      <button id="spaces-new" type="button" hidden>New Shader</button>
+      <button id="spaces-create-open" type="button">Create new space</button>
+      <button id="spaces-switch-open" type="button">Open another space</button>
       <button id="spaces-import" type="button" hidden>Copy my legacy shaders</button>
-    </aside>
-    <section id="spaces-current" hidden>
-      <div class="spaces-heading"><h2 id="spaces-name"></h2><button id="spaces-new" type="button">New Shader</button></div>
-      <div id="spaces-sketches"></div>
-      <section id="spaces-owner" hidden aria-labelledby="spaces-members-heading">
-        <h3 id="spaces-members-heading">Invitations</h3>
-        <form id="spaces-invite">
-          <label>AT Protocol handle<input name="handle" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="253" required></label>
-          <button>Invite</button>
-        </form>
-        <label id="spaces-link-label" hidden>Share with invited accounts<input id="spaces-link" readonly></label>
-        <ul id="spaces-members"></ul>
-      </section>
+    </div>
+    <section class="spaces-users" id="spaces-current" hidden aria-labelledby="spaces-members-heading">
+      <header class="spaces-heading">
+        <h2 id="spaces-members-heading">Space Users</h2>
+        <button id="spaces-invite-open" class="squarebutton" type="button" hidden>Invite user</button>
+      </header>
+      <ul id="spaces-members" aria-label="Space Users"></ul>
     </section>
   </div>
+  <dialog class="popup spaces-popup" id="spaces-switch-popup" aria-labelledby="spaces-switch-title">
+    <header class="popup-header"><h2 id="spaces-switch-title">Open another space</h2><button type="button" data-close>Close</button></header>
+    <ul id="spaces-choices" aria-label="Available Spaces"></ul>
+    <form id="spaces-join">
+      <label>Invitation link<input name="link" maxlength="4096" required></label>
+      <div class="popup-actions"><button type="submit">Open invitation</button></div>
+    </form>
+    <p role="status"></p>
+  </dialog>
+  <dialog class="popup spaces-popup" id="spaces-create-popup" aria-labelledby="spaces-create-title">
+    <header class="popup-header"><h2 id="spaces-create-title">Create new space</h2><button type="button" data-close>Close</button></header>
+    <form id="spaces-create">
+      <label>Space name<input name="title" maxlength="120" required autofocus></label>
+      <div class="popup-actions"><button type="submit">Create space</button></div>
+    </form>
+    <p role="status"></p>
+  </dialog>
+  <dialog class="popup spaces-popup" id="spaces-invite-popup" aria-labelledby="spaces-invite-title">
+    <header class="popup-header"><h2 id="spaces-invite-title">Invite user</h2><button type="button" data-close>Close</button></header>
+    <form id="spaces-invite">
+      <label>Atmosphere handle<input name="handle" placeholder="name.bsky.social" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" required autofocus></label>
+      <div class="popup-actions"><button type="submit">Invite user</button></div>
+    </form>
+    <p role="status"></p>
+  </dialog>
 </main>

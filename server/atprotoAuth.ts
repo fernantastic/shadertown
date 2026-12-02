@@ -213,7 +213,7 @@ export async function startAtprotoLogin(request: Request, env: AtprotoAuthEnv): 
     const identity = resolved ? { did: resolved.did, handle } : null;
     const workspace = !studio && workspaceEnabled(env) && identity?.did === env.ATPROTO_ADMIN_DID;
     const destination = safeDestination(body.destination);
-    const appState: LoginState = { identity, workspace, studio, destination: studio && destination === "/browse" ? "/spaces" : destination };
+    const appState: LoginState = { identity, workspace, studio, destination };
     const authorization = await client.authorize(identity?.did ?? blueskyEntryway, {
       scope: studio ? [identityScope, ...studioScopes()].join(" ") : loginScopes(env, workspace),
       ...(studio && bluesky && body.signup === true ? { prompt: "create" as const } : {}),

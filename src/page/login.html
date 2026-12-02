@@ -2,12 +2,30 @@
   <div id="account-scrim">
     <form id="account-form" class="modal" method="post" action="/login">
       <h1 data-site-title></h1>
-      <button type="submit" id="account-bluesky" formnovalidate>Login with Bluesky</button>
-      <label>Or login with an Atproto handle<input id="account-handle" name="handle" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
-      <button type="submit">Sign in with atproto</button>
-      <button type="submit" id="account-create" formnovalidate hidden>Create an AT Protocol account</button>
-      <a id="account-spaces" href="/login?mode=spaces">Sign in to Spaces</a>
+      <div id="account-tabs" role="tablist" aria-label="Account access">
+        <button id="account-login-tab" type="button" role="tab" aria-controls="account-login-panel" aria-selected="true">Log In</button>
+        <button id="account-signup-tab" type="button" role="tab" aria-controls="account-signup-panel" aria-selected="false" tabindex="-1">Sign Up</button>
+      </div>
+      <div id="account-login-panel" class="account-panel" role="tabpanel" aria-labelledby="account-login-tab">
+        <h2>Log in with your Atmosphere account</h2>
+        <label for="account-handle">Atmosphere handle</label>
+        <div class="account-handle-row">
+          <input id="account-handle" name="handle" placeholder="name.bsky.social" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
+          <button type="submit" aria-label="Sign in with atproto" title="Continue with your handle">→</button>
+        </div>
+        <button type="submit" id="account-bluesky" formnovalidate>Log in with email via Bluesky</button>
+      </div>
+      <div id="account-signup-panel" class="account-panel" role="tabpanel" aria-labelledby="account-signup-tab" hidden>
+        <h2>Create an Atmosphere account</h2>
+        <p>Sign up through Bluesky, then use the same account to create or join Spaces on Shadertown.</p>
+        <button type="submit" id="account-create" formnovalidate>Sign up via Bluesky</button>
+      </div>
+      <details id="account-atmosphere">
+        <summary>What’s the Atmosphere?</summary>
+        <p>The Atmosphere is a network of apps built on AT Protocol. You can use one account across Shadertown, Bluesky, Leaflet, and other apps.</p>
+      </details>
       <div id="account-error" role="alert"></div>
+      <a id="account-spaces" href="/login">Log in to Spaces</a>
     </form>
   </div>
 </main>

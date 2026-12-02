@@ -1,3 +1,4 @@
+import { chooseStudio, resolveStudio, studioApi, studioPages, studioQuery, type Studio } from "./studioNavigation";
 import site from "../../site.config.json" with { type: "json" };
 import { fetchDemoPlayback, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
@@ -77,7 +78,8 @@ void main() { gl_Position = vec4(a_position, 0.0, 1.0); }`;
 }
 
 async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoRecord, onSaved: () => void, kind: "sketch" | "demo" = "sketch"): Promise<void> {
-  const [user, sections, categories, classes] = await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
+  const user = await Online.me();
+  const [sections, categories, classes] = user?.studio ? [[], [], []] : await Promise.all([Online.sections(), Online.categories(), Online.classes()]);
   const dialog = document.createElement("dialog");
   dialog.className = "popup sketch-settings-popup";
   const heading = document.createElement("h2");
@@ -934,6 +936,93 @@ function selectedFilter(list: BrowseList): BrowseFilter {
   return value === "all" || value === "group" || value === "assignments" ? value : layout === "my" || layout === "class" ? "all" : "group";
 }
 
+async function initStudioBrowse(user: Online.OnlineUser) {
+  const did = user.did!;
+  document.querySelector("shader-library")?.removeAttribute("hidden");
+  document.body.classList.add("studio-browse");
+  document.getElementById("header-space")!.hidden = false;
+  document.getElementById("header-signin-name")!.textContent = user.displayName;
+  for (const id of ["browse-new-room", "library-tabs", "library-descriptions", "library-export-all"]) {
+    document.getElementById(id)!.hidden = true;
+  }
+  const action = document.querySelector<HTMLButtonElement>("#browse-new")!;
+  const headerAction = document.querySelector<HTMLAnchorElement>("#header-new")!;
+  action.hidden = true;
+  headerAction.hidden = true;
+  document.getElementById("library-header")!.hidden = false;
+  const title = document.getElementById("library-title")!;
+  title.hidden = false;
+  title.textContent = "Shaders";
+  const status = document.getElementById("library-status")!;
+  const container = document.getElementById("library-sketches")!;
+  initBrowseSides();
+  status.textContent = "Loading Space…";
+  try {
+    const { spaces } = await studioApi<{ spaces: Studio[] }>();
+    const studio = resolveStudio(spaces, did, new URLSearchParams(location.search).get("space"));
+    if (!studio) {
+      const link = document.createElement("a");
+      link.href = "/spaces";
+      link.textContent = "Create a Space or open an invitation";
+      status.replaceChildren(link);
+      return;
+    }
+    const selected = await studioApi<Studio>(`/info?${studioQuery(studio.uri)}`);
+    chooseStudio(did, selected);
+    const newShader = async () => {
+      action.disabled = true;
+      try {
+        const { sketch } = await studioApi<{ sketch: Online.SketchSummary }>("/sketches", "POST", {
+          space: selected.uri, title: "Untitled Shader", shader: defaultShaderSource, tweaks: defaultTweaks,
+        });
+        location.assign(`/sketch/${encodeURIComponent(sketch.id)}`);
+      } catch (error) {
+        status.textContent = error instanceof Error ? error.message : String(error);
+        action.disabled = false;
+      }
+    };
+    action.hidden = false;
+    action.onclick = () => void newShader();
+    headerAction.hidden = false;
+    headerAction.href = `/browse?${studioQuery(selected.uri, { new: "1" })}`;
+    headerAction.onclick = event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (!action.disabled) void newShader();
+    };
+    if (new URLSearchParams(location.search).get("new") === "1") {
+      const url = new URL(location.href);
+      url.searchParams.delete("new");
+      history.replaceState(null, "", url);
+      await newShader();
+      if (action.disabled) return;
+    }
+    const authors = await studioPages<string>(async cursor => {
+      const result = await studioApi<{ writers: string[]; cursor?: string }>(`/writers?${studioQuery(selected.uri, cursor ? { cursor } : {})}`);
+      return { items: result.writers, cursor: result.cursor };
+    });
+    const sketches: Online.SketchSummary[] = [];
+    for (const repo of new Set([did, ...authors])) {
+      sketches.push(...await studioPages(async cursor => {
+        const result = await studioApi<{ sketches: Online.SketchSummary[]; cursor?: string }>(`/sketches?${studioQuery(selected.uri, cursor ? { repo, cursor } : { repo })}`);
+        return { items: result.sketches, cursor: result.cursor };
+      }));
+    }
+    const cards = document.createDocumentFragment();
+    sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    for (const sketch of sketches) {
+      cards.append(card(sketch.title, [sketch.ownerName, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl,
+        `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch,
+        sketch.manageable ? () => void openSketchSettings(sketch, () => location.reload()) : undefined,
+        sketch.owned, false, false, false, sketch.note, sketch.owned));
+    }
+    container.replaceChildren(cards);
+    status.textContent = sketches.length ? "" : "No shaders in this Space yet.";
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
 export async function initBrowse(): Promise<void> {
   document.getElementById("library-sketches")!.addEventListener("click", event => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -946,7 +1035,7 @@ export async function initBrowse(): Promise<void> {
   });
   const user = await requireUser();
   if (user.studio) {
-    location.replace("/spaces");
+    await initStudioBrowse(user);
     return;
   }
   browseIsAdmin = user.role === "admin";

@@ -9,6 +9,7 @@ export interface MultiuserRoomSummary {
 
 export interface OnlineUser {
   studio?: boolean;
+  did?: string;
   username: string;
   displayName: string;
   role: "student" | "admin" | "visitor";
@@ -229,6 +230,7 @@ export async function loadPublicShowcase(token: string): Promise<PublicShowcase>
 
 export async function createSketch(input: {
   id?: string;
+  space?: string;
   title: string;
   shader: string;
   tweaks: unknown;
