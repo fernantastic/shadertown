@@ -1,0 +1,13 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.workspace",
+  "defs": {
+    "main": {
+      "type": "space",
+      "title": "Shadertown workspace",
+      "description": "Private Shadertown app data under the deployment administrator's authority.",
+      "key": "literal:data",
+      "collections": ["dev.pages.shadertown.workspace.row"]
+    }
+  }
+}

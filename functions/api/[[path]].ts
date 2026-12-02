@@ -1,5 +1,8 @@
 import site from "../../site.config.json" with { type: "json" };
 import { atprotoOAuthMetadata, finishAtprotoLogin, isApprovedAtprotoDid, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
+import { membershipSpace } from "../../server/atprotoSpaces";
+import { connectWorkspace, exportWorkspacePage, syncWorkspace, workspaceStatus } from "../../server/workspaceSync";
+import { manageWorkspaceMembers } from "../../server/workspaceMembership";
 import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
 import { exportQueue, exportScope, legacyVideo } from "../../server/showcaseExports";
@@ -763,13 +766,15 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
   const token = cookieValue(request, sessionCookie);
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.atproto_did, COALESCE(u.atproto_handle, u.username) AS username, u.display_name, ${effectiveRole("u")} AS role, u.section_id, u.class, s.name AS section_name
+    `SELECT u.id, u.atproto_did, COALESCE(u.atproto_handle, u.username) AS username, u.display_name, ${effectiveRole("u")} AS role, x.membership_space, u.section_id, u.class, s.name AS section_name
      FROM sessions x
      JOIN users u ON u.id = x.user_id
      LEFT JOIN sections s ON s.id = u.section_id
      WHERE x.token_hash = ? AND x.expires_at > ? AND u.atproto_did IS NOT NULL`,
   ).bind(env.ATPROTO_ADMIN_DID ?? null, await sha256(token), new Date().toISOString()).first<Record<string, string | null>>();
-  if (!row?.atproto_did || !isApprovedAtprotoDid(env, row.atproto_did)) return null;
+  if (!row?.atproto_did) return null;
+  const membership = membershipSpace(env.ATPROTO_MEMBERSHIP_DID)?.toString() ?? null;
+  if (row.membership_space !== membership || (!membership && !isApprovedAtprotoDid(env, row.atproto_did))) return null;
   return {
     id: String(row.id),
     username: String(row.username),
@@ -955,10 +960,11 @@ async function handleAtprotoStart(request: Request, env: Env): Promise<Response>
   return startAtprotoLogin(request, env);
 }
 
-async function handleAtprotoCallback(request: Request, env: Env): Promise<Response> {
-  return finishAtprotoLogin(request, env, async ({ did, handle }) => {
+async function handleAtprotoCallback(request: Request, env: Env, waitUntil: (promise: Promise<unknown>) => void): Promise<Response> {
+  return finishAtprotoLogin(request, env, async ({ did, handle, membership, workspace }) => {
+    if (workspace) await connectWorkspace(env.DB, workspace);
     const now = new Date();
-    const maxAge = 14 * 86400;
+    const maxAge = membership ? 3600 : 14 * 86400;
     const expires = new Date(now.getTime() + maxAge * 1000);
     const token = hex(crypto.getRandomValues(new Uint8Array(32)));
     const previous = cookieValue(request, sessionCookie);
@@ -967,15 +973,17 @@ async function handleAtprotoCallback(request: Request, env: Env): Promise<Respon
       env.DB.prepare(
         `INSERT INTO users (id, username, display_name, role, created_at, atproto_did, atproto_handle)
          VALUES (?, ?, ?, 'student', ?, ?, ?)
-         ON CONFLICT(atproto_did) DO UPDATE SET atproto_handle = excluded.atproto_handle`,
+         ON CONFLICT(atproto_did) DO UPDATE SET atproto_handle = excluded.atproto_handle
+         WHERE users.atproto_handle IS NOT excluded.atproto_handle`,
       ).bind(userId, userId, handle.slice(0, 120), now.toISOString(), did, handle),
       env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?")
         .bind(now.toISOString(), previous ? await sha256(previous) : ""),
       env.DB.prepare("DELETE FROM login_rate_limits WHERE updated_at < ?")
         .bind(new Date(now.getTime() - 86400000).toISOString()),
-      env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) SELECT ?, id, ?, ? FROM users WHERE atproto_did = ?")
-        .bind(await sha256(token), expires.toISOString(), now.toISOString(), did),
+      env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at, membership_space) SELECT ?, id, ?, ?, ? FROM users WHERE atproto_did = ?")
+        .bind(await sha256(token), expires.toISOString(), now.toISOString(), membership, did),
     ]);
+    if (workspace) waitUntil(syncWorkspace(env, workspace.origin));
     return authCookie(token, request, maxAge);
   });
 }
@@ -1682,7 +1690,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   try {
     if (request.method === "GET" && parts.join("/") === "library") return listLibrary(env);
     if (request.method === "POST" && parts.join("/") === "auth/atproto/start") return await handleAtprotoStart(request, env);
-    if (request.method === "GET" && parts.join("/") === "auth/atproto/callback") return await handleAtprotoCallback(request, env);
+    if (request.method === "GET" && parts.join("/") === "auth/atproto/callback") return await handleAtprotoCallback(request, env, promise => context.waitUntil(promise));
     if (request.method === "GET" && parts.join("/") === "auth/atproto/client-metadata.json") return await atprotoOAuthMetadata(request, env, false);
     if (request.method === "GET" && parts.join("/") === "auth/atproto/jwks.json") return await atprotoOAuthMetadata(request, env, true);
     if (request.method === "POST" && parts.join("/") === "auth/logout") return handleLogout(request, env);
@@ -1749,6 +1757,24 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       && await canProxySharedMedia(env, url, url.searchParams.get("url") ?? "", false)) return proxyTextureSource(request, env.DB, "render:" + await sha256(url.searchParams.get("demo")!));
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
+    if (parts[0] === "admin" && parts[1] === "spaces" && parts.length <= 3) {
+      const authority = await env.DB.prepare("SELECT atproto_did FROM users WHERE id = ?").bind(user.id).first<string>("atproto_did");
+      if (!authority || authority !== env.ATPROTO_ADMIN_DID) return error("Forbidden", 403);
+      const headers = { "Cache-Control": "no-store" };
+      if (request.method === "GET" && parts.length === 2) {
+        return json(await workspaceStatus(env.DB, url.origin), 200, headers);
+      }
+      if (request.method === "POST" && parts[2] === "sync") {
+        if (request.headers.get("Origin") !== url.origin) return error("Forbidden", 403);
+        context.waitUntil(syncWorkspace(env, url.origin));
+        return json({ queued: true }, 202, headers);
+      }
+      if (parts[2] === "members") return await manageWorkspaceMembers(request, env, url);
+      if (request.method === "GET" && parts[2] === "export") {
+        return json(await exportWorkspacePage(env, url.origin, url.searchParams.get("cursor"), url.searchParams.get("revision")), 200, headers);
+      }
+      return error("Not found", 404, headers);
+    }
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request, env.DB, user.id);
     if (parts.join("/") === "admin/showcase/video-export") return await uploadVideoExport(request, env, user, url);
     if (!legacyVideo && parts.join("/") === "admin/showcase/exports") return user.role === "admin" ? exportQueue(request, env) : error("Forbidden", 403);

@@ -47,7 +47,7 @@ for (const [path, name] of configs) {
       if (bucket.binding === "VIDEO_EXPORTS") bucket.bucket_name = site.exportsBucket;
     }
     if (path === "showcase-renderer/wrangler.jsonc") {
-      Object.assign(config.vars, streamVars, { APP_ORIGIN: site.productionOrigin });
+      Object.assign(config.vars, streamVars, { APP_ORIGIN: site.productionOrigin, ATPROTO_ORIGIN: site.productionOrigin });
     }
     if (path === "wrangler.jsonc") {
       Object.assign(config.vars, streamVars, { ATPROTO_ORIGIN: site.productionOrigin });

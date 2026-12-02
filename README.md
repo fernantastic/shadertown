@@ -10,7 +10,7 @@ git clone https://github.com/fernantastic/shadertown.git
 cd shadertown
 ~~~
 
-Install the dependencies once:
+Install the dependencies with Node.js 22 or later.
 
 ~~~bash
 npx --yes pnpm@11.21.0 install
@@ -39,6 +39,48 @@ In Cloudflare, open **Workers & Pages → your Pages project → Settings → Va
 - `ATPROTO_ADMIN_DID` contains the single DID that receives the admin role at sign-in. This identity is automatically approved.
 
 For local Pages development, set the same keys in `.dev.vars` beside `wrangler.jsonc`. If both values are empty, sign-in is closed to everyone. Removing a DID blocks subsequent authenticated requests from that identity unless it is still configured as the admin.
+
+## AT Protocol Spaces
+
+Shadertown can use a private member Space for sign-in and a separate personal Space for a recoverable copy of its application data. The personal Space is owned by the configured administrator. An invitation grants access to the app, where Shadertown still applies sketch visibility, class, collaboration, and admin permissions. [AT Protocol Spaces guide](https://atproto.com/guides/spaces)
+
+### Configure a deployment
+
+1. Apply D1 migrations, including `0042_atproto_spaces.sql`. Use a Spaces-enabled PDS for the admin and invited accounts.
+2. On Pages, set `ATPROTO_ADMIN_DID` and set `ATPROTO_MEMBERSHIP_DID` to that same DID to let Shadertown provision and manage invitations. For a separately managed authority, set `ATPROTO_MEMBERSHIP_DID` to its DID and have it create a private `com.atproto.memberspace.policy` Space of type `dev.pages.shadertown.membership` with key `members`. Keep public read and write disabled.
+3. Set `ATPROTO_STORAGE_KEY` as a secret. Generate a 32-byte value encoded in base64 with `openssl rand -base64 32`. Save a copy with your recovery credentials. The key protects the administrator's OAuth grant and larger row blobs.
+4. Sign in by entering the administrator's handle and approve the Space and blob grants. This creates or opens `dev.pages.shadertown.workspace/data` on that account's PDS and queues existing D1 rows. When the administrator also owns the sign-in Space, this provisions it during the same sign-in.
+5. Give the scheduled showcase Worker the same `ATPROTO_ADMIN_DID`, `ATPROTO_MEMBERSHIP_DID`, `ATPROTO_PRIVATE_JWK`, and `ATPROTO_STORAGE_KEY`. Run `pnpm exec wrangler deploy --config showcase-renderer/wrangler.jsonc`. Its existing minute schedule also drains the Workspace queue. Use a separate database and administrator account for an isolated preview deployment.
+
+The Space and record schemas are in [lexicons](lexicons/dev/pages/shadertown). The OAuth scopes name their collections explicitly. For a local OAuth check, use a `127.0.0.1` origin and a real test account on a Spaces-enabled PDS.
+
+### Invite users and monitor backfill
+
+The configured administrator can call the following endpoints from an authenticated Shadertown tab. Use a Space invitation with read access to admit an account.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/admin/spaces/members` | List invitations when the app administrator owns the sign-in Space. Pass the returned `cursor` to continue. |
+| `PUT /api/admin/spaces/members` | Invite the account supplied in a JSON body such as `{"did":"did:plc:…"}`. |
+| `DELETE /api/admin/spaces/members` | Remove the account supplied in the same JSON body and clear its existing Shadertown sessions. |
+| `GET /api/admin/spaces` | Show the workspace URI, pending row count, and any sync error. A `null` response means the workspace is still unlinked. |
+| `POST /api/admin/spaces/sync` | Start a sync batch from a same-origin request. Useful for local testing. |
+
+The membership proof is checked on each sign-in and grants a one-hour app session. Removing someone through another Space client takes effect for their next sign-in. If membership is unconfigured, Shadertown uses the DID allowlist described above.
+
+The backfill covers users and roles, sections, classes, categories, sketches and demos with their revisions and thumbnails, aliases, provenance, collaboration room metadata, public links, and showcase configuration and publication metadata. D1 serves application reads and journals changes for asynchronous sync. Texture objects and rendered video use R2 or Cloudflare Stream, and active collaborative documents use the realtime Worker. Browser sessions, OAuth flow state, and render leases are operational data.
+
+### Recover from a workspace export
+
+Export during a quiet period with zero pending rows. The export checks that all pages came from the same Space revision. For the CLI, set `SHADERTOWN_SESSION_TOKEN` to the current administrator's Shadertown session cookie value. Treat the export and generated SQL as private.
+
+~~~bash
+umask 077
+node scripts/export-spaces.mjs https://YOUR-SHADERTOWN-ORIGIN > workspace.ndjson
+node --experimental-strip-types scripts/restore-spaces.mjs workspace.ndjson > workspace-restore.sql
+~~~
+
+Apply the SQL to a freshly migrated database for the same app origin. Confirm that the restore completed and reconnect with the same admin account and storage key before routing application traffic there. Recover R2 buckets and realtime state from their own backups.
 
 ## Local browser authentication
 

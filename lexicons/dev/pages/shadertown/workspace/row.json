@@ -1,0 +1,27 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.workspace.row",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "description": "A durable Shadertown row. Its key is the SHA-256 hex of the table name, a colon, and the JSON row key.",
+      "record": {
+        "type": "object",
+        "required": ["version", "table", "key"],
+        "properties": {
+          "version": { "type": "integer", "const": 1 },
+          "table": { "type": "string" },
+          "key": { "type": "string", "description": "JSON array of primary-key values." },
+          "data": { "type": "string", "maxLength": 16000, "description": "JSON row. Binary columns use a base64 field." },
+          "blob": {
+            "type": "blob",
+            "accept": ["application/octet-stream"],
+            "maxSize": 16777216,
+            "description": "Used in place of data for larger rows. Contains a 12-byte nonce, AES-256-GCM ciphertext, and a 16-byte tag."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.membership",
+  "defs": {
+    "main": {
+      "type": "space",
+      "title": "Shadertown sign-in",
+      "description": "Membership grants access to the Shadertown app.",
+      "key": "literal:members",
+      "collections": ["dev.pages.shadertown.membership.marker"]
+    }
+  }
+}
