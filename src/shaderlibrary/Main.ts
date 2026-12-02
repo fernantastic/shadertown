@@ -1067,7 +1067,7 @@ function updateAccountUi(): void {
   const admin = document.getElementById("header-admin");
   if (admin) admin.hidden = onlineUser.studio === true || onlineUser.role !== "admin";
   const textureLibrary = document.getElementById("header-library");
-  if (textureLibrary) textureLibrary.hidden = onlineUser.studio === true || onlineUser.role !== "admin";
+  if (textureLibrary) textureLibrary.hidden = onlineUser.role !== "admin";
 }
 
 function libraryCard(

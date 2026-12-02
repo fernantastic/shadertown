@@ -1,4 +1,9 @@
+import { studioShowcaseRoute } from "./studioShowcase";
+import { invalidateStudioRoomAccess, openStudioRoom, type RoomEnv } from "./studioRooms";
+import { createStudioDemo, handleStudioDemo, listStudioDemos } from "./studioDemos";
+import { listStudioMedia, serveStudioMedia, uploadStudioMedia } from "./studioMedia";
 import { asStringFormat } from "@atproto/lex-schema";
+import type { PublicationEnv } from "./studioPublications";
 import type { AtprotoAuthEnv } from "./atprotoAuth";
 import { restoreStudioSession, studioIdentity } from "./atprotoAuth";
 import { studioGroups } from "./studioGroups";
@@ -17,7 +22,7 @@ function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
 }
 
-export async function studioRoute(request: Request, env: AtprotoAuthEnv, parts: string[], sketchId?: string): Promise<Response> {
+export async function studioRoute(request: Request, env: AtprotoAuthEnv & PublicationEnv & RoomEnv, parts: string[], sketchId?: string): Promise<Response> {
   const url = new URL(request.url);
   const method = request.method;
   try {
@@ -28,9 +33,18 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv, parts: 
     }
     const actor = await restoreStudioSession(request, env);
     if (!actor) return json({ error: "Sign in with AT Protocol" }, 401);
+    if (parts[0] === "rooms" && parts[1] === "live" && parts.length === 3 && method === "GET") return await openStudioRoom(request, actor, parts[2], env);
     if (sketchId) {
-      const result = await handleStudioSketch(request, actor, sketchId, parts);
+      const result = await handleStudioSketch(request, actor, sketchId, parts, env);
       return result instanceof Response ? result : json(result);
+    }
+    if (parts[0] === "demos" && parts.length >= 2) {
+      const result = await handleStudioDemo(request, actor, parts[1], parts.slice(2), env);
+      return result instanceof Response ? result : json(result);
+    }
+    if (parts[0] === "media" && parts.length === 2 && (method === "GET" || method === "DELETE")) return serveStudioMedia(request, actor, parts[1]);
+    if (parts[0] === "showcase" && parts.length === 2) {
+      return json(await studioShowcaseRoute(request, actor, asStudioRef(url.searchParams.get("space")), env, parts[1]));
     }
     const action = parts.join("/");
     const input = method === "GET" ? {} : await request.json<Record<string, unknown>>();
@@ -39,11 +53,21 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv, parts: 
     if (action === "import" && method === "GET") return json(await legacySketches(env.DB, actor.did));
     if (action === "import" && method === "POST") return json(await importLegacySketch(env.DB, actor, input));
     if (action === "sketches" && method === "POST") return json(await createStudioSketch(actor, input), 201);
+    if (action === "demos" && method === "POST") return json(await createStudioDemo(actor, input.space ? asStudioRef(input.space) : undefined, input), 201);
     const ref = asStudioRef(url.searchParams.get("space") ?? input.space);
+    if (action === "demos" && method === "GET") return json(await listStudioDemos(actor, ref));
     if (action === "join" && method === "POST") return json(await joinStudio(actor, ref));
     if (action === "info" && method === "GET") return json(await studioDetails(actor, ref));
+    if (action === "media" && method === "GET") return json(await listStudioMedia(actor, ref));
+    if (action === "media" && method === "POST") return json(await uploadStudioMedia(actor, ref, input), 201);
     if (action === "groups") return json(await studioGroups(actor, ref, method, input));
-    if (action === "members") return json(await handleStudioMembers(actor, ref, method, input, url.searchParams.get("cursor")));
+    if (action === "members") {
+      const result = await handleStudioMembers(actor, ref, method, input, url.searchParams.get("cursor"));
+      if ((method === "PATCH" || method === "DELETE") && typeof input.did === "string") {
+        await invalidateStudioRoomAccess(env, ref.toString(), input.did);
+      }
+      return json(result);
+    }
     if (action === "writers" && method === "GET") return json(await studioWriters(actor, ref, url.searchParams.get("cursor")));
     if (action === "sketches" && method === "GET") {
       const repo = asStringFormat(url.searchParams.get("repo") ?? actor.did, "did");

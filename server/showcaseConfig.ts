@@ -183,7 +183,7 @@ export async function serveShowcaseVideo(request: Request, env: Env, slug: strin
   return serveMp4(request, bucket, key);
 }
 
-async function serveMp4(request: Request, bucket: R2Bucket, key: string): Promise<Response> {
+export async function serveMp4(request: Request, bucket: R2Bucket, key: string): Promise<Response> {
   const object = await bucket.head(key);
   if (!object?.size) return fail("Showcase video unavailable", 404);
   const responseHeaders = new Headers(headers);
@@ -219,7 +219,7 @@ async function serveMp4(request: Request, bucket: R2Bucket, key: string): Promis
   return new Response(video.body, { status, headers: responseHeaders });
 }
 
-function validMoment(value: unknown): value is ShowcaseMoment {
+export function validMoment(value: unknown): value is ShowcaseMoment {
   if (!value || typeof value !== "object") return false;
   const moment = value as Partial<ShowcaseMoment>;
   return typeof moment.id === "string" && moment.id.length > 0 && moment.id.length <= 128

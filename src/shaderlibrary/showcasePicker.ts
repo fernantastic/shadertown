@@ -4,7 +4,7 @@ import { closePopupOnBackdrop } from "./popup";
 import { createSelectionRow } from "./selectionTable";
 
 export function isShowcaseCandidate(item: ShowcaseCatalogItem): boolean {
-  return item.visibility !== "private" && item.editableBy !== "everyone";
+  return (item.id.startsWith("space~") ? item.owned : item.visibility !== "private") && item.editableBy !== "everyone";
 }
 
 export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (items: ShowcaseCatalogItem[]) => void): void {

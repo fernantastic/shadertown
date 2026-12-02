@@ -1,0 +1,32 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.studio.partyPresence",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "room",
+          "createdAt",
+          "nonce"
+        ],
+        "properties": {
+          "room": {
+            "type": "string",
+            "format": "at-uri"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 36
+          }
+        }
+      }
+    }
+  }
+}

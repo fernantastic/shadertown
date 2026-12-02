@@ -44,6 +44,13 @@ In **Space Management → Groups**, the Space owner can organize new or existing
 
 Use **Export Shaders** in Browse to select shaders from the current view and download a ZIP of their saved revisions. All Spaces can browse and use the shared R2 texture catalog. If an existing session cannot manage Groups, log out and sign back in to approve the new collection permissions.
 
+- **Sharing.** The shader or demo author can create an unlisted link to its saved revision. Published snapshots include the author's referenced Space Media and can be viewed while signed out. Revoke a link to stop serving its snapshot. To release newer edits, revoke and publish again. Demos require your own copies of their shaders before publishing.
+- **Demos and Showcase.** Browse has a **Space Demos** tab and **New Demo**. Demos, revision history, and Showcase queues live in Spaces. Configure the Showcase for an owned Space, then publish its queue to create pinned render jobs. The existing Showcase Mac runner processes those jobs and publishes MP4 files to Cloudflare R2. Keep the runner and Pages configuration, including `SHOWCASE_RUNNER_TOKEN` and the video bucket, available for video playback.
+- **Party Shaders.** A Space owner can start a room from Browse. Editors can collaborate live and commit their Yjs checkpoints to their own PDS. The shader author can save the shared shader revision. Viewer access is read-only. Shadertown role changes invalidate room access on the next message, and room access granted by another client is refreshed on reconnect after a two-minute lease.
+- **Space Media.** Upload an image or audio file in Space Management and copy its URL into a shader texture or audio input. Members can read uploads from their Space. Upload authors can remove media. The shared R2 catalog remains available across Spaces.
+
+Apply D1 migrations `0044`–`0046` and deploy the realtime Worker before updating Pages. Existing users should log out and sign back in to approve the new collection scopes. The publication and job tables track share URLs, render leases, and delivered assets. Editable shader, demo, and room checkpoint data lives on the PDSes.
+
 To assign the Shadertown administrator, set `ATPROTO_STUDIO_ADMIN_DID` in the Pages project to the account’s verified DID. Space membership changes require signing in as the Space owner because the host PDS controls those permissions.
 
 ### Legacy deployment and archive

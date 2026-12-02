@@ -1,3 +1,4 @@
+import { setupSpaceMedia } from "./spaceMedia";
 import { setupSpaceGroups } from "./spaceGroups";
 import { logout, type OnlineUser } from "../online";
 import { initBrowseSides } from "./browseSides";
@@ -110,6 +111,7 @@ export async function initSpaces() {
   let generation = 0;
   let newSpaceKey: string | undefined;
   const showGroups = setupSpaceGroups(user.did);
+  const showMedia = setupSpaceMedia();
   function handleKey(space: Studio, did: string) {
     return `shadertown-invite:${user.did}:${space.uri}:${did}`;
   }
@@ -217,6 +219,7 @@ export async function initSpaces() {
     const active = ++generation;
     selected = space;
     showGroups(space);
+    showMedia(space);
     list.replaceChildren(...placeholders);
     list.setAttribute("aria-busy", "true");
     heading.textContent = space?.title ?? "Your Spaces";

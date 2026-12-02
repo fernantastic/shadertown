@@ -149,7 +149,7 @@ class ShaderLibrary extends HTMLElement {
     const params = new URLSearchParams(location.search);
     const token = params.get("public");
     const kiosk = params.has("kiosk");
-    const standaloneVideo = token ? !token.startsWith("showcase.") && !token.startsWith("render.") : kiosk && !params.has("revision");
+    const standaloneVideo = token ? !isShowcasePlaybackSlug(token) && !token.startsWith("render.") : kiosk && !params.has("revision");
     if (demo && standaloneVideo && !params.has("realtime") && !params.has("showcaseExport")) {
       const { fetchDemoVideo, watchDemoVideo } = await import("./demoVideo");
       const video = await fetchDemoVideo(decodeURIComponent(demo[1]), token).catch(() => null);

@@ -434,7 +434,7 @@ export async function initShowcase(): Promise<void> {
       }
       if (restartItem || activeItem !== key) {
         clearVideo();
-        const slug = showcasePlaybackSlug(token, item.shortId);
+        const slug = item.publicToken ?? showcasePlaybackSlug(token, item.shortId);
         if (activeItem !== key) void showCode(item.kind === "sketch" ? slug : null);
         activeItem = key;
         const url = new URL(sharePath(item.kind, item.shortId, slug), location.origin);
@@ -458,7 +458,10 @@ export async function initShowcase(): Promise<void> {
         if (noVideo) {
           showRealtime();
         } else if (item.kind === "demo") {
-          if (bestVideo) {
+          if (item.publicToken) {
+            if ((bestVideo || settings.playDemoVideo) && item.hasVideo) showVideo(slug, item.title, readyRun);
+            else showRealtime();
+          } else if (bestVideo) {
             showVideo(slug, item.title, readyRun);
           } else {
             showStream(slug, item.title, readyRun, hasStream => {

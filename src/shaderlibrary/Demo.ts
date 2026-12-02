@@ -1,3 +1,4 @@
+import { selectedStudio, studioFromSketch } from "./studioNavigation";
 import site from "../../site.config.json" with { type: "json" };
 import { setupMasterVolume } from "./masterVolume";
 import { createValueControl, updateValueControls } from "./valueControl";
@@ -155,7 +156,9 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     const total = Math.max(DEMO_MIN_DURATION, demo.items.reduce((sum, item) => sum + (item.duration ?? demo.defaultDuration), 0));
     demoAudio.forEach((audio, index) => audio.sync(readAudio(index), 0, false, 0, total, 1, true));
   }
-  const [user, sections, categories, classes] = player ? [null, [], [], []] as const : publicToken ? [await Online.me().catch(() => null), [], [], []] as const : await Promise.all([Online.me(), Online.sections(), Online.categories(), Online.classes()]);
+  const user = player ? null : newUser ?? await Online.me().catch(() => null);
+  const [sections, categories, classes] = player || publicToken || user?.studio ? [[], [], []] : await Promise.all([Online.sections(), Online.categories(), Online.classes()]);
+  const studioSpace = newUser?.did ? new URLSearchParams(location.search).get("space") ?? selectedStudio(newUser.did) : studioFromSketch(demo.id);
   const canExport = user?.role !== "visitor" || demo.owned;
   let draftStore = !readOnly && host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
   const pendingDraft = draftStore?.read();
@@ -1065,7 +1068,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     const frame = document.createElement("iframe");
     const picker = randomUUID();
     frame.title = "Select a sketch";
-    frame.src = `/browse?picker=${encodeURIComponent(picker)}`;
+    frame.src = `/browse?${new URLSearchParams({ picker, ...(studioSpace ? { space: studioSpace } : {}) })}`;
     close.onclick = () => dialog.close();
     const header = document.createElement("div");
     header.className = "popup-header";
@@ -2496,7 +2499,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       }
       const submitted = demoDraft(demo);
       const wasUnsaved = unsaved;
-      const updated = unsaved ? await Online.createDemo(submitted) : await Online.updateDemo(demo.id, submitted, demo.editVersion ?? 0);
+      const updated = unsaved ? await Online.createDemo({ ...submitted, ...(studioSpace ? { space: studioSpace } : {}) }) : await Online.updateDemo(demo.id, submitted, demo.editVersion ?? 0);
       if (wasUnsaved) {
         draftStore?.clear();
         unsaved = false;

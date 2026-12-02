@@ -1,3 +1,6 @@
+import { canEditStudioRoom, checkpointStudioRoom, roomObject, type RoomEnv } from "./studioRooms";
+import { studioMediaSnapshot } from "./studioMedia";
+import { publicationPath, publicSketchSnapshot, publishedToken, publishStudioSnapshot, revokeStudioSnapshot, toPublicationAsset, type PublicationEnv } from "./studioPublications";
 import { asStringFormat } from "@atproto/lex-schema";
 import type { SpaceRef } from "@atproto/lex-space";
 import type { SketchPackage, SketchRevision, SketchSummary } from "../src/online";
@@ -6,15 +9,15 @@ import { studioRevision, studioSketch, studioType } from "./studioSchema";
 import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, pageThrough, spaceClient, studioDetails, StudioError, type Did, type StudioActor } from "./studioSpaces";
 
 import { studioSketchPrefix } from "../src/studioIds";
-type Target = { ref: SpaceRef; repo: Did; key: string };
+export type Target = { ref: SpaceRef; repo: Did; key: string };
 type BlobRef = { $type: "blob"; ref: { $link: string } | { toString(): string }; size: number; mimeType: string };
 type Sketch = {
   $type: typeof studioSketch; title: string; note: string; createdAt: string; updatedAt: string;
-  head: string; savedHead?: string; savedAt?: string; thumbnail?: BlobRef; thumbnailType?: string; deleted?: boolean;
+  head: string; savedHead?: string; savedAt?: string; thumbnail?: BlobRef; thumbnailType?: string; deleted?: boolean; party?: boolean; partyVersion?: string; provenance?: SketchPackage["provenance"];
 };
 type Revision = {
   $type: typeof studioRevision; sketch: string; kind: SketchRevision["kind"]; action: SketchRevision["action"];
-  createdAt: string; payload: BlobRef; sourceRevisionId?: string; compiled?: boolean;
+  createdAt: string; payload: BlobRef; sourceRevisionId?: string; compiled?: boolean; thumbnail?: BlobRef; thumbnailType?: string;
 };
 
 function keyValue(value: unknown): string {
@@ -36,23 +39,35 @@ export function parseTarget(id: string): Target {
   }
 }
 
+export function studioRecordUri(target: Target, collection: string) {
+  return `${target.ref}/${target.repo}/${collection}/${target.key}`;
+}
+
+export function targetFromUri(ref: SpaceRef, uri: string, collection: string): Target {
+  const prefix = ref.toString() + "/";
+  if (!uri.startsWith(prefix)) throw new StudioError("Choose an item from this Space");
+  const [repo, actualCollection, key, extra] = uri.slice(prefix.length).split("/");
+  if (actualCollection !== collection || extra !== undefined) throw new StudioError("Invalid Space record reference");
+  return { ref, repo: asStringFormat(repo, "did"), key: keyValue(key) };
+}
+
 function blobCid(blob: BlobRef) {
   const ref = blob?.ref;
   if (!ref) throw new StudioError("Missing sketch content", 404);
   return asStringFormat("$link" in ref ? ref.$link : String(ref), "cid");
 }
 
-async function upload(actor: StudioActor, bytes: Uint8Array<ArrayBuffer>) {
+export async function upload(actor: StudioActor, bytes: Uint8Array<ArrayBuffer>) {
   const { blob } = await spaceRequest<{ blob: BlobRef }>(actor.session, "com.atproto.repo.uploadBlob", { binary: bytes.buffer });
   return blob;
 }
 
-async function content(actor: StudioActor, target: Target, blob: BlobRef) {
+export async function content(actor: StudioActor, target: Target, blob: BlobRef) {
   const { body } = await spaceClient(actor, target.ref).getBlob({ repo: target.repo, cid: blobCid(blob) });
   return body;
 }
 
-function jsonBlob(blob: BlobRef): BlobRef {
+export function jsonBlob(blob: BlobRef): BlobRef {
   return { $type: "blob", ref: { $link: blobCid(blob) }, size: blob.size, mimeType: blob.mimeType };
 }
 
@@ -69,15 +84,17 @@ function text(value: unknown, limit: number, fallback: string) {
   return typeof value === "string" ? value.trim().slice(0, limit) : fallback;
 }
 
-function summary(actor: StudioActor, target: Target, sketch: Sketch): SketchSummary {
+export function summary(actor: StudioActor, target: Target, sketch: Sketch): SketchSummary {
   const id = encodeTarget(target);
   const own = actor.did === target.repo;
+  const party = sketch.party && target.repo === target.ref.spaceDid;
   return {
-    id, title: sketch.title, visibility: "private", editableBy: "only_me", className: "",
-    purpose: null, owned: own, isDraft: false, ownerName: own ? actor.handle : target.repo,
-    sectionId: null, sectionName: null, sourceSketchId: null, sourceSketchTitle: null, sourceSketchType: null,
+    id, title: sketch.title, visibility: "private", editableBy: party ? "everyone" : "only_me", className: "",
+    purpose: party ? "party" : null, owned: own, isDraft: false, ownerName: own ? actor.handle : target.repo,
+    sectionId: null, sectionName: null, sourceSketchId: sketch.provenance?.[0]?.ancestorId ?? null,
+    sourceSketchTitle: sketch.provenance?.[0]?.title ?? null, sourceSketchType: sketch.provenance?.[0]?.sourceType ?? null,
     savedRevisionId: sketch.savedHead ?? sketch.head, savedAt: sketch.savedAt ?? sketch.updatedAt, createdAt: sketch.createdAt, updatedAt: sketch.updatedAt,
-    note: sketch.note, category: "", editable: own, manageable: own, publicLink: null, hasPublicLink: false, room: null,
+    note: sketch.note, category: "", editable: own, manageable: own, publicLink: null, hasPublicLink: false, room: party ? { id } : null,
     thumbnailUrl: sketch.thumbnail ? `/api/sketches/${id}/thumbnail?v=${encodeURIComponent(sketch.updatedAt)}` : "",
   };
 }
@@ -117,7 +134,31 @@ export async function createStudioSketch(actor: StudioActor, input: Record<strin
   const payload = await upload(actor, new TextEncoder().encode(JSON.stringify(fields)));
   const sketch: Sketch = { $type: studioSketch, title, note: text(input.note, 1000, ""), head, createdAt: now, updatedAt: now };
   const action = input.action === "fork" || input.action === "save_as" ? input.action : "create";
-  await applySketch(actor, target, "create", sketch, { $type: studioRevision, sketch: target.key, kind: "create", action, createdAt: now, payload });
+  if (input.purpose === "party") {
+    if (ref.spaceDid !== actor.did) throw new StudioError("Only the Space owner can start a Party Shader", 403);
+    sketch.party = true;
+  }
+  let sourceRevisionId: string | undefined;
+  if (action !== "create" && typeof input.sourceSketchId === "string" && input.sourceSketchId.startsWith(studioSketchPrefix)) {
+    const source = parseTarget(input.sourceSketchId);
+    const original = await getSketch(actor, source);
+    if (input.sourceRevisionId) {
+      sourceRevisionId = keyValue(input.sourceRevisionId);
+      await getRevision(actor, source, sourceRevisionId);
+    }
+    // A copy in another Space must not disclose a private source identifier or name.
+    if (source.ref.toString() === ref.toString()) {
+      const identity = source.repo === actor.did ? actor.handle : (await actor.resolveIdentity(source.repo, AbortSignal.timeout(1500)).catch(() => null))?.handle;
+      sketch.provenance = [{ ancestorId: encodeTarget(source), depth: 0, sourceType: "online", title: original.title,
+        ownerName: identity && identity !== "handle.invalid" ? identity : source.repo,
+        sourceCreatedAt: original.createdAt, forkedAt: now }];
+    } else sourceRevisionId = undefined;
+  } else if (action !== "create" && input.sourceType === "bundled" && typeof input.sourceSketchId === "string") {
+    sketch.provenance = [{ ancestorId: text(input.sourceSketchId, 120, ""), depth: 0, sourceType: "bundled",
+      title: text(input.sourceTitle, 120, "Shader"), ownerName: text(input.sourceOwnerName, 253, ""),
+      sourceCreatedAt: null, forkedAt: now }];
+  }
+  await applySketch(actor, target, "create", sketch, { ...(sourceRevisionId ? { sourceRevisionId } : {}), $type: studioRevision, sketch: target.key, kind: "create", action, createdAt: now, payload });
   return { sketch: summary(actor, target, sketch) };
 }
 
@@ -137,17 +178,76 @@ export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo
   }
 }
 
-export async function handleStudioSketch(request: Request, actor: StudioActor, id: string, parts: string[]) {
+const imageTypes = ["image/png", "image/jpeg", "image/webp"];
+
+export async function readStudioShader(actor: StudioActor, target: Target, sketch: Sketch, requested?: string | null, lastCompiled = false): Promise<SketchPackage> {
+  const savedHead = sketch.savedHead ?? sketch.head;
+  let revisionId = requested ?? savedHead;
+  let revision = await getRevision(actor, target, revisionId);
+  if (lastCompiled && !revision.compiled) {
+    const client = spaceClient(actor, target.ref);
+    const records = await pageThrough(async cursor => {
+      const { body } = await client.listRecords({ repo: target.repo, collection: studioRevision, limit: 50, cursor });
+      return { items: body.records, cursor: body.cursor };
+    });
+    const before = revision.createdAt;
+    const valid = records.flatMap(({ rkey, value }) => {
+      const row = value as unknown as Revision | undefined;
+      return row?.$type === studioRevision && row.sketch === target.key && row.compiled && row.createdAt <= before ? [{ rkey, row }] : [];
+    }).sort((a, b) => b.row.createdAt.localeCompare(a.row.createdAt))[0];
+    if (!valid) throw new StudioError("No compiled revision found", 404);
+    revisionId = valid.rkey;
+    revision = valid.row;
+  }
+  const payload = await content(actor, target, revision.payload);
+  return {
+    ...summary(actor, target, sketch), ...packageFields(JSON.parse(new TextDecoder().decode(payload))),
+    revisionId, revisionKind: revision.kind, revisionCreatedAt: revision.createdAt,
+    historical: revisionId !== savedHead, provenance: sketch.provenance ?? [],
+  };
+}
+
+export async function studioShaderThumbnail(actor: StudioActor, target: Target, sketch: Sketch, release = false) {
+  const revision = release ? await getRevision(actor, target, sketch.savedHead ?? sketch.head) : undefined;
+  const useRevision = Boolean(revision?.thumbnail);
+  const blob = useRevision ? revision?.thumbnail : sketch.thumbnail;
+  const type = useRevision ? revision?.thumbnailType : sketch.thumbnailType;
+  return blob && type && imageTypes.includes(type) ? toPublicationAsset(await content(actor, target, blob), type) : undefined;
+}
+
+export async function snapshotStudioShader(actor: StudioActor, id: string, origin: string, token: string) {
+  const target = parseTarget(id);
+  const sketch = await getSketch(actor, target);
+  const pack = await readStudioShader(actor, target, sketch);
+  const thumbnail = await studioShaderThumbnail(actor, target, sketch, true);
+  const media = studioMediaSnapshot(actor, origin, token);
+  const exported = publicSketchSnapshot(pack, thumbnail ? `/api/public/${token}/thumbnail` : "");
+  exported.tweaks = await media.capture(exported.tweaks);
+  return { title: pack.title, sketch: exported, thumbnail, assets: media.assets };
+}
+
+export async function handleStudioSketch(request: Request, actor: StudioActor, id: string, parts: string[], env: PublicationEnv & RoomEnv) {
   const target = parseTarget(id);
   if (target.ref.spaceDid !== actor.did && target.repo === actor.did) await studioDetails(actor, target.ref);
   const sketch = await getSketch(actor, target);
+  if (target.repo !== target.ref.spaceDid) sketch.party = false;
   const url = new URL(request.url);
-  const [route, subroute] = parts;
+  const [route, subroute, tail] = parts;
+  if (route === "public-link" && parts.length === 1 && (request.method === "POST" || request.method === "DELETE")) {
+    if (target.repo !== actor.did) throw new StudioError("Only the shader author can publish it", 403);
+    if (request.method === "DELETE") {
+      await revokeStudioSnapshot(env, "sketch", id, actor.did);
+      return { ok: true };
+    }
+    const token = await publishStudioSnapshot(env, "sketch", id, actor.did, token => snapshotStudioShader(actor, id, url.origin, token));
+    return { publicLink: publicationPath("sketch", id, token) };
+  }
   if (request.method === "GET") {
-    if (route === "thumbnail") {
-      const type = sketch.thumbnailType;
-      if (!sketch.thumbnail || !type || !["image/png", "image/jpeg", "image/webp"].includes(type)) throw new StudioError("Thumbnail not found", 404);
-      const blob = await content(actor, target, sketch.thumbnail);
+    if (route === "thumbnail" && parts.length === 1 || route === "revisions" && subroute && tail === "thumbnail" && parts.length === 3) {
+      const image = route === "thumbnail" ? sketch : await getRevision(actor, target, subroute);
+      const type = image.thumbnailType;
+      if (!image.thumbnail || !type || !imageTypes.includes(type)) throw new StudioError("Thumbnail not found", 404);
+      const blob = await content(actor, target, image.thumbnail);
       return new Response(new Uint8Array(blob), { headers: { "Content-Type": type, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
     }
     if (route === "revisions" && !subroute) {
@@ -162,7 +262,8 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
         const revision: SketchRevision = {
           id: rkey, kind: stored.kind, action: stored.action, createdAt: stored.createdAt,
           sourceRevisionId: stored.sourceRevisionId ?? null, trigger: null, createdByName: summary(actor, target, sketch).ownerName,
-          saved: stored.kind !== "autosave", compiled: stored.compiled === true, thumbnailUrl: "",
+          saved: stored.kind !== "autosave", compiled: stored.compiled === true,
+          thumbnailUrl: stored.thumbnail ? `/api/sketches/${id}/revisions/${encodeURIComponent(rkey)}/thumbnail` : "",
         };
         return [revision];
       });
@@ -170,22 +271,44 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
       return { revisions };
     }
     if (route && !(route === "revisions" && subroute && parts.length === 2)) throw new StudioError("Not found", 404);
-    const savedHead = sketch.savedHead ?? sketch.head;
-    const revisionId = subroute ?? url.searchParams.get("revision") ?? savedHead;
-    const revision = await getRevision(actor, target, revisionId);
-    const payload = await content(actor, target, revision.payload);
-    const saved: SketchPackage = {
-      ...summary(actor, target, sketch), ...packageFields(JSON.parse(new TextDecoder().decode(payload))),
-      revisionId, revisionKind: revision.kind, revisionCreatedAt: revision.createdAt,
-      historical: revisionId !== savedHead, provenance: [],
-    };
+    const saved = await readStudioShader(actor, target, sketch, subroute ?? url.searchParams.get("revision"), url.searchParams.has("lastCompiled"));
+    if (sketch.party && !saved.historical) saved.editable = await canEditStudioRoom(actor, target);
+    const token = target.repo === actor.did ? await publishedToken(env, "sketch", id) : null;
+    if (token) {
+      saved.publicLink = publicationPath("sketch", id, token);
+      saved.hasPublicLink = true;
+    }
     return { sketch: saved };
+  }
+
+  if (sketch.party && request.method === "POST" && route === "revisions" && !subroute) {
+    const input = await request.json<Record<string, unknown>>();
+    if (input.action !== "collaboration_snapshot") throw new StudioError("Save the active Party Shader session");
+    const kind = input.kind === "autosave" ? "autosave" : "manual";
+    if (kind === "manual" && target.repo !== actor.did) throw new StudioError("Only the author can save the shared shader revision", 403);
+    const checkpoint = await checkpointStudioRoom(actor, target, env, sketch.partyVersion);
+    if (target.repo !== actor.did || kind === "autosave" && sketch.partyVersion === checkpoint.signature) {
+      return { id: sketch.savedHead ?? sketch.head, unchanged: true };
+    }
+    const now = new Date().toISOString();
+    const head = crypto.randomUUID();
+    const payload = await upload(actor, new TextEncoder().encode(JSON.stringify(packageFields(checkpoint))));
+    await applySketch(actor, target, "update", {
+      ...sketch, head, updatedAt: now, partyVersion: checkpoint.signature,
+      ...(kind === "manual" ? { savedHead: head, savedAt: now } : { savedHead: sketch.savedHead ?? sketch.head }),
+    }, { $type: studioRevision, sketch: target.key, kind, action: "collaboration_snapshot", createdAt: now, payload });
+    return { id: head, unchanged: false };
   }
 
   if (target.repo !== actor.did) throw new StudioError("Only the sketch author can edit it. Use Save As to make a copy.", 403);
   const now = new Date().toISOString();
   if (request.method === "DELETE" && !route) {
+    await revokeStudioSnapshot(env, "sketch", id, actor.did);
     await applySketch(actor, target, "update", { ...sketch, deleted: true, updatedAt: now });
+    if (sketch.party) {
+      await env.DB.prepare("DELETE FROM studio_room_access WHERE room_id = ?").bind(id).run();
+      await (await roomObject(env, id)).fetch("https://room.internal/close", { method: "POST" });
+    }
     return { ok: true };
   }
   const input = await request.json<Record<string, unknown>>();
@@ -213,12 +336,34 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
     return { id: head, unchanged: false };
   }
   if (request.method === "PUT" && route === "thumbnail" && !subroute) {
-    const match = typeof input.canonicalDataUrl === "string" && /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(input.canonicalDataUrl);
-    if (!match) return { ok: true };
-    if (match[2].length > 1_340_000) throw new StudioError("Thumbnail is too large", 413);
-    const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0));
-    const thumbnail = await upload(actor, bytes);
-    await applySketch(actor, target, "update", { ...sketch, thumbnail, thumbnailType: match[1] });
+    const decode = (value: unknown, limit: number) => {
+      if (value === undefined || value === null || value === "") return;
+      const match = typeof value === "string" && /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(value);
+      if (!match) throw new StudioError("Invalid thumbnail");
+      if (match[2].length > Math.ceil(limit / 3) * 4) throw new StudioError("Thumbnail is too large", 413);
+      const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0));
+      if (bytes.length > limit) throw new StudioError("Thumbnail is too large", 413);
+      return { bytes, type: match[1] };
+    };
+    const canonical = decode(input.canonicalDataUrl ?? input.dataUrl, 1_000_000);
+    const historical = decode(input.revisionDataUrl, 100_000);
+    if (!canonical && !historical) throw new StudioError("Invalid thumbnail");
+    const writes = [];
+    if (canonical) {
+      writes.push({ collection: studioSketch, rkey: target.key,
+        value: { ...sketch, thumbnail: jsonBlob(await upload(actor, canonical.bytes)), thumbnailType: canonical.type, updatedAt: now } });
+    }
+    if (historical) {
+      const key = input.revisionId === undefined ? sketch.head : keyValue(input.revisionId);
+      const revision = await getRevision(actor, target, key);
+      writes.push({ collection: studioRevision, rkey: key, value: {
+        ...revision, payload: jsonBlob(revision.payload), thumbnail: jsonBlob(await upload(actor, historical.bytes)), thumbnailType: historical.type,
+      } });
+    }
+    await spaceRequest(actor.session, "com.atproto.space.applyWrites", { json: {
+      space: target.ref.toString(), repo: actor.did,
+      writes: writes.map(write => ({ $type: "com.atproto.space.applyWrites#update", ...write })),
+    } });
     return { ok: true };
   }
   throw new StudioError("Not found", 404);

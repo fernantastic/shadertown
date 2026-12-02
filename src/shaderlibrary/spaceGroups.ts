@@ -14,6 +14,7 @@ function button(label: string, action: () => void) {
 export function setupSpaceGroups(did: string) {
   const panel = document.getElementById("spaces-groups")!;
   const list = document.getElementById("spaces-group-list")!;
+  const showcase = document.querySelector<HTMLAnchorElement>("#spaces-showcase-edit")!;
   const status = document.getElementById("spaces-group-status")!;
   const form = document.querySelector<HTMLFormElement>("#spaces-group-create")!;
   const submit = form.querySelector("button")!;
@@ -145,6 +146,8 @@ export function setupSpaceGroups(did: string) {
     createKey = undefined;
     panel.hidden = !space;
     form.hidden = !space?.owned;
+    showcase.hidden = !space?.owned;
+    if (space?.owned) showcase.href = `/showcase/edit?${studioQuery(space.uri)}`;
     form.reset();
     submit.disabled = true;
     list.replaceChildren();

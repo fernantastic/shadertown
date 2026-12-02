@@ -32,13 +32,25 @@
             </div>
           </section>
           <section id="spaces-groups" aria-labelledby="spaces-groups-heading" hidden>
-            <div class="revision-header"><h3 id="spaces-groups-heading">Groups</h3></div>
+            <div class="revision-header">
+              <h3 id="spaces-groups-heading">Groups</h3>
+              <a id="spaces-showcase-edit" class="squarebutton" href="/showcase/edit" hidden>Configure Showcase</a>
+            </div>
             <form id="spaces-group-create" hidden>
               <label>New Group name <input name="title" maxlength="80" required></label>
               <button type="submit">Add Group</button>
             </form>
             <p id="spaces-group-status" role="status"></p>
             <div id="spaces-group-list"></div>
+          </section>
+          <section id="spaces-media" aria-labelledby="spaces-media-heading" hidden>
+            <h3 id="spaces-media-heading">Space Media</h3>
+            <form id="spaces-media-upload">
+              <label>Image or audio <input type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif,audio/*" required></label>
+              <button type="submit">Upload</button>
+            </form>
+            <p id="spaces-media-status" role="status"></p>
+            <ul id="spaces-media-list"></ul>
           </section>
         </div>
         <dialog class="popup spaces-popup" id="spaces-switch-popup" aria-labelledby="spaces-switch-title">

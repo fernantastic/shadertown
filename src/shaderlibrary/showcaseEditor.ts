@@ -100,7 +100,7 @@ export async function initShowcaseEditor(): Promise<void> {
     exportStart.hidden = false;
     exportDialog.showModal();
   };
-  type ExportDemo = { id: string; shortId: string; title: string; hasVideo: number };
+  type ExportDemo = { videoUrl?: string | null; id: string; shortId: string; title: string; hasVideo: number };
   type ExportJob = ExportDemo & { version: number; published: number | null; paused: number; running: number; encoding: number; ready: number; error: string | null };
   let refreshVideoTicks = (_demos: ExportDemo[]) => {};
   if (features.useLegacyVideoExportAndPlay) {
@@ -108,7 +108,6 @@ export async function initShowcaseEditor(): Promise<void> {
   } else {
     exportAllButton.textContent = "Video export queue";
     exportDialog.classList.add("showcase-video-queue-popup");
-    const endpoint = "/api/admin/showcase/exports";
     const actions = document.createElement("div");
     actions.className = "popup-settings-actions";
     const runnerStatus = document.createElement("output");
@@ -186,7 +185,7 @@ export async function initShowcaseEditor(): Promise<void> {
         return;
       }
       const link = document.createElement("a");
-      link.href = `/api/demos/${encodeURIComponent(demo.shortId ?? demo.id)}/video?open`;
+      link.href = demo.videoUrl ?? `/api/demos/${encodeURIComponent(demo.shortId ?? demo.id)}/video?open`;
       link.target = "_blank";
       link.rel = "noopener";
       link.textContent = "✓";
@@ -195,7 +194,7 @@ export async function initShowcaseEditor(): Promise<void> {
     };
     let refreshing = false;
     const postAction = async (data: { action: string; id?: string; ids?: string[] }) => {
-      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+      const response = await fetch(await Online.showcaseEndpoint("exports"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
       if (!response.ok) throw new Error("Could not update export queue");
     };
     const actionButton = (parent: HTMLElement, label: string, action?: string, id?: string) => {
@@ -220,7 +219,7 @@ export async function initShowcaseEditor(): Promise<void> {
       if (refreshing) return;
       refreshing = true;
       try {
-        const response = await fetch(endpoint);
+        const response = await fetch(await Online.showcaseEndpoint("exports"));
         if (!response.ok) throw new Error("Could not load export queue");
         const { queue, demos, runnerActive } = await response.json() as { queue: ExportJob[]; demos: ExportDemo[]; runnerActive: boolean };
         const statusText = runnerActive ? "Runner active" : "Runner inactive";

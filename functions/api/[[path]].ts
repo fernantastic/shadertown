@@ -1,3 +1,5 @@
+import { activeStudioRender, studioMasterKey, studioRenderAction, studioShowcaseVideo, studioShowcaseVideoLink, studioVideoReady } from "../../server/studioRenderJobs";
+import { isStudioPublication, serveStudioPublication, serveStudioPublicationAsset, studioSnapshot } from "../../server/studioPublications";
 import site from "../../site.config.json" with { type: "json" };
 import { atprotoOAuthMetadata, clearStudioSession, finishAtprotoLogin, hasStudioCookie, studioIdentity, isLegacyAdministrator, requiredMembershipSpace, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
 import { studioRoute, studioUser } from "../../server/studioRoutes";
@@ -505,6 +507,15 @@ async function canProxySharedMedia(env: Env, url: URL, source: string, audioOnly
   const demo = url.searchParams.get("demo");
   const sketch = url.searchParams.get("sketch");
   if (!source || source.length > 4096 || Boolean(demo) === Boolean(sketch)) return false;
+  const render = demo?.startsWith("render.") ? await activeStudioRender(env, demo.slice(7)) : null;
+  const token = render?.item_token ?? demo ?? sketch;
+  if (isStudioPublication(token)) {
+    const snapshot = await studioSnapshot(env, token, demo ? "demo" : "sketch");
+    if (!snapshot) return false;
+    const contains = (value: unknown): boolean => value === source || Boolean(value && typeof value === "object" && Object.values(value).some(contains));
+    return contains(snapshot.sketch?.tweaks) || contains(snapshot.demo?.audio) || contains(snapshot.demo?.extraAudio) ||
+      contains(snapshot.demo?.items) || Object.values(snapshot.sources ?? {}).some(item => contains(item.tweaks));
+  }
   const sketchReference = `EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?
     ${audioOnly ? "AND (key GLOB 'u_audio_*' OR key GLOB '* / u_audio_*' OR (key = 'source' AND path GLOB '*u_audio_*'))" : ""})`;
   if (sketch) {
@@ -1691,9 +1702,26 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       context.waitUntil(syncWorkspace(env, url.origin));
       return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } });
     }
+    if (request.method === "GET" && parts[0] === "public-demos" && parts[1]?.startsWith("render.")) {
+      const job = await activeStudioRender(env, parts[1].slice(7));
+      if (job) return serveStudioPublication(env, job.item_token, "demo", parts.slice(2));
+    }
+    if (request.method === "GET" && isStudioPublication(parts[1] ?? null)) {
+      if (parts[0] === "public-demos" && parts[2] === "video" && parts.length === 3) return studioShowcaseVideoLink(request, env, parts[1]);
+      if (parts[0] === "public" || parts[0] === "public-demos") {
+        return serveStudioPublication(env, parts[1], parts[0] === "public" ? "sketch" : "demo", parts.slice(2));
+      }
+      if (parts[0] === "publication-assets" && parts.length === 3) return serveStudioPublicationAsset(env, parts[1], parts[2]);
+    }
     if (parts[0] === "spaces") return await studioRoute(request, env, parts.slice(1));
     if (parts[0] === "sketches" && parts[1]?.startsWith(studioSketchPrefix)) {
       return await studioRoute(request, env, parts.slice(2), parts[1]);
+    }
+    if (parts[0] === "rooms" && parts[1] === "live" && parts[2]?.startsWith(studioSketchPrefix)) {
+      return await studioRoute(request, env, parts);
+    }
+    if (parts[0] === "demos" && (parts[1]?.startsWith(studioSketchPrefix) || !parts[1] && url.searchParams.has("space"))) {
+      return await studioRoute(request, env, parts);
     }
     if (hasStudioCookie(request)) {
       if (request.method === "GET" && parts.join("/") === "auth/me") {
@@ -1705,6 +1733,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         const result = await handleLogout(request, env);
         result.headers.append("Set-Cookie", await clearStudioSession(request, env));
         return result;
+      }
+      if (request.method === "POST" && parts.join("/") === "demos") {
+        const studio = await studioIdentity(request, env);
+        if (studio) return await studioRoute(request, env, parts);
       }
       if (request.method === "POST" && parts.join("/") === "sketches") {
         const studio = await studioIdentity(request, env);
@@ -1718,9 +1750,23 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts.join("/") === "auth/atproto/jwks.json") return await atprotoOAuthMetadata(request, env, true);
     if (request.method === "POST" && parts.join("/") === "auth/logout") return handleLogout(request, env);
     if (request.method === "GET" && parts.join("/") === "public-showcase") {
+      const token = url.searchParams.get("public");
+      if (isStudioPublication(token)) {
+        const snapshot = await studioSnapshot(env, token, "showcase");
+        if (!snapshot?.showcase) return error("Showcase not found", 404, showcaseCacheHeaders);
+        const ready = await studioVideoReady(env, token);
+        for (const group of snapshot.showcase.groups) {
+          for (const item of group.items) item.hasVideo = Boolean(item.publicToken && ready.has(item.publicToken));
+        }
+        return json(snapshot.showcase, 200, showcaseCacheHeaders);
+      }
       return await loadPublicShowcase(env, url.searchParams.get("public") ?? "");
     }
     if (request.method === "GET" && parts.join("/") === "public-showcase/link") {
+      const studioAdmin = env.ATPROTO_STUDIO_ADMIN_DID ?? env.ATPROTO_ADMIN_DID;
+      const native = studioAdmin && await env.DB.prepare("SELECT token FROM studio_publications WHERE owner_did = ? AND kind = 'showcase' ORDER BY created_at DESC LIMIT 1")
+        .bind(studioAdmin).first<string>("token");
+      if (native) return json({ token: native }, 200, showcaseCacheHeaders);
       const link = env.ATPROTO_ADMIN_DID
         ? await env.DB.prepare("SELECT showcase_public_slug AS token FROM users WHERE atproto_did = ?")
           .bind(env.ATPROTO_ADMIN_DID).first<{ token: string | null }>()
@@ -1729,6 +1775,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return json({ token: link.token }, 200, showcaseCacheHeaders);
     }
     if (request.method === "GET" && parts[0] === "public-showcase" && parts[1] === "stream" && parts.length === 3) {
+      if (isStudioPublication(parts[2])) return json({ url: null }, 200, showcaseCacheHeaders);
       return await serveShowcaseStream(env, parts[2]);
     }
     if ((request.method === "GET" || request.method === "HEAD") && parts[0] === "showcase-master" && parts.length === 2) {
@@ -1736,6 +1783,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if ((request.method === "GET" || request.method === "HEAD") && parts[0] === "public-showcase"
       && parts[1] === "video" && parts.length === 3) {
+      if (isStudioPublication(parts[2])) return studioShowcaseVideo(request, env, parts[2]);
       return await serveShowcaseVideo(request, env, parts[2]);
     }
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts.length === 2) return getPublicSketch(env, parts[1]);
@@ -1752,11 +1800,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return preview ? demoThumbnail(env, parts[1]) : new Response(null, { status: 404 });
     }
     if (parts[0] === "showcase-runner" && parts.length === 2) {
-      return await handleShowcaseRunner(request, env, parts[1]);
+      return await studioRenderAction(request, env, parts[1]) ?? await handleShowcaseRunner(request, env, parts[1]);
     }
     if (!legacyVideo && parts.join("/") === "showcase-render-upload" && env.VIDEO_EXPORTS) {
       const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
       if (!token) return error("Forbidden", 403);
+      const native = await activeStudioRender(env, token);
+      if (native) return multipartVideo(request, env.VIDEO_EXPORTS, url, studioMasterKey(token), "mp4");
       const job = await env.DB.prepare(`SELECT d.id, job.revision FROM demos d ${exportScope}`)
         .bind(token).first<{ id: string; revision: string }>();
       if (!job) return error("Export expired", 409);
@@ -1768,7 +1818,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     });
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") {
       const source = url.searchParams.get("url");
-      const user = await currentUser(request, env);
+      const studio = await studioIdentity(request, env);
+      const user = studio ? { id: studio.did } : await currentUser(request, env);
       if (!user && (!source || !await canProxySharedMedia(env, url, source))) {
         return error("Authentication required", 401);
       }
@@ -1776,10 +1827,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return withMediaTransfer(request, env.DB, `audio:${actor}`, 60_000, (signal, release) =>
         proxyAudioSource(request, allowedRemoteMediaUrl, signal, release, promise => context.waitUntil(promise)), true);
     }
-    if (!legacyVideo && parts.join("/") === "texture-source" && request.method === "GET" && url.searchParams.get("demo")?.startsWith("render.")
+    if (!legacyVideo && parts.join("/") === "texture-source" && request.method === "GET" && (url.searchParams.get("demo")?.startsWith("render.") || isStudioPublication(url.searchParams.get("demo") ?? url.searchParams.get("sketch")))
       && await canProxySharedMedia(env, url, url.searchParams.get("url") ?? "", false)) return proxyTextureSource(request, env.DB, "render:" + await sha256(url.searchParams.get("demo")!));
-    const user = await currentUser(request, env);
+    const acceptsStudioIdentity = parts[0] === "texture-source" || parts[0] === "admin" && (parts[1] === "library" || parts.join("/") === "admin/showcase/video-export");
+    const identity = acceptsStudioIdentity ? await studioIdentity(request, env) : null;
+    const user = identity ? { ...studioUser(identity, env), id: identity.did } as AppUser : await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
+    if (identity && !["GET", "HEAD"].includes(request.method) && request.headers.get("Origin") !== url.origin) return error("Forbidden", 403);
     if (parts[0] === "admin" && parts[1] === "spaces" && parts.length <= 3) {
       const authority = await env.DB.prepare("SELECT atproto_did FROM users WHERE id = ?").bind(user.id).first<string>("atproto_did");
       if (!authority || authority !== env.ATPROTO_ADMIN_DID) return error("Forbidden", 403);

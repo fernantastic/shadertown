@@ -75,6 +75,7 @@ export function validShowcaseDuration(value: unknown): value is number {
 }
 
 export interface PublicShowcaseItem {
+  publicToken?: string;
   kind: ShareKind;
   id: string;
   shortId: string;

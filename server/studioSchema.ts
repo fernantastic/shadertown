@@ -9,16 +9,23 @@ export const studioSketch = "dev.pages.shadertown.studio.sketch";
 export const studioRevision = "dev.pages.shadertown.studio.revision";
 export const studioGroup = "dev.pages.shadertown.studio.group";
 export const studioGroupEntry = "dev.pages.shadertown.studio.groupEntry";
+export const studioDemo = "dev.pages.shadertown.studio.demo";
+export const studioDemoRevision = "dev.pages.shadertown.studio.demoRevision";
+export const studioShowcaseConfig = "dev.pages.shadertown.studio.showcase";
+export const studioPartyPresence = "dev.pages.shadertown.studio.partyPresence";
+export const studioPartyCheckpoint = "dev.pages.shadertown.studio.partyCheckpoint";
+export const studioMediaCollection = "dev.pages.shadertown.studio.media";
 export const studioAccountType = "dev.pages.shadertown.account";
 export const studioLink = "dev.pages.shadertown.account.link";
 
 const studioCollections = [studioInfo, studioSketch, studioRevision] as const;
-const groupCollections = [studioGroup, studioGroupEntry] as const;
-export const studioSchema = l.space("any", studioType, [...studioCollections, ...groupCollections].map(collection => l.record("any", collection, l.lexMap())));
+const contributorCollections = [...studioCollections, studioMediaCollection, studioDemo, studioDemoRevision, studioPartyPresence, studioPartyCheckpoint] as const;
+const groupCollections = [studioGroup, studioGroupEntry, studioShowcaseConfig] as const;
+export const studioSchema = l.space("any", studioType, [...contributorCollections, ...groupCollections].map(collection => l.record("any", collection, l.lexMap())));
 
 export function studioScopes(): string[] {
   return [
-    new SpacePermission("*", studioType, "*", studioCollections, ["read", "create", "update", "delete"], undefined).toString(),
+    new SpacePermission("*", studioType, "*", contributorCollections, ["read", "create", "update", "delete"], undefined).toString(),
     new SpacePermission("self", studioType, "*", studioCollections, ["read_self"], ["create", "update"]).toString(),
     new SpacePermission("self", studioType, "*", groupCollections, ["create", "update", "delete"], undefined).toString(),
     new SpacePermission("self", studioAccountType, "self", [studioLink], ["read_self", "create", "update", "delete"], ["create"]).toString(),

@@ -205,7 +205,7 @@ async function upload(event: SubmitEvent): Promise<void> {
 
 export async function initLibrary2(): Promise<void> {
   const user = await Online.me().catch(() => null); if (!user) { location.replace(`/login?return=${encodeURIComponent(location.pathname)}`); return; } if (user.role !== "admin") { location.replace("/browse"); return; }
-  $("header-signin-name").textContent = user.displayName; $("header-admin").hidden = false; $("header-library").hidden = true;
+  $("header-signin-name").textContent = user.displayName; $("header-admin").hidden = user.studio === true; $("header-library").hidden = true;
   for (const id of ["cms-search", "cms-sort", "cms-pack-search"]) $(id).addEventListener("input", render);
   $("cms-refresh").addEventListener("click", () => void refresh()); $("cms-new-pack").addEventListener("click", () => openPack());
   $("cms-rebuild").addEventListener("click", async () => { if (!window.confirm("Rebuild the library index by scanning the R2 depot?")) return; status("Rebuilding the library index…"); try { const result = await Online.rebuildLibraryIndex(); await refresh(); status(`Rebuilt the index with ${result.textures} textures and ${result.packs} packs.`); } catch (error) { status(`Could not rebuild the index: ${String(error)}`); } });

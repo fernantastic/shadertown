@@ -11,7 +11,13 @@
         "dev.pages.shadertown.studio.sketch",
         "dev.pages.shadertown.studio.revision",
         "dev.pages.shadertown.studio.group",
-        "dev.pages.shadertown.studio.groupEntry"
+        "dev.pages.shadertown.studio.groupEntry",
+        "dev.pages.shadertown.studio.demo",
+        "dev.pages.shadertown.studio.demoRevision",
+        "dev.pages.shadertown.studio.media",
+        "dev.pages.shadertown.studio.partyPresence",
+        "dev.pages.shadertown.studio.partyCheckpoint",
+        "dev.pages.shadertown.studio.showcase"
       ]
     }
   }

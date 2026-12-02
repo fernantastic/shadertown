@@ -44,6 +44,15 @@
               "image/webp",
               "image/jpeg"
             ]
+          },
+          "thumbnail": {
+            "type": "blob",
+            "accept": [
+              "application/octet-stream"
+            ]
+          },
+          "thumbnailType": {
+            "type": "string"
           }
         }
       }

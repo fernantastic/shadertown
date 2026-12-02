@@ -1,0 +1,38 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.studio.demoRevision",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "demo",
+          "payload",
+          "action",
+          "createdAt"
+        ],
+        "properties": {
+          "demo": {
+            "type": "string",
+            "format": "record-key"
+          },
+          "payload": {
+            "type": "blob",
+            "accept": [
+              "application/octet-stream"
+            ]
+          },
+          "action": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

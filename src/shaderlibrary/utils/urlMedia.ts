@@ -1,3 +1,4 @@
+import { isNativeShareToken } from "../../publicLinks";
 import type { ParsedFrame } from "gifuct-js";
 
 export interface UrlMedia {
@@ -53,8 +54,9 @@ async function mediaBytes(url: string, refresh: boolean): Promise<{ type: string
     const remote = /^https?:$/i.test(new URL(url, location.href).protocol) && new URL(url, location.href).origin !== location.origin;
     let response: Response | undefined;
     if (remote) {
-      const demo = new URLSearchParams(location.search).get("public");
-      const scope = demo?.startsWith("render.") ? `&demo=${encodeURIComponent(demo)}` : "";
+      const token = new URLSearchParams(location.search).get("public");
+      const kind = location.pathname.startsWith("/demo/") ? "demo" : "sketch";
+      const scope = token && (token.startsWith("render.") || isNativeShareToken(token)) ? `&${kind}=${encodeURIComponent(token)}` : "";
       const proxyUrl = `/api/texture-source?url=${encodeURIComponent(url)}${scope}${refresh ? "&refresh=1" : ""}`;
       try {
         response = await fetch(proxyUrl, { cache: refresh ? "no-cache" : "default" });

@@ -104,6 +104,17 @@ export class MultiuserRoom {
     const hashes = sessions.filter(info => info && info.reauthorizeAt > now).map(info => info!.sessionHash);
     const permissions = new Map<string, { user_id: string; writable: number }>();
     if (hashes.length) {
+      const native = this.roomId.startsWith("space~");
+      if (native) {
+        const { results } = await this.env.DB.prepare(`
+          SELECT a.session_hash, a.did, a.writable
+          FROM studio_room_access a JOIN atproto_studio_sessions s
+            ON s.token_hash = a.session_hash AND s.did = a.did
+          WHERE a.room_id = ? AND a.session_hash IN (SELECT value FROM json_each(?))
+            AND a.expires_at > unixepoch() AND s.expires_at > unixepoch()
+        `).bind(this.roomId, JSON.stringify(hashes)).all<{ session_hash: string; did: string; writable: number }>();
+        for (const row of results) permissions.set(row.session_hash, { user_id: row.did, writable: row.writable });
+      } else {
       const result = await this.env.DB.prepare(
         `SELECT s.token_hash, s.user_id, (k.owner_id = u.id OR (${effectiveRole("u")}) <> 'visitor') AS writable
          FROM sessions s JOIN users u ON u.id = s.user_id
@@ -115,6 +126,7 @@ export class MultiuserRoom {
       ).bind(this.env.ATPROTO_ADMIN_DID ?? null, this.roomId, JSON.stringify(hashes), new Date(now).toISOString(), this.env.ATPROTO_ADMIN_DID ?? null)
         .all<{ token_hash: string; user_id: string; writable: number }>();
       for (const row of result.results) permissions.set(row.token_hash, row);
+      }
     }
     const access = new Map<WebSocket, boolean>();
     sockets.forEach((socket, index) => {
@@ -204,7 +216,7 @@ export class MultiuserRoom {
       version: this.version,
       lastEditorId: this.lastEditorId,
     });
-    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + SNAPSHOT_INTERVAL);
+    if (!this.roomId.startsWith("space~") && await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + SNAPSHOT_INTERVAL);
   }
 
   private async snapshot(kind: "autosave" | "manual" = "autosave"): Promise<void> {
@@ -252,6 +264,38 @@ export class MultiuserRoom {
 
   async fetch(request: Request): Promise<Response> {
     await this.ready;
+    const path = new URL(request.url).pathname;
+    if (request.method === "GET" && path === "/studio-ready") {
+      return new Response(null, { status: this.roomId.startsWith("space~") ? 204 : 404 });
+    }
+    if (request.method === "POST" && path === "/studio-initialize") {
+      const input = await request.json<{ id: string; shader: string; tweaks: object; title: string; note: string; states: string[] }>();
+      if (this.roomId) return new Response(null, { status: this.roomId === input.id ? 204 : 409 });
+      if (!input.id.startsWith("space~")) return new Response(null, { status: 400 });
+      if (input.states.length) {
+        for (const state of input.states) Y.applyUpdate(this.doc, Uint8Array.from(atob(state), char => char.charCodeAt(0)), this);
+      } else {
+        this.doc.transact(() => {
+          this.doc.getText("shader").insert(0, input.shader);
+          this.doc.getMap("room").set("tweaks", JSON.stringify(input.tweaks));
+          this.doc.getMap("room").set("metadata", JSON.stringify({
+            title: input.title, note: input.note, category: "", className: "", sectionId: null, visibility: "private",
+          }));
+        }, this);
+      }
+      this.roomId = input.id;
+      await this.ctx.storage.put({ roomId: this.roomId, ydoc: Y.encodeStateAsUpdate(this.doc).buffer });
+      return new Response(null, { status: 204 });
+    }
+    if (request.method === "GET" && path === "/studio-state") {
+      if (!this.roomId.startsWith("space~")) return new Response(null, { status: 404 });
+      const bytes = Y.encodeStateAsUpdate(this.doc);
+      if (bytes.length > 2_000_000) return new Response(null, { status: 413 });
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      return Response.json({ shader: this.doc.getText("shader").toString(),
+        tweaks: String(this.doc.getMap("room").get("tweaks") ?? "{}"), ydoc: btoa(binary), version: this.version });
+    }
     if (request.method === "POST" && new URL(request.url).pathname === "/close") {
       for (const socket of this.ctx.getWebSockets()) socket.close(4404, "Room deleted");
       if (this.persistTimer) clearTimeout(this.persistTimer);
@@ -270,6 +314,7 @@ export class MultiuserRoom {
     const userId = request.headers.get("x-room-user-id") ?? "";
     const name = request.headers.get("x-room-user-name") ?? "";
     if (!roomId || !userId || !name) return new Response("Forbidden", { status: 403 });
+    if (roomId.startsWith("space~") && roomId !== this.roomId) return new Response(null, { status: 404 });
     await this.initialize(roomId);
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -353,7 +398,7 @@ export class MultiuserRoom {
       await this.persist();
     }
     const dirty = await this.ctx.storage.get<boolean>("dirty");
-    if (!dirty || !this.roomId) return;
+    if (!dirty || !this.roomId || this.roomId.startsWith("space~")) return;
     const snapshotVersion = this.version;
     const shader = this.doc.getText("shader").toString();
     const tweaks = String(this.doc.getMap("room").get("tweaks") ?? "{}");

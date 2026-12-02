@@ -55,6 +55,18 @@
           },
           "thumbnailType": {
             "type": "string"
+          },
+          "party": {
+            "type": "boolean"
+          },
+          "partyVersion": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "array",
+            "items": {
+              "type": "unknown"
+            }
           }
         }
       }

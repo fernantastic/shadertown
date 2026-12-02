@@ -1,3 +1,4 @@
+import { selectedStudio } from "./shaderlibrary/studioNavigation";
 import site from "../site.config.json" with { type: "json" };
 import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
 
@@ -191,36 +192,44 @@ export async function revokePublicLink(id: string, kind: import("./publicLinks")
   await responseJson(await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
 }
 
+export async function showcaseEndpoint(action: string) {
+  const user = await me();
+  if (!user?.studio || !user.did) return `/api/admin/showcase/${action}`;
+  const space = new URLSearchParams(location.search).get("space") ?? selectedStudio(user.did);
+  if (!space) throw new Error("Open a Space before configuring its Showcase.");
+  return `/api/spaces/showcase/${action}?${new URLSearchParams({ space })}`;
+}
+
 export async function loadShowcaseConfig(): Promise<ShowcaseConfig & { catalog: ShowcaseCatalogItem[] }> {
-  return responseJson(await fetch("/api/admin/showcase/config"));
+  return responseJson(await fetch(await showcaseEndpoint("config")));
 }
 
 export async function checkShowcaseVideo(shortId: string): Promise<{ status: "ready" | "missing" | "invalid" }> {
-  return responseJson(await fetch(`/api/admin/showcase/video-check?demo=${encodeURIComponent(shortId)}`));
+  const url = new URL(await showcaseEndpoint("video-check"), location.origin);
+  url.searchParams.set("demo", shortId);
+  return responseJson(await fetch(url));
 }
 
 export async function saveShowcaseConfig(config: ShowcaseConfig): Promise<{ version: number }> {
-  return responseJson(await fetch("/api/admin/showcase/config", {
+  return responseJson(await fetch(await showcaseEndpoint("config"), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(config),
   }));
 }
 
-const showcaseLinkEndpoint = "/api/admin/showcase/public-link";
-
 export async function showcasePublicLink(): Promise<string | null> {
-  return (await responseJson<{ publicLink: string | null }>(await fetch(showcaseLinkEndpoint))).publicLink;
+  return (await responseJson<{ publicLink: string | null }>(await fetch(await showcaseEndpoint("public-link")))).publicLink;
 }
 
 export async function createShowcasePublicLink(): Promise<string> {
-  const { publicLink } = await responseJson<{ publicLink: string | null }>(await fetch(showcaseLinkEndpoint, { method: "POST" }));
+  const { publicLink } = await responseJson<{ publicLink: string | null }>(await fetch(await showcaseEndpoint("public-link"), { method: "POST" }));
   if (!publicLink) throw new Error("Could not create public link");
   return publicLink;
 }
 
 export async function revokeShowcasePublicLink(): Promise<void> {
-  await responseJson(await fetch(showcaseLinkEndpoint, { method: "DELETE" }));
+  await responseJson(await fetch(await showcaseEndpoint("public-link"), { method: "DELETE" }));
 }
 
 export async function loadPublicShowcase(token: string): Promise<PublicShowcase> {
@@ -231,6 +240,7 @@ export async function loadPublicShowcase(token: string): Promise<PublicShowcase>
 export async function createSketch(input: {
   id?: string;
   space?: string;
+  purpose?: "party";
   title: string;
   shader: string;
   tweaks: unknown;
@@ -482,8 +492,9 @@ export interface DemoRecord {
   thumbnailUrl: string;
 }
 
-export async function listDemos(options?: RequestInit): Promise<DemoRecord[]> {
-  return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos", options))).demos;
+export async function listDemos(options?: RequestInit, space?: string): Promise<DemoRecord[]> {
+  const query = space ? `?${new URLSearchParams({ space })}` : "";
+  return (await responseJson<{ demos: DemoRecord[] }>(await fetch(`/api/demos${query}`, options))).demos;
 }
 
 export async function loadDemo(id: string, token?: string | null, revisionId?: string | null, options?: RequestInit): Promise<DemoRecord> {
@@ -503,7 +514,7 @@ export async function loadLastCompiledDemoSketch(id: string, token: string | nul
   return (await responseJson<{ sketch: SketchPackage }>(await fetch(`${path}?${params}`, { signal }))).sketch;
 }
 
-export async function createDemo(input: Partial<import("./shaderlibrary/demoEditing").DemoDraft> = {}): Promise<DemoRecord> {
+export async function createDemo(input: Partial<import("./shaderlibrary/demoEditing").DemoDraft> & { space?: string } = {}): Promise<DemoRecord> {
   return (await responseJson<{ demo: DemoRecord }>(await fetch("/api/demos", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Untitled Demo", ...input }),
   }))).demo;

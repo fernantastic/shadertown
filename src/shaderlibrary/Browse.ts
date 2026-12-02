@@ -871,12 +871,12 @@ function selectedFilter(list: BrowseList): BrowseFilter {
   return value === "all" || value === "group" || value === "assignments" ? value : layout === "my" || layout === "class" ? "all" : "group";
 }
 
-type StudioBrowseList = "space" | "my" | "recent" | `group:${string}`;
+type StudioBrowseList = "space" | "my" | "recent" | "demos" | "rooms" | `group:${string}`;
 
 function studioBrowseList(): StudioBrowseList {
   const list = new URLSearchParams(location.search).get("list");
   if (list?.startsWith("group:")) return `group:${list.slice(6)}`;
-  return list === "my" || list === "recent" ? list : "space";
+  return list === "my" || list === "recent" || list === "demos" || list === "rooms" ? list : "space";
 }
 
 async function initStudioBrowse(user: Online.OnlineUser) {
@@ -887,9 +887,25 @@ async function initStudioBrowse(user: Online.OnlineUser) {
   const requested = new URLSearchParams(location.search).get("space");
   const cachedTitle = selectedStudioTitle(did, requested ?? undefined);
   if (cachedTitle) showStudioTitle(cachedTitle);
+  const picker = new URLSearchParams(location.search).get("picker");
+  const inPicker = !!picker && window.parent !== window;
   for (const id of ["browse-new-room", "library-export-all"]) document.getElementById(id)!.hidden = true;
+  if (user.role === "admin" && !inPicker) document.getElementById("header-library")!.hidden = false;
+  if (inPicker) {
+    for (const id of ["browse-create-actions", "header-new", "header-space"]) document.getElementById(id)!.hidden = true;
+    document.addEventListener("click", event => {
+      const link = (event.target as Element).closest<HTMLAnchorElement>("#library-sketches a");
+      const match = link && new URL(link.href).pathname.match(/^\/sketch\/([^/]+)$/);
+      if (!match) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      window.parent.postMessage({ type: "demo-sketch-selection", picker, sketchId: decodeURIComponent(match[1]) }, location.origin);
+    }, true);
+  }
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]"));
-  for (const tab of tabs) tab.hidden = !["space", "my", "recent"].includes(tab.dataset.list!);
+  for (const tab of tabs) tab.hidden = !(inPicker ? ["space", "my"] : ["space", "my", "recent", "demos", "rooms"]).includes(tab.dataset.list!);
+  const demoTab = tabs.find(tab => tab.dataset.list === "demos");
+  if (demoTab?.lastChild) demoTab.lastChild.textContent = "Space Demos";
   document.getElementById("browse-page")!.removeAttribute("data-loading");
   const action = document.querySelector<HTMLButtonElement>("#browse-new")!;
   const headerAction = document.querySelector<HTMLAnchorElement>("#header-new")!;
@@ -898,11 +914,13 @@ async function initStudioBrowse(user: Online.OnlineUser) {
   let selected: Studio | undefined;
   let sketches: Online.SketchSummary[] | undefined;
   let groups: StudioGroup[] = [];
+  let demos: Online.DemoRecord[] = [];
+  let demoError = "";
   let groupError = "";
   let displayed: Online.SketchSummary[] = [];
   const exportButton = document.querySelector<HTMLButtonElement>("#library-export-all")!;
   exportButton.textContent = "Export Shaders…";
-  exportButton.onclick = () => openExportPopup({ sketches: displayed });
+  exportButton.onclick = () => openExportPopup(studioBrowseList() === "demos" ? { demos } : { sketches: displayed });
   const descriptions = document.querySelectorAll<HTMLElement>("[data-list-description]");
 
   function render(list: StudioBrowseList) {
@@ -918,10 +936,22 @@ async function initStudioBrowse(user: Online.OnlineUser) {
     const recent = recentStudioSketches(did, selected.uri);
     const rows = list === "my" ? sketches.filter(sketch => sketch.owned)
       : list === "recent" ? sketches.filter(sketch => recent.includes(sketch.id)).sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id))
+      : list === "rooms" ? sketches.filter(sketch => sketch.purpose === "party")
       : group ? sketches.filter(sketch => group.sketches.includes(sketch.id)) : sketches;
     displayed = rows;
     document.getElementById("library-header")!.hidden = false;
-    exportButton.hidden = !rows.length;
+    exportButton.textContent = list === "demos" ? "Export Demos…" : "Export Shaders…";
+    exportButton.hidden = inPicker || (list === "demos" ? !demos.length : !rows.length);
+    if (list === "demos" && !inPicker) {
+      container.replaceChildren(...demos.map(demo => card(
+        demo.title, [demo.ownerName, relativeTime(demo.savedAt)].join(" · "), demo.thumbnailUrl,
+        `/demo/${encodeURIComponent(demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined,
+        demo.manageable ? () => void openSketchSettings(demo, () => location.reload(), "demo") : undefined,
+        demo.owned, false, false, true, demo.note, demo.owned, true, demo.ownerName, demo.editable, demo.render?.aspect ?? 16 / 9,
+      )));
+      status.textContent = demoError || (demos.length ? "" : "No demos in this Space yet.");
+      return;
+    }
     container.replaceChildren(...rows.map(sketch => card(
       sketch.title, [sketch.ownerName, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl,
       `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch,
@@ -962,11 +992,20 @@ async function initStudioBrowse(user: Online.OnlineUser) {
     selected = await studioApi<Studio>(`/info?${studioQuery(studio.uri)}`);
     chooseStudio(did, selected);
     const space = selected.uri;
-    const newShader = async () => {
+    if (!inPicker) {
+      const newDemo = document.querySelector<HTMLButtonElement>("#browse-new-demo")!;
+      newDemo.hidden = false;
+      newDemo.onclick = () => location.assign(`/new-demo?${studioQuery(space)}`);
+      const party = document.querySelector<HTMLButtonElement>("#browse-new-room")!;
+      party.hidden = !selected.owned;
+      party.onclick = () => void newShader(true);
+    }
+    const newShader = async (party = false) => {
       action.disabled = true;
       try {
         const { sketch } = await studioApi<{ sketch: Online.SketchSummary }>("/sketches", "POST", {
-          space, title: "Untitled Shader", shader: defaultShaderSource, tweaks: defaultTweaks,
+          space, title: party ? "Untitled Party Shader" : "Untitled Shader", shader: defaultShaderSource, tweaks: defaultTweaks,
+          ...(party ? { purpose: "party" } : {}),
         });
         location.assign(`/sketch/${encodeURIComponent(sketch.id)}`);
       } catch (error) {
@@ -990,6 +1029,13 @@ async function initStudioBrowse(user: Online.OnlineUser) {
       if (action.disabled) return;
     }
 
+    if (!inPicker) void Online.listDemos(undefined, space).then(result => {
+      demos = result ?? [];
+      if (studioBrowseList() === "demos") render("demos");
+    }).catch(error => {
+      demoError = error instanceof Error ? error.message : String(error);
+      if (studioBrowseList() === "demos") render("demos");
+    });
     const [gallery, groupData] = await Promise.all([
       listStudioGallery(space, did),
       studioApi<{ groups: StudioGroup[] }>(`/groups?${studioQuery(space)}`).catch(error => {

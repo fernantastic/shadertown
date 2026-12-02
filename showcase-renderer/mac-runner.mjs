@@ -69,8 +69,8 @@ async function render(job) {
     const page = await browser.newPage();
     await page.goto(new URL("/render-host.html", origin).href);
     if (new URL(page.url()).origin !== origin.origin) throw new Error("Render host redirected to another origin");
-    await page.evaluate(({ demo_id, lease }) => {
-      window.renderDemo({ demo_id, lease }).then(
+    await page.evaluate(({ demo_id, lease, aspect, quality }) => {
+      window.renderDemo({ demo_id, lease, aspect, quality }).then(
         () => { window.renderResult = { ok: true }; },
         cause => { window.renderResult = { error: String(cause.message || cause) }; },
       );

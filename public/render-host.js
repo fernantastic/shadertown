@@ -5,7 +5,8 @@ async function renderDemo(job) {
       if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
       const data = event.data;
       if (data.type === "showcase-export-ready" && data.run === job.lease) {
-        const aspect = Number.isFinite(data.aspect) && data.aspect > 0 ? data.aspect : 16 / 9;
+        const override = Number(job.aspect);
+        const aspect = Number.isFinite(override) && override > 0 ? override : Number.isFinite(data.aspect) && data.aspect > 0 ? data.aspect : 16 / 9;
         const width = Math.max(2, Math.min(1920, Math.round(1080 * aspect / 2) * 2));
         const height = Math.max(2, Math.min(1080, Math.round(width / aspect / 2) * 2));
         frame.contentWindow.postMessage({
@@ -22,7 +23,7 @@ async function renderDemo(job) {
     };
     window.addEventListener("message", listener);
     frame.src = "/demo/" + encodeURIComponent(job.demo_id) + "?" + new URLSearchParams({
-      kiosk: "", public: "render." + job.lease, showcaseExport: job.lease
+      kiosk: "", public: "render." + job.lease, showcaseExport: job.lease, ...(job.quality != null ? { quality: job.quality } : {})
     });
     document.body.append(frame);
   });

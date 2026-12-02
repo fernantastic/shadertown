@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import type * as Monaco from "monaco-editor";
-import type { MultiuserRoomSummary, OnlineUser } from "../online";
+import { saveRevision, type MultiuserRoomSummary, type OnlineUser } from "../online";
 import type { TweaksFile } from "../shaderlibrary/tweaking/utils";
 
 export type CollaborativeValue = number | number[] | string | boolean;
@@ -54,6 +54,7 @@ export class SketchCollaboration {
   /** True while a transaction received from another Yjs client is being
    * applied to Monaco. Consumers use this to preserve browser-local UI (for
    * example the code scrubber) across unrelated collaborative edits. */
+  private checkpointTimer: ReturnType<typeof setTimeout> | undefined;
   private applyingRemoteTransaction = false;
   private remoteTransactionGeneration = 0;
 
@@ -70,7 +71,16 @@ export class SketchCollaboration {
     });
     this.doc.on("beforeTransaction", this.beforeTransaction);
     this.doc.on("afterTransaction", this.afterTransaction);
+    if (room.id.startsWith("space~")) this.doc.on("update", this.queueCheckpoint);
   }
+
+  private queueCheckpoint = (_update: Uint8Array, origin: unknown) => {
+    if (origin === this.provider || this.checkpointTimer !== undefined) return;
+    this.checkpointTimer = setTimeout(() => {
+      this.checkpointTimer = undefined;
+      if (this.provider.synced) void saveRevision(this.room.id, { kind: "autosave", action: "collaboration_snapshot" }).catch(() => {});
+    }, 30_000);
+  };
 
   private beforeTransaction = (transaction: Y.Transaction): void => {
     this.remoteTransactionGeneration++;
@@ -363,6 +373,8 @@ export class SketchCollaboration {
   }
 
   destroy(): void {
+    clearTimeout(this.checkpointTimer);
+    this.doc.off("update", this.queueCheckpoint);
     window.clearTimeout(this.pointerIdleTimer);
     window.clearTimeout(this.pointerInteractionTimer);
     if (this.pointerFrame !== undefined) window.clearTimeout(this.pointerFrame);

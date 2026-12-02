@@ -139,7 +139,7 @@ function createSketchRow(sketch: ExportSketch, body: HTMLTableSectionElement) {
   };
 }
 
-type ExportSelection = { single?: ExportSketch; sketches?: Online.SketchSummary[] };
+type ExportSelection = { single?: ExportSketch; sketches?: Online.SketchSummary[]; demos?: Online.DemoRecord[] };
 
 function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelection) => void {
   const initiate = dialog.querySelector<HTMLButtonElement>("#export-initiate")!;
@@ -308,7 +308,7 @@ function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelectio
   };
   initiate.onclick = runExport;
   const loadRows = (selection: ExportSelection) => {
-    const { single: target, sketches } = selection;
+    const { single: target, sketches, demos: spaceDemos } = selection;
     if (active) {
       pendingOpen = selection;
       return;
@@ -324,13 +324,18 @@ function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelectio
       void runExport();
       return;
     }
-    if (sketches) {
+    if (sketches || spaceDemos) {
       loading = undefined;
-      rows = sketches.map(sketch => {
-        const row = createSketchRow({
-          ...sketch,
-          load: signal => Online.loadSketch(sketch.id, sketch.savedRevisionId, { signal }),
-        }, body);
+      const entries = [
+        ...(spaceDemos ?? []).map(demo => ({ ...demo, type: "demo" as const,
+          loadDemo: (signal: AbortSignal) => Online.loadDemo(demo.id, null, demo.revisionId, { signal }),
+        })),
+        ...(sketches ?? []).map(sketch => ({ ...sketch,
+          load: (signal: AbortSignal) => Online.loadSketch(sketch.id, sketch.savedRevisionId, { signal }),
+        })),
+      ];
+      rows = entries.map(sketch => {
+        const row = createSketchRow(sketch, body);
         row.selected.checked = sketch.owned;
         return row;
       });

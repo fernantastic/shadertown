@@ -1,3 +1,4 @@
+import { studioSketchPrefix } from "../studioIds";
 import site from "../../site.config.json" with { type: "json" };
 import { validMutedAudioUniforms, validSketchAudioOverrides } from "./demoAudioClip";
 import { demoDraft, type DemoDraft } from "./demoEditing";
@@ -32,7 +33,7 @@ export function readDemoFile(text: string): DemoDraft {
   require(Array.isArray(draft.items) && draft.items.length <= 10000, "Invalid demo clips");
   const ids = new Set<string>();
   for (const item of draft.items) {
-    require(object(item) && string(item.id, 128, false) && !ids.has(item.id) && (item.sketchId === null || string(item.sketchId, 128, false)) && (item.duration === null || number(item.duration, 0.25)), "Invalid demo clip");
+    require(object(item) && string(item.id, 128, false) && !ids.has(item.id) && (item.sketchId === null || string(item.sketchId, typeof item.sketchId === "string" && item.sketchId.startsWith(studioSketchPrefix) ? 4200 : 128, false)) && (item.duration === null || number(item.duration, 0.25)), "Invalid demo clip");
     ids.add(item.id);
     require(number(item.fadeInDuration ?? 0, 0) && number(item.fadeOutDuration ?? 0, 0), "Invalid sketch fades");
     require(item.downsample == null || number(item.downsample, 0.1, 1), "Invalid clip quality");
