@@ -1,3 +1,4 @@
+import { studioSketchPrefix } from "../studioIds";
 import { showcaseDemoCompletionMessage, showcaseDemoProgressMessage, showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
 import { DemoUniforms, demoUniformControls } from "./demoUniforms";
@@ -1034,7 +1035,8 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
       className: "",
     };
   }
-  window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  const studio = window.location.pathname.startsWith(`/sketch/${studioSketchPrefix}`);
+  window.location.replace(`/login?${studio ? "mode=spaces&" : ""}return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   return new Promise(() => {});
 }
 
@@ -1102,7 +1104,7 @@ async function openLibrary(list: Online.SketchList, shouldPushState = true): Pro
     demoPlayback?.setNavigatingAway();
     codePanel?.setNavigatingAway(true);
   }
-  window.location.href = `/browse?list=${encodeURIComponent(list)}`;
+  window.location.href = onlineUser.studio ? "/spaces" : `/browse?list=${encodeURIComponent(list)}`;
 }
 
 async function showRevisions(): Promise<void> {
@@ -1628,18 +1630,18 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
           }
           try {
             if (await requestRuntimeScreenshot(current)) {
-              await uploadPendingThumbnail(current.id, createdId, undefined, true);
+              await uploadPendingThumbnail(current.id, created.id, undefined, true);
             } else if (runtimeSketch === current) {
-              await copyThumbnail(transient.thumbnailUrl, createdId);
+              await copyThumbnail(transient.thumbnailUrl, created.id);
             }
           } catch (err) {
             console.error("Saved thumbnail failed:", err);
           }
           if (runtimeSketch !== current || activeExperimentId !== current.id) return true;
           if (created.shortId) sketchShortIds.set(created.id, created.shortId);
-          const savedUrl = urlForSketch(createdId);
+          const savedUrl = urlForSketch(created.id);
           ownedUrl = savedUrl.toString();
-          replaceHistoryState({ expId: createdId }, ownedUrl);
+          replaceHistoryState({ expId: created.id }, ownedUrl);
           ownedGeneration = navigationGeneration + 1;
           await openOnlineSketch(created, undefined, false);
         } else {
@@ -3031,7 +3033,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     await loadFeatures();
     onlineUser = await requireOnlineUser();
   }
-  if (!anonymousPublicViewer && !demoPlayer) {
+  if (!anonymousPublicViewer && !demoPlayer && !onlineUser.studio) {
     availableSections = await Online.sections();
     availableClasses = await Online.classes();
     availableCategories = await Online.categories();

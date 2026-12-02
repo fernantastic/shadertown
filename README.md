@@ -29,20 +29,20 @@ Open the URL printed by Vite, not the latest one by Wrangler. Usually [http://12
 
 1. Set your `slug` and `title` in `site.config.json`. In Cloudflare, create the Pages project `<slug>`, D1 database `<slug>-atproto-db`, and R2 buckets `<slug>-assets` and `<slug>-exports`.
 2. Copy `site.local.example.json` to `site.local.json` and fill in your Cloudflare account ID (`accountId`) and D1 UUID (`databaseId`). Run `pnpm site:sync` to generate the ignored Wrangler configs.
-3. Run `pnpm db:migrate:remote` and `pnpm deploy:realtime`. Set `ATPROTO_PRIVATE_JWK` as a Pages secret with an ES256 private JWK and configure approved identities below, then run `pnpm deploy` from `online`.
-
-### Approved Bluesky and AT Protocol identities
-
-In Cloudflare, open **Workers & Pages → your Pages project → Settings → Variables and Secrets**. Add the following values for **Production** and separately for **Preview** if you use the testing deployment. Use the same settings location as `ATPROTO_PRIVATE_JWK`. Changes take effect on the next deployment. [Cloudflare Pages environment variables](https://developers.cloudflare.com/pages/configuration/build-configuration/#environment-variables)
-
-- `ATPROTO_APPROVED_DIDS` contains approved account DIDs separated by commas or whitespace. Copy each account's DID, which starts with `did:plc:` or `did:web:`. Save this setting as a Pages secret so it persists across deployments that use the generated Wrangler configuration.
-- `ATPROTO_ADMIN_DID` contains the single DID that receives the admin role at sign-in. This identity is automatically approved.
-
-For local Pages development, set the same keys in `.dev.vars` beside `wrangler.jsonc`. If both values are empty, sign-in is closed to everyone. Removing a DID blocks subsequent authenticated requests from that identity unless it is still configured as the admin.
+3. Run `pnpm db:migrate:remote` and `pnpm deploy:realtime`. Set `ATPROTO_PRIVATE_JWK` as a Pages secret with an ES256 private JWK, then run `pnpm deploy` from `online`.
 
 ## AT Protocol Spaces
 
-Shadertown can use a private member Space for sign-in and a separate personal Space for a recoverable copy of its application data. The personal Space is owned by the configured administrator. An invitation grants access to the app, where Shadertown still applies sketch visibility, class, collaboration, and admin permissions. [AT Protocol Spaces guide](https://atproto.com/guides/spaces)
+Open `/spaces` and sign in with any AT Protocol account on a Spaces-enabled PDS. The sign-in screen also offers account creation through Bluesky's OAuth provider. Existing AT Protocol accounts can use their own provider by entering their handle. Shadertown needs `ATPROTO_STORAGE_KEY` and database migration `0043_spaces_sessions.sql` for the encrypted browser sessions. Content, invitations, and saved Space links are stored on account PDSes. [AT Protocol Spaces guide](https://atproto.com/guides/spaces)
+
+1. Create a Space from **Your Spaces**. Your DID is the authority, and its membership is private until you invite someone.
+2. Enter another user's AT Protocol handle under **Invitations**. Share the generated link with them. Each invited author creates and edits their own shaders in their own repository. The owner can remove invitations from the same screen.
+3. Use **New Shader** in the selected Space to open the existing editor. Shader code, tweaks, thumbnails, and revision history are read and written directly through Spaces. Invitees can open the same Space even if they use different PDSes.
+4. If you have shaders linked to this DID in the old library, use **Copy my legacy shaders**. Shadertown copies them and their revision history into your private import Space. You can retry interrupted copies. Old public links still use the legacy library.
+
+### Legacy deployment and archive
+
+The legacy library and archive retain their original D1, R2, Stream, and realtime bindings. Use `/login?mode=legacy` to access the legacy app. The admin-owned backup Space and existing class library are independent of the user-owned Spaces above. The native flow uses the AT Protocol account identity directly. Legacy D1 user rows and the archive tables are required for existing links, library ownership, demo and showcase playback, and import.
 
 ### Host the Spaces on Bluesky
 
@@ -66,9 +66,9 @@ Use Bluesky’s managed PDS for the Shadertown authority account. Bluesky enable
 ### Connect the authority account to Shadertown
 
 1. Configure the Cloudflare project above. Apply the D1 migrations with `pnpm db:migrate:remote` before deploying the Pages code that uses `0042_atproto_spaces.sql`.
-2. In Pages **Settings → Variables and Secrets**, set both `ATPROTO_ADMIN_DID` and `ATPROTO_MEMBERSHIP_DID` to the authority DID. Keep the existing ES256 `ATPROTO_PRIVATE_JWK` and set `ATPROTO_STORAGE_KEY` as a secret. For an existing site, set `ATPROTO_MEMBERSHIP_REQUIRED=false` for the first deployment so the existing DID allowlist continues to grant access during setup. Generate the storage key once with `openssl rand -base64 32` and save a copy with your recovery credentials. The generated configuration uses `https://<slug>.pages.dev` as the production OAuth origin.
+2. In Pages **Settings → Variables and Secrets**, set both `ATPROTO_ADMIN_DID` and `ATPROTO_MEMBERSHIP_DID` to the authority DID. Keep the existing ES256 `ATPROTO_PRIVATE_JWK` and set `ATPROTO_STORAGE_KEY` as a secret. Set `ATPROTO_MEMBERSHIP_REQUIRED=false` during legacy archive setup to grant access to the configured administrator. Generate the storage key once with `openssl rand -base64 32` and save a copy with your recovery credentials. The generated configuration uses `https://<slug>.pages.dev` as the production OAuth origin.
 3. Deploy the Spaces changes to Pages through the repository’s `online` deployment branch. Visit `/api/auth/atproto/client-metadata.json` on the deployed site and confirm its `scope` includes the Shadertown `membership` and `workspace` Space types and that `grant_types` includes `refresh_token`.
-4. Sign out of Shadertown if needed. Open `/login` and submit the authority account’s **handle** through **Sign in with atproto** to request the admin grants. Complete OAuth and approve the Space and blob grants. This provisions the membership Space `dev.pages.shadertown.membership/members` and the personal Space `dev.pages.shadertown.workspace/data`, then queues existing D1 rows for backfill. During a staged rollout the first connection also invites the existing approved DIDs when the administrator owns the sign-in Space.
+4. Sign out of Shadertown if needed. Open `/login?mode=legacy` and submit the authority account’s **handle** through **Sign in with atproto** to request the admin grants. Complete OAuth and approve the Space and blob grants. This provisions the membership Space `dev.pages.shadertown.membership/members` and the personal Space `dev.pages.shadertown.workspace/data`, then queues existing D1 rows for backfill.
 5. Deploy the scheduled showcase Worker with `pnpm exec wrangler deploy --config showcase-renderer/wrangler.jsonc`. Set the same `ATPROTO_WORKSPACE_SYNC_TOKEN` secret on Pages and on the scheduled Worker. Generate a separate value with `openssl rand -hex 32`. The Worker calls the Pages sync endpoint on its minute schedule. Pages uses its existing OAuth credentials to drain the queue.
 6. As the administrator, open `/api/admin/spaces`. Confirm that `space` is `at:space/<authority DID>/dev.pages.shadertown.workspace/data`, `lastError` is null, and `pending` eventually reaches zero. Check the invitations below, then remove `ATPROTO_MEMBERSHIP_REQUIRED=false` and redeploy to require Space membership. Verify an invited account can sign in after this change. Use a separate database and administrator account for an isolated preview deployment.
 
@@ -88,7 +88,7 @@ The configured administrator can call the following endpoints from an authentica
 | `GET /api/admin/spaces` | Show the workspace URI, pending row count, and any sync error. A `null` response means the workspace is still unlinked. |
 | `POST /api/admin/spaces/sync` | Start a sync batch from a same-origin request. Useful for local testing. |
 
-The membership proof is checked on each sign-in and grants a one-hour app session. Removing someone through another Space client takes effect for their next sign-in. If membership is unconfigured, Shadertown uses the DID allowlist described above.
+The membership proof is checked on each sign-in and grants a one-hour app session. Removing someone through another Space client takes effect for their next sign-in. If membership is unconfigured, the legacy library accepts only the configured administrator.
 
 The backfill covers users and roles, sections, classes, categories, sketches and demos with their revisions and thumbnails, aliases, provenance, collaboration room metadata, public links, and showcase configuration and publication metadata. D1 serves application reads and journals changes for asynchronous sync. Texture objects and rendered video use R2 or Cloudflare Stream, and active collaborative documents use the realtime Worker. Browser sessions, OAuth flow state, and render leases are operational data.
 

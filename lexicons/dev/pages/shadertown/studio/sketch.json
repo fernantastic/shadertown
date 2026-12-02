@@ -1,0 +1,63 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.studio.sketch",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "title",
+          "note",
+          "head",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string",
+            "format": "record-key"
+          },
+          "savedHead": {
+            "type": "string",
+            "format": "record-key"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "savedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "thumbnail": {
+            "type": "blob",
+            "accept": [
+              "application/octet-stream",
+              "image/png",
+              "image/webp",
+              "image/jpeg"
+            ]
+          },
+          "thumbnailType": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

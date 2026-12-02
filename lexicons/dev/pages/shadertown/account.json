@@ -1,0 +1,14 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.account",
+  "defs": {
+    "main": {
+      "type": "space",
+      "key": "literal:self",
+      "title": "Shadertown account preferences",
+      "collections": [
+        "dev.pages.shadertown.account.link"
+      ]
+    }
+  }
+}

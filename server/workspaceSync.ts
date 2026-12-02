@@ -1,5 +1,5 @@
-import { approvedAtprotoDids, restoreWorkspaceSession, type AtprotoAuthEnv } from "./atprotoAuth";
-import { membershipSpace, openWorkspace, spaceRequest, SpaceRequestError, workspaceCollection } from "./atprotoSpaces";
+import { restoreWorkspaceSession, type AtprotoAuthEnv } from "./atprotoAuth";
+import { openWorkspace, spaceRequest, SpaceRequestError, workspaceCollection } from "./atprotoSpaces";
 import { importSpacesKey, sealSpacesData, toBase64, unsealSpacesData } from "./spacesCrypto";
 import { exportLeaseColumns, isWorkspaceTable, workspaceTables, type WorkspaceTable } from "./workspaceTables";
 import type { OAuthSession } from "@atproto/oauth-client";
@@ -40,16 +40,7 @@ export async function connectWorkspace(
     } catch (error) {
       if (!(error instanceof SpaceRequestError) || error.code !== "RepoNotFound") throw error;
     }
-    const membership = membershipSpace(env.ATPROTO_MEMBERSHIP_DID);
-    if (env.ATPROTO_MEMBERSHIP_REQUIRED === "false" && membership?.spaceDid === session.did) {
-      const dids = [...new Set(approvedAtprotoDids(env))].filter(did => did !== session.did);
-      for (let index = 0; index < dids.length; index += 100) {
-        const members = dids.slice(index, index + 100).map(did => ({ did, read: true, write: false }));
-        await spaceRequest(session, "com.atproto.memberspace.putMembers", {
-          json: { space: membership.toString(), members },
-        });
-      }
-    }
+
   }
   await db.batch([
     ...Object.entries(workspaceTables).map(([table, columns]) =>

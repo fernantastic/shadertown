@@ -5,6 +5,7 @@ import "../page/css/style.css";
 import editHtml from "../page/edit.html?raw";
 import kioskHtml from "../page/kiosk.html?raw";
 import showcaseHtml from "../page/showcase.html?raw";
+import spacesHtml from "../page/spaces.html?raw";
 import browseHtml from "../page/browse.html?raw";
 import adminHtml from "../page/admin.html?raw";
 import loginHtml from "../page/login.html?raw";
@@ -42,6 +43,7 @@ class ShaderLibrary extends HTMLElement {
       this.querySelector("#showcase-brand-title")!.textContent = site.title;
       return;
     }
+    const spaces = window.location.pathname === "/spaces";
     const administering = window.location.pathname === "/admin";
     const showingIcons = window.location.pathname === "/icons";
     const showingLibrary = window.location.pathname === "/library" || window.location.pathname === "/library-2";
@@ -49,7 +51,7 @@ class ShaderLibrary extends HTMLElement {
     const showingDocs = window.location.pathname === "/docs" || window.location.pathname.startsWith("/docs/");
     document.documentElement.classList.toggle("docs-view", showingDocs);
     const kiosk = new URLSearchParams(window.location.search).has("kiosk");
-    const page = showingDocs ? docsHtml : loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
+    const page = showingDocs ? docsHtml : loggingIn ? loginHtml : spaces ? spacesHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
     const pageWithPopups = `${page}${helpHtml}${userHtml}${exportHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     for (const title of this.querySelectorAll("[data-site-title]")) title.textContent = site.title;
@@ -101,6 +103,11 @@ class ShaderLibrary extends HTMLElement {
     if (window.location.pathname === "/docs" || window.location.pathname.startsWith("/docs/")) {
       const { initDocs } = await import("./Docs");
       await initDocs(this);
+      return;
+    }
+    if (window.location.pathname === "/spaces") {
+      const { initSpaces } = await import("./Spaces");
+      await initSpaces();
       return;
     }
     if (window.location.pathname === "/login") {

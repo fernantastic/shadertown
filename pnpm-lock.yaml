@@ -14,6 +14,9 @@ importers:
       '@atproto/jwk-jose':
         specifier: 0.2.5
         version: 0.2.5
+      '@atproto/lex-schema':
+        specifier: 0.4.0
+        version: 0.4.0
       '@atproto/lex-space':
         specifier: 0.1.0
         version: 0.1.0

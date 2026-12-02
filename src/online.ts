@@ -8,6 +8,7 @@ export interface MultiuserRoomSummary {
 }
 
 export interface OnlineUser {
+  studio?: boolean;
   username: string;
   displayName: string;
   role: "student" | "admin" | "visitor";
@@ -132,11 +133,11 @@ export async function me(): Promise<OnlineUser | null> {
   }
 }
 
-export async function startAtprotoLogin(handle: string | undefined, destination: string): Promise<string> {
+export async function startAtprotoLogin(handle: string | undefined, destination: string, studio = false, signup = false): Promise<string> {
   const response = await fetch("/api/auth/atproto/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(handle === undefined ? { provider: "bluesky", destination } : { handle, destination }),
+    body: JSON.stringify(handle === undefined ? { provider: "bluesky", destination, studio, signup } : { handle, destination, studio }),
   });
   return (await responseJson<{ url: string }>(response)).url;
 }

@@ -1,0 +1,44 @@
+import { l } from "@atproto/lex-schema";
+import { SpaceRef, type SpaceRefString } from "@atproto/lex-space";
+import { ScopePermissions, SpacePermission } from "@atproto/oauth-scopes";
+import { workspaceBlobScope, workspaceBlobType } from "./atprotoSpaces";
+
+export const studioType = "dev.pages.shadertown.studio";
+export const studioInfo = "dev.pages.shadertown.studio.info";
+export const studioSketch = "dev.pages.shadertown.studio.sketch";
+export const studioRevision = "dev.pages.shadertown.studio.revision";
+export const studioAccountType = "dev.pages.shadertown.account";
+export const studioLink = "dev.pages.shadertown.account.link";
+
+const studioCollections = [studioInfo, studioSketch, studioRevision] as const;
+export const studioSchema = l.space("any", studioType, studioCollections.map(collection => l.record("any", collection, l.lexMap())));
+
+export function studioScopes(): string[] {
+  return [
+    new SpacePermission("*", studioType, "*", studioCollections, ["read", "create", "update", "delete"], undefined).toString(),
+    new SpacePermission("self", studioType, "*", studioCollections, ["read_self"], ["create", "update"]).toString(),
+    new SpacePermission("self", studioAccountType, "self", [studioLink], ["read_self", "create", "update", "delete"], ["create"]).toString(),
+    workspaceBlobScope,
+  ];
+}
+
+export function studioRef(value: string) {
+  const ref = SpaceRef.parse(value);
+  if (ref.spaceType !== studioType) throw new TypeError("Enter a Shadertown Space link");
+  return ref;
+}
+
+export function nativeGrantIncludesStudio(scope: string, did: SpaceRef["spaceDid"]): boolean {
+  const permissions = new ScopePermissions(scope);
+  const own = studioRef(`at:space/${did}/${studioType}/private`);
+  const account = `at:space/${did}/${studioAccountType}/self` satisfies SpaceRefString;
+  return permissions.allowsSpace(own, { manage: "create" })
+    && permissions.allowsSpace(own, { manage: "update" })
+    && permissions.allowsSpace({ authority: "*", spaceType: studioType, skey: "*" }, { action: "read" })
+    && (["create", "update", "delete"] as const).every(action =>
+      studioCollections.every(collection => permissions.allowsSpace(own, { action, collection }))
+      && permissions.allowsSpace(account, { action, collection: studioLink }))
+    && permissions.allowsSpace(account, { action: "read_self" })
+    && permissions.allowsSpace(account, { manage: "create" })
+    && permissions.allowsBlob({ mime: workspaceBlobType });
+}

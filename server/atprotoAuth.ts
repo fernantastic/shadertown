@@ -1,9 +1,10 @@
 import site from "../site.config.json" with { type: "json" };
 import { JoseKey } from "@atproto/jwk-jose";
-import { AtprotoDohHandleResolver, OAuthClient, buildAtprotoLoopbackClientMetadata, type AtprotoDid, type Fetch, type InternalStateData, type Jwk, type OAuthClientMetadataInput, type OAuthSession, type Session, type SessionStore } from "@atproto/oauth-client";
+import { AtprotoDohHandleResolver, OAuthClient, buildAtprotoLoopbackClientMetadata, type AtprotoDid, type Fetch, type InternalStateData, type Jwk, type OAuthClientMetadataInput, type OAuthSession, type Session, type SessionStore, type RuntimeLock } from "@atproto/oauth-client";
 
 import { ensureMembershipSpace, hasWorkspaceGrant, membershipManagementScope, membershipScope, membershipSpace, verifyMembership, workspaceBlobScope, workspaceScope } from "./atprotoSpaces";
 import { ScopePermissions } from "@atproto/oauth-scopes";
+import { nativeGrantIncludesStudio, studioScopes } from "./studioSchema";
 import { fromBase64, importSpacesKey, sealSpacesData, toBase64, unsealSpacesData } from "./spacesCrypto";
 
 const metadataPath = "/api/auth/atproto/client-metadata.json";
@@ -19,18 +20,13 @@ export interface AtprotoAuthEnv {
   ATPROTO_ORIGIN?: string;
   ATPROTO_PRIVATE_JWK?: string;
   ATPROTO_ADMIN_DID?: string;
-  ATPROTO_APPROVED_DIDS?: string;
   ATPROTO_MEMBERSHIP_DID?: string;
   ATPROTO_MEMBERSHIP_REQUIRED?: string;
   ATPROTO_STORAGE_KEY?: string;
 }
 
-export function approvedAtprotoDids(env: AtprotoAuthEnv): string[] {
-  return (env.ATPROTO_APPROVED_DIDS ?? "").split(/[,\s]+/).filter(Boolean);
-}
-
-export function isApprovedAtprotoDid(env: AtprotoAuthEnv, did: string): boolean {
-  return did === env.ATPROTO_ADMIN_DID || approvedAtprotoDids(env).includes(did);
+export function isLegacyAdministrator(env: AtprotoAuthEnv, did: string): boolean {
+  return did === env.ATPROTO_ADMIN_DID;
 }
 
 export function requiredMembershipSpace(env: AtprotoAuthEnv) {
@@ -39,7 +35,7 @@ export function requiredMembershipSpace(env: AtprotoAuthEnv) {
 
 type StoredState = Omit<InternalStateData, "dpopKey"> & { dpopJwk: Jwk };
 type LoginIdentity = { did: AtprotoDid; handle: string };
-type LoginState = { identity: LoginIdentity | null; destination: string; workspace?: boolean };
+type LoginState = { identity: LoginIdentity | null; destination: string; workspace?: boolean; studio?: boolean };
 type StoredSession = Omit<Session, "dpopKey"> & { dpopJwk: Jwk };
 type WorkspaceGrant = { session: OAuthSession; origin: string; sealed: string };
 type Login = LoginIdentity & { membership: string | null; workspace: WorkspaceGrant | null };
@@ -91,7 +87,7 @@ function readFlowCookie(request: Request, state: string): string | undefined {
 }
 
 async function clientConfig(url: URL, env: AtprotoAuthEnv) {
-  const scope = loginScopes(env, workspaceEnabled(env));
+  const scope = [...new Set([...loginScopes(env, workspaceEnabled(env)).split(" "), ...(env.ATPROTO_STORAGE_KEY ? studioScopes() : [])])].join(" ");
   if (url.protocol === "http:" && url.hostname === "127.0.0.1") {
     const redirect = `http://127.0.0.1${url.port ? `:${url.port}` : ""}${callbackPath}` as const;
     return { origin: url.origin, metadata: buildAtprotoLoopbackClientMetadata({ scope, redirect_uris: [redirect] }) };
@@ -106,7 +102,7 @@ async function clientConfig(url: URL, env: AtprotoAuthEnv) {
     client_uri: origin,
     redirect_uris: [`${origin}${callbackPath}`],
     response_types: ["code"],
-    grant_types: workspaceEnabled(env) ? ["authorization_code", "refresh_token"] : ["authorization_code"],
+    grant_types: env.ATPROTO_STORAGE_KEY ? ["authorization_code", "refresh_token"] : ["authorization_code"],
     scope,
     application_type: "web",
     token_endpoint_auth_method: "private_key_jwt",
@@ -117,7 +113,7 @@ async function clientConfig(url: URL, env: AtprotoAuthEnv) {
   return { origin, metadata, key };
 }
 
-const oauthFetch: typeof globalThis.fetch & Fetch = async (input, init) => {
+export const oauthFetch: typeof globalThis.fetch & Fetch = async (input, init) => {
   const noRedirect = init?.redirect === "error";
   const request = new Request(input, noRedirect ? { ...init, redirect: "manual" } : init);
   const url = new URL(request.url);
@@ -152,6 +148,7 @@ function makeClient(
   sessionStore: SessionStore,
   browserToken = "",
   onState?: (state: string) => void,
+  requestLock?: RuntimeLock,
 ) {
   const { metadata, origin } = config;
   return new OAuthClient({
@@ -161,6 +158,7 @@ function makeClient(
     fetch: oauthFetch,
     handleResolver: new AtprotoDohHandleResolver({ dohEndpoint: "https://cloudflare-dns.com/dns-query", fetch: oauthFetch }),
     runtimeImplementation: {
+      requestLock,
       createKey: (algs) => JoseKey.generate(algs),
       getRandomValues: (length) => crypto.getRandomValues(new Uint8Array(length)),
       digest: async (bytes, algorithm) => new Uint8Array(await crypto.subtle.digest(algorithm.name.replace("sha", "SHA-"), bytes)),
@@ -201,7 +199,9 @@ export async function startAtprotoLogin(request: Request, env: AtprotoAuthEnv): 
   try {
     const config = await clientConfig(new URL(request.url), env);
     if (!config) return Response.json({ error: "Atproto sign-in is unavailable" }, { status: 503, headers: flowHeaders });
-    const body = await request.json<{ handle?: unknown; provider?: unknown; destination?: unknown }>();
+    const body = await request.json<{ handle?: unknown; provider?: unknown; destination?: unknown; studio?: unknown; signup?: unknown }>();
+    const studio = body?.studio === true;
+    if (studio && !env.ATPROTO_STORAGE_KEY) return Response.json({ error: "Spaces sign-in is unavailable" }, { status: 503, headers: flowHeaders });
     const bluesky = body?.provider === "bluesky";
     const handle = typeof body?.handle === "string" ? body.handle.trim().replace(/^@/, "").toLowerCase() : "";
     if (!bluesky && (handle.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(handle))) {
@@ -211,10 +211,12 @@ export async function startAtprotoLogin(request: Request, env: AtprotoAuthEnv): 
     const client = makeClient(config, env.DB, memorySessionStore(), browserToken, (value) => { state = value; });
     const resolved = bluesky ? null : await client.identityResolver.resolve(handle);
     const identity = resolved ? { did: resolved.did, handle } : null;
-    const workspace = workspaceEnabled(env) && identity?.did === env.ATPROTO_ADMIN_DID;
-    const appState: LoginState = { identity, workspace, destination: safeDestination(body.destination) };
+    const workspace = !studio && workspaceEnabled(env) && identity?.did === env.ATPROTO_ADMIN_DID;
+    const destination = safeDestination(body.destination);
+    const appState: LoginState = { identity, workspace, studio, destination: studio && destination === "/browse" ? "/spaces" : destination };
     const authorization = await client.authorize(identity?.did ?? blueskyEntryway, {
-      scope: loginScopes(env, workspace),
+      scope: studio ? [identityScope, ...studioScopes()].join(" ") : loginScopes(env, workspace),
+      ...(studio && bluesky && body.signup === true ? { prompt: "create" as const } : {}),
       state: JSON.stringify(appState),
     });
     if (authorization.protocol !== "https:" || authorization.username || authorization.password) throw new Error("Invalid authorization endpoint");
@@ -229,6 +231,7 @@ export async function startAtprotoLogin(request: Request, env: AtprotoAuthEnv): 
 
 export async function finishAtprotoLogin(request: Request, env: AtprotoAuthEnv, createSession: (login: Login) => Promise<string>): Promise<Response> {
   const headers = new Headers(flowHeaders);
+  let studio = false;
   try {
     const config = await clientConfig(new URL(request.url), env);
     const params = new URL(request.url).searchParams;
@@ -242,6 +245,20 @@ export async function finishAtprotoLogin(request: Request, env: AtprotoAuthEnv, 
     const { session, state: appState } = await client.callback(params);
     const login = JSON.parse(appState ?? "null") as LoginState | null;
     if (!login || (login.identity !== null && session.did !== login.identity.did)) throw new Error("Atproto identity mismatch");
+    studio = login.studio === true;
+    if (studio) {
+      const grant = await store.get(session.did);
+      if (!grant?.tokenSet.refresh_token || !nativeGrantIncludesStudio(grant.tokenSet.scope, session.did)) {
+        throw new Error("Shadertown Spaces permissions were not granted");
+      }
+      const identity = login.identity ?? await client.identityResolver.resolve(session.did);
+      const handle = identity.handle === "handle.invalid" ? identity.did : identity.handle;
+      headers.append("Set-Cookie", await createStudioSession(request, env, config.origin, session.did, handle, grant));
+      const secure = config.origin.startsWith("https:") ? "; Secure" : "";
+      headers.append("Set-Cookie", `${site.slug}_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`);
+      headers.set("Location", login.destination);
+      return new Response(null, { status: 303, headers });
+    }
     const membership = login.workspace ? membershipSpace(env.ATPROTO_MEMBERSHIP_DID) : requiredMembershipSpace(env);
     let workspace: WorkspaceGrant | null = null;
     if (login.workspace && workspaceEnabled(env) && session.did === env.ATPROTO_ADMIN_DID) {
@@ -262,15 +279,16 @@ export async function finishAtprotoLogin(request: Request, env: AtprotoAuthEnv, 
     }
     if (membership) {
       await verifyMembership(session, membership, oauthFetch);
-    } else if (!isApprovedAtprotoDid(env, session.did)) {
+    } else if (!isLegacyAdministrator(env, session.did)) {
       throw new Error("AT Protocol account is not approved");
     }
     const identity = login.identity ?? await client.identityResolver.resolve(session.did);
     const handle = identity.handle === "handle.invalid" ? identity.did : identity.handle;
     headers.append("Set-Cookie", await createSession({ did: identity.did, handle, membership: membership?.toString() ?? null, workspace }));
+    if (hasStudioCookie(request)) headers.append("Set-Cookie", await clearStudioSession(request, env));
     headers.set("Location", login.destination);
   } catch {
-    headers.set("Location", "/login?atproto=failed");
+    headers.set("Location", studio ? "/login?mode=spaces&atproto=failed" : "/login?atproto=failed");
   }
   return new Response(null, { status: 303, headers });
 }
@@ -317,4 +335,119 @@ export async function restoreWorkspaceSession(origin: string, env: AtprotoAuthEn
     },
   };
   return makeClient(config, env.DB, store).restore(did);
+}
+
+const studioSessionCookie = `${site.slug}_spaces_session`;
+const studioSessionTtl = 7 * 86400;
+
+function studioCookie(request: Request, token: string, maxAge: number) {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `${studioSessionCookie}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`;
+}
+
+export function hasStudioCookie(request: Request) {
+  return /^[a-f0-9]{64}$/.test(readStudioCookie(request) ?? "");
+}
+
+function readStudioCookie(request: Request) {
+  const key = `${studioSessionCookie}=`;
+  return request.headers.get("Cookie")?.split(/;\s*/).find(cookie => cookie.startsWith(key))?.slice(key.length);
+}
+
+async function studioTokenHash(token: string) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token)));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function createStudioSession(
+  request: Request, env: AtprotoAuthEnv, origin: string, did: AtprotoDid, handle: string, grant: Session,
+) {
+  if (!env.ATPROTO_STORAGE_KEY || !grant.dpopKey.privateJwk) throw new Error("Spaces session storage is unavailable");
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, "0")).join("");
+  const hash = await studioTokenHash(token);
+  const key = await importSpacesKey(env.ATPROTO_STORAGE_KEY);
+  const { dpopKey, ...data } = grant;
+  const payload = JSON.stringify({ ...data, dpopJwk: dpopKey.privateJwk });
+  const label = `shadertown-studio-session:${origin}:${hash}:${did}`;
+  const sealed = toBase64(new Uint8Array(await sealSpacesData(key, label, payload)));
+  const previous = readStudioCookie(request);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM atproto_studio_sessions WHERE expires_at <= unixepoch() OR token_hash = ?")
+      .bind(previous ? await studioTokenHash(previous) : ""),
+    env.DB.prepare(`INSERT INTO atproto_studio_sessions (token_hash, origin, did, handle, payload, expires_at)
+      VALUES (?, ?, ?, ?, ?, unixepoch() + ?)`).bind(hash, origin, did, handle, sealed, studioSessionTtl),
+  ]);
+  return studioCookie(request, token, studioSessionTtl);
+}
+
+export async function studioIdentity(request: Request, env: AtprotoAuthEnv) {
+  const token = readStudioCookie(request);
+  if (!token || !hasStudioCookie(request) || !env.ATPROTO_STORAGE_KEY) return null;
+  const origin = new URL(request.url).origin;
+  const hash = await studioTokenHash(token);
+  const row = await env.DB.prepare(`SELECT did, handle FROM atproto_studio_sessions
+    WHERE token_hash = ? AND origin = ? AND expires_at > unixepoch()`).bind(hash, origin)
+    .first<{ did: AtprotoDid; handle: string }>();
+  return row ? { ...row, hash, origin } : null;
+}
+
+export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv) {
+  const identity = await studioIdentity(request, env);
+  if (!identity || !env.ATPROTO_STORAGE_KEY) return null;
+  const { did, hash, origin } = identity;
+  const config = await clientConfig(new URL(origin), env);
+  if (!config) return null;
+  const key = await importSpacesKey(env.ATPROTO_STORAGE_KEY);
+  const label = `shadertown-studio-session:${origin}:${hash}:${did}`;
+  const { DB: db } = env;
+  const store: SessionStore = {
+    async get(subject) {
+      if (subject !== did) return undefined;
+      const row = await db.prepare(`SELECT payload FROM atproto_studio_sessions
+        WHERE token_hash = ? AND expires_at > unixepoch()`).bind(hash).first<{ payload: string }>();
+      if (!row) return undefined;
+      const unsealed = await unsealSpacesData(key, label, fromBase64(row.payload).buffer);
+      const { dpopJwk, ...data } = JSON.parse(unsealed) as StoredSession;
+      return { ...data, dpopKey: await JoseKey.fromJWK(dpopJwk) };
+    },
+    async set(subject, session) {
+      if (subject !== did || !session.dpopKey.privateJwk) throw new Error("Invalid Spaces session");
+      const { dpopKey, ...data } = session;
+      const payload = JSON.stringify({ ...data, dpopJwk: dpopKey.privateJwk });
+      const sealed = toBase64(new Uint8Array(await sealSpacesData(key, label, payload)));
+      const result = await db.prepare("UPDATE atproto_studio_sessions SET payload = ? WHERE token_hash = ?")
+        .bind(sealed, hash).run();
+      if (!result.meta.changes) throw new Error("Spaces session expired");
+    },
+    async del(subject) {
+      if (subject === did) await db.prepare("DELETE FROM atproto_studio_sessions WHERE token_hash = ?").bind(hash).run();
+    },
+  };
+  const requestLock: RuntimeLock = async (_name, run) => {
+    const lock = crypto.randomUUID();
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const acquired = await db.prepare(`UPDATE atproto_studio_sessions
+        SET lock_id = ?, lock_until = unixepoch() + 60 WHERE token_hash = ? AND lock_until <= unixepoch()
+        RETURNING token_hash`).bind(lock, hash).first();
+      if (acquired) {
+        try {
+          return await run();
+        } finally {
+          await db.prepare("UPDATE atproto_studio_sessions SET lock_id = NULL, lock_until = 0 WHERE token_hash = ? AND lock_id = ?")
+            .bind(hash, lock).run();
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    throw new Error("The Spaces session is busy. Try again.");
+  };
+  const client = makeClient(config, db, store, "", undefined, requestLock);
+  const session = await client.restore(did);
+  return { ...identity, session, fetch: oauthFetch, resolveHandle: (handle: string) => client.identityResolver.resolve(handle) };
+}
+
+export async function clearStudioSession(request: Request, env: AtprotoAuthEnv) {
+  const identity = await studioIdentity(request, env);
+  if (identity) await env.DB.prepare("DELETE FROM atproto_studio_sessions WHERE token_hash = ?").bind(identity.hash).run();
+  return studioCookie(request, "", 0);
 }

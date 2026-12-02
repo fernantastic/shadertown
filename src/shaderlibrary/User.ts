@@ -16,6 +16,8 @@ export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
   const status = document.getElementById("user-status")!;
   status.textContent = "";
   name.value = user.displayName;
+  name.readOnly = user.studio === true;
+  form.querySelector<HTMLButtonElement>('button[type="submit"]')!.hidden = user.studio === true;
   const downsample = document.getElementById("user-downsample") as HTMLInputElement;
   const downsampleEnabled = document.getElementById("user-downsample-enabled") as HTMLInputElement;
   const downsampleValue = document.getElementById("user-downsample-value")!;
@@ -34,8 +36,9 @@ export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
   document.getElementById("user-logout")!.onclick = async () => {
     status.textContent = "Logging out…";
     await Online.logout();
-    window.location.href = "/login";
+    window.location.href = user.studio ? "/login?mode=spaces" : "/login";
   };
+  document.getElementById("user-export-all")!.hidden = user.studio === true;
   document.getElementById("user-export-all")!.onclick = () => openExportPopup();
   form.onsubmit = async (event) => {
     event.preventDefault();

@@ -1,0 +1,52 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.studio.revision",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "sketch",
+          "createdAt",
+          "kind",
+          "action",
+          "payload"
+        ],
+        "properties": {
+          "sketch": {
+            "type": "string",
+            "format": "record-key"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "compiled": {
+            "type": "boolean"
+          },
+          "sourceRevisionId": {
+            "type": "string",
+            "format": "record-key"
+          },
+          "payload": {
+            "type": "blob",
+            "accept": [
+              "application/octet-stream",
+              "image/png",
+              "image/webp",
+              "image/jpeg"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

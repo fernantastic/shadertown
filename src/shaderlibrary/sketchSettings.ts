@@ -1,3 +1,4 @@
+import { studioSketchPrefix } from "../studioIds";
 import { sharePath } from "../publicLinks";
 import { createPublicLinkControls, type PublicLinkActions } from "./publicLinkControls";
 
@@ -133,6 +134,12 @@ export function createSketchMetadataSettings(
   if (metadata.kind === "demo") heading("Info");
   text("name", "title");
   text("note", "note", true);
+  if (metadata.id?.startsWith(studioSketchPrefix)) {
+    const access = document.createElement("small");
+    access.textContent = "Visible to members of this Space.";
+    row("Access", access);
+    return root;
+  }
   heading("Permissions");
   if (metadata.purpose === "party") {
     const visibility = document.createElement("span");

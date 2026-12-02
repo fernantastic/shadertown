@@ -6,3 +6,18 @@
 @import "./icons.css";
 @import "./grapher.css";
 @import "./docs.css";
+
+#spaces-page { max-width: 1080px; margin: 0 auto; padding: 1.5rem; }
+.spaces-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+#spaces-account:not([hidden]) { display: grid; grid-template-columns: minmax(210px, 280px) minmax(0, 1fr); gap: 2rem; }
+#spaces-page label { display: grid; gap: .35rem; }
+#spaces-page input:not([type="checkbox"]), #spaces-page select { width: 100%; }
+#spaces-page form { display: grid; gap: .5rem; margin-block: 1rem; }
+#spaces-sketches { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .75rem; }
+.spaces-sketch { border: 1px solid currentColor; padding: .5rem; display: grid; gap: .5rem; overflow-wrap: anywhere; }
+.spaces-sketch img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+#spaces-members { padding-left: 1rem; overflow-wrap: anywhere; }
+#spaces-members button { margin: .25rem .5rem; }
+@media (max-width: 650px) {
+  #spaces-account:not([hidden]) { grid-template-columns: 1fr; gap: .75rem; }
+}

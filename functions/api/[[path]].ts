@@ -1,5 +1,7 @@
 import site from "../../site.config.json" with { type: "json" };
-import { atprotoOAuthMetadata, finishAtprotoLogin, isApprovedAtprotoDid, requiredMembershipSpace, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
+import { atprotoOAuthMetadata, clearStudioSession, finishAtprotoLogin, hasStudioCookie, studioIdentity, isLegacyAdministrator, requiredMembershipSpace, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
+import { studioRoute, studioUser } from "../../server/studioRoutes";
+import { studioSketchPrefix } from "../../src/studioIds";
 import { connectWorkspace, exportWorkspacePage, syncWorkspace, workspaceStatus } from "../../server/workspaceSync";
 import { manageWorkspaceMembers } from "../../server/workspaceMembership";
 import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
@@ -774,7 +776,7 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
   ).bind(env.ATPROTO_ADMIN_DID ?? null, await sha256(token), new Date().toISOString()).first<Record<string, string | null>>();
   if (!row?.atproto_did) return null;
   const membership = requiredMembershipSpace(env);
-  if (membership ? row.membership_space !== membership.toString() : !isApprovedAtprotoDid(env, row.atproto_did)) return null;
+  if (membership ? row.membership_space !== membership.toString() : !isLegacyAdministrator(env, row.atproto_did)) return null;
   return {
     id: String(row.id),
     username: String(row.username),
@@ -1697,6 +1699,26 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       }
       context.waitUntil(syncWorkspace(env, url.origin));
       return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } });
+    }
+    if (parts[0] === "spaces") return await studioRoute(request, env, parts.slice(1));
+    if (parts[0] === "sketches" && parts[1]?.startsWith(studioSketchPrefix)) {
+      return await studioRoute(request, env, parts.slice(2), parts[1]);
+    }
+    if (hasStudioCookie(request)) {
+      if (request.method === "GET" && parts.join("/") === "auth/me") {
+        const studio = await studioIdentity(request, env);
+        if (studio) return json({ user: studioUser(studio) }, 200, { "Cache-Control": "private, no-store" });
+      }
+      if (request.method === "POST" && parts.join("/") === "auth/logout") {
+        if (request.headers.get("Origin") !== url.origin) return error("Forbidden", 403);
+        const result = await handleLogout(request, env);
+        result.headers.append("Set-Cookie", await clearStudioSession(request, env));
+        return result;
+      }
+      if (request.method === "POST" && parts.join("/") === "sketches") {
+        const studio = await studioIdentity(request, env);
+        if (studio) return await studioRoute(request, env, ["sketches"]);
+      }
     }
     if (request.method === "GET" && parts.join("/") === "library") return listLibrary(env);
     if (request.method === "POST" && parts.join("/") === "auth/atproto/start") return await handleAtprotoStart(request, env);

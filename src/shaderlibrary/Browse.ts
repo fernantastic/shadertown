@@ -945,6 +945,10 @@ export async function initBrowse(): Promise<void> {
     openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9, card.classList.contains("library-card-owned"));
   });
   const user = await requireUser();
+  if (user.studio) {
+    location.replace("/spaces");
+    return;
+  }
   browseIsAdmin = user.role === "admin";
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
