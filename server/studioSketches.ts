@@ -22,11 +22,11 @@ function keyValue(value: unknown): string {
   return asStringFormat(value, "record-key");
 }
 
-function encodeTarget({ ref, repo, key }: Target) {
+export function encodeTarget({ ref, repo, key }: Target) {
   return studioSketchPrefix + btoa(JSON.stringify([ref.toString(), repo, key])).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function parseTarget(id: string): Target {
+export function parseTarget(id: string): Target {
   try {
     if (!id.startsWith(studioSketchPrefix) || id.length > 4200 || !/^space~[\w-]+$/.test(id)) throw new TypeError();
     const [uri, repo, key] = JSON.parse(atob(id.slice(studioSketchPrefix.length).replace(/-/g, "+").replace(/_/g, "/")));
@@ -82,7 +82,7 @@ function summary(actor: StudioActor, target: Target, sketch: Sketch): SketchSumm
   };
 }
 
-async function getSketch(actor: StudioActor, target: Target): Promise<Sketch> {
+export async function getSketch(actor: StudioActor, target: Target): Promise<Sketch> {
   const { body } = await spaceClient(actor, target.ref).getRecord(studioSketch, target.key, { repo: target.repo });
   const value = body.value as unknown as Sketch;
   if (value.$type !== studioSketch || value.deleted || typeof value.title !== "string" || typeof value.head !== "string") {

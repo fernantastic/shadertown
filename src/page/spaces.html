@@ -31,6 +31,15 @@
               </table>
             </div>
           </section>
+          <section id="spaces-groups" aria-labelledby="spaces-groups-heading" hidden>
+            <div class="revision-header"><h3 id="spaces-groups-heading">Groups</h3></div>
+            <form id="spaces-group-create" hidden>
+              <label>New Group name <input name="title" maxlength="80" required></label>
+              <button type="submit">Add Group</button>
+            </form>
+            <p id="spaces-group-status" role="status"></p>
+            <div id="spaces-group-list"></div>
+          </section>
         </div>
         <dialog class="popup spaces-popup" id="spaces-switch-popup" aria-labelledby="spaces-switch-title">
           <header class="popup-header"><h2 id="spaces-switch-title">Open another space</h2><button type="button" data-close>Close</button></header>

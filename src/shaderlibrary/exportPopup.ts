@@ -139,7 +139,9 @@ function createSketchRow(sketch: ExportSketch, body: HTMLTableSectionElement) {
   };
 }
 
-function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) => void {
+type ExportSelection = { single?: ExportSketch; sketches?: Online.SketchSummary[] };
+
+function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelection) => void {
   const initiate = dialog.querySelector<HTMLButtonElement>("#export-initiate")!;
   const status = dialog.querySelector<HTMLElement>("#export-status")!;
   const progress = dialog.querySelector<HTMLProgressElement>("#export-progress")!;
@@ -150,7 +152,7 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
   let loading: AbortController | undefined;
   let active: AbortController | undefined;
   let single: ExportSketch | undefined;
-  let pendingOpen: { target?: ExportSketch } | undefined;
+  let pendingOpen: ExportSelection | undefined;
 
   const syncSelection = () => {
     const count = rows.filter(row => row.selected.checked).length;
@@ -301,13 +303,14 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
       syncSelection();
       const next = pendingOpen;
       pendingOpen = undefined;
-      if (next && dialog.open) loadRows(next.target);
+      if (next && dialog.open) loadRows(next);
     }
   };
   initiate.onclick = runExport;
-  const loadRows = (target?: ExportSketch) => {
+  const loadRows = (selection: ExportSelection) => {
+    const { single: target, sketches } = selection;
     if (active) {
-      pendingOpen = { target };
+      pendingOpen = selection;
       return;
     }
     loading?.abort();
@@ -319,6 +322,21 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
       loading = undefined;
       rows = [createSketchRow(target, body)];
       void runExport();
+      return;
+    }
+    if (sketches) {
+      loading = undefined;
+      rows = sketches.map(sketch => {
+        const row = createSketchRow({
+          ...sketch,
+          load: signal => Online.loadSketch(sketch.id, sketch.savedRevisionId, { signal }),
+        }, body);
+        row.selected.checked = sketch.owned;
+        return row;
+      });
+      status.textContent = rows.length ? "" : "Nothing to export.";
+      status.hidden = Boolean(rows.length);
+      syncSelection();
       return;
     }
     const controller = new AbortController();
@@ -357,9 +375,9 @@ function setupExportPopup(dialog: HTMLDialogElement): (single?: ExportSketch) =>
 }
 
 let initializedDialog: HTMLDialogElement | undefined;
-let loadSketchRows: ((single?: ExportSketch) => void) | undefined;
+let loadSketchRows: ((selection: ExportSelection) => void) | undefined;
 
-export function openExportPopup({ single }: { single?: ExportSketch } = {}): void {
+export function openExportPopup(selection: ExportSelection = {}): void {
   const dialog = document.querySelector<HTMLDialogElement>("#export-popup")!;
   if (initializedDialog !== dialog) {
     loadSketchRows = setupExportPopup(dialog);
@@ -367,5 +385,5 @@ export function openExportPopup({ single }: { single?: ExportSketch } = {}): voi
   }
   if (dialog.open) return;
   dialog.showModal();
-  loadSketchRows?.(single);
+  loadSketchRows?.(selection);
 }

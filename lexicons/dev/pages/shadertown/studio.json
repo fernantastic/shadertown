@@ -9,7 +9,9 @@
       "collections": [
         "dev.pages.shadertown.studio.info",
         "dev.pages.shadertown.studio.sketch",
-        "dev.pages.shadertown.studio.revision"
+        "dev.pages.shadertown.studio.revision",
+        "dev.pages.shadertown.studio.group",
+        "dev.pages.shadertown.studio.groupEntry"
       ]
     }
   }

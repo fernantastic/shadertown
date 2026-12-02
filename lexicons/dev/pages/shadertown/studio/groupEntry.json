@@ -1,0 +1,27 @@
+{
+  "lexicon": 1,
+  "id": "dev.pages.shadertown.studio.groupEntry",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": [
+          "group",
+          "shader"
+        ],
+        "properties": {
+          "group": {
+            "type": "string",
+            "format": "record-key"
+          },
+          "shader": {
+            "type": "string",
+            "format": "at-uri"
+          }
+        }
+      }
+    }
+  }
+}

@@ -238,15 +238,6 @@ async function writeLibraryIndex(env: Env, index: LibraryIndex, etag?: string): 
   return result !== null;
 }
 
-async function ensureLibraryIndex(env: Env): Promise<LibraryIndex> {
-  const stored = await readLibraryIndex(env);
-  if (stored) return stored.index;
-  const index = await scanLibraryIndex(env);
-  const existing = await env.TEXTURES.head(textureIndexKey);
-  if (await writeLibraryIndex(env, index, existing?.etag)) return index;
-  return (await readLibraryIndex(env))?.index ?? index;
-}
-
 async function updateLibraryIndex(env: Env, update: (index: LibraryIndex) => void): Promise<LibraryIndex> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const stored = await readLibraryIndex(env);
@@ -309,7 +300,7 @@ async function deleteLibraryPack(env: Env, user: AppUser, id: string): Promise<R
 }
 
 async function listLibrary(env: Env): Promise<Response> {
-  const index = await ensureLibraryIndex(env);
+  const index = (await readLibraryIndex(env))?.index ?? await scanLibraryIndex(env);
   return json({ textures: index.textures, packs: index.packs, revision: index.revision, generated: index.generated }, 200, { "Cache-Control": "no-cache" });
 }
 

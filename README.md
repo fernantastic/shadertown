@@ -40,6 +40,10 @@ Open `/spaces` and sign in with any AT Protocol account on a Spaces-enabled PDS.
 3. **Browse** shows shaders from your active Space. The **Space** button in the header opens its management page. Use **New Shader** in Browse to open the editor. Invited authors create and edit their own shaders in their own repositories, even when they use different PDSes.
 4. If you have shaders linked to this DID in the old library, use **Copy my legacy shaders**. Shadertown copies them and their revision history into your private import Space. You can retry interrupted copies. Old public links still use the legacy library.
 
+In **Space Management → Groups**, the Space owner can organize new or existing Space shaders into **Showcase**, **Teacher’s Shaders**, and custom Groups. The two built-in Groups are always available and their contents can be edited. Removing a custom Group preserves its shaders. A Group filters Browse and does not change access to the Space or publish a shader.
+
+Use **Export Shaders** in Browse to select shaders from the current view and download a ZIP of their saved revisions. All Spaces can browse and use the shared R2 texture catalog. If an existing session cannot manage Groups, log out and sign back in to approve the new collection permissions.
+
 To assign the Shadertown administrator, set `ATPROTO_STUDIO_ADMIN_DID` in the Pages project to the account’s verified DID. Space membership changes require signing in as the Space owner because the host PDS controls those permissions.
 
 ### Legacy deployment and archive

@@ -7,16 +7,20 @@ export const studioType = "dev.pages.shadertown.studio";
 export const studioInfo = "dev.pages.shadertown.studio.info";
 export const studioSketch = "dev.pages.shadertown.studio.sketch";
 export const studioRevision = "dev.pages.shadertown.studio.revision";
+export const studioGroup = "dev.pages.shadertown.studio.group";
+export const studioGroupEntry = "dev.pages.shadertown.studio.groupEntry";
 export const studioAccountType = "dev.pages.shadertown.account";
 export const studioLink = "dev.pages.shadertown.account.link";
 
 const studioCollections = [studioInfo, studioSketch, studioRevision] as const;
-export const studioSchema = l.space("any", studioType, studioCollections.map(collection => l.record("any", collection, l.lexMap())));
+const groupCollections = [studioGroup, studioGroupEntry] as const;
+export const studioSchema = l.space("any", studioType, [...studioCollections, ...groupCollections].map(collection => l.record("any", collection, l.lexMap())));
 
 export function studioScopes(): string[] {
   return [
     new SpacePermission("*", studioType, "*", studioCollections, ["read", "create", "update", "delete"], undefined).toString(),
     new SpacePermission("self", studioType, "*", studioCollections, ["read_self"], ["create", "update"]).toString(),
+    new SpacePermission("self", studioType, "*", groupCollections, ["create", "update", "delete"], undefined).toString(),
     new SpacePermission("self", studioAccountType, "self", [studioLink], ["read_self", "create", "update", "delete"], ["create"]).toString(),
     workspaceBlobScope,
   ];

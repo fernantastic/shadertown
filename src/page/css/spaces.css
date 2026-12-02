@@ -342,3 +342,38 @@
         margin-inline: 1rem;
     }
 }
+
+#spaces-groups details {
+    border: 1px solid var(--border-color);
+    padding: var(--control-padding);
+}
+
+#spaces-group-list {
+    display: grid;
+    gap: .5rem;
+}
+
+#spaces-groups summary {
+    cursor: pointer;
+}
+
+#spaces-groups :is(form, .space-group-actions) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    margin-block: .5rem;
+}
+
+#spaces-groups :is(input, select) {
+    max-width: 100%;
+    min-width: 0;
+}
+
+#spaces-groups li button {
+    margin-inline-start: .5rem;
+}
+
+#spaces-group-status:empty {
+    display: none;
+}

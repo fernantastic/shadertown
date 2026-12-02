@@ -1,4 +1,5 @@
-import { chooseStudio, recentStudioSketches, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi, studioPages, studioQuery, type Studio } from "./studioNavigation";
+import type { StudioGroup } from "../studioGroups";
+import { chooseStudio, listStudioGallery, recentStudioSketches, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi, studioQuery, type Studio } from "./studioNavigation";
 import site from "../../site.config.json" with { type: "json" };
 import { fetchDemoPlayback, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
@@ -870,10 +871,11 @@ function selectedFilter(list: BrowseList): BrowseFilter {
   return value === "all" || value === "group" || value === "assignments" ? value : layout === "my" || layout === "class" ? "all" : "group";
 }
 
-type StudioBrowseList = "space" | "my" | "recent";
+type StudioBrowseList = "space" | "my" | "recent" | `group:${string}`;
 
 function studioBrowseList(): StudioBrowseList {
   const list = new URLSearchParams(location.search).get("list");
+  if (list?.startsWith("group:")) return `group:${list.slice(6)}`;
   return list === "my" || list === "recent" ? list : "space";
 }
 
@@ -895,9 +897,17 @@ async function initStudioBrowse(user: Online.OnlineUser) {
   const container = document.getElementById("library-sketches")!;
   let selected: Studio | undefined;
   let sketches: Online.SketchSummary[] | undefined;
+  let groups: StudioGroup[] = [];
+  let groupError = "";
+  let displayed: Online.SketchSummary[] = [];
+  const exportButton = document.querySelector<HTMLButtonElement>("#library-export-all")!;
+  exportButton.textContent = "Export Shaders…";
+  exportButton.onclick = () => openExportPopup({ sketches: displayed });
   const descriptions = document.querySelectorAll<HTMLElement>("[data-list-description]");
 
   function render(list: StudioBrowseList) {
+    const group = groups.find(item => list === `group:${item.id}`);
+    if (sketches && list.startsWith("group:") && !group) list = "space";
     for (const tab of tabs) {
       const active = tab.dataset.list === list;
       tab.classList.toggle("active", active);
@@ -908,19 +918,21 @@ async function initStudioBrowse(user: Online.OnlineUser) {
     const recent = recentStudioSketches(did, selected.uri);
     const rows = list === "my" ? sketches.filter(sketch => sketch.owned)
       : list === "recent" ? sketches.filter(sketch => recent.includes(sketch.id)).sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id))
-      : sketches;
+      : group ? sketches.filter(sketch => group.sketches.includes(sketch.id)) : sketches;
+    displayed = rows;
+    document.getElementById("library-header")!.hidden = false;
+    exportButton.hidden = !rows.length;
     container.replaceChildren(...rows.map(sketch => card(
       sketch.title, [sketch.ownerName, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl,
       `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch,
       sketch.manageable ? () => void openSketchSettings(sketch, () => location.reload()) : undefined,
       sketch.owned, false, false, false, sketch.note, sketch.owned,
     )));
-    status.textContent = rows.length ? "" : list === "recent" ? "No recently viewed shaders in this Space."
-      : list === "my" ? "You haven’t created any shaders in this Space." : "No shaders in this Space yet.";
+    status.textContent = groupError || (rows.length ? "" : group ? "No shaders in this Group yet." : list === "recent" ? "No recently viewed shaders in this Space."
+      : list === "my" ? "You haven’t created any shaders in this Space." : "No shaders in this Space yet.");
   }
 
-  for (const tab of tabs) {
-    if (tab.hidden) continue;
+  function wireTab(tab: HTMLButtonElement) {
     tab.onclick = () => {
       const list = tab.dataset.list as StudioBrowseList;
       const url = new URL(location.href);
@@ -930,6 +942,7 @@ async function initStudioBrowse(user: Online.OnlineUser) {
       render(list);
     };
   }
+  for (const tab of tabs) if (!tab.hidden) wireTab(tab);
   window.addEventListener("popstate", () => render(studioBrowseList()));
   render(studioBrowseList());
 
@@ -977,25 +990,24 @@ async function initStudioBrowse(user: Online.OnlineUser) {
       if (action.disabled) return;
     }
 
-    const readSketches = (repo: string) => studioPages(async cursor => {
-      const result = await studioApi<{ sketches: Online.SketchSummary[]; cursor?: string }>(
-        `/sketches?${studioQuery(space, cursor ? { repo, cursor } : { repo })}`
-      );
-      return { items: result.sketches, cursor: result.cursor };
-    });
-    const [own, writers] = await Promise.all([
-      readSketches(did),
-      studioPages(async cursor => {
-        const result = await studioApi<{ writers: string[]; cursor?: string }>(`/writers?${studioQuery(space, cursor ? { cursor } : {})}`);
-        return { items: result.writers, cursor: result.cursor };
+    const [gallery, groupData] = await Promise.all([
+      listStudioGallery(space, did),
+      studioApi<{ groups: StudioGroup[] }>(`/groups?${studioQuery(space)}`).catch(error => {
+        groupError = `Groups could not load. ${error instanceof Error ? error.message : String(error)}`;
+        return { groups: [] };
       }),
     ]);
-    const others = [...new Set(writers)].filter(writer => writer !== did);
-    for (let i = 0; i < others.length; i += 6) {
-      const batch = await Promise.all(others.slice(i, i + 6).map(readSketches));
-      for (const items of batch) own.push(...items);
+    groups = groupData.groups ?? [];
+    for (const group of groups) {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.dataset.list = `group:${group.id}`;
+      tab.textContent = group.title;
+      wireTab(tab);
+      tabs.push(tab);
+      document.getElementById("library-tabs")!.append(tab);
     }
-    sketches = own.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    sketches = gallery;
     render(studioBrowseList());
   } catch (error) {
     container.replaceChildren();

@@ -1,3 +1,4 @@
+import type { SketchSummary } from "../online";
 import { studioSketchPrefix } from "../studioIds";
 
 export type Studio = { uri: string; title: string; owned: boolean };
@@ -85,4 +86,28 @@ export function studioFromSketch(id: string) {
     const [uri] = JSON.parse(atob(id.slice(studioSketchPrefix.length).replace(/-/g, "+").replace(/_/g, "/")));
     return typeof uri === "string" && uri.startsWith("at:space/") ? uri : "";
   } catch { return ""; }
+}
+
+export async function listStudioGallery(space: string, did: string) {
+  const readSketches = (repo: string) => studioPages(async cursor => {
+    const result = await studioApi<{ sketches: SketchSummary[]; cursor?: string }>(
+      `/sketches?${studioQuery(space, cursor ? { repo, cursor } : { repo })}`
+    );
+    return { items: result.sketches, cursor: result.cursor };
+  });
+  const [own, writers] = await Promise.all([
+    readSketches(did),
+    studioPages(async cursor => {
+      const result = await studioApi<{ writers: string[]; cursor?: string }>(
+        `/writers?${studioQuery(space, cursor ? { cursor } : {})}`
+      );
+      return { items: result.writers, cursor: result.cursor };
+    }),
+  ]);
+  const others = [...new Set(writers)].filter(writer => writer !== did);
+  for (let i = 0; i < others.length; i += 6) {
+    const batch = await Promise.all(others.slice(i, i + 6).map(readSketches));
+    for (const items of batch) own.push(...items);
+  }
+  return own.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }

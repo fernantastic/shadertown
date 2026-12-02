@@ -1,6 +1,7 @@
 import { asStringFormat } from "@atproto/lex-schema";
 import type { AtprotoAuthEnv } from "./atprotoAuth";
 import { restoreStudioSession, studioIdentity } from "./atprotoAuth";
+import { studioGroups } from "./studioGroups";
 import { SpaceRequestError } from "./atprotoSpaces";
 import { createStudioSketch, handleStudioSketch, importLegacySketch, legacySketches, listStudioSketches } from "./studioSketches";
 import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, joinStudio, listStudios, studioDetails, studioWriters, StudioError } from "./studioSpaces";
@@ -41,6 +42,7 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv, parts: 
     const ref = asStudioRef(url.searchParams.get("space") ?? input.space);
     if (action === "join" && method === "POST") return json(await joinStudio(actor, ref));
     if (action === "info" && method === "GET") return json(await studioDetails(actor, ref));
+    if (action === "groups") return json(await studioGroups(actor, ref, method, input));
     if (action === "members") return json(await handleStudioMembers(actor, ref, method, input, url.searchParams.get("cursor")));
     if (action === "writers" && method === "GET") return json(await studioWriters(actor, ref, url.searchParams.get("cursor")));
     if (action === "sketches" && method === "GET") {
