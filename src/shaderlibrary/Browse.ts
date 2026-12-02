@@ -1,4 +1,4 @@
-import { chooseStudio, resolveStudio, studioApi, studioPages, studioQuery, type Studio } from "./studioNavigation";
+import { chooseStudio, recentStudioSketches, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi, studioPages, studioQuery, type Studio } from "./studioNavigation";
 import site from "../../site.config.json" with { type: "json" };
 import { fetchDemoPlayback, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
@@ -9,73 +9,7 @@ import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
-import browseSidesFrag from "../shaders/browse_sides.frag?raw";
-
-function initBrowseSides(): void {
-  const vertex = `#version 300 es
-in vec2 a_position;
-void main() { gl_Position = vec4(a_position, 0.0, 1.0); }`;
-  const canvases = document.querySelectorAll<HTMLCanvasElement>("#browse-side-left canvas, #browse-side-right canvas");
-  const resize = (canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) => {
-    const ratio = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
-    const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-      gl.viewport(0, 0, width, height);
-    }
-  };
-  let mouseX = 0.5;
-  let mouseY = 0.5;
-  window.addEventListener("pointermove", (event) => {
-    mouseX = event.clientX / window.innerWidth;
-    mouseY = 1 - event.clientY / window.innerHeight;
-  });
-  const programs = Array.from(canvases).map((canvas) => {
-    const gl = canvas.getContext("webgl2");
-    if (!gl) return null;
-    const compile = (type: number, source: string) => {
-      const shader = gl.createShader(type);
-      if (!shader) return null;
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) return null;
-      return shader;
-    };
-    const program = gl.createProgram();
-    const vert = compile(gl.VERTEX_SHADER, vertex);
-    const frag = compile(gl.FRAGMENT_SHADER, `#version 300 es\n${browseSidesFrag}`);
-    if (!program || !vert || !frag) return null;
-    gl.attachShader(program, vert);
-    gl.attachShader(program, frag);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    const position = gl.getAttribLocation(program, "a_position");
-    const resolution = gl.getUniformLocation(program, "u_resolution");
-    const time = gl.getUniformLocation(program, "u_time");
-    const mouse = gl.getUniformLocation(program, "u_mouse");
-    return { canvas, gl, program, position, resolution, time, mouse };
-  }).filter((value): value is NonNullable<typeof value> => value !== null);
-  const start = performance.now();
-  const draw = (now: number) => {
-    for (const { canvas, gl, program, position, resolution, time, mouse } of programs) {
-      resize(canvas, gl);
-      gl.useProgram(program);
-      gl.enableVertexAttribArray(position);
-      gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
-      gl.uniform2f(resolution, canvas.width, canvas.height);
-      gl.uniform1f(time, (now - start) / 1000);
-      gl.uniform2f(mouse, mouseX, mouseY);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-    requestAnimationFrame(draw);
-  };
-  requestAnimationFrame(draw);
-}
+import { initBrowseSides } from "./browseSides";
 
 async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoRecord, onSaved: () => void, kind: "sketch" | "demo" = "sketch"): Promise<void> {
   const user = await Online.me();
@@ -155,9 +89,9 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
       id: sketch.id,
       editable: sketch.editable,
       historical: false,
-      isAdmin: user?.role === "admin",
+      isAdmin: !user?.studio && user?.role === "admin",
       isVisitor: user?.role === "visitor",
-      canSetEditableBy: true,
+      canSetEditableBy: !user?.studio,
       sections,
       categories,
       classes,
@@ -936,44 +870,90 @@ function selectedFilter(list: BrowseList): BrowseFilter {
   return value === "all" || value === "group" || value === "assignments" ? value : layout === "my" || layout === "class" ? "all" : "group";
 }
 
+type StudioBrowseList = "space" | "my" | "recent";
+
+function studioBrowseList(): StudioBrowseList {
+  const list = new URLSearchParams(location.search).get("list");
+  return list === "my" || list === "recent" ? list : "space";
+}
+
 async function initStudioBrowse(user: Online.OnlineUser) {
   const did = user.did!;
-  document.querySelector("shader-library")?.removeAttribute("hidden");
   document.body.classList.add("studio-browse");
   document.getElementById("header-space")!.hidden = false;
   document.getElementById("header-signin-name")!.textContent = user.displayName;
-  for (const id of ["browse-new-room", "library-tabs", "library-descriptions", "library-export-all"]) {
-    document.getElementById(id)!.hidden = true;
-  }
+  const requested = new URLSearchParams(location.search).get("space");
+  const cachedTitle = selectedStudioTitle(did, requested ?? undefined);
+  if (cachedTitle) showStudioTitle(cachedTitle);
+  for (const id of ["browse-new-room", "library-export-all"]) document.getElementById(id)!.hidden = true;
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]"));
+  for (const tab of tabs) tab.hidden = !["space", "my", "recent"].includes(tab.dataset.list!);
+  document.getElementById("browse-page")!.removeAttribute("data-loading");
   const action = document.querySelector<HTMLButtonElement>("#browse-new")!;
   const headerAction = document.querySelector<HTMLAnchorElement>("#header-new")!;
-  action.hidden = true;
-  headerAction.hidden = true;
-  document.getElementById("library-header")!.hidden = false;
-  const title = document.getElementById("library-title")!;
-  title.hidden = false;
-  title.textContent = "Shaders";
   const status = document.getElementById("library-status")!;
   const container = document.getElementById("library-sketches")!;
-  initBrowseSides();
-  status.textContent = "Loading Space…";
+  let selected: Studio | undefined;
+  let sketches: Online.SketchSummary[] | undefined;
+  const descriptions = document.querySelectorAll<HTMLElement>("[data-list-description]");
+
+  function render(list: StudioBrowseList) {
+    for (const tab of tabs) {
+      const active = tab.dataset.list === list;
+      tab.classList.toggle("active", active);
+      if (!tab.hidden) tab.setAttribute("aria-pressed", String(active));
+    }
+    for (const description of descriptions) description.hidden = description.dataset.listDescription !== list;
+    if (!selected || !sketches) return;
+    const recent = recentStudioSketches(did, selected.uri);
+    const rows = list === "my" ? sketches.filter(sketch => sketch.owned)
+      : list === "recent" ? sketches.filter(sketch => recent.includes(sketch.id)).sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id))
+      : sketches;
+    container.replaceChildren(...rows.map(sketch => card(
+      sketch.title, [sketch.ownerName, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl,
+      `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch,
+      sketch.manageable ? () => void openSketchSettings(sketch, () => location.reload()) : undefined,
+      sketch.owned, false, false, false, sketch.note, sketch.owned,
+    )));
+    status.textContent = rows.length ? "" : list === "recent" ? "No recently viewed shaders in this Space."
+      : list === "my" ? "You haven’t created any shaders in this Space." : "No shaders in this Space yet.";
+  }
+
+  for (const tab of tabs) {
+    if (tab.hidden) continue;
+    tab.onclick = () => {
+      const list = tab.dataset.list as StudioBrowseList;
+      const url = new URL(location.href);
+      if (list === "space") url.searchParams.delete("list");
+      else url.searchParams.set("list", list);
+      if (url.href !== location.href) history.pushState(null, "", url);
+      render(list);
+    };
+  }
+  window.addEventListener("popstate", () => render(studioBrowseList()));
+  render(studioBrowseList());
+
   try {
     const { spaces } = await studioApi<{ spaces: Studio[] }>();
-    const studio = resolveStudio(spaces, did, new URLSearchParams(location.search).get("space"));
+    const studio = resolveStudio(spaces, did, requested);
     if (!studio) {
       const link = document.createElement("a");
       link.href = "/spaces";
       link.textContent = "Create a Space or open an invitation";
       status.replaceChildren(link);
+      container.replaceChildren();
       return;
     }
-    const selected = await studioApi<Studio>(`/info?${studioQuery(studio.uri)}`);
+
+    chooseStudio(did, studio);
+    selected = await studioApi<Studio>(`/info?${studioQuery(studio.uri)}`);
     chooseStudio(did, selected);
+    const space = selected.uri;
     const newShader = async () => {
       action.disabled = true;
       try {
         const { sketch } = await studioApi<{ sketch: Online.SketchSummary }>("/sketches", "POST", {
-          space: selected.uri, title: "Untitled Shader", shader: defaultShaderSource, tweaks: defaultTweaks,
+          space, title: "Untitled Shader", shader: defaultShaderSource, tweaks: defaultTweaks,
         });
         location.assign(`/sketch/${encodeURIComponent(sketch.id)}`);
       } catch (error) {
@@ -981,10 +961,9 @@ async function initStudioBrowse(user: Online.OnlineUser) {
         action.disabled = false;
       }
     };
-    action.hidden = false;
+    action.disabled = false;
     action.onclick = () => void newShader();
-    headerAction.hidden = false;
-    headerAction.href = `/browse?${studioQuery(selected.uri, { new: "1" })}`;
+    headerAction.href = `/browse?${studioQuery(space, { new: "1" })}`;
     headerAction.onclick = event => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -997,33 +976,37 @@ async function initStudioBrowse(user: Online.OnlineUser) {
       await newShader();
       if (action.disabled) return;
     }
-    const authors = await studioPages<string>(async cursor => {
-      const result = await studioApi<{ writers: string[]; cursor?: string }>(`/writers?${studioQuery(selected.uri, cursor ? { cursor } : {})}`);
-      return { items: result.writers, cursor: result.cursor };
+
+    const readSketches = (repo: string) => studioPages(async cursor => {
+      const result = await studioApi<{ sketches: Online.SketchSummary[]; cursor?: string }>(
+        `/sketches?${studioQuery(space, cursor ? { repo, cursor } : { repo })}`
+      );
+      return { items: result.sketches, cursor: result.cursor };
     });
-    const sketches: Online.SketchSummary[] = [];
-    for (const repo of new Set([did, ...authors])) {
-      sketches.push(...await studioPages(async cursor => {
-        const result = await studioApi<{ sketches: Online.SketchSummary[]; cursor?: string }>(`/sketches?${studioQuery(selected.uri, cursor ? { repo, cursor } : { repo })}`);
-        return { items: result.sketches, cursor: result.cursor };
-      }));
+    const [own, writers] = await Promise.all([
+      readSketches(did),
+      studioPages(async cursor => {
+        const result = await studioApi<{ writers: string[]; cursor?: string }>(`/writers?${studioQuery(space, cursor ? { cursor } : {})}`);
+        return { items: result.writers, cursor: result.cursor };
+      }),
+    ]);
+    const others = [...new Set(writers)].filter(writer => writer !== did);
+    for (let i = 0; i < others.length; i += 6) {
+      const batch = await Promise.all(others.slice(i, i + 6).map(readSketches));
+      for (const items of batch) own.push(...items);
     }
-    const cards = document.createDocumentFragment();
-    sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-    for (const sketch of sketches) {
-      cards.append(card(sketch.title, [sketch.ownerName, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl,
-        `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch,
-        sketch.manageable ? () => void openSketchSettings(sketch, () => location.reload()) : undefined,
-        sketch.owned, false, false, false, sketch.note, sketch.owned));
-    }
-    container.replaceChildren(cards);
-    status.textContent = sketches.length ? "" : "No shaders in this Space yet.";
+    sketches = own.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    render(studioBrowseList());
   } catch (error) {
+    container.replaceChildren();
     status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    container.removeAttribute("aria-busy");
   }
 }
 
 export async function initBrowse(): Promise<void> {
+  initBrowseSides();
   document.getElementById("library-sketches")!.addEventListener("click", event => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element).closest<HTMLAnchorElement>(".library-card-demo a");
@@ -1038,6 +1021,9 @@ export async function initBrowse(): Promise<void> {
     await initStudioBrowse(user);
     return;
   }
+  document.getElementById("browse-page")!.removeAttribute("data-loading");
+  document.getElementById("library-sketches")!.removeAttribute("aria-busy");
+  document.querySelector<HTMLButtonElement>("#browse-new")!.disabled = false;
   browseIsAdmin = user.role === "admin";
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
@@ -1075,7 +1061,6 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("browse-new-demo")!.addEventListener("click", () => {
     if (showDemoFeature) window.location.href = "/new-demo";
   });
-  initBrowseSides();
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-browse")!.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

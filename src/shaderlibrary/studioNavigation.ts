@@ -20,14 +20,43 @@ export function selectedStudio(did: string) {
   try { return localStorage.getItem(`shadertown-space:${did}`) ?? ""; } catch { return ""; }
 }
 
-export function chooseStudio(did: string, studio: Studio) {
-  try { localStorage.setItem(`shadertown-space:${did}`, studio.uri); } catch {}
-  const button = document.querySelector<HTMLAnchorElement>("#header-space");
-  if (button) {
-    button.textContent = studio.title;
-    button.title = studio.title;
-    button.hidden = false;
+export function selectedStudioTitle(did: string, uri = selectedStudio(did)) {
+  if (!uri) return "";
+  try { return localStorage.getItem(`shadertown-space-title:${did}:${uri}`) ?? ""; } catch { return ""; }
+}
+
+export function showStudioTitle(name: string) {
+  const title = document.getElementById("header-title");
+  if (title) {
+    title.textContent = name;
+    title.title = name;
   }
+  const button = document.getElementById("header-space");
+  if (button) button.hidden = false;
+}
+
+export function chooseStudio(did: string, studio: Studio) {
+  try {
+    localStorage.setItem(`shadertown-space:${did}`, studio.uri);
+    localStorage.setItem(`shadertown-space-title:${did}:${studio.uri}`, studio.title);
+  } catch {}
+  showStudioTitle(studio.title);
+}
+
+function viewKey(did: string, space: string) {
+  return `shadertown-space-recent:${did}:${space}`;
+}
+
+export function recentStudioSketches(did: string, space: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(viewKey(did, space)) ?? "[]");
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+}
+
+export function rememberStudioSketch(did: string, space: string, id: string) {
+  const recent = recentStudioSketches(did, space);
+  try { localStorage.setItem(viewKey(did, space), JSON.stringify([id, ...recent.filter(item => item !== id)].slice(0, 30))); } catch {}
 }
 
 export function resolveStudio(spaces: Studio[], did: string, requested?: string | null) {

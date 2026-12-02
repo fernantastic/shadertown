@@ -36,9 +36,11 @@ Open the URL printed by Vite, not the latest one by Wrangler. Usually [http://12
 Open `/spaces` and sign in with any AT Protocol account on a Spaces-enabled PDS. The sign-in screen also offers account creation through Bluesky's OAuth provider. Existing AT Protocol accounts can use their own provider by entering their handle. Shadertown needs `ATPROTO_STORAGE_KEY` and database migration `0043_spaces_sessions.sql` for the encrypted browser sessions. Content, invitations, and saved Space links are stored on account PDSes. [AT Protocol Spaces guide](https://atproto.com/guides/spaces)
 
 1. In **Spaces**, choose **Create new space**. Your DID owns the Space, and membership is private until you invite someone. Use **Open another space** to switch Spaces or open an invitation link.
-2. In **Space Users**, choose **Invite user** and enter an Atmosphere handle. Use **Copy invite link** on the invited user’s row and share it with them. The owner can remove an invitation from the same row.
-3. **Browse** shows shaders from your active Space. The Space name in the header opens its management page. Use **New Shader** on either page to open the existing editor. Invited authors create and edit their own shaders in their own repositories, even when they use different PDSes.
+2. In **Space Users**, choose **Invite user** and enter an Atmosphere handle. Choose **Editor** for read and write access or **Viewer** for read access. Use **Copy invite link** on the user’s row and share it with them. The Space owner can change a role or remove access from the same row.
+3. **Browse** shows shaders from your active Space. The **Space** button in the header opens its management page. Use **New Shader** in Browse to open the editor. Invited authors create and edit their own shaders in their own repositories, even when they use different PDSes.
 4. If you have shaders linked to this DID in the old library, use **Copy my legacy shaders**. Shadertown copies them and their revision history into your private import Space. You can retry interrupted copies. Old public links still use the legacy library.
+
+To assign the Shadertown administrator, set `ATPROTO_STUDIO_ADMIN_DID` in the Pages project to the account’s verified DID. Space membership changes require signing in as the Space owner because the host PDS controls those permissions.
 
 ### Legacy deployment and archive
 

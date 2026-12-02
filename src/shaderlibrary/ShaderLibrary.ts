@@ -61,7 +61,8 @@ class ShaderLibrary extends HTMLElement {
     if (kiosk && /^\/demo\/[^/]+\/?$/.test(window.location.pathname)) {
       addDemoKioskPanel(this, editHtml);
     }
-    this.hidden = browsing;
+    if (spaces) this.querySelector<HTMLElement>("#header-new")!.hidden = true;
+    if (browsing || spaces) document.body.classList.add("space-navigation");
     const helpSections: Record<string, string> = {
       recent: renderHelpMarkdown(recentMarkdown),
       doc: renderHelpMarkdown(docMarkdown),

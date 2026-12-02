@@ -5,9 +5,9 @@ import { SpaceRequestError } from "./atprotoSpaces";
 import { createStudioSketch, handleStudioSketch, importLegacySketch, legacySketches, listStudioSketches } from "./studioSketches";
 import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, joinStudio, listStudios, studioDetails, studioWriters, StudioError } from "./studioSpaces";
 
-export function studioUser(identity: { did: string; handle: string }) {
+export function studioUser(identity: { did: string; handle: string }, env: AtprotoAuthEnv) {
   return {
-    username: identity.handle, displayName: identity.handle, role: "student",
+    username: identity.handle, displayName: identity.handle, role: identity.did === (env.ATPROTO_STUDIO_ADMIN_DID ?? env.ATPROTO_ADMIN_DID) ? "admin" : "student",
     sectionId: null, sectionName: null, className: "", studio: true, did: identity.did,
   };
 }
@@ -23,7 +23,7 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv, parts: 
     if (method !== "GET" && request.headers.get("Origin") !== url.origin) return json({ error: "Forbidden" }, 403);
     if (!sketchId && parts.join("/") === "session" && method === "GET") {
       const identity = await studioIdentity(request, env);
-      return identity ? json({ user: studioUser(identity) }) : json({ error: "Sign in with AT Protocol" }, 401);
+      return identity ? json({ user: studioUser(identity, env) }) : json({ error: "Sign in with AT Protocol" }, 401);
     }
     const actor = await restoreStudioSession(request, env);
     if (!actor) return json({ error: "Sign in with AT Protocol" }, 401);

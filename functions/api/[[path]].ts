@@ -1707,7 +1707,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (hasStudioCookie(request)) {
       if (request.method === "GET" && parts.join("/") === "auth/me") {
         const studio = await studioIdentity(request, env);
-        if (studio) return json({ user: studioUser(studio) }, 200, { "Cache-Control": "private, no-store" });
+        if (studio) return json({ user: studioUser(studio, env) }, 200, { "Cache-Control": "private, no-store" });
       }
       if (request.method === "POST" && parts.join("/") === "auth/logout") {
         if (request.headers.get("Origin") !== url.origin) return error("Forbidden", 403);

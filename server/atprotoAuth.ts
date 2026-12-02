@@ -20,6 +20,7 @@ export interface AtprotoAuthEnv {
   ATPROTO_ORIGIN?: string;
   ATPROTO_PRIVATE_JWK?: string;
   ATPROTO_ADMIN_DID?: string;
+  ATPROTO_STUDIO_ADMIN_DID?: string;
   ATPROTO_MEMBERSHIP_DID?: string;
   ATPROTO_MEMBERSHIP_REQUIRED?: string;
   ATPROTO_STORAGE_KEY?: string;
@@ -443,7 +444,7 @@ export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv
   };
   const client = makeClient(config, db, store, "", undefined, requestLock);
   const session = await client.restore(did);
-  return { ...identity, session, fetch: oauthFetch, resolveHandle: (handle: string) => client.identityResolver.resolve(handle) };
+  return { ...identity, session, fetch: oauthFetch, resolveIdentity: (identifier: string, signal?: AbortSignal) => client.identityResolver.resolve(identifier, { signal }) };
 }
 
 export async function clearStudioSession(request: Request, env: AtprotoAuthEnv) {

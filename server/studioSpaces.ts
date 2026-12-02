@@ -126,33 +126,34 @@ export async function joinStudio(actor: StudioActor, ref: SpaceRef) {
 export async function listStudios(actor: StudioActor) {
   const { session, did } = actor;
   const found = new Map<string, { uri: string; title: string; owned: boolean }>();
-  try {
-    const stored = await pageThrough(async cursor => {
+  const [stored, repos] = await Promise.all([
+    pageThrough(async cursor => {
       const result = await spaceRequest<{ records: { value?: { $type?: string; uri?: string; title?: string } }[]; cursor?: string }>(
         session, "com.atproto.space.listRecords",
         { params: { space: accountSpace(did), repo: did, collection: studioLink, limit: "50", ...(cursor ? { cursor } : {}) } },
       );
       return { items: result.records, cursor: result.cursor };
-    });
-    for (const { value } of stored) {
-      if (value?.$type !== studioLink || !value.uri) continue;
-      try {
-        const ref = studioRef(value.uri);
-        const uri = ref.toString();
-        found.set(uri, { uri, title: trimmed(value.title, 120, "Untitled Space"), owned: ref.spaceDid === did });
-      } catch {
-        // Ignore invalid records written by another client.
-      }
+    }).catch(error => {
+      if (isMissingRecord(error) || error instanceof SpaceRequestError && error.code === "SpaceNotFound") return [];
+      throw error;
+    }),
+    pageThrough(async cursor => {
+      const result = await spaceRequest<{ spaces: { space: string }[]; cursor?: string }>(session, "com.atproto.space.listSpaces", {
+        params: { spaceType: studioType, limit: "50", ...(cursor ? { cursor } : {}) },
+      });
+      return { items: result.spaces, cursor: result.cursor };
+    }),
+  ]);
+  for (const { value } of stored) {
+    if (value?.$type !== studioLink || !value.uri) continue;
+    try {
+      const ref = studioRef(value.uri);
+      const uri = ref.toString();
+      found.set(uri, { uri, title: trimmed(value.title, 120, "Untitled Space"), owned: ref.spaceDid === did });
+    } catch {
+      // Ignore invalid records written by another client.
     }
-  } catch (error) {
-    if (!(isMissingRecord(error) || error instanceof SpaceRequestError && error.code === "SpaceNotFound")) throw error;
   }
-  const repos = await pageThrough(async cursor => {
-    const result = await spaceRequest<{ spaces: { space: string }[]; cursor?: string }>(session, "com.atproto.space.listSpaces", {
-      params: { spaceType: studioType, limit: "50", ...(cursor ? { cursor } : {}) },
-    });
-    return { items: result.spaces, cursor: result.cursor };
-  });
   for (const { space } of repos) {
     const ref = asStudioRef(space);
     const uri = ref.toString();
@@ -161,30 +162,60 @@ export async function listStudios(actor: StudioActor) {
   return [...found.values()];
 }
 
+type StudioMember = { did: string; read: boolean; write: boolean };
+
+function memberPage(actor: StudioActor, space: string, limit: string, cursor?: string | null) {
+  return spaceRequest<{ members: StudioMember[]; cursor?: string }>(actor.session, "com.atproto.memberspace.listMembers", {
+    params: { space, limit, ...(cursor ? { cursor } : {}) },
+  });
+}
+
+function invitedDid(value: unknown, owner: string) {
+  const did = trimmed(value, 2048);
+  if (!/^did:(plc|web):[a-zA-Z0-9._:%-]+$/.test(did) || did === owner) throw new StudioError("Select an invited account");
+  return did;
+}
+
 export async function handleStudioMembers(actor: StudioActor, ref: SpaceRef, method: string, input: Record<string, unknown>, cursor: string | null) {
   if (ref.spaceDid !== actor.did) throw new StudioError("Only the Space owner can manage invitations", 403);
-  await studioDetails(actor, ref);
   const space = ref.toString();
   if (method === "GET") {
-    return spaceRequest(actor.session, "com.atproto.memberspace.listMembers", {
-      params: { space, limit: "100", ...(cursor ? { cursor } : {}) },
-    });
+    const page = await memberPage(actor, space, "12", cursor);
+    const signal = AbortSignal.timeout(2500);
+    const members = await Promise.all(page.members.map(async member => {
+      const identity = await actor.resolveIdentity(member.did, signal).catch(() => null);
+      return { ...member, handle: identity?.handle === "handle.invalid" ? null : identity?.handle ?? null };
+    }));
+    return { members, cursor: page.cursor };
   }
-  if (method === "PUT") {
-    const handle = trimmed(input.handle, 253).replace(/^@/, "").toLowerCase();
-    if (!handle || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z][a-z0-9-]*$/.test(handle)) {
-      throw new StudioError("Enter the account’s AT Protocol handle");
+  if (method === "PUT" || method === "PATCH") {
+    const role = input.role ?? (method === "PUT" ? "editor" : undefined);
+    if (role !== "editor" && role !== "viewer") throw new StudioError("Choose Editor or Viewer");
+    let handle: string | undefined;
+    let did: string;
+    if (method === "PUT") {
+      handle = trimmed(input.handle, 253).replace(/^@/, "").toLowerCase();
+      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z][a-z0-9-]*$/.test(handle)) {
+        throw new StudioError("Enter the account’s AT Protocol handle");
+      }
+      did = (await actor.resolveIdentity(handle)).did;
+      if (did === actor.did) throw new StudioError("You already own this Space");
+    } else {
+      did = invitedDid(input.did, actor.did);
+      const members = await pageThrough(async next => {
+        const page = await memberPage(actor, space, "100", next);
+        return { items: page.members, cursor: page.cursor };
+      });
+      if (!members.some(member => member.did === did)) throw new StudioError("This user no longer has access", 404);
     }
-    const identity = await actor.resolveHandle(handle);
-    if (identity.did === actor.did) throw new StudioError("You already own this Space");
+    const member = { did, read: true, write: role === "editor" };
     await spaceRequest(actor.session, "com.atproto.memberspace.putMembers", {
-      json: { space, members: [{ did: identity.did, read: true, write: true }] },
+      json: { space, members: [member] },
     });
-    return { handle, did: identity.did };
+    return { ...member, handle };
   }
   if (method === "DELETE") {
-    const did = trimmed(input.did, 2048);
-    if (!/^did:(plc|web):[a-zA-Z0-9._:%-]+$/.test(did) || did === actor.did) throw new StudioError("Select an invited account");
+    const did = invitedDid(input.did, actor.did);
     await spaceRequest(actor.session, "com.atproto.memberspace.removeMembers", { json: { space, dids: [did] } });
     return { ok: true };
   }

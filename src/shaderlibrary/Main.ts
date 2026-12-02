@@ -1,4 +1,4 @@
-import { chooseStudio, selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
+import { chooseStudio, rememberStudioSketch, selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
 import { studioSketchPrefix } from "../studioIds";
 import { showcaseDemoCompletionMessage, showcaseDemoProgressMessage, showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
@@ -1014,6 +1014,14 @@ async function openOnlineSketch(
   showEditorPage();
   await launch(onlineDefinition(sketch, revisionId, roomClient), shouldPushState, true, generation);
   if (generation !== navigationGeneration) return;
+  const space = studioFromSketch(sketch.id);
+  if (space && onlineUser.did) {
+    const did = onlineUser.did;
+    rememberStudioSketch(did, space, sketch.id);
+    void studioApi<Studio>(`/info?${studioQuery(space)}`).then(studio => {
+      if (generation === navigationGeneration) chooseStudio(did, studio);
+    }).catch(() => {});
+  }
   const url = urlForSketch(sketch.id, revisionId);
   if (publicSlug) url.searchParams.set("public", publicSlug);
   else url.searchParams.delete("public");
@@ -1050,16 +1058,16 @@ function updateAccountUi(): void {
     document.body.classList.add("studio-editor");
     document.getElementById("header-space")!.hidden = false;
     const did = onlineUser.did;
-    const uri = studioFromSketch(sketchIdFromLocation() ?? "") || selectedStudio(did);
+    const uri = studioFromSketch(sketchIdFromLocation() ?? "") ? "" : selectedStudio(did);
     if (uri) void studioApi<Studio>(`/info?${studioQuery(uri)}`).then(studio => chooseStudio(did, studio)).catch(() => {});
   }
   const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
-  if (all) all.hidden = onlineUser.role !== "admin";
+  if (all) all.hidden = onlineUser.studio === true || onlineUser.role !== "admin";
   const admin = document.getElementById("header-admin");
-  if (admin) admin.hidden = onlineUser.role !== "admin";
+  if (admin) admin.hidden = onlineUser.studio === true || onlineUser.role !== "admin";
   const textureLibrary = document.getElementById("header-library");
-  if (textureLibrary) textureLibrary.hidden = onlineUser.role !== "admin";
+  if (textureLibrary) textureLibrary.hidden = onlineUser.studio === true || onlineUser.role !== "admin";
 }
 
 function libraryCard(

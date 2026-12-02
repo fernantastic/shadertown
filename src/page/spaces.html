@@ -1,48 +1,65 @@
-<main id="spaces-page">
-  <header class="spaces-heading">
-    <h1 id="spaces-name">Your Spaces</h1>
-    <a class="squarebutton" href="/login?mode=spaces" id="spaces-signin" hidden>Log in</a>
-    <button type="button" class="squarebutton" id="spaces-signout" hidden>Sign out</button>
-  </header>
-  <p id="spaces-status" role="status">Loading Spaces…</p>
-  <div id="spaces-account" hidden>
-    <div class="browse-create-actions">
-      <button id="spaces-new" type="button" hidden>New Shader</button>
-      <button id="spaces-create-open" type="button">Create new space</button>
-      <button id="spaces-switch-open" type="button">Open another space</button>
-      <button id="spaces-import" type="button" hidden>Copy my legacy shaders</button>
-    </div>
-    <section class="spaces-users" id="spaces-current" hidden aria-labelledby="spaces-members-heading">
-      <header class="spaces-heading">
-        <h2 id="spaces-members-heading">Space Users</h2>
-        <button id="spaces-invite-open" class="squarebutton" type="button" hidden>Invite user</button>
-      </header>
-      <ul id="spaces-members" aria-label="Space Users"></ul>
+<div id="browse-shell">
+  <div id="browse-side-left" aria-hidden="true"><canvas></canvas></div>
+  <main id="browse-page">
+    <section id="library-panel">
+      <div id="spaces-page">
+        <header class="spaces-heading">
+          <h1 id="spaces-name">Your Spaces</h1>
+          <a class="squarebutton" href="/login?mode=spaces" id="spaces-signin" hidden>Log in</a>
+          <button type="button" class="squarebutton" id="spaces-signout" hidden>Sign out</button>
+        </header>
+        <p id="spaces-status" role="status">Loading Spaces…</p>
+        <div id="spaces-account">
+          <div class="browse-create-actions">
+            <button id="spaces-create-open" type="button" disabled>Create new space</button>
+            <button id="spaces-switch-open" type="button" disabled>Open another space</button>
+            <button id="spaces-import" type="button" hidden>Copy my legacy shaders</button>
+          </div>
+          <div class="separator"></div>
+          <section class="showcase-editor-section spaces-users" id="spaces-current" aria-labelledby="spaces-members-heading">
+            <div class="revision-header">
+              <h3 id="spaces-members-heading">Space Users</h3>
+              <button id="spaces-invite-open" class="squarebutton" type="button" disabled>Invite user</button>
+            </div>
+            <div class="export-table-scroll" tabindex="0" aria-label="Space Users">
+              <table class="export-table" aria-labelledby="spaces-members-heading">
+                <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col" aria-label="Actions"></th></tr></thead>
+                <tbody id="spaces-members" aria-busy="true">
+                  <tr aria-hidden="true"><td><span class="space-loading-line"></span></td><td><span class="space-loading-line"></span></td><td></td></tr>
+                  <tr aria-hidden="true"><td><span class="space-loading-line"></span></td><td><span class="space-loading-line"></span></td><td></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+        <dialog class="popup spaces-popup" id="spaces-switch-popup" aria-labelledby="spaces-switch-title">
+          <header class="popup-header"><h2 id="spaces-switch-title">Open another space</h2><button type="button" data-close>Close</button></header>
+          <ul id="spaces-choices" aria-label="Available Spaces"></ul>
+          <form id="spaces-join">
+            <label>Invitation link<input name="link" maxlength="4096" required></label>
+            <div class="popup-actions"><button type="submit">Open invitation</button></div>
+          </form>
+          <p role="status"></p>
+        </dialog>
+        <dialog class="popup spaces-popup" id="spaces-create-popup" aria-labelledby="spaces-create-title">
+          <header class="popup-header"><h2 id="spaces-create-title">Create new space</h2><button type="button" data-close>Close</button></header>
+          <form id="spaces-create">
+            <label>Space name<input name="title" maxlength="120" required autofocus></label>
+            <div class="popup-actions"><button type="submit">Create space</button></div>
+          </form>
+          <p role="status"></p>
+        </dialog>
+        <dialog class="popup spaces-popup" id="spaces-invite-popup" aria-labelledby="spaces-invite-title">
+          <header class="popup-header"><h2 id="spaces-invite-title">Invite user</h2><button type="button" data-close>Close</button></header>
+          <form id="spaces-invite">
+            <label>Atmosphere handle<input name="handle" placeholder="name.bsky.social" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" required autofocus></label>
+            <label>Role<select name="role"><option value="editor">Editor</option><option value="viewer">Viewer</option></select></label>
+            <div class="popup-actions"><button type="submit">Invite user</button></div>
+          </form>
+          <p role="status"></p>
+        </dialog>
+      </div>
     </section>
-  </div>
-  <dialog class="popup spaces-popup" id="spaces-switch-popup" aria-labelledby="spaces-switch-title">
-    <header class="popup-header"><h2 id="spaces-switch-title">Open another space</h2><button type="button" data-close>Close</button></header>
-    <ul id="spaces-choices" aria-label="Available Spaces"></ul>
-    <form id="spaces-join">
-      <label>Invitation link<input name="link" maxlength="4096" required></label>
-      <div class="popup-actions"><button type="submit">Open invitation</button></div>
-    </form>
-    <p role="status"></p>
-  </dialog>
-  <dialog class="popup spaces-popup" id="spaces-create-popup" aria-labelledby="spaces-create-title">
-    <header class="popup-header"><h2 id="spaces-create-title">Create new space</h2><button type="button" data-close>Close</button></header>
-    <form id="spaces-create">
-      <label>Space name<input name="title" maxlength="120" required autofocus></label>
-      <div class="popup-actions"><button type="submit">Create space</button></div>
-    </form>
-    <p role="status"></p>
-  </dialog>
-  <dialog class="popup spaces-popup" id="spaces-invite-popup" aria-labelledby="spaces-invite-title">
-    <header class="popup-header"><h2 id="spaces-invite-title">Invite user</h2><button type="button" data-close>Close</button></header>
-    <form id="spaces-invite">
-      <label>Atmosphere handle<input name="handle" placeholder="name.bsky.social" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" required autofocus></label>
-      <div class="popup-actions"><button type="submit">Invite user</button></div>
-    </form>
-    <p role="status"></p>
-  </dialog>
-</main>
+  </main>
+  <div id="browse-side-right" aria-hidden="true"><canvas></canvas></div>
+</div>
