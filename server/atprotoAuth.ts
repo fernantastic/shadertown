@@ -21,11 +21,20 @@ export interface AtprotoAuthEnv {
   ATPROTO_ADMIN_DID?: string;
   ATPROTO_APPROVED_DIDS?: string;
   ATPROTO_MEMBERSHIP_DID?: string;
+  ATPROTO_MEMBERSHIP_REQUIRED?: string;
   ATPROTO_STORAGE_KEY?: string;
 }
 
+export function approvedAtprotoDids(env: AtprotoAuthEnv): string[] {
+  return (env.ATPROTO_APPROVED_DIDS ?? "").split(/[,\s]+/).filter(Boolean);
+}
+
 export function isApprovedAtprotoDid(env: AtprotoAuthEnv, did: string): boolean {
-  return did === env.ATPROTO_ADMIN_DID || (env.ATPROTO_APPROVED_DIDS ?? "").split(/[,\s]+/).includes(did);
+  return did === env.ATPROTO_ADMIN_DID || approvedAtprotoDids(env).includes(did);
+}
+
+export function requiredMembershipSpace(env: AtprotoAuthEnv) {
+  return env.ATPROTO_MEMBERSHIP_REQUIRED === "false" ? null : membershipSpace(env.ATPROTO_MEMBERSHIP_DID);
 }
 
 type StoredState = Omit<InternalStateData, "dpopKey"> & { dpopJwk: Jwk };
@@ -36,7 +45,8 @@ type WorkspaceGrant = { session: OAuthSession; origin: string; sealed: string };
 type Login = LoginIdentity & { membership: string | null; workspace: WorkspaceGrant | null };
 
 function loginScopes(env: AtprotoAuthEnv, workspace: boolean) {
-  const scopes = [identityScope, membershipScope(env.ATPROTO_MEMBERSHIP_DID)];
+  const authority = workspace ? env.ATPROTO_MEMBERSHIP_DID : requiredMembershipSpace(env)?.spaceDid;
+  const scopes = [identityScope, membershipScope(authority)];
   if (workspace) {
     scopes.push(workspaceScope(), workspaceBlobScope);
     if (env.ATPROTO_MEMBERSHIP_DID && env.ATPROTO_MEMBERSHIP_DID === env.ATPROTO_ADMIN_DID) {
@@ -232,7 +242,7 @@ export async function finishAtprotoLogin(request: Request, env: AtprotoAuthEnv, 
     const { session, state: appState } = await client.callback(params);
     const login = JSON.parse(appState ?? "null") as LoginState | null;
     if (!login || (login.identity !== null && session.did !== login.identity.did)) throw new Error("Atproto identity mismatch");
-    const membership = membershipSpace(env.ATPROTO_MEMBERSHIP_DID);
+    const membership = login.workspace ? membershipSpace(env.ATPROTO_MEMBERSHIP_DID) : requiredMembershipSpace(env);
     let workspace: WorkspaceGrant | null = null;
     if (login.workspace && workspaceEnabled(env) && session.did === env.ATPROTO_ADMIN_DID) {
       const grant = await store.get(session.did);

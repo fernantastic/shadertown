@@ -1,6 +1,5 @@
 import site from "../../site.config.json" with { type: "json" };
-import { atprotoOAuthMetadata, finishAtprotoLogin, isApprovedAtprotoDid, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
-import { membershipSpace } from "../../server/atprotoSpaces";
+import { atprotoOAuthMetadata, finishAtprotoLogin, isApprovedAtprotoDid, requiredMembershipSpace, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
 import { connectWorkspace, exportWorkspacePage, syncWorkspace, workspaceStatus } from "../../server/workspaceSync";
 import { manageWorkspaceMembers } from "../../server/workspaceMembership";
 import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
@@ -23,6 +22,7 @@ export interface Env extends AtprotoAuthEnv {
   STREAM_ACCOUNT_ID?: string;
   STREAM_CUSTOMER_HOST?: string;
   SHOWCASE_RUNNER_TOKEN?: string;
+  ATPROTO_WORKSPACE_SYNC_TOKEN?: string;
 }
 
 export interface AppUser {
@@ -773,8 +773,8 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
      WHERE x.token_hash = ? AND x.expires_at > ? AND u.atproto_did IS NOT NULL`,
   ).bind(env.ATPROTO_ADMIN_DID ?? null, await sha256(token), new Date().toISOString()).first<Record<string, string | null>>();
   if (!row?.atproto_did) return null;
-  const membership = membershipSpace(env.ATPROTO_MEMBERSHIP_DID)?.toString() ?? null;
-  if (row.membership_space !== membership || (!membership && !isApprovedAtprotoDid(env, row.atproto_did))) return null;
+  const membership = requiredMembershipSpace(env);
+  if (membership ? row.membership_space !== membership.toString() : !isApprovedAtprotoDid(env, row.atproto_did)) return null;
   return {
     id: String(row.id),
     username: String(row.username),
@@ -962,7 +962,7 @@ async function handleAtprotoStart(request: Request, env: Env): Promise<Response>
 
 async function handleAtprotoCallback(request: Request, env: Env, waitUntil: (promise: Promise<unknown>) => void): Promise<Response> {
   return finishAtprotoLogin(request, env, async ({ did, handle, membership, workspace }) => {
-    if (workspace) await connectWorkspace(env.DB, workspace);
+    if (workspace) await connectWorkspace(env, workspace);
     const now = new Date();
     const maxAge = membership ? 3600 : 14 * 86400;
     const expires = new Date(now.getTime() + maxAge * 1000);
@@ -1688,6 +1688,16 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   }
   const parts = url.pathname.split("/").filter(Boolean).slice(1);
   try {
+    if (request.method === "POST" && parts.join("/") === "internal/workspace-sync") {
+      const token = env.ATPROTO_WORKSPACE_SYNC_TOKEN;
+      const authorization = request.headers.get("Authorization");
+      if (!token || url.origin !== env.ATPROTO_ORIGIN || !authorization
+        || await sha256(authorization) !== await sha256(`Bearer ${token}`)) {
+        return error("Forbidden", 403, { "Cache-Control": "no-store" });
+      }
+      context.waitUntil(syncWorkspace(env, url.origin));
+      return new Response(null, { status: 202, headers: { "Cache-Control": "no-store" } });
+    }
     if (request.method === "GET" && parts.join("/") === "library") return listLibrary(env);
     if (request.method === "POST" && parts.join("/") === "auth/atproto/start") return await handleAtprotoStart(request, env);
     if (request.method === "GET" && parts.join("/") === "auth/atproto/callback") return await handleAtprotoCallback(request, env, promise => context.waitUntil(promise));
