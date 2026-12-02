@@ -63,6 +63,7 @@ export async function initLogin(): Promise<void> {
       error.textContent = cause instanceof Error ? cause.message : String(cause);
     }
   });
+  form.inert = false;
   const existing = await Online.me().catch(() => null);
   if (existing && Boolean(existing.studio) === studio && !signingIn) window.location.replace(safeDestination);
 }
