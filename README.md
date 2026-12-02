@@ -35,7 +35,7 @@ Open the URL printed by Vite, not the latest one by Wrangler. Usually [http://12
 
 In Cloudflare, open **Workers & Pages → your Pages project → Settings → Variables and Secrets**. Add the following values for **Production** and separately for **Preview** if you use the testing deployment. Use the same settings location as `ATPROTO_PRIVATE_JWK`. Changes take effect on the next deployment. [Cloudflare Pages environment variables](https://developers.cloudflare.com/pages/configuration/build-configuration/#environment-variables)
 
-- `ATPROTO_APPROVED_DIDS` contains approved account DIDs separated by commas or whitespace. Copy each account's DID, which starts with `did:plc:` or `did:web:`.
+- `ATPROTO_APPROVED_DIDS` contains approved account DIDs separated by commas or whitespace. Copy each account's DID, which starts with `did:plc:` or `did:web:`. Save this setting as a Pages secret so it persists across deployments that use the generated Wrangler configuration.
 - `ATPROTO_ADMIN_DID` contains the single DID that receives the admin role at sign-in. This identity is automatically approved.
 
 For local Pages development, set the same keys in `.dev.vars` beside `wrangler.jsonc`. If both values are empty, sign-in is closed to everyone. Removing a DID blocks subsequent authenticated requests from that identity unless it is still configured as the admin.
