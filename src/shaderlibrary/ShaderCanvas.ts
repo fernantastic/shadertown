@@ -33,6 +33,12 @@ const coreIncludes = import.meta.glob("./includes/*.frag", {
   import: "default",
 }) as Record<string, string>;
 
+const localIncludes = import.meta.env.DEV ? import.meta.glob<string>("../../.local/includes/*.frag", {
+  query: "?raw",
+  eager: true,
+  import: "default",
+}) : {};
+
 export const includeFiles: Record<string, string> = {};
 
 /**
@@ -69,9 +75,13 @@ export const sketchIncludeFiles: Record<
 > = {};
 
 // Core engine includes (shared across every project) with ./includes/ prefix.
-loadIncludesFromGlob(coreIncludes);
+const bundledIncludes = { ...coreIncludes, ...localIncludes };
+loadIncludesFromGlob(bundledIncludes);
 for (const [path, content] of Object.entries(coreIncludes)) {
-  coreIncludeSources[`${CORE_INCLUDE_PREFIX}${path.split("/").pop()}`] = content;
+  coreIncludeSources[`${CORE_INCLUDE_PREFIX}${path.slice("./includes/".length)}`] = content;
+}
+for (const [path, content] of Object.entries(localIncludes)) {
+  coreIncludeSources[path.slice("../../".length)] = content;
 }
 
 /**

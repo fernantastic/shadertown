@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 import { setupMasterVolume } from "./masterVolume";
 import { createValueControl, updateValueControls } from "./valueControl";
 import { createToggleControl } from "./toggleControl";
@@ -884,7 +885,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
   timelineFooter.className = "html demo-footer";
   timelineFooter.append(timeline.footer);
   content.after(timelineFooter);
-  let viewStorageKey = `restofus:demo-view:${user?.username ?? "public"}:${demo.id}`;
+  let viewStorageKey = `${site.slug}:demo-view:${user?.username ?? "public"}:${demo.id}`;
   let viewReady = false;
   let restoredTimeline: ReturnType<typeof timeline.viewState> | null = null;
   let viewSaveTimer = 0;
@@ -1198,7 +1199,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     const advanced = selector.element.querySelector("details")!;
     advanced.hidden = adding;
     const fades = sketchAudio ? null : createClipFadeControls({
-      storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:audio:${adding ? uniformName : selectedAudio}`,
+      storageKey: `${site.slug}:clip-fade:${user?.username ?? "local"}:${demo.id}:audio:${adding ? uniformName : selectedAudio}`,
       label: "Audio",
       defaults: { fadeInDuration: DEMO_AUDIO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_AUDIO_DEFAULT_FADE_OUT },
       read: () => demoAudioFades(read()),
@@ -1604,7 +1605,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       const settingsHeading = document.createElement("h3");
       settingsHeading.textContent = "Settings";
       const fadeBoxes = createClipFadeControls({
-        storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:${item.id}`,
+        storageKey: `${site.slug}:clip-fade:${user?.username ?? "local"}:${demo.id}:${item.id}`,
         label: "Sketch",
         defaults: { fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE },
         read: () => item,
@@ -1753,7 +1754,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       end: () => { pointerHistoryGroup = null; },
     });
     const fades = createClipFadeControls({
-      storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:multiple:${items.map(item => item.id).join(":")}`,
+      storageKey: `${site.slug}:clip-fade:${user?.username ?? "local"}:${demo.id}:multiple:${items.map(item => item.id).join(":")}`,
       label: "Selected clips",
       defaults: { fadeInDuration: DEMO_SKETCH_DEFAULT_FADE, fadeOutDuration: DEMO_SKETCH_DEFAULT_FADE },
       read: () => items[0],
@@ -2513,7 +2514,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
         history.replaceState(history.state, "", url);
         rememberDemo();
         try { localStorage.removeItem(viewStorageKey); } catch {}
-        viewStorageKey = `restofus:demo-view:${user?.username ?? "public"}:${updated.id}`;
+        viewStorageKey = `${site.slug}:demo-view:${user?.username ?? "public"}:${updated.id}`;
         renderMoreMenu();
       }
       demo.editVersion = updated.editVersion ?? demo.editVersion;
@@ -2621,7 +2622,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       markDirty();
     }, canEditLocally, { hideFixedResolution: true });
     const fades = createClipFadeControls({
-      storageKey: `restofus:clip-fade:${user?.username ?? "local"}:${demo.id}:main`,
+      storageKey: `${site.slug}:clip-fade:${user?.username ?? "local"}:${demo.id}:main`,
       label: "Demo",
       defaults: { fadeInDuration: DEMO_DEFAULT_FADE_IN, fadeOutDuration: DEMO_DEFAULT_FADE_OUT },
       read: () => demo,

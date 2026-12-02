@@ -1,3 +1,4 @@
+import { site } from "./site-config.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
@@ -82,7 +83,7 @@ try {
   await other.keyboard.press("Enter");
   await other.locator("#code-sketch-view").getByRole("button", { name: "Remove", exact: true }).click();
   await other.locator("#demo-sidebar-save.dirty").waitFor();
-  const draftPrefix = `restofus_demo_draft:${credentials.username}:${demo.id}:`;
+  const draftPrefix = `${site.slug}_demo_draft:${credentials.username}:${demo.id}:`;
   const hasDraft = () => other.evaluate(prefix => Object.keys(localStorage).some(key => key.startsWith(prefix)), draftPrefix);
   assert.equal(await hasDraft(), true);
   const warning = other.getByRole("dialog", { name: "Unsaved demo changes" });

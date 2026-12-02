@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
+import { createLocalAtprotoSession, localOrigin, useLocalAtprotoSession } from "./fixtures/atproto-session.mjs";
 import { chromium } from "playwright";
 
-const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:8790";
-assert(["127.0.0.1", "localhost"].includes(new URL(baseUrl).hostname), "Use a local server and database");
+const baseUrl = localOrigin(process.env.BASE_URL ?? "http://127.0.0.1:8790");
 const sidebar = await readFile("public/docs/_sidebar.md", "utf8");
 const topics = [...sidebar.matchAll(/\[([^\]]+)\]\(([a-z0-9-]+)\)/g)].map(match => ({ title: match[1], slug: match[2] }));
 const browser = await chromium.launch({ headless: true });
@@ -159,13 +158,9 @@ try {
   await page.waitForURL("**/login?return=**");
   assert.equal(new URL(page.url()).searchParams.get("return"), "/docs#howto");
   console.log("Help, Docs and sign-in return links passed");
-  const setup = spawnSync(process.execPath, ["scripts/create-test-user.mjs"], { encoding: "utf8" });
-  assert.equal(setup.status, 0, setup.stderr);
-  const credentials = JSON.parse(setup.stdout.trim().split(/\r?\n/).at(-1));
-  await page.locator("#account-username").fill(credentials.username);
-  await page.locator("#account-password").fill(credentials.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.waitForURL(`${baseUrl}/docs#howto`);
+  assert(await page.locator("#account-handle").isVisible());
+  await useLocalAtprotoSession(context, baseUrl, createLocalAtprotoSession());
+  await page.goto(`${baseUrl}/docs#howto`);
   await ready();
   assert.equal(await page.locator("#header-signin-name").innerText(), "E2E Test");
   assert(await page.locator("#header-admin").isVisible());

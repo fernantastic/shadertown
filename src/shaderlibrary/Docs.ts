@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 import { renderDocsMarkdown } from "./docsMarkdown";
 import commonFragmentSource from "./includes/common.frag?raw";
 import * as Online from "../online";
@@ -133,7 +134,7 @@ export async function initDocs(root: ParentNode): Promise<void> {
       article.setAttribute("aria-busy", "false");
       return;
     }
-    document.title = `${topic.title} \u00b7 Shaders for the Rest of Us`;
+    document.title = `${topic.title} \u00b7 ${site.title}`;
     const source = `/docs/${topic.slug}.md`;
     try {
       let markdown = cache.get(slug);

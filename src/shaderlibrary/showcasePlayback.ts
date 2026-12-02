@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 import type { editor as MonacoEditor } from "monaco-editor";
 import { loadPublicShowcase, loadPublicSketch } from "../online";
 import { sharePath, showcasePlaybackSlug } from "../publicLinks";
@@ -126,7 +127,7 @@ export async function initShowcase(): Promise<void> {
       if (fullscreen.disabled) begin.focus();
     });
 
-    const storageKey = `restofus-showcase-playback:${token}${demosOnly ? ":demosonly" : ""}`;
+    const storageKey = `${site.slug}-showcase-playback:${token}${demosOnly ? ":demosonly" : ""}`;
     const stored: Partial<StoredPlayback> = demosOnly ? {} : restorePlayback(storageKey);
     const itemDuration = settings.itemDuration * 1000;
     const momentDuration = settings.momentDuration * 1000;

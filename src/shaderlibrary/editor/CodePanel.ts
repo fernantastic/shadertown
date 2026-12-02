@@ -1,3 +1,4 @@
+import site from "../../../site.config.json" with { type: "json" };
 /**
  * The code panel: a Monaco editor docked on the left, mirroring the tweaks
  * panel on the right.
@@ -1382,8 +1383,8 @@ export async function setupCodePanel(
     for (const file of allFiles) writeDraft(file.path, null);
     const id = host.activeExperimentId();
     if (id) {
-      localStorage.removeItem(`restofus_draft_${id}`);
-      localStorage.removeItem(`restofus_emergency_${id}`);
+      localStorage.removeItem(`${site.slug}_draft_${id}`);
+      localStorage.removeItem(`${site.slug}_emergency_${id}`);
     }
     quietEdit = true;
     try {
@@ -2283,7 +2284,7 @@ export async function setupCodePanel(
     durationInput.oninput = () => { if (durationInput.value !== "" && Number.isFinite(durationInput.valueAsNumber)) playbackChanged({ duration: durationInput.valueAsNumber }); };
     durationInput.onblur = () => { if (durationInput.value !== "" && Number.isFinite(durationInput.valueAsNumber)) durationInput.value = String(Number(durationInput.valueAsNumber.toFixed(3))); };
     fadeControls.replaceChildren(createClipFadeControls({
-      storageKey: `restofus:sketch-fade:${host.onlineMetadata()?.id ?? pendingParamsFor ?? "local"}`,
+      storageKey: `${site.slug}:sketch-fade:${host.onlineMetadata()?.id ?? pendingParamsFor ?? "local"}`,
       label: "Sketch",
       defaults: { fadeInDuration: 3, fadeOutDuration: 5 },
       read: () => {

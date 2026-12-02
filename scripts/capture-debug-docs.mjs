@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { spawnSync } from "node:child_process";
+import { createLocalAtprotoSession, localOrigin, useLocalAtprotoSession } from "./fixtures/atproto-session.mjs";
 import { chromium } from "playwright";
 
-const base = new URL(process.env.BASE_URL ?? "http://127.0.0.1:8790");
-assert(["127.0.0.1", "localhost"].includes(base.hostname), "Use a local server and database");
-const setup = spawnSync(process.execPath, ["scripts/create-test-user.mjs"], { encoding: "utf8" });
-assert.equal(setup.status, 0, setup.stderr);
-const credentials = JSON.parse(setup.stdout.trim().split(/\r?\n/).at(-1));
+const base = new URL(localOrigin(process.env.BASE_URL ?? "http://127.0.0.1:8790"));
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const page = await context.newPage();
@@ -51,11 +47,8 @@ const output = "public/docs/images/debugging";
 await mkdir(output, { recursive: true });
 await mkdir("playwright/debug-docs", { recursive: true });
 try {
-  await page.goto(`${base.origin}/login?return=%2Fbrowse`);
-  await page.locator("#account-username").fill(credentials.username);
-  await page.locator("#account-password").fill(credentials.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.waitForURL("**/browse");
+  await useLocalAtprotoSession(context, base.origin, createLocalAtprotoSession());
+  await page.goto(`${base.origin}/browse`);
   for (const [name, fixture] of Object.entries(cases)) {
     const id = await page.evaluate(async ({ shader, name }) => {
       const response = await fetch("/api/sketches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: `Debug docs: ${name}`, shader, tweaks: { main: "", baseline: { aspect: 1 }, variations: {} } }) });

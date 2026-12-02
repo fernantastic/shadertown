@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 export interface DemoWaveform {
   duration: number;
   levels: Float32Array[];
@@ -15,7 +16,7 @@ let database: Promise<IDBDatabase | null> | undefined;
 
 function waveformDatabase(): Promise<IDBDatabase | null> {
   return database ??= new Promise<IDBDatabase | null>(resolve => {
-    const request = indexedDB.open("restofus-demo-waveforms", 1);
+    const request = indexedDB.open(`${site.slug}-demo-waveforms`, 1);
     request.onupgradeneeded = () => {
       request.result.createObjectStore("peaks").createIndex("used", "used");
     };

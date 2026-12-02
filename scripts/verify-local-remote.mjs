@@ -1,6 +1,7 @@
+import { site } from "./site-config.mjs";
 import { chromium } from "playwright";
 
-const remoteUrl = process.env.REMOTE_URL ?? "https://testing.restofus-tool.pages.dev";
+const remoteUrl = process.env.REMOTE_URL ?? site.testingOrigin;
 const localUrl = process.env.BASE_URL ?? "http://127.0.0.1:3001";
 const storageState = process.env.STORAGE_STATE ?? "playwright/.auth/state.json";
 

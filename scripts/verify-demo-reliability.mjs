@@ -1,3 +1,4 @@
+import { site } from "./site-config.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
@@ -301,13 +302,13 @@ try {
       await scenario("storage failure does not prevent saving", async () => {
         const demo = await createDemo(alice, `Storage failure ${runId}`, { items: [clip()] });
         await open(alice, demo);
-        await alice.page.evaluate(() => {
+        await alice.page.evaluate((draftPrefix) => {
           const original = Storage.prototype.setItem;
           Storage.prototype.setItem = function (key, value) {
-            if (key.startsWith("restofus_demo_draft:")) throw new DOMException("Test storage quota", "QuotaExceededError");
+            if (key.startsWith(draftPrefix)) throw new DOMException("Test storage quota", "QuotaExceededError");
             return original.call(this, key, value);
           };
-        });
+        }, `${site.slug}_demo_draft:`);
         await alice.page.locator("#code-sketch-view").getByLabel("note", { exact: true }).fill("Still save to server");
         check(`${name}: storage quota failure is reported without crashing or losing the in-memory draft`, await alice.page.locator(".demo-status").textContent() === "Local recovery storage is unavailable. Save your demo before leaving this page." && await alice.page.locator("#demo-save").isEnabled());
         const saved = await save(alice);

@@ -1,5 +1,5 @@
 {
-  "name": "restofus_work",
+  "name": "shadertown",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -7,6 +7,8 @@
     "node": ">=20"
   },
   "scripts": {
+    "site:sync": "node scripts/sync-site-config.mjs",
+    "user:allow": "node scripts/allow-user.mjs",
     "dev": "vite",
     "dev:frontend": "vite",
     "dev:backend": "pnpm exec wrangler pages dev dist --port 8788",
@@ -45,7 +47,7 @@
     "test:collaboration-textures": "node scripts/verify-collaboration-textures.mjs",
     "test:create-user": "node scripts/create-test-user.mjs",
     "db:migrate:local": "node scripts/migrate-local.mjs",
-    "db:migrate:remote": "pnpm exec wrangler d1 migrations apply restofus-f26 --remote",
+    "db:migrate:remote": "node scripts/migrate-local.mjs --remote",
     "db:backup": "node scripts/backup-db.mjs",
     "deploy": "node scripts/deploy-pages.mjs online",
     "deploy:testing": "node scripts/deploy-pages.mjs testing",
@@ -66,6 +68,8 @@
     "wrangler": "^4.131.2"
   },
   "dependencies": {
+    "@atproto/jwk-jose": "0.2.4",
+    "@atproto/oauth-client": "0.9.8",
     "@mediabunny/aac-encoder": "1.52.3",
     "@noble/hashes": "2.2.0",
     "apng-js": "^1.1.5",

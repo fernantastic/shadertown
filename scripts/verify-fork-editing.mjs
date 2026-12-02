@@ -1,3 +1,4 @@
+import { site } from "./site-config.mjs";
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,webcrypto} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -8,7 +9,7 @@ const base=process.env.BASE_URL??'http://127.0.0.1:8791';assert(['127.0.0.1','lo
 const id=randomUUID(),userId=`fork-test-${id}`,sectionId=`fork-section-${id}`,username=`fork-test-${id}`,password=randomBytes(24).toString('base64url'),salt=randomBytes(16).toString('hex');
 const key=await webcrypto.subtle.importKey('raw',Buffer.from(password),'PBKDF2',false,['deriveBits']);const hash=Buffer.from(await webcrypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:Buffer.from(salt,'hex'),iterations:100000},key,256)).toString('hex');
 const wrangler=fileURLToPath(new URL('../node_modules/wrangler/bin/wrangler.js',import.meta.url));
-const sql=query=>execFileSync(process.execPath,[wrangler,'d1','execute','restofus-f26','--local','--command',query],{stdio:'pipe'});
+const sql=query=>execFileSync(process.execPath,[wrangler,'d1','execute',site.databaseName,'--local','--command',query],{stdio:'pipe'});
 sql(`INSERT INTO sections(id,name,created_at) VALUES('${sectionId}','Disposable fork regression ${id}','${new Date().toISOString()}'); INSERT INTO users(id,username,display_name,password_salt,password_hash,role,section_id,created_at) VALUES('${userId}','${username}','Disposable Fork Tester','${salt}','${hash}','student','${sectionId}','${new Date().toISOString()}');`);
 const browser=await chromium.launch();const owner=await browser.newContext({storageState:'playwright/.auth/audio-local-state.json'}),student=await browser.newContext({viewport:{width:1400,height:950}});const sketches=[],errors=[],writes=[];let sourceId,forkId;
 const original='void main() { fragColor = vec4(0.2, 0.3, 0.4, 1.0); }';

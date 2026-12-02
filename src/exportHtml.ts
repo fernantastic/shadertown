@@ -10,12 +10,13 @@ import gifDecoderSource from "virtual:export-gif-decoder";
 import audioReaderSource from "virtual:export-audio-reader";
 import playerSource from "virtual:export-player";
 import viewerVariables from "./page/css/variables.css?raw";
+import viewerFontLicense from "./shaderlibrary/fonts/Inter-OFL.txt?raw";
 import viewerLayout from "./page/css/layout.css?raw";
 import viewerComponents from "./page/css/components.css?raw";
 import { UniformParser } from "./shaderlibrary/UniformParser";
 import { DEFAULT_TEXTURE_KEY, getAsset, getPack, loadDepotTextures, resolvePrecise } from "./shaderlibrary/utils/textures";
 import type { TweaksFile } from "./shaderlibrary/tweaking/utils";
-const viewerFonts = import.meta.glob<string>("./shaderlibrary/fonts/NeueHaasDisplay{Roman,RomanItalic,Mediu,Bold}.woff2", {
+const viewerFonts = import.meta.glob<string>("./shaderlibrary/fonts/InterVariable*.woff2", {
   query: "?inline",
   import: "default",
   eager: true,
@@ -94,6 +95,7 @@ function writeViewerStyles(archive: ZipFiles): Set<string> {
   const variables = viewerVariables.replace(/\.\.\/\.\.\/shaderlibrary\/fonts\/([\w.]+\.woff2)/g, (path, file: string) =>
     viewerFonts[`./shaderlibrary/fonts/${file}`] ?? path);
   const exportLayers = [viewerLayout, viewerComponents].map(css => css.match(/^@layer export-viewer \{[\s\S]*?^\}/m)?.[0] ?? "");
+  archive["css/Inter-OFL.txt"] = viewerFontLicense;
   archive["css/viewer.css"] = [variables, ...exportLayers, styles.replace(/url\("\/icons\//g, 'url("./icons/')].join("\n");
   return new Set([...styles.matchAll(/url\("(\/icons\/[^"]+)"\)/g)].map(match => match[1]));
 }

@@ -1,3 +1,4 @@
+import site from "../../../site.config.json" with { type: "json" };
 import { registerTypeGUI, TweakRegister } from "../thirdparty/tweaks/tweaks/tweaks";
 import { GUI } from "../thirdparty/tweaks/tweaks/gui";
 import {
@@ -80,7 +81,7 @@ function textureOptions(id: string, keys: readonly string[], label: (key: string
 }
 
 const categoryOptions = () => textureOptions("categories", ["all", "default", ...Object.keys(categories)], name => name);
-const mousePreviewStorageKey = "restofus:texture-mouse-preview";
+const mousePreviewStorageKey = `${site.slug}:texture-mouse-preview`;
 let mousePreviewEnabled = localStorage.getItem(mousePreviewStorageKey) !== "false";
 let texturePointerX = 0;
 let texturePointerY = 0;

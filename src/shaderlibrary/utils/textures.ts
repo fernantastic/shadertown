@@ -1,6 +1,7 @@
+import site from "../../../site.config.json" with { type: "json" };
 import { createRecentUrls } from "./recentUrls";
 import shaderlibraryManifest from "../assets/shaderlibrary-assets.json";
-import localManifest from "../../projects/restofus/assets/local-assets.json";
+import localManifest from "../../projects/site/assets/local-assets.json";
 import noWebcamUrl from "../assets/nowebcam.jpg?url";
 import { managedTextureVariants, textureAssetUrl, textureVariantUrl } from "./textureVariants";
 
@@ -25,7 +26,7 @@ export const allKeys: string[] = [DEFAULT_TEXTURE_KEY];
 const previewOverrides = new Map<string, string>();
 const textureUrlFailures = new Map<string, string>();
 const textureUrlRefreshes = new Map<string, number>();
-const recentTextureUrls = createRecentUrls("restofus:recent-texture-urls");
+const recentTextureUrls = createRecentUrls(`${site.slug}:recent-texture-urls`);
 export const getRecentTextureUrls = recentTextureUrls.get;
 export const rememberRecentTextureUrl = recentTextureUrls.remember;
 export const forgetRecentTextureUrl = recentTextureUrls.forget;

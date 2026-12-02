@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 import { fetchDemoPlayback, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
 import * as Online from "../online";
@@ -506,7 +507,7 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   const url = new URL(href, location.href);
   url.searchParams.set("kiosk", "");
   url.searchParams.set("realtime", "");
-  const preference = "restofus-demo-playback-mode";
+  const preference = `${site.slug}-demo-playback-mode`;
   const lookup = new AbortController();
   let videoUrl: string | null = null;
   let masterUrl: string | null = null;

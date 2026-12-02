@@ -57,11 +57,3 @@ CREATE INDEX sessions_expiry_idx ON sessions(expires_at);
 INSERT INTO sections (id, name, created_at) VALUES
   ('section-1', 'Section 1', '2026-09-14T00:00:00.000Z'),
   ('section-2', 'Section 2', '2026-09-14T00:00:00.000Z');
-
-INSERT INTO users (id, username, display_name, password_salt, password_hash, role, section_id, created_at) VALUES
-  ('user-professor', 'professor', 'Professor', 'f22d4552d13932c6ff57d783c377e75b', '323600d7e02dffac439ee066e6524523dc449882872fc63be6f94abde5dcf49f', 'admin', NULL, '2026-09-14T00:00:00.000Z'),
-  ('user-luna', 'luna', 'Luna', '7b6dedc2e1ae03b08b2873e8307a484e', 'fcbf764506643da33dc05e0781aa83664beb37a48c699edd0c5b589f817820c6', 'student', 'section-1', '2026-09-14T00:00:00.000Z'),
-  ('user-marlowe', 'marlowe', 'Marlowe', 'a7672fc72c129c1cedc98b234a7caeb0', '1790db132cc4e516009d3d62257ba4c40afd88d4cc088a950459b4594d31d724', 'student', 'section-1', '2026-09-14T00:00:00.000Z'),
-  ('user-nico', 'nico', 'Nico', '5455caca486b6db7e25788c3d8bb0d3a', 'b3c9eac4faa051ad5395c3ae71fb55594105131d8f7bd71dc0ccd10c76636dba', 'student', 'section-1', '2026-09-14T00:00:00.000Z'),
-  ('user-priya', 'priya', 'Priya', 'a3bdd48d6513893c714480db3457199b', '4aeeee73c8c84f38da835df2885b2891c00869249f580fd2a39b94c3b22c1ca9', 'student', 'section-2', '2026-09-14T00:00:00.000Z'),
-  ('user-zora', 'zora', 'Zora', '20973b8a42928b5b84deb3d747408f28', '8d679469c58b7edde87c9d9331fbd9f4b5a07a7a31f148b1177c8312c338efd1', 'student', 'section-2', '2026-09-14T00:00:00.000Z');

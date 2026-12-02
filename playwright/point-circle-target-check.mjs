@@ -1,12 +1,13 @@
+import { site } from "../scripts/site-config.mjs";
 import {chromium} from 'playwright';
 import {mkdir,writeFile} from 'node:fs/promises';
 await mkdir('playwright/point-circle-target',{recursive:true});
 const browser=await chromium.launch();
 const context=await browser.newContext({storageState:'playwright/.auth/state.json',viewport:{width:1440,height:1000}});
 const remotePage=await context.newPage();
-await remotePage.goto('https://testing.restofus-tool.pages.dev/browse',{waitUntil:'domcontentloaded'});
+await remotePage.goto(`${site.testingOrigin}/browse`,{waitUntil:'domcontentloaded'});
 console.log('REMOTE',remotePage.url());
-const cookies=await context.cookies('https://testing.restofus-tool.pages.dev');
+const cookies=await context.cookies(site.testingOrigin);
 await context.addCookies(cookies.map(({name,value,expires,httpOnly,sameSite})=>({name,value,expires,httpOnly,sameSite,secure:false,url:'http://localhost:3001'})));
 const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
 try {

@@ -1,3 +1,4 @@
+import { site } from "./site-config.mjs";
 import { randomBytes, webcrypto } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
@@ -22,7 +23,7 @@ const bits = await webcrypto.subtle.deriveBits(
 const hash = Buffer.from(bits).toString("hex");
 const sql = `UPDATE users SET password_salt='${salt}', password_hash='${hash}' WHERE username='${username.replaceAll("'", "''")}'`;
 const wrangler = fileURLToPath(new URL("../node_modules/wrangler/bin/wrangler.js", import.meta.url));
-const result = spawnSync(process.execPath, [wrangler, "d1", "execute", "restofus-f26", "--local", "--command", sql], {
+const result = spawnSync(process.execPath, [wrangler, "d1", "execute", site.databaseName, "--local", "--command", sql], {
   stdio: "inherit",
 });
 

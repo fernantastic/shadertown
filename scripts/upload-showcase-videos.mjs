@@ -1,3 +1,4 @@
+import { site } from "./site-config.mjs";
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -28,7 +29,7 @@ if (!statSync(source, { throwIfNoEntry: false })?.isDirectory()) {
 }
 
 const result = spawnSync("rclone", [
-  "copy", source, "r2:restofus-exports/showcase/",
+  "copy", source, `r2:${site.exportsBucket}/showcase/`,
   "--max-depth", "1",
   "--include", "*.mp4",
   "--include", "*.webm",

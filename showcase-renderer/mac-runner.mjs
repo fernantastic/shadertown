@@ -1,3 +1,4 @@
+import { site } from "../scripts/site-config.mjs";
 import { access, readFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
@@ -7,7 +8,7 @@ if (args.length > 1 || (args.length === 1 && args[0] !== "--watch")) {
   throw new Error("Usage: node mac-runner.mjs [--watch]");
 }
 const watch = args.includes("--watch");
-const origin = new URL(process.env.SHOWCASE_ORIGIN ?? "");
+const origin = new URL(process.env.SHOWCASE_ORIGIN ?? site.productionOrigin);
 if (origin.protocol !== "https:" || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
   throw new Error("SHOWCASE_ORIGIN must be the HTTPS origin of the showcase app");
 }

@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 import features from "../../public/features.json";
 import editorHtml from "../page/showcase-editor.html?raw";
 import * as Online from "../online";
@@ -545,7 +546,7 @@ export async function initShowcaseEditor(): Promise<void> {
             exportProgress.value = processed;
           }
         }
-        const summary = batch ? `Uploaded ${saved} videos to restofus-exports (batch ${batch})` : `Saved ${saved} videos`;
+        const summary = batch ? `Uploaded ${saved} videos to ${site.slug}-exports (batch ${batch})` : `Saved ${saved} videos`;
         exportStatus.textContent = abortController.signal.aborted ? `Export cancelled. ${summary}; skipped ${skipped.length}. ${skipped.join("; ")}` : `${summary}; skipped ${skipped.length}. ${skipped.join("; ")}`;
       } catch (cause) {
         exportStatus.textContent = abortController.signal.aborted ? "Export cancelled." : cause instanceof Error ? cause.message : String(cause);

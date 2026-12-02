@@ -1,3 +1,4 @@
+import site from "./site.config.json" with { type: "json" };
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
@@ -104,15 +105,15 @@ const standalonePlayer: Plugin = {
         bundle: true,
         write: false,
         format: "iife",
-        globalName: audio ? "restofusAudioReader" : "restofusGifCodec",
+        globalName: audio ? "shaderExportAudioReader" : "shaderExportGifCodec",
         plugins: audio ? [{ name: "audio-decoder-worker", setup(build) {
           build.onResolve({ filter: /^virtual:audio-decoder-worker$/ }, () => ({ path: "audio-decoder-worker", namespace: "audio-decoder-worker" }));
-          build.onLoad({ filter: /.*/, namespace: "audio-decoder-worker" }, () => ({ contents: "export default restofusAudioWorkerSource;", loader: "js" }));
+          build.onLoad({ filter: /.*/, namespace: "audio-decoder-worker" }, () => ({ contents: "export default shaderExportAudioWorkerSource;", loader: "js" }));
         } }] : [],
       });
       const workerSource = worker?.outputFiles[0].text.replace(/[\\`]|\$\{/g, "\\$&");
       const source = workerSource
-        ? `const restofusAudioWorkerSource = \`\n${workerSource}\`;\n\n${result.outputFiles[0].text}`
+        ? `const shaderExportAudioWorkerSource = \`\n${workerSource}\`;\n\n${result.outputFiles[0].text}`
         : result.outputFiles[0].text;
       return `export default ${JSON.stringify(source)};`;
     },
@@ -140,9 +141,9 @@ const standaloneDemo: Plugin = {
           if (source === "./audioReader" || source === "./utils/audioReader") return "\0offline-audio-reader";
         },
         load(source) {
-          if (source === "\0offline-gif-decoder") return "export const { parseGIF, decompressFrames } = globalThis.restofusGifCodec;";
+          if (source === "\0offline-gif-decoder") return "export const { parseGIF, decompressFrames } = globalThis.shaderExportGifCodec;";
           if (source === "\0offline-export-popup") return "export function openExportPopup() {}";
-          if (source === "\0offline-audio-reader") return "export const AudioReader = globalThis.restofusAudioReader.AudioReader;";
+          if (source === "\0offline-audio-reader") return "export const AudioReader = globalThis.shaderExportAudioReader.AudioReader;";
         },
         generateBundle() {
           for (const source of this.getModuleIds()) {
@@ -229,7 +230,13 @@ const standaloneDemo: Plugin = {
 
 export default defineConfig({
   // Texture URLs come from the repository manifests and their external R2 base URL.
-  plugins: [shaderLibrary(), standalonePlayer, standaloneDemo],
+  plugins: [{
+    name: "site-title",
+    transformIndexHtml(html) {
+      const title = site.title.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      return html.replace("%SITE_TITLE%", () => title);
+    },
+  }, shaderLibrary(), standalonePlayer, standaloneDemo],
   // Merged with the plugin's own aliases rather than replacing them — it adds
   // the vendored `tweaks` specifier, which the library cannot load without.
   //
@@ -261,7 +268,7 @@ export default defineConfig({
     exclude: [],
     force: true,
   },
-  cacheDir: "node_modules/.vite/restofus-tool-online",
+  cacheDir: `node_modules/.vite/${site.slug}-online`,
   build: {
     outDir: "dist",
     assetsDir: "assets",
@@ -271,6 +278,10 @@ export default defineConfig({
     allowedHosts: true,
     port: 3001,
     proxy: {
+      "/api/auth/atproto/": {
+        target: apiTarget,
+        changeOrigin: false,
+      },
       "/api": {
         target: apiTarget,
         changeOrigin: true,

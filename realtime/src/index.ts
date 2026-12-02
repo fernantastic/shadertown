@@ -2,12 +2,16 @@ import * as Y from "yjs";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as syncProtocol from "y-protocols/sync";
+import { effectiveRole } from "../../server/userRoles";
 
 interface Env {
   DB: D1Database;
+  ATPROTO_ADMIN_DID?: string;
 }
 
 interface SocketInfo {
+  sessionHash: string;
+  reauthorizeAt: number;
   userId: string;
   name: string;
   color: string;
@@ -24,12 +28,6 @@ function colorFor(value: string): string {
   for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
   const hue = Math.abs(hash) % 360;
   return `hsl(${hue} 72% 62%)`;
-}
-
-function broadcast(ctx: DurableObjectState, message: ArrayBuffer | Uint8Array, except?: WebSocket): void {
-  for (const socket of ctx.getWebSockets()) {
-    if (socket !== except && socket.readyState === WebSocket.OPEN) socket.send(message);
-  }
 }
 
 function awarenessMessage(update: Uint8Array): Uint8Array {
@@ -77,6 +75,7 @@ async function sha256(value: string): Promise<string> {
 }
 
 export class MultiuserRoom {
+  private syncRecipients: Map<WebSocket, boolean> | null = null;
   private doc = new Y.Doc();
   private roomId = "";
   private version = 0;
@@ -96,6 +95,44 @@ export class MultiuserRoom {
       if (state instanceof ArrayBuffer) Y.applyUpdate(this.doc, new Uint8Array(state), this);
       this.doc.on("update", (update: Uint8Array, origin: unknown) => this.onDocumentUpdate(update, origin));
     });
+  }
+
+  private async roomAccess(): Promise<Map<WebSocket, boolean>> {
+    const sockets = this.ctx.getWebSockets();
+    const now = Date.now();
+    const sessions = sockets.map(socket => socket.deserializeAttachment() as SocketInfo | null);
+    const hashes = sessions.filter(info => info && info.reauthorizeAt > now).map(info => info!.sessionHash);
+    const permissions = new Map<string, { user_id: string; writable: number }>();
+    if (hashes.length) {
+      const result = await this.env.DB.prepare(
+        `SELECT s.token_hash, s.user_id, (k.owner_id = u.id OR (${effectiveRole("u")}) <> 'visitor') AS writable
+         FROM sessions s JOIN users u ON u.id = s.user_id
+         JOIN multiuser_rooms r ON r.id = ? JOIN sketches k ON k.id = r.sketch_id
+         WHERE s.token_hash IN (SELECT value FROM json_each(?)) AND s.expires_at > ?
+           AND r.archived_at IS NULL AND k.deleted_at IS NULL AND k.editable_by = 'everyone'
+           AND (k.owner_id = u.id OR (${effectiveRole("u")}) = 'admin'
+                OR k.section_id IS NULL OR k.section_id = u.section_id)`,
+      ).bind(this.env.ATPROTO_ADMIN_DID ?? null, this.roomId, JSON.stringify(hashes), new Date(now).toISOString(), this.env.ATPROTO_ADMIN_DID ?? null)
+        .all<{ token_hash: string; user_id: string; writable: number }>();
+      for (const row of result.results) permissions.set(row.token_hash, row);
+    }
+    const access = new Map<WebSocket, boolean>();
+    sockets.forEach((socket, index) => {
+      const info = sessions[index];
+      const permission = info && permissions.get(info.sessionHash);
+      if (permission && info && info.reauthorizeAt > now && permission.user_id === info.userId) {
+        access.set(socket, Boolean(permission.writable));
+      } else if (socket.readyState === WebSocket.OPEN) {
+        socket.close(4403, "Reconnect to authorize");
+      }
+    });
+    return access;
+  }
+
+  private sendToRoom(access: Map<WebSocket, boolean>, message: Uint8Array, except?: WebSocket): void {
+    for (const socket of access.keys()) {
+      if (socket !== except && socket.readyState === WebSocket.OPEN) socket.send(message);
+    }
   }
 
   private async initialize(roomId: string): Promise<void> {
@@ -147,7 +184,7 @@ export class MultiuserRoom {
     const encoder = encoding.createEncoder();
     encoding.writeVarUint(encoder, MESSAGE_SYNC);
     syncProtocol.writeUpdate(encoder, update);
-    broadcast(this.ctx, encoding.toUint8Array(encoder), origin instanceof WebSocket ? origin : undefined);
+    if (origin instanceof WebSocket && this.syncRecipients) this.sendToRoom(this.syncRecipients, encoding.toUint8Array(encoder), origin);
     if (origin === this) return;
     this.version++;
     this.dirty = true;
@@ -237,16 +274,20 @@ export class MultiuserRoom {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
-    const info: SocketInfo = { userId, name, color: colorFor(userId), clients: {} };
+    const sessionHash = request.headers.get("x-room-session");
+    if (!sessionHash) return new Response("Forbidden", { status: 403 });
+    const info: SocketInfo = { sessionHash, reauthorizeAt: Date.now() + 300_000, userId, name, color: colorFor(userId), clients: {} };
     server.serializeAttachment(info);
     this.ctx.acceptWebSocket(server);
+    const access = await this.roomAccess();
+    if (!access.has(server)) return new Response(null, { status: 101, webSocket: client });
     const sync = encoding.createEncoder();
     encoding.writeVarUint(sync, MESSAGE_SYNC);
     syncProtocol.writeSyncStep1(sync, this.doc);
     server.send(encoding.toUint8Array(sync));
     const query = encoding.createEncoder();
     encoding.writeVarUint(query, MESSAGE_QUERY_AWARENESS);
-    broadcast(this.ctx, encoding.toUint8Array(query), server);
+    this.sendToRoom(access, encoding.toUint8Array(query), server);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -257,22 +298,20 @@ export class MultiuserRoom {
       return;
     }
     try {
+      const access = await this.roomAccess();
+      if (!access.has(socket)) return;
       const decoder = decoding.createDecoder(new Uint8Array(message));
       const type = decoding.readVarUint(decoder);
       if (type === MESSAGE_SYNC) {
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_SYNC);
-        if (decoding.peekVarUint(decoder) !== syncProtocol.messageYjsSyncStep1) {
-          const { userId } = socket.deserializeAttachment() as SocketInfo;
-          const denied = await this.env.DB.prepare(
-            `SELECT 1 FROM multiuser_rooms r
-             JOIN sketches k ON k.id = r.sketch_id
-             JOIN users u ON u.id = ?
-             WHERE r.id = ? AND u.role_override = 'visitor' AND k.owner_id <> u.id`,
-          ).bind(userId, this.roomId).first();
-          if (denied) return;
+        if (decoding.peekVarUint(decoder) !== syncProtocol.messageYjsSyncStep1 && !access.get(socket)) return;
+        this.syncRecipients = access;
+        try {
+          syncProtocol.readSyncMessage(decoder, encoder, this.doc, socket);
+        } finally {
+          this.syncRecipients = null;
         }
-        syncProtocol.readSyncMessage(decoder, encoder, this.doc, socket);
         if (encoding.length(encoder) > 1) socket.send(encoding.toUint8Array(encoder));
         return;
       }
@@ -280,10 +319,10 @@ export class MultiuserRoom {
         const info = socket.deserializeAttachment() as SocketInfo;
         const update = trustedAwareness(decoding.readVarUint8Array(decoder), info);
         socket.serializeAttachment(info);
-        broadcast(this.ctx, awarenessMessage(update), socket);
+        this.sendToRoom(access, awarenessMessage(update), socket);
         return;
       }
-      if (type === MESSAGE_QUERY_AWARENESS) broadcast(this.ctx, new Uint8Array(message), socket);
+      if (type === MESSAGE_QUERY_AWARENESS) this.sendToRoom(access, new Uint8Array(message), socket);
     } catch {
       socket.close(4400, "Invalid message");
     }
@@ -292,7 +331,7 @@ export class MultiuserRoom {
   async webSocketClose(socket: WebSocket, code: number, reason: string): Promise<void> {
     const info = socket.deserializeAttachment() as SocketInfo | null;
     const removed = info ? removedAwareness(info) : null;
-    if (removed) broadcast(this.ctx, removed, socket);
+    if (removed) this.sendToRoom(await this.roomAccess(), removed, socket);
     socket.close(code, reason);
     if (this.ctx.getWebSockets().length === 0 && this.dirty) {
       if (this.persistTimer) clearTimeout(this.persistTimer);

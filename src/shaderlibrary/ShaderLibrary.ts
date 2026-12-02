@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 import { isShowcasePlaybackSlug } from "../publicLinks";
 import { addDemoKioskPanel, createMainAppContext } from "./appShell";
 import "../page/css/style.css";
@@ -38,6 +39,7 @@ class ShaderLibrary extends HTMLElement {
     }
     if (/^\/showcase\/?$/.test(window.location.pathname)) {
       this.innerHTML = showcaseHtml;
+      this.querySelector("#showcase-brand-title")!.textContent = site.title;
       return;
     }
     const administering = window.location.pathname === "/admin";
@@ -50,6 +52,7 @@ class ShaderLibrary extends HTMLElement {
     const page = showingDocs ? docsHtml : loggingIn ? loginHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
     const pageWithPopups = `${page}${helpHtml}${userHtml}${exportHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
+    for (const title of this.querySelectorAll("[data-site-title]")) title.textContent = site.title;
     if (kiosk && window.parent !== window && isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"))) {
       for (const id of ["#kiosk-gui", "#timecontrols-panel"]) this.querySelector(id)?.setAttribute("hidden", "");
     }

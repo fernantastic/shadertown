@@ -8,7 +8,6 @@ import { allowedDemoSketches, demoSketchCondition } from "./demoSketches";
 import { DEMO_DEFAULT_DURATION, DEMO_DEFAULT_ASPECT, DEMO_DEFAULT_FADE_IN, DEMO_DEFAULT_FADE_OUT } from "../src/shaderlibrary/demoDefaults";
 
 interface DemoRow {
-  deleted_at?: string | null;
   thumbnail_manual: number;
   id: string;
   short_id: string;
@@ -45,6 +44,12 @@ function canManageDemo(row: DemoRow, user: AppUser): boolean {
   return row.owner_id === user.id || user.role === "admin";
 }
 
+function canReadDemo(row: DemoRow, user: AppUser): boolean {
+  return canManageDemo(row, user) || row.visibility === "professor"
+    || (row.visibility === "class" && (!row.section_id || row.section_id === user.sectionId))
+    || (row.visibility === "private" && row.editable_by === "everyone" && (!row.section_id || row.section_id === user.sectionId));
+}
+
 function summary(row: DemoRow, user: AppUser) {
   return {
     id: row.id, shortId: row.short_id, title: row.title, note: row.note, category: row.category,
@@ -71,7 +76,7 @@ function summary(row: DemoRow, user: AppUser) {
 }
 
 export async function demoThumbnail(env: Env, id: string): Promise<Response> {
-  const image = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM demos WHERE id = ?").bind(id).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
+  const image = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM demos WHERE id = ? AND deleted_at IS NULL").bind(id).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
   if (!image?.thumbnail) return new Response(null, { status: 404 });
   return new Response(Array.isArray(image.thumbnail) ? Uint8Array.from(image.thumbnail) : image.thumbnail, { headers: { "Content-Type": image.thumbnail_type ?? "image/jpeg", "Cache-Control": "private, no-store" } });
 }
@@ -89,42 +94,40 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
     ? await env.DB.prepare(`
       ${demoQuery} JOIN users publisher ON ${showcasePublisherCondition}
       WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
-    `).bind(showcase[1], showcase[2]).first<DemoRow>()
+    `).bind(showcase[1], env.ATPROTO_ADMIN_DID ?? null, showcase[2]).first<DemoRow>()
     : render
       ? await env.DB.prepare(`${demoQuery} ${exportScope}`).bind(parts[0].slice(7)).first<DemoRow>()
-      : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ?`).bind(parts[0]).first<DemoRow>();
+      : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ? AND d.deleted_at IS NULL`).bind(parts[0]).first<DemoRow>();
   if (!row) return fail();
   const prefix = `/api/public-demos/${encodeURIComponent(parts[0])}`;
   if (parts.length === 1) {
     const viewer: AppUser = { id: "", username: "", displayName: "Guest", role: "student", sectionId: null, sectionName: null, className: "" };
     return Response.json({ demo: { ...summary(row, viewer), editable: false, manageable: false, owned: false, publicLink: null, thumbnailUrl: `${prefix}/thumbnail` } }, { headers: { "Cache-Control": "private, no-store" } });
   }
-  if (parts.length === 2 && parts[1] === "video" && !showcase && !parts[0].startsWith("render.") && !row.deleted_at) {
+  if (parts.length === 2 && parts[1] === "video" && !showcase && !parts[0].startsWith("render.")) {
     return await demoVideoResponse(env, row.id, row.short_id, request);
   }
   if (parts.length === 2 && parts[1] === "thumbnail") return demoThumbnail(env, row.id);
   if (parts[1] !== "sketches" || !parts[2] || ![3, 4].includes(parts.length)) return fail();
   const items = JSON.parse(row.items_json) as Array<{ sketchId: string | null }>;
   if (!items.some(item => item.sketchId === parts[2])) return fail();
-  if (showcase) {
-    const accessible = await env.DB.prepare(`
-      SELECT 1 FROM sketches k JOIN demos d ON d.id = ?
-      WHERE k.id = ? AND k.deleted_at IS NULL AND ${demoSketchCondition("d.owner_id")}
-    `).bind(row.id, parts[2]).first();
-    if (!accessible) return fail();
-  } else if (!render && !(await allowedDemoSketches(env.DB, row.owner_id, [parts[2]])).has(parts[2])) {
-    return fail();
-  }
+  const accessible = await env.DB.prepare(`
+    SELECT 1 FROM sketches k JOIN demos d ON d.id = ?
+    WHERE k.id = ? AND k.deleted_at IS NULL AND d.deleted_at IS NULL
+      ${render ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
+  `).bind(row.id, parts[2]).first();
   if (parts.length === 3) {
     const params = new URL(request.url).searchParams;
     const lastCompiled = params.has("lastCompiled");
-    const response = await resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`, lastCompiled, params.get("revision") ?? undefined);
+    const response = accessible
+      ? await resources.sketch(parts[2], `${prefix}/sketches/${encodeURIComponent(parts[2])}/thumbnail`, lastCompiled, params.get("revision") ?? undefined)
+      : fail();
     if (render && !lastCompiled && response.status === 404) {
       return Response.json({ sketch: null }, { headers: { "Cache-Control": "private, no-store" } });
     }
     return response;
   }
-  if (parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
+  if (accessible && parts[3] === "thumbnail") return resources.thumbnail(parts[2]);
   return fail();
 }
 
@@ -154,12 +157,12 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
     extra_audio_json: "[null,null]", public_slug: null, edit_version: 0, thumbnail_manual: 0,
     render_json: JSON.stringify({ aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null }),
     source_demo_id: null, source_revision_id: null, created_at: now, updated_at: now,
-  } : await env.DB.prepare(`${demoQuery} WHERE d.id = ? OR d.short_id = ?`).bind(parts[0], parts[0]).first<DemoRow>();
-  if (!row) return fail("Demo not found", 404);
+  } : await env.DB.prepare(`${demoQuery} WHERE d.deleted_at IS NULL AND (d.id = ? OR d.short_id = ?)`).bind(parts[0], parts[0]).first<DemoRow>();
+  if (!row || !canReadDemo(row, user)) return fail("Demo not found", 404);
   if (parts.length === 2 && parts[1] === "video" && (request.method === "GET" || request.method === "HEAD")) {
     const accessible = user.role === "admin" || user.id === row.owner_id || row.visibility === "professor" ||
       (row.visibility === "class" && (!row.section_id || row.section_id === user.sectionId));
-    if (row.deleted_at || !accessible) return fail("Demo not found", 404);
+    if (!accessible) return fail("Demo not found", 404);
     return await demoVideoResponse(env, row.id, row.short_id, request, true);
   }
   if (parts.length === 2 && parts[1] === "revisions") {
@@ -228,7 +231,8 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
       const sketchIds = [...new Set((JSON.parse(row.items_json) as Array<{ sketchId: string | null }>).flatMap(item => item.sketchId ? [item.sketchId] : []))];
       const allowed = await allowedDemoSketches(env.DB, row.owner_id, sketchIds);
       if (sketchIds.some(id => !allowed.has(id))) return fail("This demo contains shaders that its owner is not allowed to use. Replace them before sharing.", 403);
-      return Response.json({ publicLink: await createPublicLink(env.DB, "demo", row.id, row.short_id) });
+      const publicLink = await createPublicLink(env.DB, "demo", row.id, row.short_id);
+      return publicLink ? Response.json({ publicLink }) : fail("Demo not found", 404);
     }
     if (request.method === "DELETE") { await revokePublicLink(env.DB, "demo", row.id); return Response.json({ ok: true }); }
     return fail("Method not allowed", 405);
@@ -258,7 +262,7 @@ export async function handleDemos(request: Request, env: Env, user: AppUser, par
   }
   if (request.method === "DELETE") {
     if (!canManageDemo(row, user)) return fail("Forbidden", 403);
-    await env.DB.prepare("UPDATE demos SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(new Date().toISOString(), row.id).run();
+    await env.DB.prepare("UPDATE demos SET deleted_at = COALESCE(deleted_at, ?), public_slug = NULL WHERE id = ?").bind(new Date().toISOString(), row.id).run();
     return Response.json({ ok: true });
   }
   if (!creating && request.method !== "PATCH") return fail("Method not allowed", 405);

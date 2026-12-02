@@ -1,3 +1,4 @@
+import site from "../../site.config.json" with { type: "json" };
 import { demoDraft, type DemoDraft } from "./demoEditing";
 
 export interface DemoDraftSnapshot {
@@ -20,12 +21,12 @@ export class DemoDraftStore {
   private prefix: string;
 
   constructor(username: string, id: string) {
-    this.prefix = `restofus_demo_draft:${encodeURIComponent(username)}:${id}:`;
+    this.prefix = `${site.slug}_demo_draft:${encodeURIComponent(username)}:${id}:`;
     const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
     let tabId = crypto.randomUUID() as string;
     try {
-      if (navigation?.type === "reload" || navigation?.type === "back_forward") tabId = sessionStorage.getItem("restofus_demo_tab") ?? tabId;
-      sessionStorage.setItem("restofus_demo_tab", tabId);
+      if (navigation?.type === "reload" || navigation?.type === "back_forward") tabId = sessionStorage.getItem(`${site.slug}_demo_tab`) ?? tabId;
+      sessionStorage.setItem(`${site.slug}_demo_tab`, tabId);
     } catch {}
     this.tabId = tabId;
   }

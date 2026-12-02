@@ -1,6 +1,7 @@
 import type { Env } from "../functions/api/[[path]]";
 import { advanceStream } from "./advanceShowcaseStream";
 import { enqueueExports, legacyVideo } from "./showcaseExports";
+import { streamCustomerHost } from "./showcaseStream";
 
 export function showcaseMasterKey(demoId: string, revision: string, lease: string) {
   return `showcase/revisions/${demoId}/${revision}/${lease}.mp4`;
@@ -13,7 +14,7 @@ export async function handleShowcaseRunner(request: Request, env: Env, action: s
   }
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const bucket = env.VIDEO_EXPORTS;
-  if (!bucket || !env.STREAM_ACCOUNT_ID || !env.STREAM_API_TOKEN) {
+  if (!bucket || !streamCustomerHost(env)) {
     return Response.json({ error: "Showcase runner storage or Stream is not configured" }, { status: 503 });
   }
 

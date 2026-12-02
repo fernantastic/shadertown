@@ -147,12 +147,12 @@ export function createSketchMetadataSettings(
   const visibilityOptions: Array<[string, string]> = [["private", `Only in '${myList}'`]];
   const teacherList = metadata.kind === "demo" ? "Teacher's Demos" : "Teacher's Shaders";
   if (!metadata.isVisitor) {
-    visibilityOptions.push(["class", "Class Showcase"]);
+    if (metadata.sectionId || metadata.isAdmin) visibilityOptions.push(["class", "Class Showcase"]);
     if (metadata.isAdmin) visibilityOptions.push(["professor", teacherList]);
   }
   const visibilityNote = document.createElement("small");
   const syncVisibilityNote = (value: string) => {
-    visibilityNote.textContent = value === "private" ? `Shown only in ${myList}. Logged-in users with the link can view it.` : value === "class" ? "Shown in Class Showcase." : `Shown in ${teacherList}.`;
+    visibilityNote.textContent = value === "private" ? `Shown only in ${myList}. Use a public link to share it.` : value === "class" ? "Shown in Class Showcase." : `Shown in ${teacherList}.`;
   };
   const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
     changes.visibility = value as SketchMetadata["visibility"];

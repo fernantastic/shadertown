@@ -1,8 +1,9 @@
+import site from "../../site.config.json" with { type: "json" };
 import { validMutedAudioUniforms, validSketchAudioOverrides } from "./demoAudioClip";
 import { demoDraft, type DemoDraft } from "./demoEditing";
 
 export function writeDemoFile(demo: DemoDraft): string {
-  return JSON.stringify({ format: "restofus-demo", version: 1, demo: demoDraft(demo) }, null, 2);
+  return JSON.stringify({ format: `${site.slug}-demo`, version: 1, demo: demoDraft(demo) }, null, 2);
 }
 
 export function readDemoFile(text: string): DemoDraft {
@@ -11,7 +12,7 @@ export function readDemoFile(text: string): DemoDraft {
   const number = (value: unknown, min: number, max = Infinity) => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
   const string = (value: unknown, max: number, empty = true) => typeof value === "string" && value.length <= max && (empty || value.length > 0);
   const require = (valid: unknown, message: string) => { if (!valid) throw new Error(message); };
-  require(object(file) && file.format === "restofus-demo" && file.version === 1 && object(file.demo), "Unsupported demo JSON file");
+  require(object(file) && file.format === `${site.slug}-demo` && file.version === 1 && object(file.demo), "Unsupported demo JSON file");
   const draft = file.demo;
   require(string(draft.title, 120) && string(draft.note, 4000) && string(draft.category, 120), "Invalid demo metadata");
   require(["private", "class", "professor"].includes(draft.visibility) && ["only_me", "everyone"].includes(draft.editableBy) && (draft.sectionId === null || string(draft.sectionId, 128)) && string(draft.className, 80), "Invalid demo permissions");

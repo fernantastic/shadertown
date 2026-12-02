@@ -1,5 +1,6 @@
-export const USER_SETTINGS_KEY = "restofus_user_settings";
-export const DOWNSAMPLE_CHANGED = "restofus:downsample-changed";
+import site from "../../site.config.json" with { type: "json" };
+export const USER_SETTINGS_KEY = site.slug;
+export const DOWNSAMPLE_CHANGED = `${site.slug}:downsample-changed`;
 export type UserSettings = { downsampleOverride?: number | null };
 export type DownsamplePassSettings = Record<string, { downsample: number }>;
 export function readUserSettings(): UserSettings {

@@ -1,30 +1,12 @@
 import { chromium } from "playwright";
 
-const baseUrl = process.env.BASE_URL ?? "http://localhost:5173";
+const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:5173";
 const sketchId = process.env.SKETCH_ID ?? "c6e3847d-f1e2-491a-a066-20593f06cb77";
-const storageState = process.env.STORAGE_STATE;
+const storageState = process.env.STORAGE_STATE ?? "playwright/.auth/local-state.json";
 const marker = `abc_scrubber_test_${Date.now()}`;
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
 const errors = [];
-
-async function contextFor(suffix = "") {
-  if (storageState) return browser.newContext({ storageState });
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const username = process.env[`TEST_USERNAME${suffix}`] ?? process.env.TEST_USERNAME;
-  const password = process.env[`TEST_PASSWORD${suffix}`] ?? process.env.TEST_PASSWORD;
-  if (!username || !password) {
-    throw new Error("Set STORAGE_STATE or TEST_USERNAME and TEST_PASSWORD");
-  }
-  await page.goto(`${baseUrl}/login`);
-  await page.locator("#account-username").fill(username);
-  await page.locator("#account-password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL((url) => !url.pathname.startsWith("/login"));
-  await page.close();
-  return context;
-}
 
 async function openEditor(page) {
   await page.goto(`${baseUrl}/sketch/${sketchId}`);
@@ -59,8 +41,8 @@ let context1;
 let context2;
 let inserted = false;
 try {
-  context1 = await contextFor();
-  context2 = await contextFor("_2");
+  context1 = await browser.newContext({ storageState });
+  context2 = await browser.newContext({ storageState: process.env.STORAGE_STATE_2 ?? storageState });
   const page1 = await context1.newPage();
   const page2 = await context2.newPage();
   watch(page1, "user 1");

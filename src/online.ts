@@ -1,3 +1,4 @@
+import site from "../site.config.json" with { type: "json" };
 import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
 
 export type SketchList = "my" | "class" | "professor" | "rooms";
@@ -131,13 +132,13 @@ export async function me(): Promise<OnlineUser | null> {
   }
 }
 
-export async function login(username: string, password: string): Promise<OnlineUser> {
-  const response = await fetch("/api/auth/login", {
+export async function startAtprotoLogin(handle: string | undefined, destination: string): Promise<string> {
+  const response = await fetch("/api/auth/atproto/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify(handle === undefined ? { provider: "bluesky", destination } : { handle, destination }),
   });
-  return (await responseJson<{ user: OnlineUser }>(response)).user;
+  return (await responseJson<{ url: string }>(response)).url;
 }
 
 export async function logout(): Promise<void> {
@@ -314,6 +315,7 @@ export interface AdminUserRecord {
   username: string;
   display_name: string;
   role: "student" | "admin" | "visitor";
+  assigned_role: OnlineUser["role"];
   section_id: string | null;
   section_name: string | null;
   class: string;
@@ -392,25 +394,8 @@ export async function updateCategoryOrder(categories: Array<{ id: string; origin
   }))).categories;
 }
 
-export async function createUser(input: {
-  username: string;
-  displayName: string;
-  password: string;
-  role: "student" | "admin" | "visitor";
-  sectionId: string | null;
-  className?: string;
-}): Promise<void> {
-  await responseJson(await fetch("/api/admin/users", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  }));
-}
-
 export async function updateStudent(id: string, input: {
-  username: string;
   displayName: string;
-  password?: string;
   role: "student" | "admin" | "visitor";
   sectionId: string | null;
   className?: string;
@@ -427,11 +412,11 @@ export async function deleteStudent(id: string): Promise<void> {
 }
 
 export function emergencyDraftKey(id: string): string {
-  return `restofus_draft_${id}`;
+  return `${site.slug}_draft_${id}`;
 }
 
 export function legacyEmergencyDraftKey(id: string): string {
-  return `restofus_emergency_${id}`;
+  return `${site.slug}_emergency_${id}`;
 }
 export type DemoUniformValue = number | boolean | string | number[];
 export type DemoInterpolation = "linear" | "linear-with-easing" | "hold" | "ease-in" | "ease-out" | "ease-in-out";

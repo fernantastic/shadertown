@@ -1,0 +1,58 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "compatibility_date": "2026-09-14",
+  "compatibility_flags": [
+    "global_fetch_strictly_public"
+  ],
+  "pages_build_output_dir": "./dist",
+  "vars": {},
+  "env": {
+    "preview": {
+      "vars": {},
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "ROOMS",
+            "class_name": "MultiuserRoom",
+            "script_name": ""
+          }
+        ]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "TEXTURES"
+        },
+        {
+          "binding": "VIDEO_EXPORTS"
+        }
+      ]
+    }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOMS",
+        "class_name": "MultiuserRoom",
+        "script_name": ""
+      }
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "TEXTURES"
+    },
+    {
+      "binding": "VIDEO_EXPORTS"
+    }
+  ]
+}

@@ -1,7 +1,0 @@
-{
-  "label": "Rest of Us",
-  "categories": ["start", "basic", "math", "2D", "3D", "3D SDFs", "landscape", "advanced"],
-  "includesPath": "./includes",
-  "experimentsPath": "./experiments",
-  "texturesPath": "./textures"
-}

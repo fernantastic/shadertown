@@ -1,7 +1,10 @@
+import site from "../../site.config.json" with { type: "json" };
+import { atprotoOAuthMetadata, finishAtprotoLogin, isApprovedAtprotoDid, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
 import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
 import { exportQueue, exportScope, legacyVideo } from "../../server/showcaseExports";
 import { checkShowcaseVideo, serveShowcaseMaster, serveShowcaseStream, handleShowcaseConfig, loadPublicShowcase, serveShowcaseVideo, showcasePlaybackCondition, showcasePublisherCondition } from "../../server/showcaseConfig";
+import { effectiveRole } from "../../server/userRoles";
 import { proxyAudioSource } from "../../server/audioSource";
 import { demoSketchCondition, demoSketchWhere } from "../../server/demoSketches";
 import { handleDemos, handlePublicDemo, demoThumbnail } from "../../server/demos";
@@ -9,8 +12,7 @@ import { createPublicLink as createSharedPublicLink, publicLinkToken, revokePubl
 import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
 import { inferTextureChannel, inferTextureItemId } from "../../src/shaderlibrary/utils/textureMetadata";
 
-export interface Env {
-  DB: D1Database;
+export interface Env extends AtprotoAuthEnv {
   ROOMS: DurableObjectNamespace;
   TEXTURES: R2Bucket;
   VIDEO_EXPORTS?: R2Bucket;
@@ -69,19 +71,7 @@ interface ProvenanceRow {
 }
 
 const encoder = new TextEncoder();
-const sessionCookie = "restofus_session";
-const partyShaderSource = `void main() {
-    vec2 uv = gl_FragCoord.xy / u_resolution;
-    vec2 st = (gl_FragCoord.xy - 0.5 * u_resolution) / min(u_resolution.x, u_resolution.y);
-
-    vec3 col = vec3(0.);
-
-    col.r = uv.x;
-    col.g = uv.y;
-
-    fragColor = vec4(col, 1.0);
-}
-`;
+const sessionCookie = `${site.slug}_session`;
 
 function json(data: unknown, status = 200, headers?: HeadersInit): Response {
   return Response.json(data, { status, headers });
@@ -496,37 +486,6 @@ async function updateLibraryTextureMetadata(request: Request, env: Env, user: Ap
   return json({ ok: true });
 }
 
-async function downloadLibrarySource(request: Request, user: AppUser): Promise<Response> {
-  if (user.role !== "admin") return error("Forbidden", 403);
-  const source = new URL(request.url).searchParams.get("url") ?? "";
-  if (source.length > 4096) return error("URL is too long");
-  let sourceUrl: URL;
-  try {
-    sourceUrl = new URL(source);
-  } catch {
-    return error("Invalid URL");
-  }
-  if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
-  let upstream: Response | undefined;
-  for (let redirects = 0; redirects <= 4; redirects++) {
-    upstream = await fetch(sourceUrl, { redirect: "manual", headers: { Accept: "image/*" }, signal: AbortSignal.timeout(30000) });
-    if (upstream.status < 300 || upstream.status >= 400) break;
-    const location = upstream.headers.get("location");
-    if (!location) break;
-    sourceUrl = new URL(location, sourceUrl);
-    if (!allowedRemoteMediaUrl(sourceUrl)) return error("Redirect URL is not allowed");
-  }
-  if (!upstream || upstream.status >= 300 && upstream.status < 400) return error("Source has too many redirects", 422);
-  if (!upstream.ok) return error(`Source returned ${upstream.status}`, 422);
-  const type = upstream.headers.get("content-type")?.split(";", 1)[0] ?? "";
-  const length = Number(upstream.headers.get("content-length") ?? 0);
-  if (!type.startsWith("image/")) return error("URL did not return an image", 415);
-  if (length > 20 * 1024 * 1024) return error("Source image exceeds the 20 MB limit", 413);
-  const body = await upstream.arrayBuffer();
-  if (body.byteLength > 20 * 1024 * 1024) return error("Source image exceeds the 20 MB limit", 413);
-  return new Response(body, { headers: { "Content-Type": type, "Cache-Control": "no-store" } });
-}
-
 function allowedRemoteMediaUrl(candidate: URL): boolean {
   const host = candidate.hostname.toLowerCase().replace(/\.$/, "");
   if (!/^https?:$/.test(candidate.protocol) || candidate.username || candidate.password) return false;
@@ -546,10 +505,12 @@ function allowedRemoteMediaUrl(candidate: URL): boolean {
     && !(a === 198 && (b === 18 || b === 19));
 }
 
-async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<boolean> {
+async function canProxySharedMedia(env: Env, url: URL, source: string, audioOnly = true): Promise<boolean> {
   const demo = url.searchParams.get("demo");
   const sketch = url.searchParams.get("sketch");
   if (!source || source.length > 4096 || Boolean(demo) === Boolean(sketch)) return false;
+  const sketchReference = `EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?
+    ${audioOnly ? "AND (key GLOB 'u_audio_*' OR key GLOB '* / u_audio_*' OR (key = 'source' AND path GLOB '*u_audio_*'))" : ""})`;
   if (sketch) {
     const showcase = parseShowcasePlaybackSlug(sketch);
     if (showcase) {
@@ -558,13 +519,12 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
         JOIN users publisher ON ${showcasePublisherCondition}
         JOIN sketch_revisions r ON r.id = k.saved_revision_id
         WHERE k.short_id = ? AND ${showcasePlaybackCondition("k")}
-          AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
-      `).bind(showcase[1], showcase[2], source).first());
+          AND ${sketchReference}
+      `).bind(showcase[1], env.ATPROTO_ADMIN_DID ?? null, showcase[2], source).first());
     }
     return Boolean(await env.DB.prepare(`
       SELECT 1 FROM sketches k JOIN sketch_revisions r ON r.id = k.saved_revision_id
-      WHERE k.public_slug = ? AND k.deleted_at IS NULL
-        AND EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
+      WHERE k.public_slug = ? AND k.deleted_at IS NULL AND ${sketchReference}
     `).bind(sketch, source).first());
   }
   const showcaseDemo = demo ? parseShowcasePlaybackSlug(demo) : null;
@@ -572,140 +532,190 @@ async function canProxyPublicAudio(env: Env, url: URL, source: string): Promise<
   const demoScope = showcaseDemo
     ? `JOIN users publisher ON ${showcasePublisherCondition} WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}`
     : renderLease !== null ? exportScope : "WHERE d.public_slug = ? AND d.deleted_at IS NULL";
+  const demoReference = audioOnly
+    ? `EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json)))
+               WHERE key = 'source' AND type = 'text' AND atom = ?)`
+    : `EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json), json(d.items_json)))
+               WHERE type = 'text' AND atom = ?)`;
   return Boolean(await env.DB.prepare(`
     SELECT 1 FROM demos d ${demoScope} AND (
-      EXISTS (SELECT 1 FROM json_tree(json_array(json(d.audio_json), json(d.extra_audio_json), json(d.items_json)))
-              WHERE type = 'text' AND atom = ?)
+      ${demoReference}
       OR EXISTS (
         SELECT 1 FROM json_each(d.items_json) item
         JOIN sketches k ON k.id = json_extract(item.value, '$.sketchId')
-        JOIN sketch_revisions r ON r.sketch_id = k.id
-          AND (r.id = k.saved_revision_id ${renderLease !== null ? "OR (r.compiled = 1 AND r.kind != 'autosave')" : ""})
-        WHERE EXISTS (SELECT 1 FROM json_tree(r.tweaks_json) WHERE type = 'text' AND atom = ?)
-          ${renderLease !== null ? "" : `AND k.deleted_at IS NULL AND ${demoSketchCondition("d.owner_id")}`}
+        WHERE k.deleted_at IS NULL
+          ${renderLease !== null ? "" : `AND ${demoSketchCondition("d.owner_id")}`}
+          AND (
+            ${audioOnly ? `EXISTS (SELECT 1 FROM json_tree(item.value, '$.audioOverrides')
+                                    WHERE key = 'source' AND type = 'text' AND atom = ?) OR` : ""}
+            EXISTS (
+              SELECT 1 FROM sketch_revisions r WHERE r.sketch_id = k.id
+              AND (r.id = k.saved_revision_id ${renderLease !== null ? "OR (r.compiled = 1 AND r.kind != 'autosave')" : ""})
+              AND ${sketchReference}
+            )
+          )
       )
     )
-  `).bind(...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [renderLease ?? demo]), source, source).first());
+  `).bind(
+    ...(showcaseDemo ? [showcaseDemo[1], env.ATPROTO_ADMIN_DID ?? null, showcaseDemo[2]] : [renderLease ?? demo]),
+    source, ...(audioOnly ? [source] : []), source,
+  ).first());
 }
 
-async function proxyTextureSource(request: Request): Promise<Response> {
+function mediaType(bytes: Uint8Array): string | null {
+  const magic = String.fromCharCode(...bytes);
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes[0] === 0x89 && magic.slice(1).startsWith("PNG\r\n\x1a\n")) return "image/png";
+  if (/^GIF8[79]a/.test(magic)) return "image/gif";
+  if (magic.startsWith("RIFF") && magic.slice(8, 12) === "WEBP") return "image/webp";
+  if (/^ftypavi[fs]/.test(magic.slice(4))) return "image/avif";
+  if (magic.slice(4, 8) === "ftyp") return "video/mp4";
+  if (magic.startsWith("\x1a\x45\xdf\xa3")) return "video/webm";
+  if (magic.startsWith("OggS")) return "video/ogg";
+  if (magic.startsWith("#?RADIANCE") || magic.startsWith("#?RGBE")) return "image/vnd.radiance";
+  return null;
+}
+
+function proxyTextureSource(request: Request, db: D1Database, actor: string, imageOnly = false): Promise<Response> {
+  return withMediaTransfer(request, db, actor, 30_000, (signal, release) => fetchTextureSource(request, imageOnly, signal, release));
+}
+
+async function withMediaTransfer(
+  request: Request,
+  db: D1Database,
+  actor: string,
+  timeout: number,
+  fetchSource: (signal: AbortSignal, release: () => Promise<void>) => Promise<Response>,
+  audio = false,
+): Promise<Response> {
+  const now = Date.now();
+  const lease = crypto.randomUUID();
+  const [, acquired] = await db.batch([
+    db.prepare("DELETE FROM media_transfers WHERE expires_at <= ?").bind(now),
+    db.prepare(`INSERT INTO media_transfers (id, actor, expires_at)
+      SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM media_transfers WHERE actor = ?) < 4
+      ${audio ? "AND (SELECT COUNT(*) FROM media_transfers WHERE actor GLOB 'audio:*') < 32" : ""}`)
+      .bind(lease, actor, now + timeout, actor),
+  ]);
+  if (!acquired.meta.changes) return error("Too many concurrent media transfers", 429, { "Retry-After": "1" });
+  let released = false;
+  const release = async () => {
+    if (released) return;
+    released = true;
+    await db.prepare("DELETE FROM media_transfers WHERE id = ?").bind(lease).run();
+  };
+  const remaining = now + timeout - Date.now();
+  if (remaining <= 0) {
+    await release();
+    return error("Media transfer timed out or was canceled", 408);
+  }
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(remaining)]);
+  try {
+    signal.throwIfAborted();
+    const response = await fetchSource(signal, release);
+    if (!response.ok || !response.body) await release();
+    return response;
+  } catch (cause) {
+    await release();
+    if (signal.aborted) return error("Media transfer timed out or was canceled", 408);
+    throw cause;
+  }
+}
+
+async function fetchTextureSource(request: Request, imageOnly: boolean, signal: AbortSignal, release: () => Promise<void>): Promise<Response> {
   const params = new URL(request.url).searchParams;
   const source = params.get("url") ?? "";
-  const exporting = params.get("export") === "1";
+  const exporting = !imageOnly && params.get("export") === "1";
+  const limit = (exporting ? 128 : 20) * 1024 * 1024;
   if (source.length > 4096) return error("URL is too long");
-  let sourceUrl: URL;
+  let url: URL;
   try {
-    sourceUrl = new URL(source);
+    url = new URL(source);
   } catch {
     return error("Invalid URL");
   }
-  if (!allowedRemoteMediaUrl(sourceUrl)) return error("URL is not allowed");
-  let upstream: Response | undefined;
   for (let redirects = 0; redirects <= 4; redirects++) {
-    const timeout = new AbortController();
-    const timer = exporting ? setTimeout(() => timeout.abort(), 30000) : undefined;
-    try {
-      upstream = await fetch(sourceUrl, {
-        method: request.method,
-        redirect: "manual",
-        headers: { Accept: "image/*, video/*, audio/*" },
-        signal: AbortSignal.any([request.signal, exporting ? timeout.signal : AbortSignal.timeout(30000)]),
-      });
-    } finally {
-      clearTimeout(timer);
+    if (!allowedRemoteMediaUrl(url)) return error("URL is not allowed");
+    const upstream = await fetch(url, { method: request.method, redirect: "manual", signal });
+    if (upstream.status >= 300 && upstream.status < 400) {
+      await upstream.body?.cancel();
+      const location = upstream.headers.get("location");
+      if (!location) return error("Invalid redirect", 422);
+      url = new URL(location, url);
+      continue;
     }
-    if (upstream.status < 300 || upstream.status >= 400) break;
-    const location = upstream.headers.get("location");
-    await upstream.body?.cancel();
-    if (!location) break;
-    sourceUrl = new URL(location, sourceUrl);
-    if (!allowedRemoteMediaUrl(sourceUrl)) return error("Redirect URL is not allowed");
-  }
-  if (!upstream || upstream.status >= 300 && upstream.status < 400) return error("Source has too many redirects", 422);
-  if (!upstream.ok) return error(`Source returned ${upstream.status}`, 422);
-  if (request.method === "HEAD") return new Response(null, { headers: { "Content-Type": upstream.headers.get("content-type") ?? "application/octet-stream" } });
-  let type = upstream.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
-  const length = Number(upstream.headers.get("content-length") ?? 0);
-  if (exporting && upstream.status === 200 &&
-      (/^(image|video)\//.test(type) || ["", "application/octet-stream", "application/ogg"].includes(type))) {
+    if (!upstream.ok || Number(upstream.headers.get("Content-Length")) > limit) {
+      await upstream.body?.cancel();
+      return upstream.ok ? error("Source media exceeds the size limit", 413) : error("Source unavailable", 422);
+    }
     const headers = new Headers({
-      "Content-Type": type || "application/octet-stream",
-      "Content-Disposition": "attachment",
       "Cache-Control": "no-store",
+      "Content-Security-Policy": "sandbox; default-src 'none'",
       "X-Content-Type-Options": "nosniff",
     });
-    for (const name of ["Content-Length", "Content-Encoding"]) {
-      const value = upstream.headers.get(name);
-      if (value) headers.set(name, value);
+    if (exporting) headers.set("Content-Disposition", "attachment");
+    if (request.method === "HEAD") {
+      const type = upstream.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
+      headers.set("Content-Type", /^(image\/(jpeg|png|gif|webp|avif|vnd\.radiance)|video\/(mp4|webm|ogg))$/.test(type) ? type : "application/octet-stream");
+      return new Response(null, { headers });
     }
-    const init = { headers, encodeBody: "manual" as const };
-    return new Response(upstream.body, init);
-  }
-  if (length > 20 * 1024 * 1024) return error("Source media exceeds the 20 MB limit", 413);
-  const reader = upstream.body?.getReader();
-  if (!reader) return error("Source returned no media", 422);
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > 20 * 1024 * 1024) {
+    const reader = upstream.body?.getReader();
+    if (!reader) return error("Source returned no media", 422);
+    const prefix = new Uint8Array(16);
+    const initial: Uint8Array[] = [];
+    let size = 0;
+    while (size < prefix.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      prefix.set(value.subarray(0, prefix.length - size), size);
+      initial.push(value);
+      size += value.byteLength;
+    }
+    const type = mediaType(prefix.subarray(0, size));
+    if (size > limit || !type || (imageOnly && !type.startsWith("image/"))) {
       await reader.cancel();
-      return error("Source media exceeds the 20 MB limit", 413);
+      return size > limit ? error("Source media exceeds the size limit", 413) : error("Unsupported media", 415);
     }
-    chunks.push(value);
+    headers.set("Content-Type", type);
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of initial) controller.enqueue(chunk);
+      },
+      async pull(controller) {
+        let result;
+        try {
+          signal.throwIfAborted();
+          result = await reader.read();
+        } catch (cause) {
+          await release();
+          throw cause;
+        }
+        const { done, value } = result;
+        if (done) {
+          controller.close();
+          await release();
+          return;
+        }
+        size += value.byteLength;
+        if (size > limit) {
+          controller.error(new Error("Source media exceeds the size limit"));
+          await reader.cancel().finally(release);
+          return;
+        }
+        controller.enqueue(value);
+      },
+      cancel(reason) { return reader.cancel(reason).finally(release); },
+    }), { headers });
   }
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  if (!type.startsWith("image/") && !type.startsWith("video/")) {
-    const signature = new TextDecoder().decode(body.subarray(0, 16));
-    if (signature.startsWith("GIF8")) type = "image/gif";
-    else if (body[0] === 0x89 && signature.slice(1, 4) === "PNG") type = "image/png";
-    else if (body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff) type = "image/jpeg";
-    else if (signature.startsWith("RIFF") && signature.slice(8, 12) === "WEBP") type = "image/webp";
-    else if (signature.slice(4, 12).startsWith("ftypavif") || signature.slice(4, 12).startsWith("ftypavis")) type = "image/avif";
-    else if (signature.slice(4, 8) === "ftyp") type = "video/mp4";
-    else if (body[0] === 0x1a && body[1] === 0x45 && body[2] === 0xdf && body[3] === 0xa3) type = "video/webm";
-    else if (signature.startsWith("OggS")) type = "video/ogg";
-    else return error("URL did not return image or video media", 415);
-  }
-  return new Response(body, { headers: { "Content-Type": type, "Cache-Control": "no-store" } });
+  return error("Source has too many redirects", 422);
 }
 
 function hex(bytes: ArrayBuffer | Uint8Array): string {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function fromHex(value: string): Uint8Array {
-  const out = new Uint8Array(value.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
-function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let difference = 0;
-  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return difference === 0;
-}
-
 async function sha256(value: string): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
-}
-
-async function passwordHash(password: string, salt: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt: fromHex(salt), iterations: 100000 },
-    key,
-    256,
-  );
-  return hex(bits);
 }
 
 async function consumeLoginBucket(
@@ -753,13 +763,13 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
   const token = cookieValue(request, sessionCookie);
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.username, u.display_name, COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name
+    `SELECT u.id, u.atproto_did, COALESCE(u.atproto_handle, u.username) AS username, u.display_name, ${effectiveRole("u")} AS role, u.section_id, u.class, s.name AS section_name
      FROM sessions x
      JOIN users u ON u.id = x.user_id
      LEFT JOIN sections s ON s.id = u.section_id
-     WHERE x.token_hash = ? AND x.expires_at > ?`,
-  ).bind(await sha256(token), new Date().toISOString()).first<Record<string, string | null>>();
-  if (!row) return null;
+     WHERE x.token_hash = ? AND x.expires_at > ? AND u.atproto_did IS NOT NULL`,
+  ).bind(env.ATPROTO_ADMIN_DID ?? null, await sha256(token), new Date().toISOString()).first<Record<string, string | null>>();
+  if (!row?.atproto_did || !isApprovedAtprotoDid(env, row.atproto_did)) return null;
   return {
     id: String(row.id),
     username: String(row.username),
@@ -786,8 +796,12 @@ function roomActive(sketch: SketchRow): boolean {
   return !!sketch.room_id && !sketch.room_archived_at;
 }
 
-function canRead(_user: AppUser, _sketch: SketchRow): boolean {
-  return true;
+function canRead(user: AppUser, sketch: SketchRow): boolean {
+  if (user.id === sketch.owner_id || user.role === "admin") return true;
+  if (roomActive(sketch)) return !sketch.section_id || user.sectionId === sketch.section_id;
+  if (sketch.is_draft) return false;
+  if (sketch.visibility === "class") return user.sectionId !== null && user.sectionId === sketch.section_id;
+  return sketch.visibility === "professor";
 }
 
 function canEditContent(user: AppUser, sketch: SketchRow): boolean {
@@ -798,7 +812,7 @@ function canManage(user: AppUser, sketch: SketchRow): boolean {
   return user.role === "admin" || sketch.owner_id === user.id;
 }
 
-async function sketchById(env: Env, id: string): Promise<SketchRow | null> {
+async function sketchById(env: Env, id: string, activeOnly = false): Promise<SketchRow | null> {
   return env.DB.prepare(
     `SELECT k.*, u.display_name AS owner_name, s.name AS section_name,
             p.title AS source_title, p.source_type,
@@ -808,7 +822,7 @@ async function sketchById(env: Env, id: string): Promise<SketchRow | null> {
      LEFT JOIN sections s ON s.id = k.section_id
      LEFT JOIN multiuser_rooms r ON r.sketch_id = k.id
      LEFT JOIN sketch_provenance p ON p.sketch_id = k.id AND p.depth = 0
-     WHERE k.id = ? OR k.short_id = ?`,
+     WHERE (k.id = ? OR k.short_id = ?) ${activeOnly ? "AND k.deleted_at IS NULL" : ""}`,
   ).bind(id, id).first<SketchRow>();
 }
 
@@ -931,52 +945,39 @@ async function addRevision(
   return { id: revisionId, unchanged: false };
 }
 
-async function handleLogin(request: Request, env: Env): Promise<Response> {
-  const body = await requestBody(request);
-  const username = String(body.username ?? "").trim();
-  const password = String(body.password ?? "");
-  const now = new Date();
-  const clientAddress = request.headers.get("CF-Connecting-IP") ?? "local";
-  const normalizedUsername = username.toLowerCase();
-  const credentialBucket = await sha256(`credential\u0000${clientAddress}\u0000${normalizedUsername}`);
-  const accountBucket = await sha256(`account\u0000${normalizedUsername}`);
-  const bucketChecks = [
-    consumeLoginBucket(env, credentialBucket, 8, now),
-    consumeLoginBucket(env, accountBucket, 20, now),
-  ];
-  if (clientAddress !== "local") {
-    bucketChecks.push(consumeLoginBucket(env, await sha256(`address\u0000${clientAddress}`), 120, now));
+async function handleAtprotoStart(request: Request, env: Env): Promise<Response> {
+  if (request.headers.get("Origin") !== new URL(request.url).origin) return error("Forbidden", 403);
+  const address = request.headers.get("CF-Connecting-IP");
+  if (address) {
+    const retryAfter = await consumeLoginBucket(env, await sha256(`atproto:${address}`), 30, new Date());
+    if (retryAfter) return error("Too many login attempts. Try again later.", 429, { "Retry-After": String(retryAfter) });
   }
-  const retryAfter = Math.max(...(await Promise.all(bucketChecks)).map((value) => value ?? 0));
-  if (retryAfter > 0) return error("Too many login attempts. Try again later.", 429, { "Retry-After": String(retryAfter) });
-  const row = await env.DB.prepare(
-    `SELECT u.id, u.username, u.display_name, u.password_salt, u.password_hash,
-            COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name
-     FROM users u LEFT JOIN sections s ON s.id = u.section_id
-     WHERE u.username = ? COLLATE NOCASE`,
-  ).bind(username).first<Record<string, string | null>>();
-  const supplied = row ? await passwordHash(password, String(row.password_salt)) : await passwordHash(password, "00000000000000000000000000000000");
-  if (!row || !constantTimeEqual(supplied, String(row.password_hash))) return error("Invalid username or password", 401);
-  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const expires = new Date(now.getTime() + 14 * 86400000);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now.toISOString()),
-    env.DB.prepare("DELETE FROM login_rate_limits WHERE bucket_key = ?").bind(credentialBucket),
-    env.DB.prepare("DELETE FROM login_rate_limits WHERE bucket_key = ?").bind(accountBucket),
-    env.DB.prepare("DELETE FROM login_rate_limits WHERE updated_at < ?").bind(new Date(now.getTime() - 86400000).toISOString()),
-    env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
-      .bind(await sha256(token), row.id, expires.toISOString(), now.toISOString()),
-  ]);
-  const user: AppUser = {
-    id: String(row.id),
-    username: String(row.username),
-    displayName: String(row.display_name),
-    role: row.role as AppUser["role"],
-    sectionId: row.section_id,
-    sectionName: row.section_name,
-    className: String(row.class ?? ""),
-  };
-  return json({ user: publicUser(user) }, 200, { "Set-Cookie": authCookie(token, request, 14 * 86400) });
+  return startAtprotoLogin(request, env);
+}
+
+async function handleAtprotoCallback(request: Request, env: Env): Promise<Response> {
+  return finishAtprotoLogin(request, env, async ({ did, handle }) => {
+    const now = new Date();
+    const maxAge = 14 * 86400;
+    const expires = new Date(now.getTime() + maxAge * 1000);
+    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+    const previous = cookieValue(request, sessionCookie);
+    const userId = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO users (id, username, display_name, role, created_at, atproto_did, atproto_handle)
+         VALUES (?, ?, ?, 'student', ?, ?, ?)
+         ON CONFLICT(atproto_did) DO UPDATE SET atproto_handle = excluded.atproto_handle`,
+      ).bind(userId, userId, handle.slice(0, 120), now.toISOString(), did, handle),
+      env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?")
+        .bind(now.toISOString(), previous ? await sha256(previous) : ""),
+      env.DB.prepare("DELETE FROM login_rate_limits WHERE updated_at < ?")
+        .bind(new Date(now.getTime() - 86400000).toISOString()),
+      env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) SELECT ?, id, ?, ? FROM users WHERE atproto_did = ?")
+        .bind(await sha256(token), expires.toISOString(), now.toISOString(), did),
+    ]);
+    return authCookie(token, request, maxAge);
+  });
 }
 
 async function handleLogout(request: Request, env: Env): Promise<Response> {
@@ -1047,7 +1048,7 @@ async function manageShowcaseLink(env: Env, user: AppUser, method: string): Prom
   const link = method === "POST"
     ? await env.DB.prepare(
       `UPDATE users SET showcase_public_slug = COALESCE(showcase_public_slug, ?)
-       WHERE id = ? AND role = 'admin'
+       WHERE id = ?
        RETURNING showcase_public_slug AS token`,
     ).bind(publicLinkToken(), user.id).first<{ token: string | null }>()
     : await env.DB.prepare("SELECT showcase_public_slug AS token FROM users WHERE id = ?")
@@ -1061,9 +1062,9 @@ async function publicSketchId(env: Env, slug: string): Promise<{ id: string } | 
     return env.DB.prepare(
       `SELECT k.id FROM sketches k JOIN users publisher ON ${showcasePublisherCondition}
        WHERE k.short_id = ? AND ${showcasePlaybackCondition("k")}`,
-    ).bind(showcase[1], showcase[2]).first<{ id: string }>();
+    ).bind(showcase[1], env.ATPROTO_ADMIN_DID ?? null, showcase[2]).first<{ id: string }>();
   }
-  return env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ?").bind(slug).first<{ id: string }>();
+  return env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ? AND deleted_at IS NULL").bind(slug).first<{ id: string }>();
 }
 
 async function listSketches(request: Request, env: Env, user: AppUser): Promise<Response> {
@@ -1072,10 +1073,10 @@ async function listSketches(request: Request, env: Env, user: AppUser): Promise<
   let args: unknown[] = [user.id];
   // Anyone-editable shaders stay out of the Class Showcase and Teacher's Shaders lists.
   if (list === "class") {
-    where = user.role !== "student"
+    where = user.role === "admin"
       ? classShowcaseCondition
       : `${classShowcaseCondition} AND k.section_id = ?`;
-    args = user.role !== "student" ? [] : [user.sectionId];
+    args = user.role === "admin" ? [] : [user.sectionId];
   } else if (list === "professor") {
     where = "k.visibility = 'professor' AND k.editable_by != 'everyone'";
     args = [];
@@ -1271,8 +1272,8 @@ async function getPublicSketch(env: Env, slug: string): Promise<Response> {
 }
 
 async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string, lastCompiled = false, before?: string): Promise<Response> {
-  const sketch = await sketchById(env, id);
-  if (!sketch) return error("Sketch not found", 404);
+  const sketch = await sketchById(env, id, true);
+  if (!sketch) return error("Sketch not found", 404, showcaseCacheHeaders);
   const revision = lastCompiled ? await demoFallbackRevision(env, sketch, true, before) : await env.DB.prepare(
     `SELECT id, shader_frag, tweaks_json, kind, created_at
      FROM sketch_revisions WHERE id = ? AND sketch_id = ?`,
@@ -1313,7 +1314,8 @@ async function getReadonlySketch(env: Env, id: string, thumbnailUrl: string, las
 
 async function createPublicLink(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
-  return json({ publicLink: await createSharedPublicLink(env.DB, "sketch", sketch.id, sketch.short_id) });
+  const publicLink = await createSharedPublicLink(env.DB, "sketch", sketch.id, sketch.short_id);
+  return publicLink ? json({ publicLink }) : error("Sketch not found", 404);
 }
 
 async function revokePublicLink(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
@@ -1423,7 +1425,7 @@ async function saveThumbnail(request: Request, env: Env, user: AppUser, sketch: 
 
 async function deleteSketch(env: Env, user: AppUser, sketch: SketchRow): Promise<Response> {
   if (!canManage(user, sketch)) return error("Forbidden", 403);
-  await env.DB.prepare("UPDATE sketches SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(new Date().toISOString(), sketch.id).run();
+  await env.DB.prepare("UPDATE sketches SET deleted_at = COALESCE(deleted_at, ?), public_slug = NULL WHERE id = ?").bind(new Date().toISOString(), sketch.id).run();
   return json({ ok: true });
 }
 
@@ -1432,15 +1434,15 @@ async function getThumbnail(env: Env, user: AppUser, sketch: SketchRow): Promise
   return thumbnailResponse(env, sketch.id);
 }
 
-async function thumbnailResponse(env: Env, sketchId: string, publicPreview = false, noStore = false): Promise<Response> {
-  const row = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM sketches WHERE id = ?")
+async function thumbnailResponse(env: Env, sketchId: string, noStore = false): Promise<Response> {
+  const row = await env.DB.prepare("SELECT thumbnail, thumbnail_type FROM sketches WHERE id = ? AND deleted_at IS NULL")
     .bind(sketchId).first<{ thumbnail: ArrayBuffer | number[] | null; thumbnail_type: string | null }>();
   if (!row?.thumbnail) return new Response(null, { status: 404 });
   const bytes = Array.isArray(row.thumbnail) ? Uint8Array.from(row.thumbnail) : row.thumbnail;
   return new Response(bytes, {
     headers: {
       "Content-Type": row.thumbnail_type ?? "image/jpeg",
-      "Cache-Control": noStore ? "private, no-store" : `${publicPreview ? "public" : "private"}, max-age=300`,
+      "Cache-Control": noStore ? "private, no-store" : "private, max-age=300",
     },
   });
 }
@@ -1509,7 +1511,7 @@ async function deleteRoom(env: Env, user: AppUser, roomId: string): Promise<Resp
   if (user.role !== "admin") return error("Forbidden", 403);
   const room = await env.DB.prepare("SELECT sketch_id FROM multiuser_rooms WHERE id = ?").bind(roomId).first<{ sketch_id: string }>();
   if (!room) return error("Room not found", 404);
-  await env.DB.prepare("UPDATE sketches SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(new Date().toISOString(), room.sketch_id).run();
+  await env.DB.prepare("UPDATE sketches SET deleted_at = COALESCE(deleted_at, ?), public_slug = NULL WHERE id = ?").bind(new Date().toISOString(), room.sketch_id).run();
   return json({ ok: true });
 }
 
@@ -1519,6 +1521,7 @@ async function openRoomSocket(request: Request, env: Env, user: AppUser, roomId:
   if (!sketch || sketch.editable_by !== "everyone" || !canRead(user, sketch)) return error("Room not found", 404);
   const headers = new Headers(request.headers);
   headers.set("x-room-id", roomId);
+  headers.set("x-room-session", await sha256(cookieValue(request, sessionCookie)!));
   headers.set("x-room-user-id", user.id);
   headers.set("x-room-user-name", user.displayName);
   const forwarded = new Request(request, { headers });
@@ -1530,10 +1533,11 @@ async function adminData(env: Env, user: AppUser): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
   const [users, sections, categories, classes] = await Promise.all([
     env.DB.prepare(
-      `SELECT u.id, u.username, u.display_name, COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name, u.created_at
+      `SELECT u.id, COALESCE(u.atproto_handle, u.username) AS username, u.display_name, ${effectiveRole("u")} AS role, COALESCE(u.role_override, u.role) AS assigned_role,
+              u.section_id, u.class, s.name AS section_name, u.created_at
        FROM users u LEFT JOIN sections s ON s.id = u.section_id
        ORDER BY role, u.display_name`,
-    ).all(),
+    ).bind(env.ATPROTO_ADMIN_DID ?? null).all(),
     env.DB.prepare("SELECT id, name FROM sections ORDER BY name").all(),
     env.DB.prepare("SELECT name, description FROM category_order ORDER BY position").all(),
     env.DB.prepare("SELECT name FROM class_values ORDER BY position").all(),
@@ -1601,91 +1605,22 @@ async function updateCategoryOrder(request: Request, env: Env, user: AppUser): P
   return json({ categories: categories.map((category) => ({ id: category.id, name: category.name })) });
 }
 
-async function createUser(request: Request, env: Env, user: AppUser): Promise<Response> {
-  if (user.role !== "admin") return error("Forbidden", 403);
-  const body = await requestBody(request);
-  const username = String(body.username ?? "").trim().slice(0, 80);
-  const displayName = String(body.displayName ?? "").trim().slice(0, 120);
-  const password = String(body.password ?? "");
-  const role = body.role;
-  const sectionId = body.sectionId ? String(body.sectionId) : null;
-  const className = String(body.className ?? "").trim().slice(0, 80);
-  if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
-  if (!displayName) return error("Display name is required");
-  if (role !== "admin" && role !== "student" && role !== "visitor") return error("Role is required");
-  if (password.length < 10) return error("Password must be at least 10 characters");
-  if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
-  if (role === "student") {
-    const section = sectionId && await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first();
-    if (!section) return error("Section is required");
-  }
-  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
-  const id = crypto.randomUUID();
-  const now = new Date().toISOString();
-  const statements = [env.DB.prepare(
-    `INSERT INTO users
-     (id, username, display_name, password_salt, password_hash, role, role_override, section_id, class, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, className, now)];
-  if (role === "student") {
-    const sketchId = crypto.randomUUID();
-    const revisionId = crypto.randomUUID();
-    const tweaks = "{}";
-    const partyShaderTitle = `${username}'s Collaborative Shader`;
-    const partyShaderNote = `This is ${username}'s shader, but can be edited by other classmates. Share the browser URL to work on it together.`;
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO sketches
-         (id, owner_id, section_id, class, title, visibility, editable_by, is_draft, current_revision_id, saved_revision_id, saved_at, source_sketch_id, created_at, updated_at, note, category, purpose)
-         VALUES (?, ?, ?, ?, ?, 'private', 'everyone', 0, ?, ?, ?, NULL, ?, ?, ?, '', 'party')`,
-      ).bind(sketchId, id, sectionId, className, partyShaderTitle, revisionId, revisionId, now, now, now, partyShaderNote),
-      env.DB.prepare(
-        `INSERT INTO sketch_revisions
-         (id, sketch_id, shader_frag, tweaks_json, content_hash, kind, action, source_revision_id, trigger, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, 'create', 'create', NULL, NULL, ?, ?)`,
-      ).bind(revisionId, sketchId, partyShaderSource, tweaks, await sha256(`${partyShaderSource}\u0000${tweaks}`), id, now),
-      env.DB.prepare(
-        `INSERT INTO multiuser_rooms (id, sketch_id, created_by, archived_at, created_at, updated_at)
-         VALUES (?, ?, ?, NULL, ?, ?)`,
-      ).bind(sketchId, sketchId, id, now, now),
-    );
-  }
-  await env.DB.batch(statements);
-  return json({ id }, 201);
-}
-
 async function updateStudent(request: Request, env: Env, user: AppUser, id: string): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
   const existing = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<Record<string, string | null>>();
   if (!existing) return error("User not found", 404);
   const body = await requestBody(request);
-  const username = body.username === undefined ? String(existing.username) : String(body.username).trim().slice(0, 80);
   const displayName = body.displayName === undefined ? String(existing.display_name) : String(body.displayName).trim().slice(0, 120);
   const existingRole = existing.role_override ?? existing.role;
   const role = body.role === undefined ? existingRole : body.role;
   const sectionId = body.sectionId === undefined ? existing.section_id : body.sectionId === null ? null : String(body.sectionId);
   const className = body.className === undefined ? String(existing.class ?? "") : String(body.className).trim().slice(0, 80);
-  if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
   if (role !== "admin" && role !== "student" && role !== "visitor") return error("Role is required");
-  if (role === "student") {
-    const section = sectionId && await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first();
-    if (!section) return error("Section is required");
-  }
+  if (role === "student" && sectionId && !await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first()) return error("Section not found");
   if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
-  const password = typeof body.password === "string" ? body.password : "";
-  if (password && password.length < 10) return error("Password must be at least 10 characters");
-  if (password) {
-    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
-    await env.DB.prepare(
-      "UPDATE users SET username = ?, display_name = ?, role = ?, role_override = ?, section_id = ?, password_salt = ?, password_hash = ? WHERE id = ?",
-    ).bind(username, displayName, role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, salt, await passwordHash(password, salt), id).run();
-    await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
-  } else {
-    await env.DB.prepare("UPDATE users SET username = ?, display_name = ?, role = ?, role_override = ?, section_id = ? WHERE id = ?")
-      .bind(username, displayName, role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, id).run();
-  }
-  await env.DB.prepare("UPDATE users SET class = ? WHERE id = ?").bind(className, id).run();
+  await env.DB.prepare("UPDATE users SET display_name = ?, role = ?, role_override = ?, section_id = ?, class = ? WHERE id = ?")
+    .bind(displayName, role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, className, id).run();
   if (existingRole === "student" && role !== "visitor" && (role !== existingRole || sectionId !== existing.section_id)) {
     await env.DB.batch([
       env.DB.prepare("UPDATE sketches SET section_id = ?, updated_at = ? WHERE owner_id = ?")
@@ -1734,32 +1669,31 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   const url = new URL(request.url);
   if (url.pathname.startsWith("/api/assets/") && request.method === "GET") {
-    const assetPath = url.pathname.slice("/api/assets/".length);
-    const object = assetPath.startsWith(texturePrefix) ? await env.TEXTURES.get(assetPath) : null;
-    if (object) {
-      const headers = new Headers();
-      object.writeHttpMetadata(headers);
-      headers.set("etag", object.httpEtag);
-      headers.set("Access-Control-Allow-Origin", "*");
-      return new Response(object.body, { headers });
-    }
-    const upstream = await fetch(`https://pub-cd02ffa58e624826855429058fd2fac1.r2.dev/${assetPath}`);
-    const headers = new Headers(upstream.headers);
-    headers.set("Access-Control-Allow-Origin", "*");
+    const path = url.pathname.slice("/api/assets/".length);
+    const headers = new Headers({ "Access-Control-Allow-Origin": "*" });
+    const object = path.startsWith(texturePrefix) || path.startsWith("v1/") ? await env.TEXTURES.get(path) : null;
+    if (!object) return new Response(null, { status: 404, headers });
+    object.writeHttpMetadata(headers);
+    headers.set("etag", object.httpEtag);
     headers.set("Cache-Control", headers.get("Cache-Control") ?? "public, max-age=86400");
-    return new Response(upstream.body, { status: upstream.status, headers });
+    return new Response(object.body, { headers });
   }
   const parts = url.pathname.split("/").filter(Boolean).slice(1);
   try {
     if (request.method === "GET" && parts.join("/") === "library") return listLibrary(env);
-    if (request.method === "POST" && parts.join("/") === "auth/login") return handleLogin(request, env);
+    if (request.method === "POST" && parts.join("/") === "auth/atproto/start") return await handleAtprotoStart(request, env);
+    if (request.method === "GET" && parts.join("/") === "auth/atproto/callback") return await handleAtprotoCallback(request, env);
+    if (request.method === "GET" && parts.join("/") === "auth/atproto/client-metadata.json") return await atprotoOAuthMetadata(request, env, false);
+    if (request.method === "GET" && parts.join("/") === "auth/atproto/jwks.json") return await atprotoOAuthMetadata(request, env, true);
     if (request.method === "POST" && parts.join("/") === "auth/logout") return handleLogout(request, env);
     if (request.method === "GET" && parts.join("/") === "public-showcase") {
       return await loadPublicShowcase(env, url.searchParams.get("public") ?? "");
     }
     if (request.method === "GET" && parts.join("/") === "public-showcase/link") {
-      const link = await env.DB.prepare("SELECT showcase_public_slug AS token FROM users WHERE username = ? COLLATE NOCASE AND role = 'admin'")
-        .bind("fernandoramallo").first<{ token: string | null }>();
+      const link = env.ATPROTO_ADMIN_DID
+        ? await env.DB.prepare("SELECT showcase_public_slug AS token FROM users WHERE atproto_did = ?")
+          .bind(env.ATPROTO_ADMIN_DID).first<{ token: string | null }>()
+        : null;
       if (!link?.token) return error("Showcase not found", 404, showcaseCacheHeaders);
       return json({ token: link.token }, 200, showcaseCacheHeaders);
     }
@@ -1774,14 +1708,18 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       return await serveShowcaseVideo(request, env, parts[2]);
     }
     if (request.method === "GET" && parts[0] === "public" && parts[1] && parts.length === 2) return getPublicSketch(env, parts[1]);
-    if (request.method === "GET" && parts[0] === "public" && parts[1] && parts[2] === "thumbnail") {
+    if (request.method === "GET" && parts[0] === "public" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) {
       const publicRow = await publicSketchId(env, parts[1]);
-      return publicRow ? thumbnailResponse(env, publicRow.id, false, !!parseShowcasePlaybackSlug(parts[1])) : error("Sketch not found", 404, showcaseCacheHeaders);
+      return publicRow ? thumbnailResponse(env, publicRow.id, true) : error("Sketch not found", 404, showcaseCacheHeaders);
     }
     if (request.method === "GET" && parts[0] === "previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) {
-      return thumbnailResponse(env, parts[1], true);
+      const preview = await env.DB.prepare("SELECT 1 FROM sketches WHERE id = ? AND visibility = 'professor' AND is_draft = 0 AND deleted_at IS NULL").bind(parts[1]).first();
+      return preview ? thumbnailResponse(env, parts[1], true) : new Response(null, { status: 404 });
     }
-    if (request.method === "GET" && parts[0] === "demo-previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) return demoThumbnail(env, parts[1]);
+    if (request.method === "GET" && parts[0] === "demo-previews" && parts[1] && parts[2] === "thumbnail" && parts.length === 3) {
+      const preview = await env.DB.prepare("SELECT 1 FROM demos WHERE id = ? AND visibility = 'professor' AND deleted_at IS NULL").bind(parts[1]).first();
+      return preview ? demoThumbnail(env, parts[1]) : new Response(null, { status: 404 });
+    }
     if (parts[0] === "showcase-runner" && parts.length === 2) {
       return await handleShowcaseRunner(request, env, parts[1]);
     }
@@ -1795,20 +1733,23 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     if (parts[0] === "public-demos") return handlePublicDemo(request, env, parts.slice(1), {
       sketch: (id, thumbnailUrl, lastCompiled, before) => getReadonlySketch(env, id, thumbnailUrl, lastCompiled, before),
-      thumbnail: id => thumbnailResponse(env, id),
+      thumbnail: id => thumbnailResponse(env, id, true),
     });
     if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "audio-source") {
       const source = url.searchParams.get("url");
-      if (source !== null && !await currentUser(request, env) && !await canProxyPublicAudio(env, url, source)) {
+      const user = await currentUser(request, env);
+      if (!user && (!source || !await canProxySharedMedia(env, url, source))) {
         return error("Authentication required", 401);
       }
-      return proxyAudioSource(request, allowedRemoteMediaUrl);
+      const actor = user ? `user:${user.id}` : `ip:${await sha256(request.headers.get("CF-Connecting-IP") ?? "")}`;
+      return withMediaTransfer(request, env.DB, `audio:${actor}`, 60_000, (signal, release) =>
+        proxyAudioSource(request, allowedRemoteMediaUrl, signal, release, promise => context.waitUntil(promise)), true);
     }
     if (!legacyVideo && parts.join("/") === "texture-source" && request.method === "GET" && url.searchParams.get("demo")?.startsWith("render.")
-      && await canProxyPublicAudio(env, url, url.searchParams.get("url") ?? "")) return proxyTextureSource(request);
+      && await canProxySharedMedia(env, url, url.searchParams.get("url") ?? "", false)) return proxyTextureSource(request, env.DB, "render:" + await sha256(url.searchParams.get("demo")!));
     const user = await currentUser(request, env);
     if (!user) return error("Authentication required", 401);
-    if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request);
+    if ((request.method === "GET" || request.method === "HEAD") && parts.join("/") === "texture-source") return proxyTextureSource(request, env.DB, user.id);
     if (parts.join("/") === "admin/showcase/video-export") return await uploadVideoExport(request, env, user, url);
     if (!legacyVideo && parts.join("/") === "admin/showcase/exports") return user.role === "admin" ? exportQueue(request, env) : error("Forbidden", 403);
     if (parts.join("/") === "admin/showcase/config") return await handleShowcaseConfig(request, env, user);
@@ -1826,7 +1767,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "GET" && parts.join("/") === "classes") return classValues(env);
     if (request.method === "PATCH" && parts.join("/") === "admin/categories") return updateCategoryOrder(request, env, user);
     if (request.method === "PATCH" && parts.join("/") === "admin/classes") return updateClassValues(request, env, user);
-    if (request.method === "GET" && parts.join("/") === "admin/library/source") return downloadLibrarySource(request, user);
+    if (request.method === "GET" && parts.join("/") === "admin/library/source") return user.role === "admin" ? proxyTextureSource(request, env.DB, user.id, true) : error("Forbidden", 403);
     if (request.method === "POST" && parts.join("/") === "admin/library/rebuild") return rebuildLibraryIndex(env, user);
     if (request.method === "POST" && parts.join("/") === "admin/library/migrate-legacy") return migrateLegacyLibrary(env, user);
     if (request.method === "PUT" && parts.join("/") === "admin/library/pack") return saveLibraryPack(request, env, user);
@@ -1835,7 +1776,6 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "PATCH" && parts[0] === "admin" && parts[1] === "library" && parts.length === 3) return updateLibraryTextureMetadata(request, env, user, decodeURIComponent(parts[2]));
     if (request.method === "DELETE" && parts[0] === "admin" && parts[1] === "library" && parts.length === 3) return deleteLibraryTexture(env, user, decodeURIComponent(parts[2]));
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "GET") return adminData(env, user);
-    if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "POST") return createUser(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "PATCH") return updateStudent(request, env, user, parts[2]);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "DELETE") return deleteStudent(env, user, parts[2]);
     if (parts[0] === "rooms" && parts.length === 1 && request.method === "GET") return listRooms(env, user);

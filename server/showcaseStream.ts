@@ -1,6 +1,12 @@
 export interface StreamEnvironment {
   STREAM_ACCOUNT_ID?: string;
   STREAM_API_TOKEN?: string;
+  STREAM_CUSTOMER_HOST?: string;
+}
+
+export function streamCustomerHost(env: StreamEnvironment): string | undefined {
+  const host = env.STREAM_CUSTOMER_HOST;
+  if (host && /^customer-[a-z0-9]+\.cloudflarestream\.com$/i.test(host) && env.STREAM_API_TOKEN && env.STREAM_ACCOUNT_ID) return host;
 }
 
 export async function streamRequest<T>(env: StreamEnvironment, path: string, method = "GET", data?: object): Promise<T> {

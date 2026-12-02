@@ -1,9 +1,10 @@
+import site from "../../../site.config.json" with { type: "json" };
 import { setTextureUrlFailure } from "./textures";
 import { AudioWindow } from "./audioWindow";
 import { AudioReader, type AudioChunk } from "./audioReader";
 import { createRecentUrls } from "./recentUrls";
 
-export const recentAudioUrls = createRecentUrls("restofus:recent-audio-urls");
+export const recentAudioUrls = createRecentUrls(`${site.slug}:recent-audio-urls`);
 
 export const MIXED_AUDIO_UNIFORMS = ["u_audio_all", "u_audio_ch1", "u_audio_ch2", "u_audio_ch3"] as const;
 
@@ -37,7 +38,7 @@ export function createAudioRuntime(Window: typeof AudioWindow, setTextureUrlFail
 
   const sources = new Map<string, AudioTextureSource>();
   const allSources = new Set<AudioTextureSource>();
-  const masterKey = "restofus:master-audio";
+  const masterKey = `${site.slug}:master-audio`;
   let muted = false;
   let volume = 1;
   const masterChanges = new EventTarget();

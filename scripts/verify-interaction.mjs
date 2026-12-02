@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { createLocalAtprotoSession, localOrigin, useLocalAtprotoSession } from "./fixtures/atproto-session.mjs";
 import { mkdir, readdir } from "node:fs/promises";
 import { chromium } from "playwright";
 
-const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:3002";
-if (!["127.0.0.1", "localhost"].includes(new URL(baseUrl).hostname)) throw new Error("This test requires a local database and server");
-const setup = spawnSync(process.execPath, ["scripts/create-test-user.mjs"], { encoding: "utf8" });
-assert.equal(setup.status, 0, setup.stderr);
-const credentials = JSON.parse(setup.stdout.trim().split(/\r?\n/).at(-1));
+const baseUrl = localOrigin(process.env.BASE_URL ?? "http://127.0.0.1:3002");
 const browser = await chromium.launch({ headless: true });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
 const page = await context.newPage();
@@ -23,11 +19,8 @@ const shader = `void main() {
     fragColor = vec4(key.pressed, button.pressed, min(key.timeSincePressed, 1.0), 1.0);
 }`;
 try {
-  await page.goto(`${baseUrl}/login?return=%2Fbrowse`);
-  await page.locator("#account-username").fill(credentials.username);
-  await page.locator("#account-password").fill(credentials.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL("**/browse", { timeout: 10000 }).catch(async error => { console.log(await page.locator("body").innerText()); throw error; });
+  await useLocalAtprotoSession(context, baseUrl, createLocalAtprotoSession());
+  await page.goto(`${baseUrl}/browse`);
   errors.length = 0;
   id = await page.evaluate(async shader => {
     const response = await fetch("/api/sketches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Interaction regression", shader, tweaks: { main: "", baseline: {}, variations: {} } }) });

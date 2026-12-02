@@ -1,3 +1,4 @@
+import { site } from "./site-config.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 
@@ -7,7 +8,7 @@ const output = "examples/fontstash";
 const artifacts = "playwright/fontstash";
 await mkdir(output, { recursive: true });
 await mkdir(artifacts, { recursive: true });
-const fonts = await Promise.all(["NeueHaasDisplayRoman.woff2", "NeueHaasDisplayRomanItalic.woff2"].map(async (name) => (await readFile(`src/shaderlibrary/fonts/${name}`)).toString("base64")));
+const fonts = await Promise.all(["InterVariable.woff2", "InterVariable-Italic.woff2"].map(async (name) => (await readFile(`src/shaderlibrary/fonts/${name}`)).toString("base64")));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined });
 const context = await browser.newContext({ storageState: process.env.STORAGE_STATE ?? "playwright/.auth/local-state.json", viewport: { width: 1440, height: 1000 } });
 const page = await context.newPage();
@@ -23,7 +24,7 @@ page.on("console", (message) => {
 try {
   await page.goto(`${baseUrl.origin}/browse`, { waitUntil: "networkidle" });
   if (new URL(page.url()).pathname.startsWith("/login")) throw new Error("Run scripts/playwright-auth.mjs with the disposable local account first");
-  const atlas = await page.evaluate(async (fonts) => {
+  const atlas = await page.evaluate(async ({ fonts, title }) => {
     for (let face = 0; face < fonts.length; face++) {
       const font = new FontFace(`Atlas${face}`, `url(data:font/woff2;base64,${fonts[face]})`);
       document.fonts.add(await font.load());
@@ -35,7 +36,7 @@ try {
     ctx.fillStyle = "white";
     const lines = [
       { text: "FONTSTASH / GL ES2", x: 70, y: 72, size: 20, face: 0 },
-      { text: "REST OF US", x: 64, y: 220, size: 120, face: 0 },
+      { text: title.toUpperCase(), x: 64, y: 220, size: 120, face: 0 },
       { text: "Type in a shader.", x: 67, y: 338, size: 92, face: 1 },
       { text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", x: 70, y: 446, size: 33, face: 0 },
       { text: "abcdefghijklmnopqrstuvwxyz", x: 70, y: 500, size: 38, face: 1 },
@@ -59,7 +60,7 @@ try {
       line.offsets = Array.from(line.text, (_, index) => ctx.measureText(line.text.slice(0, index + 1)).width - ctx.measureText(line.text[index]).width);
     }
     return { url: canvas.toDataURL("image/png"), lines };
-  }, fonts);
+  }, { fonts, title: site.title });
   const number = (value) => Number(value).toFixed(4);
   const lineFunctions = atlas.lines.map((line, index) => `float line${index}(vec2 p) {
     const int glyphs[${line.text.length}] = int[](${Array.from(line.text, (char) => char.charCodeAt(0) - 32 + line.face * 96).join(", ")});

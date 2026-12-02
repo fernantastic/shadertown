@@ -79,7 +79,7 @@ function png(r, g, b) { const h = Buffer.alloc(13); h.writeUInt32BE(2); h.writeU
 const gray = png(128, 128, 128), blue = png(0, 0, 255);
 const hdr = Buffer.concat([Buffer.from('#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n'), Buffer.from(Array(4).fill([128,0,0,129]).flat())]);
 const textureKey = 'export-regression/gray.png';
-const shader = `#include "noise.frag"\nuniform sampler2D u_tex;\nuniform float u_gain; // 0.9\nuniform int u_mode; // 1 [0, 4]\nuniform vec2 u_offset; // (0.1, 0.2)\nuniform vec3 u_col; // (1.0, 1.0, 1.0)\nvoid main(){vec3 c=texture(u_tex,vUV).rgb*(1.0+cnoise(vec2(0.0)));fragColor=vec4(c.r*u_gain,c.g*u_offset.y,float(u_mode)/4.0,1.0);}`;
+const shader = `#include "common.frag"\nuniform sampler2D u_tex;\nuniform float u_gain; // 0.9\nuniform int u_mode; // 1 [0, 4]\nuniform vec2 u_offset; // (0.1, 0.2)\nuniform vec3 u_col; // (1.0, 1.0, 1.0)\nvoid main(){vec3 c=texture(u_tex,vUV).rgb;fragColor=vec4(c.r*u_gain,c.g*u_offset.y,float(u_mode)/4.0,1.0);}`;
 const tweaks = { main: 'chosen', baseline: { aspect: 2, sketch: { Uniforms: { u_tex: textureKey, u_gain: 0.2, u_mode: 1, 'u_offset.x': 0.1, 'u_offset.y': 0.5, u_col: '#4080ff' } } }, variations: { chosen: { sketch: { Uniforms: { u_gain: 0.5, u_mode: 3 } } } } };
 tweaks.variations.chosen.sketch.Uniforms = { ...tweaks.baseline.sketch.Uniforms, ...tweaks.variations.chosen.sketch.Uniforms };
 const make = (id, title, source = shader, settings = tweaks) => ({ id, title, shader: source, tweaks: settings, owned: true, editable: true, manageable: true, ownerName: 'Export Test', category: '', visibility: 'private', editableBy: 'only_me', purpose: null, room: null, isDraft: false, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), savedAt: new Date().toISOString(), thumbnailUrl: '', provenance: [] });
@@ -256,10 +256,9 @@ try {
   assert.deepEqual(config.saved.u_col,[64/255,128/255,1]);
   assert.equal(config.shader, undefined);
   assert.match(archive.files.get('shaders/Same-title-export-a/index.html').toString(), /<shader-player src="shader\.frag"><\/shader-player>/);
-  assert.equal(archive.files.get('shaders/Same-title-export-a/includes/noise.frag').toString(), await readFile('src/shaderlibrary/includes/noise.frag', 'utf8'));
   assert.equal(archive.files.get('shaders/Same-title-export-a/includes/common.frag').toString(), await readFile('src/shaderlibrary/includes/common.frag', 'utf8'));
   assert(!archive.files.has('shaders/Same-title-export-a/includes/sdf3D.frag'));
-  assert.match(archive.files.get('shaders/Same-title-export-a/shader.frag').toString(), /#include "noise.frag"/);
+  assert.match(archive.files.get('shaders/Same-title-export-a/shader.frag').toString(), /#include "common.frag"/);
   const gallery=await context.newPage();await gallery.goto(pathToFileURL(join(archive.dir,'index.html')).href);
   assert.equal(await gallery.locator('a').count(),3);assert.equal(await gallery.locator('a strong').count(),3);
   await gallery.screenshot({path:join(output,'gallery.png')});await gallery.close();

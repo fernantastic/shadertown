@@ -1,32 +1,16 @@
 @font-face {
-    font-family: "Neue Haas Grotesk Display Pro";
-    src: url("../../shaderlibrary/fonts/NeueHaasDisplayRoman.woff2") format("woff2");
+    font-family: "Inter";
+    src: url("../../shaderlibrary/fonts/InterVariable.woff2") format("woff2");
     font-style: normal;
-    font-weight: 400;
+    font-weight: 100 900;
     font-display: swap;
 }
 
 @font-face {
-    font-family: "Neue Haas Grotesk Display Pro";
-    src: url("../../shaderlibrary/fonts/NeueHaasDisplayMediu.woff2") format("woff2");
-    font-style: normal;
-    font-weight: 500;
-    font-display: swap;
-}
-
-@font-face {
-    font-family: "Neue Haas Grotesk Display Pro";
-    src: url("../../shaderlibrary/fonts/NeueHaasDisplayBold.woff2") format("woff2");
-    font-style: normal;
-    font-weight: 700;
-    font-display: swap;
-}
-
-@font-face {
-    font-family: "Neue Haas Grotesk Display Pro";
-    src: url("../../shaderlibrary/fonts/NeueHaasDisplayRomanItalic.woff2") format("woff2");
+    font-family: "Inter";
+    src: url("../../shaderlibrary/fonts/InterVariable-Italic.woff2") format("woff2");
     font-style: italic;
-    font-weight: 400;
+    font-weight: 100 900;
     font-display: swap;
 }
 
@@ -63,7 +47,7 @@ main.docs-page {
     --code-explanation-line-height: 1.4;
 
     /* Fonts */
-    --font-main: "Neue Haas Grotesk Display Pro", sans-serif;
+    --font-main: "Inter", sans-serif;
     --font-monospace: monospace;
     --font-size-small: 0.8rem;
     --font-size-medium: 0.85rem;

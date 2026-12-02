@@ -46,3 +46,17 @@ extensions/**/Cargo.lock
 
 /playwright/audio-capture/
 /playwright/fork-editing/
+
+.dev.vars
+.dev.vars.*
+/*.sql
+*.sqlite
+*.sqlite3
+
+/.local/
+
+/site.local.json
+/wrangler.jsonc
+/wrangler.remote-dev.jsonc
+/realtime/wrangler.jsonc
+/showcase-renderer/wrangler.jsonc

@@ -9,7 +9,7 @@
       "problemMatcher": [],
     },
     {
-      "label": "Develop: Remote Rest of Us DB + Hot Reload",
+      "label": "Develop: Remote DB + Hot Reload",
       "type": "shell",
       "command": "pnpm run dev:remote",
       "isBackground": true,

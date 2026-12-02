@@ -27,7 +27,7 @@ let server;
 try {
   const response = await fetch(`${baseUrl}/api/create-sketch`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
   if (!response.ok && response.status !== 409) throw new Error(`create sketch failed: ${response.status}`);
-  const save = await fetch(`${baseUrl}/api/save-source`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: `src/projects/restofus/experiments/${id}/shader.frag`, content: shader }) });
+  const save = await fetch(`${baseUrl}/api/save-source`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: `src/projects/site/experiments/${id}/shader.frag`, content: shader }) });
   if (!save.ok) throw new Error(`save shader failed: ${save.status}`);
   await page.goto(`${baseUrl}/browse`, { waitUntil: "networkidle" });
   const online = await page.evaluate(async ({ id, shader, tweaks }) => {

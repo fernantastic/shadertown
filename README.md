@@ -1,41 +1,20 @@
-# Rest of Us
+# Shadertown
 
-A shared web editor for shader sketches. Uses Cloudflare Pages Functions and D1 (no account required required to run locally).
+A web editor for shader sketches in GLSL. Includes a timeline editor, collaborative shader editing and many more features.
+
+Uses Cloudflare Pages and Workers, D1 as a database and R2 for storage (no Cloudflare account required to run locally).
 
 ## Install
-
-### Windows
-1. Install [Git for Windows](https://git-scm.com/download/win).
-2. Install [Node.js 20 or newer](https://nodejs.org/en/download).
-3. Open PowerShell, clone the repository, and enter its folder:
-
 ~~~powershell
-git clone https://github.com/fernantastic/restofus-tool.git
-cd restofus-tool
+git clone https://github.com/fernantastic/shadertown.git
+cd shadertown
 ~~~
-
-### macOS
-
-1. Install Git: Open Terminal and install Apple's command-line tools, which include Git:
-
-~~~bash
-xcode-select --install
-~~~
-
-2. Install [Node.js 20 or newer](https://nodejs.org/en/download).
-3. Open a new Terminal window, clone the repository, and enter its folder:
-
-~~~bash
-git clone https://github.com/fernantastic/restofus-tool.git
-cd restofus-tool
-~~~
-
-## Develop with live reload
 
 Install the dependencies once:
 
 ~~~bash
 npx --yes pnpm@11.21.0 install
+pnpm site:sync
 ~~~
 
 Start the complete local app with live reload:
@@ -44,16 +23,37 @@ Start the complete local app with live reload:
 npx --yes pnpm@11.21.0 dev:full
 ~~~
 
-Open the URL printed by Vite, not the latest one by Wrangler. Usually (http://localhost:3001)[http://localhost:3001] 
+Open the URL printed by Vite, not the latest one by Wrangler. Usually [http://127.0.0.1:3001](http://127.0.0.1:3001).
 
-The initial local accounts are:
+## Cloudflare setup (For hosting online)
 
-| Role | Username | Password |
-| --- | --- | --- |
-| Administrator | `demo-admin` | `demo-admin-password` |
-| Student | `demo-student` | `demo-student-password` |
+1. Set your `slug` and `title` in `site.config.json`. In Cloudflare, create the Pages project `<slug>`, D1 database `<slug>-atproto-db`, and R2 buckets `<slug>-assets` and `<slug>-exports`.
+2. Copy `site.local.example.json` to `site.local.json` and fill in your Cloudflare account ID (`accountId`) and D1 UUID (`databaseId`). Run `pnpm site:sync` to generate the ignored Wrangler configs.
+3. Run `pnpm db:migrate:remote` and `pnpm deploy:realtime`. Set `ATPROTO_PRIVATE_JWK` as a Pages secret with an ES256 private JWK and configure approved identities below, then run `pnpm deploy` from `online`.
 
-The administrator can create more accounts after signing in. All application data stays on the local computer.
+### Approved Bluesky and AT Protocol identities
+
+In Cloudflare, open **Workers & Pages → your Pages project → Settings → Variables and Secrets**. Add the following values for **Production** and separately for **Preview** if you use the testing deployment. Use the same settings location as `ATPROTO_PRIVATE_JWK`. Changes take effect on the next deployment. [Cloudflare Pages environment variables](https://developers.cloudflare.com/pages/configuration/build-configuration/#environment-variables)
+
+- `ATPROTO_APPROVED_DIDS` contains approved account DIDs separated by commas or whitespace. Copy each account's DID, which starts with `did:plc:` or `did:web:`.
+- `ATPROTO_ADMIN_DID` contains the single DID that receives the admin role at sign-in. This identity is automatically approved.
+
+For local Pages development, set the same keys in `.dev.vars` beside `wrangler.jsonc`. If both values are empty, sign-in is closed to everyone. Removing a DID blocks subsequent authenticated requests from that identity unless it is still configured as the admin.
+
+## Local browser authentication
+
+For local D1 browser checks, set `ATPROTO_ADMIN_DID=did:web:e2e.invalid` in
+`.dev.vars` before starting the local Pages backend. Run `pnpm test:auth`
+against `http://127.0.0.1:8788`, or set `BASE_URL` to the loopback URL
+printed by Vite when using the local D1 backend. The helper creates an
+AT Protocol user and session in local D1, checks the session against the
+app, and saves browser state to `playwright/.auth/local-state.json`.
+Use the backend's Wrangler persistence directory for the fixture.
+
+To verify the OAuth sign-in itself, configure a real approved DID locally
+and set `TEST_ATPROTO_HANDLE` before running `pnpm test:auth`. Complete
+authorization in the browser that opens. Use a `127.0.0.1` URL with either
+mode.
 
 ## Develop in VS Code or Zed
 
@@ -70,54 +70,22 @@ npx --yes pnpm@11.21.0 dev:local            # Build and run the local app
 npx --yes pnpm@11.21.0 typecheck            # Check TypeScript
 npx --yes pnpm@11.21.0 build                # Create a build
 npx --yes pnpm@11.21.0 db:migrate:local     # Apply local database migrations
-npx --yes pnpm@11.21.0 reset:local-password # Reset a local password
 ~~~
 
-## Automatic showcase video exports
+## Upload showcase videos
 
-The Mac runner claims jobs from the showcase export queue and uses local Chrome to render one 1080p60 MP4 per demo revision. It uploads the master to the app's R2 bucket, and Cloudflare Stream prepares the playback versions. Manage paused or failed jobs in **Configure Showcase → Video export queue**.
+1. Create R2 S3 access keys with Object Read & Write access scoped to `<slug>-exports`. Run `rclone config` and create an S3 remote named `r2` with provider **Cloudflare R2**. Use your account’s R2 S3 endpoint and set `no_check_bucket = true`. [Cloudflare rclone setup](https://developers.cloudflare.com/r2/examples/rclone/)
+2. Run `pnpm upload:showcase-videos ~/Desktop/showcase` or the Zed task **Showcase: Upload Videos to R2**. The script reads `slug` from `site.config.json`, copies top-level MP4 and WebM files to `r2:<slug>-exports/showcase/`, and skips existing objects.
 
-### Set up the app
+## Optional Cloudflare Stream
 
-1. Apply D1 migrations `0035_showcase_video_exports.sql` and `0036_showcase_stream.sql` in the environment you want to render for, and deploy the app with its `VIDEO_EXPORTS` R2 binding. For a test deployment, use its own D1 database and R2 bucket.
-2. Enable Cloudflare Stream and configure the app with `STREAM_ACCOUNT_ID`, `STREAM_CUSTOMER_HOST` (the `customer-<code>.cloudflarestream.com` hostname), and the secret `STREAM_API_TOKEN` with Stream Write access.
-3. Keep `useLegacyVideoExportAndPlay` set to `false` in `public/features.json`. Enable **Play demo video** in the showcase settings when the player should prefer video.
-4. Generate a runner token on the Mac and keep it outside the repository. Add the same value as the app's `SHOWCASE_RUNNER_TOKEN` secret in Cloudflare. The following command targets the main Pages project, `restofus-tool`. For an isolated Pages project, substitute its project name.
+`useLegacyVideoExportAndPlay` is `false`. Showcase uses realtime playback when Stream is unconfigured and no published video is available.
 
-~~~bash
-mkdir -p "$HOME/.config/restofus"
-(umask 077; openssl rand -hex 32 > "$HOME/.config/restofus/showcase-runner-token")
-pnpm exec wrangler pages secret put SHOWCASE_RUNNER_TOKEN \
-  --project-name restofus-tool < "$HOME/.config/restofus/showcase-runner-token"
-~~~
+1. Enable Stream, set `streamCustomerHost` in `site.local.json` to your `customer-<code>.cloudflarestream.com` hostname, then run `pnpm site:sync` and apply the D1 migrations. The generated production Pages and renderer configs use your existing `accountId`.
+2. Set `STREAM_API_TOKEN` (Stream Write) and `SHOWCASE_RUNNER_TOKEN` as Pages secrets, then deploy Pages. Keep a copy of the runner token in a private local file.
+3. On the Mac, set `SHOWCASE_RUNNER_TOKEN_FILE` and run `./showcase-renderer/run-mac.sh`. The runner defaults to `https://<slug>.pages.dev`. Enable **Play demo video** in Showcase to prefer video.
 
-Generate the token once. Reuse the same file on subsequent runs.
-
-For the isolated `restofus-af0jh-render-check` Worker, use `pnpm exec wrangler secret put SHOWCASE_RUNNER_TOKEN --name restofus-af0jh-render-check < "$HOME/.config/restofus/showcase-runner-token"`.
-
-### Export the queue once
-
-On the Mac, clone the repository and run this from its root. Use the HTTPS origin of the deployment where you set the secret. This example targets the main Pages app.
-
-~~~bash
-export SHOWCASE_ORIGIN="https://restofus-tool.pages.dev"
-export SHOWCASE_RUNNER_TOKEN_FILE="$HOME/.config/restofus/showcase-runner-token"
-./showcase-renderer/run-mac.sh
-~~~
-
-The launcher installs missing Chrome and a supported Node.js version through Homebrew, then installs the locked npm dependencies. Install [Homebrew](https://brew.sh/) first if the Mac needs Chrome or Node.js. Set `SHOWCASE_CHROME_PATH` to use a Chrome executable in another location.
-
-The one-time command processes waiting exports, checks Stream until they are ready, and exits. Check the export queue for any failed jobs it reports.
-
-### Keep the Mac running exports
-
-Run `./showcase-renderer/run-mac.sh --watch` with the same environment variables to keep polling. On an always-on Mac, run watch mode under a per-user `launchd` agent. Set the same two environment variables in the agent, use absolute paths for the script and token file, and run it under a logged-in user that can launch Chrome. A scheduler can also invoke the one-time command periodically.
-
-## Upload showcase videos manually
-
-In Zed, run **Showcase: Upload Videos to R2** from the task picker and enter the path to your export folder. You can also run `pnpm upload:showcase-videos ~/Desktop/showcase` from the repository root.
-
-The upload requires rclone on your PATH and an `r2` remote with access to `restofus-exports`. It copies top-level MP4 and WebM files to `restofus-exports/showcase/` and skips filenames already in R2.
+For scheduled Stream processing, set `STREAM_API_TOKEN` on the generated `<slug>-showcase-renderer` Worker and deploy it using `showcase-renderer/wrangler.jsonc`.
 
 ## Repository structure
 
@@ -125,7 +93,7 @@ The upload requires rclone on your PATH and an `r2` remote with access to `resto
 src/
 ├── main.ts
 ├── projects/
-│   └── restofus/
+│   └── site/
 │       ├── project.json
 │       ├── assets/
 │       ├── includes/
