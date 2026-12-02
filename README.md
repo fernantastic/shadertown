@@ -44,13 +44,35 @@ For local Pages development, set the same keys in `.dev.vars` beside `wrangler.j
 
 Shadertown can use a private member Space for sign-in and a separate personal Space for a recoverable copy of its application data. The personal Space is owned by the configured administrator. An invitation grants access to the app, where Shadertown still applies sketch visibility, class, collaboration, and admin permissions. [AT Protocol Spaces guide](https://atproto.com/guides/spaces)
 
-### Configure a deployment
+### Host the Spaces on Bluesky
 
-1. Apply D1 migrations, including `0042_atproto_spaces.sql`. Use a Spaces-enabled PDS for the admin and invited accounts.
-2. On Pages, set `ATPROTO_ADMIN_DID` and set `ATPROTO_MEMBERSHIP_DID` to that same DID to let Shadertown provision and manage invitations. For a separately managed authority, set `ATPROTO_MEMBERSHIP_DID` to its DID and have it create a private `com.atproto.memberspace.policy` Space of type `dev.pages.shadertown.membership` with key `members`. Keep public read and write disabled.
-3. Set `ATPROTO_STORAGE_KEY` as a secret. Generate a 32-byte value encoded in base64 with `openssl rand -base64 32`. Save a copy with your recovery credentials. The key protects the administrator's OAuth grant and larger row blobs.
-4. Sign in by entering the administrator's handle and approve the Space and blob grants. This creates or opens `dev.pages.shadertown.workspace/data` on that account's PDS and queues existing D1 rows. When the administrator also owns the sign-in Space, this provisions it during the same sign-in.
-5. Give the scheduled showcase Worker the same `ATPROTO_ADMIN_DID`, `ATPROTO_MEMBERSHIP_DID`, `ATPROTO_PRIVATE_JWK`, and `ATPROTO_STORAGE_KEY`. Run `pnpm exec wrangler deploy --config showcase-renderer/wrangler.jsonc`. Its existing minute schedule also drains the Workspace queue. Use a separate database and administrator account for an isolated preview deployment.
+Use Bluesky’s managed PDS for the Shadertown authority account. Bluesky enabled Spaces on its hosted PDS network in the December 2026 public beta. Cloudflare Pages hosts the editor and its OAuth client, while the authority account’s PDS hosts the two Spaces. [Spaces public beta](https://atproto.com/blog/the-spaces-public-beta-is-now-live)
+
+1. Create a dedicated account owned by your Shadertown team at [bsky.app](https://bsky.app/), or designate an existing Bluesky-hosted account. Confirm its recovery email and review the [Bluesky Spaces Terms](https://bsky.social/about/support/tos-spaces) when prompted.
+2. Resolve the account handle to its DID and confirm the account’s PDS. Replace the handle in this example. The signed-out probe should return HTTP 401 with `AuthMissing`, which confirms the endpoint exists. The Shadertown OAuth flow discovers the PDS from the account automatically.
+
+   ~~~bash
+   handle='YOUR-ACCOUNT.bsky.social'
+   did=$(curl -fsSG 'https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle' \
+     --data-urlencode "handle=$handle" | jq -er '.did')
+   pds=$(curl -fsS "https://plc.directory/$did" | \
+     jq -er '.service[] | select(.id == "#atproto_pds") | .serviceEndpoint')
+   printf 'Authority DID: %s\nPDS: %s\n' "$did" "$pds"
+   curl -sS -w '\nHTTP %{http_code}\n' "$pds/xrpc/com.atproto.space.listSpaces"
+   ~~~
+
+[Self Hosted Social](https://selfhosted.social/signup) is an independent managed PDS option listed in the same beta announcement. Use that provider’s account signup and copy the resulting account DID. Enter its handle at the Shadertown sign-in screen just as you would for a Bluesky-hosted account.
+
+### Connect the authority account to Shadertown
+
+1. Configure the Cloudflare project above. Apply the D1 migrations with `pnpm db:migrate:remote` before deploying the Pages code that uses `0042_atproto_spaces.sql`.
+2. In Pages **Settings → Variables and Secrets**, set both `ATPROTO_ADMIN_DID` and `ATPROTO_MEMBERSHIP_DID` to the authority DID. Keep the existing ES256 `ATPROTO_PRIVATE_JWK` and set `ATPROTO_STORAGE_KEY` as a secret. Generate the storage key once with `openssl rand -base64 32` and save a copy with your recovery credentials. The generated configuration uses `https://<slug>.pages.dev` as the production OAuth origin.
+3. Deploy the Spaces changes to Pages through the repository’s `online` deployment branch. Visit `/api/auth/atproto/client-metadata.json` on the deployed site and confirm its `scope` includes the Shadertown `membership` and `workspace` Space types and that `grant_types` includes `refresh_token`.
+4. Sign out of Shadertown if needed. Open `/login` and submit the authority account’s **handle** through **Sign in with atproto** to request the admin grants. Complete OAuth and approve the Space and blob grants. This provisions the membership Space `dev.pages.shadertown.membership/members` and the personal Space `dev.pages.shadertown.workspace/data`, then queues existing D1 rows for backfill.
+5. Deploy the scheduled showcase Worker with `pnpm exec wrangler deploy --config showcase-renderer/wrangler.jsonc`. Set `ATPROTO_ADMIN_DID`, `ATPROTO_MEMBERSHIP_DID`, `ATPROTO_PRIVATE_JWK`, and `ATPROTO_STORAGE_KEY` on that Worker to match Pages. Its minute schedule drains the backfill queue.
+6. As the administrator, open `/api/admin/spaces`. Confirm that `space` is `at:space/<authority DID>/dev.pages.shadertown.workspace/data`, `lastError` is null, and `pending` eventually reaches zero. Invite a second account using the endpoint below and verify it can sign in. Use a separate database and administrator account for an isolated preview deployment.
+
+For an independently managed membership authority, set `ATPROTO_MEMBERSHIP_DID` to its DID. Have that authority create a Space of type `dev.pages.shadertown.membership` with key `members` and policy `com.atproto.memberspace.policy`. Keep public read and write disabled.
 
 The Space and record schemas are in [lexicons](lexicons/dev/pages/shadertown). The OAuth scopes name their collections explicitly. For a local OAuth check, use a `127.0.0.1` origin and a real test account on a Spaces-enabled PDS.
 
