@@ -131,6 +131,19 @@ export function createSketchMetadataSettings(
     }
     root.appendChild(notice);
   }
+  const addPublicLink = () => {
+    if (!metadata.manageable || !metadata.id || !publicLinkActions) return;
+    const publicLinkSection = document.createElement("div");
+    publicLinkSection.className = "code-sketch-public-link";
+
+    const controls = createPublicLinkControls(metadata, publicLinkActions, confirmAction, { kiosk: metadata.kind === "demo" });
+    const warning = document.createElement("small");
+    const internetWarning = document.createElement("strong");
+    internetWarning.textContent = "! A public link can be used by anyone online outside the class. !";
+    warning.append("A public link is to share with friends without a class account.", document.createElement("br"), internetWarning);
+    publicLinkSection.append(controls, warning);
+    row("public link", publicLinkSection);
+  };
   if (metadata.kind === "demo") heading("Info");
   text("name", "title");
   text("note", "note", true);
@@ -138,6 +151,7 @@ export function createSketchMetadataSettings(
     const access = document.createElement("small");
     access.textContent = "Visible to members of this Space.";
     row("Access", access);
+    addPublicLink();
     return root;
   }
   heading("Permissions");
@@ -234,16 +248,7 @@ export function createSketchMetadataSettings(
     classLinkControls.appendChild(copyClassLink);
     classLinkSection.append(classLinkControls, classLinkNote);
     row("class link", classLinkSection);
-    const publicLinkSection = document.createElement("div");
-    publicLinkSection.className = "code-sketch-public-link";
-
-    const controls = createPublicLinkControls(metadata, publicLinkActions, confirmAction, { kiosk: metadata.kind === "demo" });
-    const warning = document.createElement("small");
-    const internetWarning = document.createElement("strong");
-    internetWarning.textContent = "! A public link can be used by anyone online outside the class. !";
-    warning.append("A public link is to share with friends without a class account.", document.createElement("br"), internetWarning);
-    publicLinkSection.append(controls, warning);
-    row("public link", publicLinkSection);
+    addPublicLink();
   }
   heading("Organization");
   select("category", String(changes.category ?? metadata.category), [["", ""], ...metadata.categories.map((category) => [category.id, category.name] as [string, string])], (value) => {

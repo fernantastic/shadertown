@@ -11,6 +11,7 @@ import {
   flattenNested,
   hexToRgba,
   isFolder,
+  mainVariationName,
   nestFlat,
   tweaksFileFor,
   type Preset,
@@ -75,12 +76,10 @@ export async function loadTweaksFile(tweaks: Tweaking, id: string): Promise<void
     };
   }
 
-  let main = data?.main ?? "";
   if (Object.keys(variations).length === 0) {
     variations[tweaks.DEFAULT_VARIATION] = snapshot(tweaks);
-    main = tweaks.DEFAULT_VARIATION;
   }
-  if (!variations[main]) main = Object.keys(variations)[0];
+  const main = mainVariationName(data?.main, variations) ?? tweaks.DEFAULT_VARIATION;
   setVersions(tweaks, variations);
   tweaks.mainVariation = main;
 

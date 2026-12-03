@@ -99,6 +99,10 @@ export type TweaksFile = {
   variations: Record<string, VariationSnapshot>;
 };
 
+export function mainVariationName(main: string | undefined, variations: Record<string, VariationSnapshot>): string | undefined {
+  return main && Object.hasOwn(variations, main) ? main : Object.keys(variations)[0];
+}
+
 // Lazy-load tweaks.json files — only fetch when experiment is launched.
 // Every experiment lives under some project's experiments folder: built-in
 // ones are globbed here, the host app's are injected (see HostProjects.ts).

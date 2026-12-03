@@ -1,4 +1,5 @@
 import { ExportMemoryLimit, type ZipArchive } from "./zip";
+import { exportItemName } from "./exportFilename";
 import { createSketchExporter, encodeExportPath, escapeHtml, formatAssetCredits, packageSketchThumbnail } from "./exportHtml";
 import { createMediaPackager, ExportCancelled, trackAssetDownload, type ExportAssetProgress } from "./exportMedia";
 import { DEFAULT_TEXTURE_KEY } from "./shaderlibrary/utils/textures";
@@ -106,7 +107,7 @@ export async function packageDemo(
       const pack = await loadSketch(id, undefined, { signal });
       context = pack.title;
       sketchCredits.push(`${pack.title} by ${pack.ownerName}`);
-      const relative = `shaders/${pack.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${id}`;
+      const relative = `shaders/${exportItemName(pack.title, id)}`;
       const sketchFolder = `${folder}/${relative}`;
       let missingInclude = false;
       const assets = await addSketch(pack.title, pack.shader, pack.tweaks, sketchFolder, null, pack.ownerName, pack.note, {

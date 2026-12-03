@@ -3,7 +3,7 @@ import { invalidateStudioRoomAccess, openStudioRoom, type RoomEnv } from "./stud
 import { createStudioDemo, handleStudioDemo, listStudioDemos } from "./studioDemos";
 import { listStudioMedia, serveStudioMedia, uploadStudioMedia } from "./studioMedia";
 import { asStringFormat } from "@atproto/lex-schema";
-import type { PublicationEnv } from "./studioPublications";
+import { addPublicationLinks, type PublicationEnv } from "./studioPublications";
 import type { AtprotoAuthEnv } from "./atprotoAuth";
 import { restoreStudioSession, studioIdentity } from "./atprotoAuth";
 import { studioGroups } from "./studioGroups";
@@ -55,7 +55,11 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv & Public
     if (action === "sketches" && method === "POST") return json(await createStudioSketch(actor, input), 201);
     if (action === "demos" && method === "POST") return json(await createStudioDemo(actor, input.space ? asStudioRef(input.space) : undefined, input), 201);
     const ref = asStudioRef(url.searchParams.get("space") ?? input.space);
-    if (action === "demos" && method === "GET") return json(await listStudioDemos(actor, ref));
+    if (action === "demos" && method === "GET") {
+      const result = await listStudioDemos(actor, ref);
+      await addPublicationLinks(env, "demo", actor.did, result.demos);
+      return json(result);
+    }
     if (action === "join" && method === "POST") return json(await joinStudio(actor, ref));
     if (action === "info" && method === "GET") return json(await studioDetails(actor, ref));
     if (action === "media" && method === "GET") return json(await listStudioMedia(actor, ref));
@@ -63,15 +67,16 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv & Public
     if (action === "groups") return json(await studioGroups(actor, ref, method, input));
     if (action === "members") {
       const result = await handleStudioMembers(actor, ref, method, input, url.searchParams.get("cursor"));
-      if ((method === "PATCH" || method === "DELETE") && typeof input.did === "string") {
-        await invalidateStudioRoomAccess(env, ref.toString(), input.did);
-      }
+      const changedDid = "did" in result ? result.did : method === "DELETE" ? input.did : undefined;
+      if (typeof changedDid === "string") await invalidateStudioRoomAccess(env, ref.toString(), changedDid);
       return json(result);
     }
     if (action === "writers" && method === "GET") return json(await studioWriters(actor, ref, url.searchParams.get("cursor")));
     if (action === "sketches" && method === "GET") {
       const repo = asStringFormat(url.searchParams.get("repo") ?? actor.did, "did");
-      return json(await listStudioSketches(actor, ref, repo, url.searchParams.get("cursor")));
+      const result = await listStudioSketches(actor, ref, repo, url.searchParams.get("cursor"));
+      await addPublicationLinks(env, "sketch", actor.did, result.sketches);
+      return json(result);
     }
     return json({ error: "Not found" }, 404);
   } catch (error) {

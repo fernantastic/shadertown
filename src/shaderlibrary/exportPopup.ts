@@ -1,5 +1,6 @@
 import { createSketchExporter, encodeExportPath, galleryExportHtml, packageSketchThumbnail, sketchExportHtml } from "../exportHtml";
 import { ExportCancelled } from "../exportMedia";
+import { exportItemName } from "../exportFilename";
 import { demoExportHtml, packageDemo } from "../exportDemo";
 import * as Online from "../online";
 import { ExportMemoryLimit, ZipArchive } from "../zip";
@@ -43,7 +44,7 @@ interface ExportSketch {
 }
 
 function exportFolder(sketch: ExportSketch): string {
-  return `${sketch.type === "demo" ? "demos" : "shaders"}/${sketch.title.replace(/[^a-z0-9._-]+/gi, "-") || "sketch"}-${sketch.id}`;
+  return `${sketch.type === "demo" ? "demos" : "shaders"}/${exportItemName(sketch.title, sketch.id)}`;
 }
 
 async function packageExportItem(

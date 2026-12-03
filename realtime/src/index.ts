@@ -268,6 +268,11 @@ export class MultiuserRoom {
     if (request.method === "GET" && path === "/studio-ready") {
       return new Response(null, { status: this.roomId.startsWith("space~") ? 204 : 404 });
     }
+    if (request.method === "POST" && path === "/studio-revalidate") {
+      if (!this.roomId.startsWith("space~")) return new Response(null, { status: 404 });
+      await this.roomAccess();
+      return new Response(null, { status: 204 });
+    }
     if (request.method === "POST" && path === "/studio-initialize") {
       const input = await request.json<{ id: string; shader: string; tweaks: object; title: string; note: string; states: string[] }>();
       if (this.roomId) return new Response(null, { status: this.roomId === input.id ? 204 : 409 });

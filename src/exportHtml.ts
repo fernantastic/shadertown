@@ -15,7 +15,7 @@ import viewerLayout from "./page/css/layout.css?raw";
 import viewerComponents from "./page/css/components.css?raw";
 import { UniformParser } from "./shaderlibrary/UniformParser";
 import { DEFAULT_TEXTURE_KEY, getAsset, getPack, loadDepotTextures, resolvePrecise } from "./shaderlibrary/utils/textures";
-import type { TweaksFile } from "./shaderlibrary/tweaking/utils";
+import { mainVariationName, type TweaksFile } from "./shaderlibrary/tweaking/utils";
 const viewerFonts = import.meta.glob<string>("./shaderlibrary/fonts/InterVariable*.woff2", {
   query: "?inline",
   import: "default",
@@ -110,7 +110,9 @@ function savedUniforms(parser: UniformParser, tweaks: TweaksFile): Record<string
     }
   }
   flatten(tweaks.baseline?.sketch ?? {});
-  if (tweaks.main) flatten(tweaks.variations?.[tweaks.main]?.sketch ?? {});
+  const variations = tweaks.variations ?? {};
+  const main = mainVariationName(tweaks.main, variations);
+  if (main !== undefined) flatten(variations[main]?.sketch ?? {});
   const saved: Record<string, unknown> = {};
   for (const meta of parser.metas) {
     const key = `${meta.folder} / ${meta.name}`;

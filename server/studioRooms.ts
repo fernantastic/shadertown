@@ -28,18 +28,28 @@ export async function canEditStudioRoom(actor: StudioActor, target: Target) {
     } });
     // A PDS can accept a local write before the Space authority checks it.
     // Wait for that authority to acknowledge this or a later commit.
-    const { commit } = await spaceRequest<{ commit: { rev: string } }>(actor.session, "com.atproto.space.getLatestCommit", {
-      params: { space: target.ref.toString(), repo: actor.did },
-    });
     const client = spaceClient(actor, target.ref);
-    for (const delay of [0, 250, 600, 1200]) {
+    let revision: string | undefined;
+    for (const delay of [0, 250, 600, 1200, 2400]) {
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      if (!revision) {
+        try {
+          const { commit } = await spaceRequest<{ commit: { rev: string } }>(actor.session, "com.atproto.space.getLatestCommit", {
+            params: { space: target.ref.toString(), repo: actor.did },
+          });
+          revision = commit.rev;
+        } catch (error) {
+          if (!isMissingRecord(error)) throw error;
+          continue;
+        }
+      }
+      const expectedRevision = revision;
       const writers = await pageThrough(async cursor => {
         const { body } = await client.listWriters({ limit: 100, cursor });
         return { items: body.repos, cursor: body.cursor };
       });
       if (writers.some(writer => writer.$type === "com.atproto.space.defs#repoWrite" &&
-          "repo" in writer && writer.repo === actor.did && writer.repoRev >= commit.rev)) return true;
+          "repo" in writer && writer.repo === actor.did && writer.repoRev >= expectedRevision)) return true;
     }
     return false;
   } catch (error) {
@@ -49,7 +59,11 @@ export async function canEditStudioRoom(actor: StudioActor, target: Target) {
 }
 
 export async function invalidateStudioRoomAccess(env: RoomEnv, space: string, did: string) {
-  await env.DB.prepare("DELETE FROM studio_room_access WHERE space_uri = ? AND did = ?").bind(space, did).run();
+  const { results } = await env.DB.prepare("DELETE FROM studio_room_access WHERE space_uri = ? AND did = ? RETURNING room_id")
+    .bind(space, did).all<{ room_id: string }>();
+  await Promise.allSettled([...new Set(results.map(row => row.room_id))].map(async id => {
+    await (await roomObject(env, id)).fetch("https://room.internal/studio-revalidate", { method: "POST" });
+  }));
 }
 
 async function checkpoints(actor: StudioActor, target: Target, id: string) {

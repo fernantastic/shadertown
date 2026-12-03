@@ -113,7 +113,10 @@ export class SketchCollaboration {
 
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error("The room took too long to connect")), 12_000);
+      const timeout = window.setTimeout(() => {
+        this.provider.off("sync", synced);
+        reject(new Error("The room took too long to connect"));
+      }, this.room.id.startsWith("space~") ? 25_000 : 12_000);
       const synced = (value: boolean) => {
         if (!value) return;
         window.clearTimeout(timeout);
