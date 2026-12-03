@@ -32,8 +32,8 @@ Open the URL printed by Vite. The accounts below are created in local D1 on star
 ## Hosting online using Cloudflare setup (Free tier is enough)
 
 1. Choose a project ID as your 'slug' e.g. myshadersite. Set your `slug` and `title` in `site.config.json`.
-2. In Cloudflare dashboard, create a Pages project `<slug>`, D1 database `<slug>-db`, and R2 buckets `<slug>-assets` and `<slug>-exports`. You can ask the Cloudflare AI to do this for you.
-3. Rename `site.local.example.json` to `site.local.json` and fill in your Cloudflare account ID (`accountId`) and D1 UUID (`databaseId`).
+2. In Cloudflare dashboard, create a Pages project `<slug>`, D1 database `<slug>-db`, and R2 buckets `<slug>-assets` and `<slug>-exports`. You can ask the Cloudflare Dashboard AI to do this for you.
+3. Rename `site.local.example.json` to `site.local.json` and fill in your Cloudflare account ID (`accountId`) and D1 UUID (`databaseId`). You can ask the Cloudflare Dashboard AI to find these for you.
 4. Run `pnpm site:sync` to generate the ignored Wrangler configs.
 5. Run `pnpm db:migrate:remote` and `pnpm deploy:realtime`. Run `pnpm deploy` from `online`.
 6. Run `pnpm admin:create:remote` once to create the first administrator. Save the generated password, then open `/login` on your site and sign in as `admin`.
