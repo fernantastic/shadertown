@@ -81,11 +81,19 @@ export function setupSpaceMedia() {
     finally { submit.disabled = false; }
   };
 
+  const observer = new IntersectionObserver(entries => {
+    if (active && entries.some(entry => entry.isIntersecting)) {
+      observer.disconnect();
+      void load(active);
+    }
+  }, { rootMargin: "160px" });
+
   return (space?: Studio) => {
+    observer.disconnect();
     active = space;
     list.replaceChildren();
     panel.hidden = !space;
     form.reset();
-    if (space) void load(space);
+    if (space) observer.observe(panel);
   };
 }

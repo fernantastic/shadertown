@@ -1,10 +1,12 @@
+import { SimpleStoreMemory } from "@atproto-labs/simple-store-memory";
+import type { SpaceClient } from "@atproto/lex-space";
 import site from "../site.config.json" with { type: "json" };
 import { JoseKey } from "@atproto/jwk-jose";
 import { AtprotoDohHandleResolver, OAuthClient, buildAtprotoLoopbackClientMetadata, type AtprotoDid, type Fetch, type InternalStateData, type Jwk, type OAuthClientMetadataInput, type OAuthSession, type Session, type SessionStore, type RuntimeLock } from "@atproto/oauth-client";
 
 import { ensureMembershipSpace, hasWorkspaceGrant, membershipManagementScope, membershipScope, membershipSpace, verifyMembership, workspaceBlobScope, workspaceScope } from "./atprotoSpaces";
 import { ScopePermissions } from "@atproto/oauth-scopes";
-import { nativeGrantIncludesStudio, studioScopes } from "./studioSchema";
+import { nativeGrantIncludesStudio, studioSchema, studioScopes } from "./studioSchema";
 import { fromBase64, importSpacesKey, sealSpacesData, toBase64, unsealSpacesData } from "./spacesCrypto";
 
 const metadataPath = "/api/auth/atproto/client-metadata.json";
@@ -18,6 +20,7 @@ const flowHeaders = { "Cache-Control": "no-store", "Referrer-Policy": "no-referr
 export interface AtprotoAuthEnv {
   DB: D1Database;
   ATPROTO_ORIGIN?: string;
+  ATPROTO_PDS_ORIGIN?: string;
   ATPROTO_ORIGIN_ALIASES?: string;
   ATPROTO_PRIVATE_JWK?: string;
   ATPROTO_ADMIN_DID?: string;
@@ -149,6 +152,11 @@ export const oauthFetch: typeof globalThis.fetch & Fetch = async (input, init) =
 
 type ClientConfig = NonNullable<Awaited<ReturnType<typeof clientConfig>>>;
 
+const authorizationServerMetadataCache = new SimpleStoreMemory<string, OAuthSession["serverMetadata"]>({
+  max: 32,
+  ttl: 60_000,
+});
+
 function makeClient(
   config: ClientConfig,
   db: D1Database,
@@ -160,6 +168,7 @@ function makeClient(
   const { metadata, origin } = config;
   return new OAuthClient({
     clientMetadata: metadata,
+    authorizationServerMetadataCache,
     keyset: config.key ? [config.key] : undefined,
     responseMode: "query",
     fetch: oauthFetch,
@@ -209,22 +218,28 @@ export async function startAtprotoLogin(request: Request, env: AtprotoAuthEnv): 
     const body = await request.json<{ handle?: unknown; provider?: unknown; destination?: unknown; studio?: unknown; signup?: unknown }>();
     const studio = body?.studio === true;
     if (studio && !env.ATPROTO_STORAGE_KEY) return Response.json({ error: "Spaces sign-in is unavailable" }, { status: 503, headers: flowHeaders });
-    const bluesky = body?.provider === "bluesky";
+    const useProvider = body?.provider === "bluesky" || body?.provider === "default";
     const handle = typeof body?.handle === "string" ? body.handle.trim().replace(/^@/, "").toLowerCase() : "";
-    if (!bluesky && (handle.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(handle))) {
+    if (!useProvider && (handle.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(handle))) {
       return Response.json({ error: "Enter an atproto handle" }, { status: 400, headers: flowHeaders });
     }
     const browserToken = crypto.randomUUID();
     const client = makeClient(config, env.DB, memorySessionStore(), browserToken, (value) => { state = value; });
-    const resolved = bluesky ? null : await client.identityResolver.resolve(handle);
+    const resolved = useProvider ? null : await client.identityResolver.resolve(handle);
+    if (resolved && env.ATPROTO_PDS_ORIGIN) {
+      const endpoint = resolved.didDoc.service?.find(service => service.id === "#atproto_pds" || service.id === resolved.did + "#atproto_pds")?.serviceEndpoint;
+      if (typeof endpoint !== "string" || new URL(endpoint).origin !== env.ATPROTO_PDS_ORIGIN) {
+        return Response.json({ error: "Use an account hosted on the site’s PDS" }, { status: 400, headers: flowHeaders });
+      }
+    }
     const identity = resolved ? { did: resolved.did, handle } : null;
     const workspace = !studio && workspaceOrigin(env, config.origin) === config.origin
       && workspaceEnabled(env) && identity?.did === env.ATPROTO_ADMIN_DID;
     const destination = safeDestination(body.destination);
     const appState: LoginState = { identity, workspace, studio, destination };
-    const authorization = await client.authorize(identity?.did ?? blueskyEntryway, {
+    const authorization = await client.authorize(identity?.did ?? env.ATPROTO_PDS_ORIGIN ?? blueskyEntryway, {
       scope: studio ? [identityScope, ...studioScopes()].join(" ") : loginScopes(env, workspace),
-      ...(studio && bluesky && body.signup === true ? { prompt: "create" as const } : {}),
+      ...(studio && useProvider && body.signup === true ? { prompt: "create" as const } : {}),
       state: JSON.stringify(appState),
     });
     if (authorization.protocol !== "https:" || authorization.username || authorization.password) throw new Error("Invalid authorization endpoint");
@@ -251,6 +266,7 @@ export async function finishAtprotoLogin(request: Request, env: AtprotoAuthEnv, 
     const store = memorySessionStore();
     const client = makeClient(config, env.DB, store, browserToken);
     const { session, state: appState } = await client.callback(params);
+    await checkSessionHost(session, env);
     const login = JSON.parse(appState ?? "null") as LoginState | null;
     if (!login || (login.identity !== null && session.did !== login.identity.did)) throw new Error("Atproto identity mismatch");
     studio = login.studio === true;
@@ -310,6 +326,12 @@ function memorySessionStore(): SessionStore {
   };
 }
 
+async function checkSessionHost(session: OAuthSession, env: AtprotoAuthEnv) {
+  if (env.ATPROTO_PDS_ORIGIN && new URL((await session.getTokenInfo(false)).aud).origin !== env.ATPROTO_PDS_ORIGIN) {
+    throw new Error("Account belongs to a different PDS");
+  }
+}
+
 export async function restoreWorkspaceSession(origin: string, env: AtprotoAuthEnv): Promise<OAuthSession> {
   const did = env.ATPROTO_ADMIN_DID;
   if (!did || !env.ATPROTO_STORAGE_KEY) throw new Error("AT Protocol Workspace is not configured");
@@ -342,7 +364,9 @@ export async function restoreWorkspaceSession(origin: string, env: AtprotoAuthEn
         .bind(origin, did, previous).run();
     },
   };
-  return makeClient(config, env.DB, store).restore(did);
+  const session = await makeClient(config, env.DB, store).restore(did);
+  await checkSessionHost(session, env);
+  return session;
 }
 
 const studioSessionCookie = `${site.slug}_spaces_session`;
@@ -416,9 +440,13 @@ export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv
       if (!row) return undefined;
       const unsealed = await unsealSpacesData(key, label, fromBase64(row.payload).buffer);
       const { dpopJwk, ...data } = JSON.parse(unsealed) as StoredSession;
+      if (env.ATPROTO_PDS_ORIGIN && new URL(data.tokenSet.aud).origin !== env.ATPROTO_PDS_ORIGIN) {
+        throw new Error("Account belongs to a different PDS");
+      }
       return { ...data, dpopKey: await JoseKey.fromJWK(dpopJwk) };
     },
     async set(subject, session) {
+      if (env.ATPROTO_PDS_ORIGIN && new URL(session.tokenSet.aud).origin !== env.ATPROTO_PDS_ORIGIN) throw new Error("Account belongs to a different PDS");
       if (subject !== did || !session.dpopKey.privateJwk) throw new Error("Invalid Spaces session");
       const { dpopKey, ...data } = session;
       const payload = JSON.stringify({ ...data, dpopJwk: dpopKey.privateJwk });
@@ -451,7 +479,8 @@ export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv
   };
   const client = makeClient(config, db, store, "", undefined, requestLock);
   const session = await client.restore(did);
-  return { ...identity, session, fetch: oauthFetch, resolveIdentity: (identifier: string, signal?: AbortSignal) => client.identityResolver.resolve(identifier, { signal }) };
+  const clients = new Map<string, SpaceClient<typeof studioSchema>>();
+  return { ...identity, session, clients, fetch: oauthFetch, resolveIdentity: (identifier: string, signal?: AbortSignal) => client.identityResolver.resolve(identifier, { signal }) };
 }
 
 export async function clearStudioSession(request: Request, env: AtprotoAuthEnv) {

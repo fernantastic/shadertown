@@ -7,7 +7,7 @@ import { studioMediaSnapshot } from "./studioMedia";
 import { publicationPath, publicSketchSnapshot, publishedToken, publishStudioSnapshot, revokeStudioSnapshot, toPublicationAsset, type PublicationEnv, type PublicationSnapshot } from "./studioPublications";
 import { studioDemo, studioDemoRevision, studioRef as refFromCreated, studioSketch } from "./studioSchema";
 import { content, encodeTarget, getSketch, jsonBlob, parseTarget, readStudioShader, studioRecordUri, targetFromUri, upload, type Target } from "./studioSketches";
-import { createStudio, isMissingRecord, pageThrough, spaceClient, studioDetails, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
+import { createStudio, isMissingRecord, pageThrough, spaceClient, requireStudioAccess, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
 
 type Blob = ReturnType<typeof jsonBlob>;
 type DemoHead = {
@@ -134,7 +134,7 @@ async function save(actor: StudioActor, target: Target, draft: DemoDraft, action
 }
 
 export async function listStudioDemos(actor: StudioActor, ref: SpaceRef) {
-  await studioDetails(actor, ref);
+  await requireStudioAccess(actor, ref);
   const writers = await pageThrough(async cursor => {
     const page = await studioWriters(actor, ref, cursor ?? null);
     return { items: page.writers, cursor: page.cursor };
@@ -170,7 +170,7 @@ export async function listStudioDemos(actor: StudioActor, ref: SpaceRef) {
 
 export async function createStudioDemo(actor: StudioActor, ref: SpaceRef | undefined, input: Record<string, unknown>) {
   ref ??= refFromCreated((await createStudio(actor, "My Space", "private")).uri);
-  await studioDetails(actor, ref);
+  await requireStudioAccess(actor, ref);
   const draft = validDraft(input, defaultDraft, ref);
   await ensureSources(actor, draft, defaultDraft);
   return { demo: await save(actor, { ref, repo: actor.did, key: crypto.randomUUID() }, draft, "create") };
@@ -203,7 +203,7 @@ export async function snapshotStudioDemo(actor: StudioActor, id: string, origin:
 
 export async function handleStudioDemo(request: Request, actor: StudioActor, id: string, parts: string[], env: PublicationEnv) {
   const target = parseTarget(id);
-  await studioDetails(actor, target.ref);
+  await requireStudioAccess(actor, target.ref);
   const head = await getHead(actor, target);
   const url = new URL(request.url);
   const [route] = parts;

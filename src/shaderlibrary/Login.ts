@@ -53,7 +53,7 @@ export async function initLogin(): Promise<void> {
     signingIn = true;
     buttons.forEach(button => { button.disabled = true; });
     const signup = event.submitter === signupButton;
-    error.textContent = signup ? "Opening Bluesky…" : "Signing in…";
+    error.textContent = signup ? "Opening sign-up…" : "Signing in…";
     try {
       const url = await Online.startAtprotoLogin(event.submitter === blueskyButton || signup ? undefined : handle.value, safeDestination, studio, signup);
       window.location.assign(url);

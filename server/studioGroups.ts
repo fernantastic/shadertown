@@ -5,7 +5,7 @@ import { studioBuiltInGroups, type StudioGroup } from "../src/studioGroups";
 import { SpaceRequestError, spaceRequest } from "./atprotoSpaces";
 import { studioGroup, studioGroupEntry, studioSketch } from "./studioSchema";
 import { encodeTarget, getSketch, parseTarget } from "./studioSketches";
-import { isMissingRecord, pageThrough, spaceClient, studioDetails, StudioError, type StudioActor } from "./studioSpaces";
+import { isMissingRecord, pageThrough, spaceClient, requireStudioAccess, StudioError, type StudioActor } from "./studioSpaces";
 
 type GroupRecord = { $type: typeof studioGroup; title: string; position: number };
 const customKey = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -73,7 +73,7 @@ export async function studioGroups(actor: StudioActor, ref: SpaceRef, method: st
   if (method !== "GET" && (method !== "POST" || ref.spaceDid !== actor.did)) {
     throw new StudioError("Only the Space owner can manage Groups", 403);
   }
-  await studioDetails(actor, ref);
+  await requireStudioAccess(actor, ref);
   if (method === "GET") return listGroups(actor, ref);
 
   const space = ref.toString();

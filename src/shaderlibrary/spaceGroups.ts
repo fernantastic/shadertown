@@ -141,7 +141,15 @@ export function setupSpaceGroups(did: string) {
     }
   };
 
+  const observer = new IntersectionObserver(entries => {
+    if (active && entries.some(entry => entry.isIntersecting)) {
+      observer.disconnect();
+      void refresh(active);
+    }
+  }, { rootMargin: "160px" });
+
   return (space?: Studio) => {
+    observer.disconnect();
     active = space;
     createKey = undefined;
     panel.hidden = !space;
@@ -151,6 +159,6 @@ export function setupSpaceGroups(did: string) {
     form.reset();
     submit.disabled = true;
     list.replaceChildren();
-    if (space) void refresh(space);
+    if (space) observer.observe(panel);
   };
 }

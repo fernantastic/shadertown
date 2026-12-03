@@ -139,7 +139,7 @@ export async function startAtprotoLogin(handle: string | undefined, destination:
   const response = await fetch("/api/auth/atproto/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(handle === undefined ? { provider: "bluesky", destination, studio, signup } : { handle, destination, studio }),
+    body: JSON.stringify(handle === undefined ? { provider: "default", destination, studio, signup } : { handle, destination, studio }),
   });
   return (await responseJson<{ url: string }>(response)).url;
 }

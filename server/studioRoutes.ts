@@ -55,6 +55,12 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv & Public
     if (action === "sketches" && method === "POST") return json(await createStudioSketch(actor, input), 201);
     if (action === "demos" && method === "POST") return json(await createStudioDemo(actor, input.space ? asStudioRef(input.space) : undefined, input), 201);
     const ref = asStudioRef(url.searchParams.get("space") ?? input.space);
+    if (action === "browse" && method === "GET") {
+      const studio = await studioDetails(actor, ref);
+      const page = await listStudioSketches(actor, ref, actor.did, null, studio);
+      await addPublicationLinks(env, "sketch", actor.did, page.sketches);
+      return json({ studio, ...page });
+    }
     if (action === "demos" && method === "GET") {
       const result = await listStudioDemos(actor, ref);
       await addPublicationLinks(env, "demo", actor.did, result.demos);

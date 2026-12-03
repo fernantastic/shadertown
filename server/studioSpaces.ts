@@ -21,7 +21,13 @@ export function asStudioRef(value: unknown): SpaceRef {
 }
 
 export function spaceClient(actor: StudioActor, ref: SpaceRef) {
-  return SpaceClient.openSpace(studioSchema, ref, { agent: actor.session, fetch: actor.fetch });
+  const uri = ref.toString();
+  let client = actor.clients.get(uri);
+  if (!client) {
+    client = SpaceClient.openSpace(studioSchema, ref, { agent: actor.session, fetch: actor.fetch });
+    actor.clients.set(uri, client);
+  }
+  return client;
 }
 
 export function isMissingRecord(error: unknown): boolean {
@@ -63,17 +69,24 @@ function trimmed(value: unknown, limit: number, fallback = ""): string {
   return typeof value === "string" ? value.trim().slice(0, limit) || fallback : fallback;
 }
 
+async function requirePrivatePolicy(actor: StudioActor, ref: SpaceRef) {
+  const { policy } = await spaceRequest<{ policy?: { $type?: string; publicRead?: boolean; publicWrite?: boolean } }>(
+    actor.session, "com.atproto.space.getSpace", { params: { space: ref.toString() } },
+  );
+  if (policy?.$type !== "com.atproto.memberspace.policy" || policy.publicRead || policy.publicWrite) {
+    throw new StudioError("This Space requires a private member policy", 409);
+  }
+}
+
+export async function requireStudioAccess(actor: StudioActor, ref: SpaceRef) {
+  if (ref.spaceDid === actor.did) await requirePrivatePolicy(actor, ref);
+  else await studioDetails(actor, ref);
+}
+
 export async function studioDetails(actor: StudioActor, ref: SpaceRef) {
   const client = spaceClient(actor, ref);
   const own = ref.spaceDid === actor.did;
-  if (own) {
-    const { policy } = await spaceRequest<{ policy?: { $type?: string; publicRead?: boolean; publicWrite?: boolean } }>(
-      actor.session, "com.atproto.space.getSpace", { params: { space: ref.toString() } },
-    );
-    if (policy?.$type !== "com.atproto.memberspace.policy" || policy.publicRead || policy.publicWrite) {
-      throw new StudioError("This Space requires a private member policy", 409);
-    }
-  }
+  if (own) await requirePrivatePolicy(actor, ref);
   try {
     const { body } = await client.getRecord(studioInfo, "self", { repo: ref.spaceDid });
     return { uri: ref.toString(), title: trimmed(body.value.title, 120, "Untitled Space"), owned: own };

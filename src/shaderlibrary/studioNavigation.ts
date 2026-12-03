@@ -88,8 +88,9 @@ export function studioFromSketch(id: string) {
   } catch { return ""; }
 }
 
-export async function listStudioGallery(space: string, did: string) {
+export async function listStudioGallery(space: string, did: string, firstPage?: { sketches: SketchSummary[]; cursor?: string }) {
   const readSketches = (repo: string) => studioPages(async cursor => {
+    if (!cursor && repo === did && firstPage) return { items: firstPage.sketches, cursor: firstPage.cursor };
     const result = await studioApi<{ sketches: SketchSummary[]; cursor?: string }>(
       `/sketches?${studioQuery(space, cursor ? { repo, cursor } : { repo })}`
     );

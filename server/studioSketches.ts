@@ -162,8 +162,8 @@ export async function createStudioSketch(actor: StudioActor, input: Record<strin
   return { sketch: summary(actor, target, sketch) };
 }
 
-export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo: Did, cursor: string | null) {
-  if (ref.spaceDid !== actor.did && repo === actor.did) await studioDetails(actor, ref);
+export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo: Did, cursor: string | null, verified?: Awaited<ReturnType<typeof studioDetails>>) {
+  if (ref.spaceDid !== actor.did && repo === actor.did && verified?.uri !== ref.toString()) await studioDetails(actor, ref);
   try {
     const { body } = await spaceClient(actor, ref).listRecords({ repo, collection: studioSketch, limit: 30, cursor: cursor ?? undefined });
     const sketches = body.records.flatMap(({ rkey, value }) => {
@@ -348,16 +348,20 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
     const canonical = decode(input.canonicalDataUrl ?? input.dataUrl, 1_000_000);
     const historical = decode(input.revisionDataUrl, 100_000);
     if (!canonical && !historical) throw new StudioError("Invalid thumbnail");
+    const key = historical ? (input.revisionId === undefined ? sketch.head : keyValue(input.revisionId)) : undefined;
+    const [canonicalBlob, historicalBlob, revision] = await Promise.all([
+      canonical && upload(actor, canonical.bytes),
+      historical && upload(actor, historical.bytes),
+      key && getRevision(actor, target, key),
+    ]);
     const writes = [];
-    if (canonical) {
+    if (canonical && canonicalBlob) {
       writes.push({ collection: studioSketch, rkey: target.key,
-        value: { ...sketch, thumbnail: jsonBlob(await upload(actor, canonical.bytes)), thumbnailType: canonical.type, updatedAt: now } });
+        value: { ...sketch, thumbnail: jsonBlob(canonicalBlob), thumbnailType: canonical.type, updatedAt: now } });
     }
-    if (historical) {
-      const key = input.revisionId === undefined ? sketch.head : keyValue(input.revisionId);
-      const revision = await getRevision(actor, target, key);
+    if (key && revision && historical && historicalBlob) {
       writes.push({ collection: studioRevision, rkey: key, value: {
-        ...revision, payload: jsonBlob(revision.payload), thumbnail: jsonBlob(await upload(actor, historical.bytes)), thumbnailType: historical.type,
+        ...revision, payload: jsonBlob(revision.payload), thumbnail: jsonBlob(historicalBlob), thumbnailType: historical.type,
       } });
     }
     await spaceRequest(actor.session, "com.atproto.space.applyWrites", { json: {

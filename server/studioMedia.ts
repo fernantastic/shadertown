@@ -1,6 +1,6 @@
 import { studioMediaCollection } from "./studioSchema";
 import { content, encodeTarget, jsonBlob, parseTarget, upload, type Target } from "./studioSketches";
-import { pageThrough, spaceClient, studioDetails, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
+import { pageThrough, spaceClient, requireStudioAccess, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
 import { spaceRequest } from "./atprotoSpaces";
 import { toPublicationAsset } from "./studioPublications";
 import type { SpaceRef } from "@atproto/lex-space";
@@ -28,7 +28,7 @@ async function getMedia(actor: StudioActor, target: Target) {
 }
 
 export async function uploadStudioMedia(actor: StudioActor, ref: SpaceRef, input: Record<string, unknown>) {
-  await studioDetails(actor, ref);
+  await requireStudioAccess(actor, ref);
   const name = typeof input.name === "string" ? input.name.trim().slice(0, 120) : "";
   const type = typeof input.type === "string" ? input.type.toLowerCase() : "";
   const data = typeof input.data === "string" ? input.data : "";
@@ -46,7 +46,7 @@ export async function uploadStudioMedia(actor: StudioActor, ref: SpaceRef, input
 }
 
 export async function listStudioMedia(actor: StudioActor, ref: SpaceRef) {
-  await studioDetails(actor, ref);
+  await requireStudioAccess(actor, ref);
   const writers = await pageThrough(async cursor => {
     const page = await studioWriters(actor, ref, cursor ?? null);
     return { items: page.writers, cursor: page.cursor };
@@ -75,7 +75,7 @@ export async function listStudioMedia(actor: StudioActor, ref: SpaceRef) {
 
 export async function serveStudioMedia(request: Request, actor: StudioActor, id: string) {
   const target = parseTarget(id);
-  await studioDetails(actor, target.ref);
+  await requireStudioAccess(actor, target.ref);
   const media = await getMedia(actor, target);
   if (request.method === "DELETE") {
     if (actor.did !== target.repo) throw new StudioError("Only the media author can remove it", 403);
@@ -104,7 +104,7 @@ export function studioMediaSnapshot(actor: StudioActor, origin: string, token: s
         if (prior) return prior;
         const target = parseTarget(id);
         if (target.repo !== actor.did) throw new StudioError("Only upload authors can publish their private media", 403);
-        await studioDetails(actor, target.ref);
+        await requireStudioAccess(actor, target.ref);
         const media = await getMedia(actor, target);
         const bytes = new Uint8Array(await content(actor, target, media.blob));
         total += bytes.byteLength;

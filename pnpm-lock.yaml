@@ -11,6 +11,9 @@ importers:
 
   .:
     dependencies:
+      '@atproto-labs/simple-store-memory':
+        specifier: 0.2.7
+        version: 0.2.7
       '@atproto/jwk-jose':
         specifier: 0.2.5
         version: 0.2.5
