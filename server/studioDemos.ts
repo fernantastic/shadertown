@@ -5,7 +5,7 @@ import { demoDraft, type DemoDraft } from "../src/shaderlibrary/demoEditing";
 import { spaceRequest, SpaceRequestError } from "./atprotoSpaces";
 import { studioMediaSnapshot } from "./studioMedia";
 import { publicationPath, publicSketchSnapshot, publishedToken, publishStudioSnapshot, revokeStudioSnapshot, toPublicationAsset, type PublicationEnv, type PublicationSnapshot } from "./studioPublications";
-import { studioDemo, studioDemoRevision, studioRef as refFromCreated, studioSketch } from "./studioSchema";
+import { studioCoverTypes as imageTypes, studioDemo, studioDemoRevision, studioRef as refFromCreated, studioSketch } from "./studioSchema";
 import { content, encodeTarget, getSketch, jsonBlob, parseTarget, readStudioShader, studioRecordUri, targetFromUri, upload, type Target } from "./studioSketches";
 import { createStudio, isMissingRecord, pageThrough, spaceClient, requireStudioAccess, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
 
@@ -23,7 +23,6 @@ const defaultDraft: DemoDraft = {
   title: "Untitled Demo", note: "", category: "", visibility: "private", editableBy: "only_me",
   sectionId: null, className: "", defaultDuration: 10, items: [],
 };
-const imageTypes = ["image/jpeg", "image/png", "image/webp"];
 
 function validDraft(input: Record<string, unknown>, previous: DemoDraft, ref: SpaceRef): DemoDraft {
   const draft = { ...previous, ...input, visibility: "private" as const, editableBy: "only_me" as const, sectionId: null, className: "" };
@@ -266,7 +265,7 @@ export async function handleStudioDemo(request: Request, actor: StudioActor, id:
     if (!bytes.length || bytes.length > 1_000_000) throw new StudioError("Thumbnail is too large", 413);
     const manual = request.headers.get("X-Thumbnail-Manual") === "true";
     if (!manual && head.thumbnailManual) return { ok: true };
-    const thumbnail = jsonBlob(await upload(actor, bytes));
+    const thumbnail = jsonBlob(await upload(actor, bytes, type));
     await spaceRequest(actor.session, "com.atproto.space.applyWrites", { json: {
       space: target.ref.toString(), repo: actor.did, writes: [
         { $type: "com.atproto.space.applyWrites#update", collection: studioDemo, rkey: target.key,

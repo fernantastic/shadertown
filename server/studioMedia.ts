@@ -1,11 +1,11 @@
-import { studioMediaCollection } from "./studioSchema";
+import { studioImageTypes, studioMediaCollection } from "./studioSchema";
 import { content, encodeTarget, jsonBlob, parseTarget, upload, type Target } from "./studioSketches";
 import { pageThrough, spaceClient, requireStudioAccess, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
 import { spaceRequest } from "./atprotoSpaces";
 import { toPublicationAsset } from "./studioPublications";
 import type { SpaceRef } from "@atproto/lex-space";
 
-const types = ["image/jpeg", "image/png", "image/webp", "image/gif", "audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "audio/webm", "audio/flac"];
+const types = [...studioImageTypes, "audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "audio/webm", "audio/flac"];
 type MediaRecord = {
   $type: typeof studioMediaCollection; name: string; type: string; blob: Awaited<ReturnType<typeof upload>>; createdAt: string;
 };
@@ -36,7 +36,7 @@ export async function uploadStudioMedia(actor: StudioActor, ref: SpaceRef, input
   if (data.length > 10_700_000) throw new StudioError("Media must fit within 8 MB", 413);
   const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
   if (bytes.length > 8_000_000) throw new StudioError("Media must fit within 8 MB", 413);
-  const media: MediaRecord = { $type: studioMediaCollection, name, type, blob: jsonBlob(await upload(actor, bytes)), createdAt: new Date().toISOString() };
+  const media: MediaRecord = { $type: studioMediaCollection, name, type, blob: jsonBlob(await upload(actor, bytes, studioImageTypes.includes(type) ? type : undefined)), createdAt: new Date().toISOString() };
   const key = crypto.randomUUID();
   await spaceRequest(actor.session, "com.atproto.space.createRecord", { json: {
     space: ref.toString(), repo: actor.did, collection: studioMediaCollection, rkey: key, record: media,

@@ -867,7 +867,7 @@ function sketchSummary(user: AppUser, row: SketchRow): Record<string, unknown> {
     room: roomActive(row) ? {
       id: row.room_id,
     } : null,
-    thumbnailUrl: `/api/sketches/${row.id}/thumbnail?v=${encodeURIComponent(row.saved_at)}`,
+    thumbnailUrl: `/api/sketches/${row.id}/thumbnail?v=${encodeURIComponent(row.updated_at)}`,
   };
 }
 

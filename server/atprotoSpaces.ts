@@ -51,11 +51,11 @@ export class SpaceRequestError extends Error {
 export async function spaceRequest<T>(
   session: Pick<OAuthSession, "fetchHandler">,
   nsid: string,
-  request: { params?: Record<string, string>; json?: unknown; binary?: ArrayBuffer },
+  request: { params?: Record<string, string>; json?: unknown; binary?: ArrayBuffer; contentType?: string },
 ): Promise<T> {
   const params = request.params ? `?${new URLSearchParams(request.params)}` : "";
   const init: RequestInit = request.binary
-    ? { method: "POST", headers: { "Content-Type": workspaceBlobType }, body: request.binary }
+    ? { method: "POST", headers: { "Content-Type": request.contentType ?? workspaceBlobType }, body: request.binary }
     : request.json === undefined
       ? { method: "GET" }
       : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request.json) };

@@ -8,7 +8,7 @@ import type { AtprotoAuthEnv } from "./atprotoAuth";
 import { restoreStudioSession, studioIdentity } from "./atprotoAuth";
 import { studioGroups } from "./studioGroups";
 import { SpaceRequestError } from "./atprotoSpaces";
-import { createStudioSketch, handleStudioSketch, importLegacySketch, legacySketches, listStudioSketches } from "./studioSketches";
+import { createStudioSketch, handleStudioSketch, listStudioSketches } from "./studioSketches";
 import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, joinStudio, listStudios, studioDetails, studioWriters, StudioError } from "./studioSpaces";
 
 export function studioUser(identity: { did: string; handle: string }, env: AtprotoAuthEnv) {
@@ -50,10 +50,9 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv & Public
     const input = method === "GET" ? {} : await request.json<Record<string, unknown>>();
     if (!action && method === "GET") return json({ spaces: await listStudios(actor) });
     if (!action && method === "POST") return json(await createStudio(actor, input.title, typeof input.key === "string" ? asStringFormat(input.key, "record-key") : undefined), 201);
-    if (action === "import" && method === "GET") return json(await legacySketches(env.DB, actor.did));
-    if (action === "import" && method === "POST") return json(await importLegacySketch(env.DB, actor, input));
     if (action === "sketches" && method === "POST") return json(await createStudioSketch(actor, input), 201);
     if (action === "demos" && method === "POST") return json(await createStudioDemo(actor, input.space ? asStudioRef(input.space) : undefined, input), 201);
+    if (action === "import") return json({ error: "Not found" }, 404);
     const ref = asStudioRef(url.searchParams.get("space") ?? input.space);
     if (action === "browse" && method === "GET") {
       const studio = await studioDetails(actor, ref);

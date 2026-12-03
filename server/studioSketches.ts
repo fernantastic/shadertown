@@ -4,9 +4,10 @@ import { publicationPath, publicSketchSnapshot, publishedToken, publishStudioSna
 import { asStringFormat } from "@atproto/lex-schema";
 import type { SpaceRef } from "@atproto/lex-space";
 import type { SketchPackage, SketchRevision, SketchSummary } from "../src/online";
-import { spaceRequest, SpaceRequestError } from "./atprotoSpaces";
-import { studioRevision, studioSketch, studioType } from "./studioSchema";
-import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, pageThrough, spaceClient, studioDetails, StudioError, type Did, type StudioActor } from "./studioSpaces";
+import { ScopePermissions } from "@atproto/oauth-scopes";
+import { spaceRequest } from "./atprotoSpaces";
+import { studioCoverTypes as imageTypes, studioRevision, studioSketch } from "./studioSchema";
+import { asStudioRef, createStudio, isMissingRecord, pageThrough, spaceClient, studioDetails, StudioError, type Did, type StudioActor } from "./studioSpaces";
 
 import { studioSketchPrefix } from "../src/studioIds";
 export type Target = { ref: SpaceRef; repo: Did; key: string };
@@ -57,8 +58,14 @@ function blobCid(blob: BlobRef) {
   return asStringFormat("$link" in ref ? ref.$link : String(ref), "cid");
 }
 
-export async function upload(actor: StudioActor, bytes: Uint8Array<ArrayBuffer>) {
-  const { blob } = await spaceRequest<{ blob: BlobRef }>(actor.session, "com.atproto.repo.uploadBlob", { binary: bytes.buffer });
+export async function upload(actor: StudioActor, bytes: Uint8Array<ArrayBuffer>, contentType?: string) {
+  if (contentType) {
+    const { scope } = await actor.session.getTokenInfo();
+    if (!new ScopePermissions(scope).allowsBlob({ mime: contentType })) {
+      throw new StudioError("Sign in again to grant image upload permission.", 403);
+    }
+  }
+  const { blob } = await spaceRequest<{ blob: BlobRef }>(actor.session, "com.atproto.repo.uploadBlob", { binary: bytes.buffer, contentType });
   return blob;
 }
 
@@ -178,7 +185,6 @@ export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo
   }
 }
 
-const imageTypes = ["image/png", "image/jpeg", "image/webp"];
 
 export async function readStudioShader(actor: StudioActor, target: Target, sketch: Sketch, requested?: string | null, lastCompiled = false): Promise<SketchPackage> {
   const savedHead = sketch.savedHead ?? sketch.head;
@@ -350,8 +356,8 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
     if (!canonical && !historical) throw new StudioError("Invalid thumbnail");
     const key = historical ? (input.revisionId === undefined ? sketch.head : keyValue(input.revisionId)) : undefined;
     const [canonicalBlob, historicalBlob, revision] = await Promise.all([
-      canonical && upload(actor, canonical.bytes),
-      historical && upload(actor, historical.bytes),
+      canonical && upload(actor, canonical.bytes, canonical.type),
+      historical && upload(actor, historical.bytes, historical.type),
       key && getRevision(actor, target, key),
     ]);
     const writes = [];
@@ -371,83 +377,4 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
     return { ok: true };
   }
   throw new StudioError("Not found", 404);
-}
-
-type LegacySketch = {
-  id: string; title: string; note: string; created_at: string; updated_at: string;
-  saved_revision_id: string | null; current_revision_id: string | null; saved_at: string | null;
-  thumbnail: number[] | ArrayBuffer | null; thumbnail_type: string | null;
-};
-
-const legacyOwnership = "FROM sketches k JOIN users u ON u.id = k.owner_id WHERE u.atproto_did = ? AND k.deleted_at IS NULL";
-
-export async function legacySketches(db: D1Database, did: string) {
-  const { results } = await db.prepare(`SELECT k.id, k.title ${legacyOwnership} ORDER BY k.title, k.id`).bind(did).all();
-  return { sketches: results };
-}
-
-export async function importLegacySketch(db: D1Database, actor: StudioActor, input: Record<string, unknown>) {
-  const id = keyValue(input.id);
-  const old = await db.prepare(`SELECT k.* ${legacyOwnership} AND k.id = ?`).bind(actor.did, id).first<LegacySketch>();
-  if (!old || !old.current_revision_id) throw new StudioError("No matching legacy sketch", 404);
-
-  const ref = asStudioRef(`at:space/${actor.did}/${studioType}/legacy-import`);
-  let membership: { members: unknown[] };
-  try {
-    membership = await handleStudioMembers(actor, ref, "GET", {}, null) as { members: unknown[] };
-  } catch (error) {
-    if (!(error instanceof SpaceRequestError) || error.code !== "SpaceNotFound") throw error;
-    await createStudio(actor, "Imported Shadertown shaders", "legacy-import");
-    membership = await handleStudioMembers(actor, ref, "GET", {}, null) as { members: unknown[] };
-  }
-  if (membership.members.length) throw new StudioError("Remove invitations to the import Space before copying legacy sketches", 409);
-  const target = { ref, repo: actor.did, key: keyValue(`legacy-${old.id}`) };
-  const client = spaceClient(actor, ref);
-  try {
-    await client.getRecord(studioSketch, target.key, { repo: actor.did });
-    return { done: true };
-  } catch (error) {
-    if (!isMissingRecord(error)) throw error;
-  }
-  const after = input.cursor === undefined ? "" : keyValue(input.cursor);
-  const revisions = await db.prepare(`SELECT id, shader_frag, tweaks_json, kind, action, source_revision_id, compiled, created_at
-    FROM sketch_revisions WHERE sketch_id = ? AND id > ? ORDER BY id LIMIT 4`).bind(id, after).all<{
-      id: string; shader_frag: string; tweaks_json: string; kind: Revision["kind"]; action: Revision["action"] | null;
-      source_revision_id: string | null; compiled: number; created_at: string;
-    }>();
-  for (const oldRevision of revisions.results.slice(0, 3)) {
-    const rkey = keyValue(`legacy-${oldRevision.id}`);
-    try {
-      await client.getRecord(studioRevision, rkey, { repo: actor.did });
-      continue;
-    } catch (error) {
-      if (!isMissingRecord(error)) throw error;
-    }
-    const fields = packageFields({ shader: oldRevision.shader_frag, tweaks: JSON.parse(oldRevision.tweaks_json) });
-    const blob = await upload(actor, new TextEncoder().encode(JSON.stringify(fields)));
-    const record = {
-      $type: studioRevision, sketch: target.key, kind: oldRevision.kind, createdAt: oldRevision.created_at,
-      action: oldRevision.action ?? (oldRevision.kind === "manual" ? "save" : oldRevision.kind),
-      compiled: Boolean(oldRevision.compiled), payload: blob,
-      ...(oldRevision.source_revision_id ? { sourceRevisionId: `legacy-${oldRevision.source_revision_id}` } : {}),
-    };
-    await spaceRequest(actor.session, "com.atproto.space.putRecord", {
-      json: { space: ref.toString(), repo: actor.did, collection: studioRevision, rkey, record },
-    });
-  }
-  if (revisions.results.length > 3) return { done: false, cursor: revisions.results[2].id };
-  const head = keyValue(`legacy-${old.current_revision_id}`);
-  const savedHead = keyValue(`legacy-${old.saved_revision_id ?? old.current_revision_id}`);
-  await getRevision(actor, target, head);
-  if (savedHead !== head) await getRevision(actor, target, savedHead);
-  const sketch: Sketch = {
-    $type: studioSketch, title: old.title, note: old.note ?? "", head, savedHead,
-    createdAt: old.created_at, updatedAt: old.updated_at, savedAt: old.saved_at ?? old.updated_at,
-  };
-  if (old.thumbnail && old.thumbnail_type && ["image/png", "image/jpeg", "image/webp"].includes(old.thumbnail_type)) {
-    sketch.thumbnail = await upload(actor, new Uint8Array(old.thumbnail instanceof ArrayBuffer ? old.thumbnail : Uint8Array.from(old.thumbnail)));
-    sketch.thumbnailType = old.thumbnail_type;
-  }
-  await applySketch(actor, target, "create", sketch);
-  return { done: true, space: ref.toString() };
 }

@@ -304,29 +304,6 @@ export async function initSpaces() {
     status.textContent = `Invited @${invited.handle}. Copy the invite link to share it.`;
   });
 
-  void api<{ sketches: { id: string }[] }>("/import").then(({ sketches }) => {
-    if (!sketches.length) return;
-    const button = element<HTMLButtonElement>("spaces-import");
-    button.hidden = false;
-    button.onclick = async () => {
-      button.disabled = true;
-      let space: string | undefined;
-      try {
-        for (let index = 0; index < sketches.length; index += 1) {
-          status.textContent = `Copying shader ${index + 1} of ${sketches.length}…`;
-          let cursor: string | undefined;
-          do {
-            const result = await api<{ done: boolean; cursor?: string; space?: string }>("/import", "POST", { id: sketches[index].id, cursor });
-            space = result.space ?? space;
-            cursor = result.done ? undefined : result.cursor;
-          } while (cursor);
-        }
-        await refresh(space);
-        status.textContent = "Your legacy shaders were copied to your private import Space.";
-      } catch (error) { report(error); } finally { button.disabled = false; }
-    };
-  }).catch(() => {});
-
   try {
     if (incoming) {
       try {

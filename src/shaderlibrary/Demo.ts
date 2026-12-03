@@ -2529,7 +2529,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       document.getElementById("header-editing-name")!.textContent = demo.title;
       renderSlots();
       if (wasUnsaved) settings.click();
-      let thumbnailFailed = false;
+      let thumbnailError = "";
       if (!demo.thumbnailManual) {
         const restoreTime = currentTime;
         const restoreIndex = selected;
@@ -2541,15 +2541,15 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
           const blob = await host.thumbnail();
           if (!blob) throw new Error("Could not generate demo thumbnail");
           await Online.uploadDemoThumbnail(demo.id, blob, false);
-        } catch {
-          thumbnailFailed = true;
+        } catch (cause) {
+          thumbnailError = cause instanceof Error ? cause.message : "Thumbnail could not be updated";
         } finally {
           await seek(restoreTime, restoreIndex >= 0 && restoreIndex < demo.items.length ? restoreIndex : undefined);
           if (resumePlaying) await togglePlaying();
         }
       }
       status.textContent = dirty ? "Saved; newer changes are unsaved" : "Demo saved";
-      if (thumbnailFailed) status.textContent += "; thumbnail could not be updated";
+      if (thumbnailError) status.textContent += `. ${thumbnailError}`;
     } catch (cause) {
       report(cause);
     } finally {

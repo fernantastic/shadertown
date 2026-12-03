@@ -1653,6 +1653,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
             }
           } catch (err) {
             console.error("Saved thumbnail failed:", err);
+            if (runtimeSketch === current && err instanceof Error) Debug.showError(err.message);
           }
           if (runtimeSketch !== current || activeExperimentId !== current.id) return true;
           if (created.shortId) sketchShortIds.set(created.id, created.shortId);
@@ -1676,6 +1677,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
               }
             } catch (err) {
               console.error("Saved thumbnail failed:", err);
+              if (runtimeSketch === current && err instanceof Error) Debug.showError(err.message);
             }
             return true;
           }
@@ -1711,6 +1713,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
             }
           } catch (err) {
             console.error("Saved thumbnail failed:", err);
+            if (runtimeSketch === current && err instanceof Error) Debug.showError(err.message);
           }
         }
         return true;
@@ -1831,14 +1834,12 @@ const cancelScreenshotRequests = (experimentId: string | null): void => {
   const cancelled = screenshotWaiters.filter((waiter) => waiter.experimentId === experimentId);
   screenshotWaiters = screenshotWaiters.filter((waiter) => waiter.experimentId !== experimentId);
   screenshotPending = screenshotWaiters.length > 0;
-  if (codePanelScreenshotSketch?.id === experimentId) codePanelScreenshotSketch = null;
   for (const waiter of cancelled) waiter.resolve(false);
   if (!screenshotPending) tweaks?.setScreenshotStatus("idle");
 };
 let pendingThumbnailDataUrl: string | null = null;
 let pendingRevisionThumbnailDataUrl: string | null = null;
 let pendingThumbnailExperimentId: string | null = null;
-let codePanelScreenshotSketch: RuntimeSketch | null = null;
 let screenshotRevision = 0;
 let screenshotWaiters: Array<{
   experimentId: string | null;
@@ -2859,8 +2860,6 @@ function loop(): void {
   input.update();
 }
 
-/** Capture the current frame, downscaled to the thumbnail aspect, and save it to
- *  the active sketch's `<experiment-dir>/thumbnail.jpg` (dev-server only). */
 async function captureThumbnail(): Promise<void> {
   const experimentId = activeExperimentId;
   const waiters = screenshotWaiters.splice(0);
@@ -2869,6 +2868,9 @@ async function captureThumbnail(): Promise<void> {
   try {
     if (requested) captured = await captureThumbnailFrame();
     else tweaks?.setScreenshotStatus("idle");
+  } catch (error) {
+    console.error("Screenshot capture failed:", error);
+    tweaks?.setScreenshotStatus("failed");
   } finally {
     for (const waiter of waiters) {
       waiter.resolve(captured && waiter.experimentId === experimentId);
@@ -2924,27 +2926,11 @@ async function captureThumbnailFrame(): Promise<boolean> {
   }
   revisionContext.drawImage(tmp, 0, 0, revisionCanvas.width, revisionCanvas.height);
   const revisionDataUrl = revisionCanvas.toDataURL("image/webp", 0.6);
-  try {
-    const res = { ok: true, status: 200, statusText: "OK", text: async () => "" };
-    pendingThumbnailDataUrl = dataUrl;
-    pendingRevisionThumbnailDataUrl = revisionDataUrl;
-    pendingThumbnailExperimentId = activeExperimentId;
-    screenshotRevision++;
-    // The endpoint rejects an unsafe id with 400 and an unknown sketch with
-    // 404, and both come back as a perfectly successful fetch â€” so without
-    // this the button reports a save that never touched the disk. There is no
-    // dev server at all in a built deploy, where the 404 is Vite's own.
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      throw new Error(`${res.status} ${res.statusText}${detail ? ` â€” ${detail}` : ""}`);
-    }
-    tweaks?.setScreenshotStatus("saved");
-    return true;
-  } catch (err) {
-    console.error("Screenshot save failed", err);
-    tweaks?.setScreenshotStatus("failed");
-    return false;
-  }
+  pendingThumbnailDataUrl = dataUrl;
+  pendingRevisionThumbnailDataUrl = revisionDataUrl;
+  pendingThumbnailExperimentId = activeExperimentId;
+  screenshotRevision++;
+  return true;
 }
 
 async function uploadPendingThumbnail(
@@ -2956,11 +2942,17 @@ async function uploadPendingThumbnail(
   if (pendingThumbnailExperimentId !== sourceId || !pendingThumbnailDataUrl) return;
   const canonicalDataUrl = pendingThumbnailDataUrl;
   const revisionDataUrl = pendingRevisionThumbnailDataUrl;
-  await Online.saveThumbnail(targetId, {
-    canonicalDataUrl: canonical ? canonicalDataUrl : undefined,
-    revisionDataUrl: revisionDataUrl ?? undefined,
-    revisionId,
-  });
+  try {
+    await Online.saveThumbnail(targetId, {
+      canonicalDataUrl: canonical ? canonicalDataUrl : undefined,
+      revisionDataUrl: revisionDataUrl ?? undefined,
+      revisionId,
+    });
+  } catch (error) {
+    tweaks?.setScreenshotStatus("failed");
+    throw error;
+  }
+  tweaks?.setScreenshotStatus("saved");
   if (canonical) cachedThumbnailUrls.set(targetId, canonicalDataUrl);
   if (pendingThumbnailDataUrl === canonicalDataUrl) {
     pendingThumbnailDataUrl = null;
@@ -3582,23 +3574,41 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
           },
           screenshotRevision: () => screenshotRevision,
           saveScreenshot: async () => {
-            const target = codePanelScreenshotSketch;
-            codePanelScreenshotSketch = null;
-            if (target) await savePendingThumbnail(target);
-          },
-          restoreScreenshot: restorePendingThumbnail,
-          screenshot: () => {
-            void requestScreenshot();
-          },
-          requestScreenshot: async () => {
-            codePanelScreenshotSketch = null;
             const target = runtimeSketch;
             if (target) {
-              if (await requestRuntimeScreenshot(target)) codePanelScreenshotSketch = target;
-            } else {
-              await requestScreenshot();
+              const save = runtimeRevisionQueue.then(async () => {
+                if (!await requestRuntimeScreenshot(target)) throw new Error("Could not capture the shader frame");
+                await savePendingThumbnail(target, target.loadedRevisionId, true);
+              });
+              runtimeRevisionQueue = save.then(() => {}, () => {});
+              await save;
+              return;
+            }
+            const id = activeExperimentId;
+            if (!id || !await requestScreenshot(id) || pendingThumbnailExperimentId !== id || !pendingThumbnailDataUrl) {
+              throw new Error("Could not capture the shader frame");
+            }
+            const dataUrl = pendingThumbnailDataUrl;
+            try {
+              const response = await fetch("/api/save-thumbnail", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id, dataUrl }),
+              });
+              if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+              cachedThumbnailUrls.set(id, dataUrl);
+              if (pendingThumbnailDataUrl === dataUrl && pendingThumbnailExperimentId === id) {
+                pendingThumbnailDataUrl = null;
+                pendingRevisionThumbnailDataUrl = null;
+                pendingThumbnailExperimentId = null;
+              }
+              tweaks?.setScreenshotStatus("saved");
+            } catch (error) {
+              tweaks?.setScreenshotStatus("failed");
+              throw error;
             }
           },
+          restoreScreenshot: restorePendingThumbnail,
           thumbnailUrl: () =>
             pendingThumbnailExperimentId === activeExperimentId && pendingThumbnailDataUrl
               ? Promise.resolve(pendingThumbnailDataUrl)

@@ -18,6 +18,9 @@ export const studioMediaCollection = "dev.pages.shadertown.studio.media";
 export const studioAccountType = "dev.pages.shadertown.account";
 export const studioLink = "dev.pages.shadertown.account.link";
 
+export const studioCoverTypes = ["image/jpeg", "image/png", "image/webp"];
+export const studioImageTypes = [...studioCoverTypes, "image/gif"];
+
 const studioCollections = [studioInfo, studioSketch, studioRevision] as const;
 const contributorCollections = [...studioCollections, studioMediaCollection, studioDemo, studioDemoRevision, studioPartyPresence, studioPartyCheckpoint] as const;
 const groupCollections = [studioGroup, studioGroupEntry, studioShowcaseConfig] as const;
@@ -30,6 +33,7 @@ export function studioScopes(): string[] {
     new SpacePermission("self", studioType, "*", groupCollections, ["create", "update", "delete"], undefined).toString(),
     new SpacePermission("self", studioAccountType, "self", [studioLink], ["read_self", "create", "update", "delete"], ["create"]).toString(),
     workspaceBlobScope,
+    ...studioImageTypes.map(type => `blob:${type}`),
   ];
 }
 
@@ -51,5 +55,6 @@ export function nativeGrantIncludesStudio(scope: string, did: SpaceRef["spaceDid
       && permissions.allowsSpace(account, { action, collection: studioLink }))
     && permissions.allowsSpace(account, { action: "read_self" })
     && permissions.allowsSpace(account, { manage: "create" })
-    && permissions.allowsBlob({ mime: workspaceBlobType });
+    && permissions.allowsBlob({ mime: workspaceBlobType })
+    && studioImageTypes.every(mime => permissions.allowsBlob({ mime }));
 }

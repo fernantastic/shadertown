@@ -104,8 +104,6 @@ export interface CodePanelHost {
   hasUnsavedTweaks(): boolean;
   revertUnsavedTweaks(): void;
   restoreSavedSketch(): Promise<void>;
-  screenshot(): void;
-  requestScreenshot(): Promise<void>;
   thumbnailUrl(): Promise<string | null>;
   screenshotRevision(): number;
   saveScreenshot(): Promise<void>;
@@ -2370,8 +2368,8 @@ export async function setupCodePanel(
     screenshotBtn.addEventListener("click", () => {
       void (async () => {
         try {
-          await host.requestScreenshot();
           await host.saveScreenshot();
+          savedScreenshotRevision = host.screenshotRevision();
           setSketchSaveState("Screenshot updated", "ok");
         } catch (err) {
           setSketchSaveState(`screenshot failed: ${err instanceof Error ? err.message : String(err)}`, "error");
@@ -2729,7 +2727,6 @@ export async function setupCodePanel(
     let saved = false;
     try {
       await host.saveSketchSettings();
-      await host.requestScreenshot();
       await host.saveScreenshot();
       savedSketch = host.sketchSnapshot();
       renderSettingsDirty = false;
