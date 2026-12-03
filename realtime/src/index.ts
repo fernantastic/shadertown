@@ -6,7 +6,6 @@ import { effectiveRole } from "../../server/userRoles";
 
 interface Env {
   DB: D1Database;
-  ATPROTO_ADMIN_DID?: string;
 }
 
 interface SocketInfo {
@@ -112,7 +111,7 @@ export class MultiuserRoom {
            AND r.archived_at IS NULL AND k.deleted_at IS NULL AND k.editable_by = 'everyone'
            AND (k.owner_id = u.id OR (${effectiveRole("u")}) = 'admin'
                 OR k.section_id IS NULL OR k.section_id = u.section_id)`,
-      ).bind(this.env.ATPROTO_ADMIN_DID ?? null, this.roomId, JSON.stringify(hashes), new Date(now).toISOString(), this.env.ATPROTO_ADMIN_DID ?? null)
+      ).bind(this.roomId, JSON.stringify(hashes), new Date(now).toISOString())
         .all<{ token_hash: string; user_id: string; writable: number }>();
       for (const row of result.results) permissions.set(row.token_hash, row);
     }

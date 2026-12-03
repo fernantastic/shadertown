@@ -1,5 +1,4 @@
 import site from "../../site.config.json" with { type: "json" };
-import { atprotoOAuthMetadata, finishAtprotoLogin, isApprovedAtprotoDid, startAtprotoLogin, type AtprotoAuthEnv } from "../../server/atprotoAuth";
 import { handleShowcaseRunner, showcaseMasterKey } from "../../server/showcaseRunner";
 import { parseShowcasePlaybackSlug } from "../../src/publicLinks";
 import { exportQueue, exportScope, legacyVideo } from "../../server/showcaseExports";
@@ -12,7 +11,8 @@ import { createPublicLink as createSharedPublicLink, publicLinkToken, revokePubl
 import legacyLibraryManifest from "../../src/shaderlibrary/assets/shaderlibrary-assets.json";
 import { inferTextureChannel, inferTextureItemId } from "../../src/shaderlibrary/utils/textureMetadata";
 
-export interface Env extends AtprotoAuthEnv {
+export interface Env {
+  DB: D1Database;
   ROOMS: DurableObjectNamespace;
   TEXTURES: R2Bucket;
   VIDEO_EXPORTS?: R2Bucket;
@@ -520,7 +520,7 @@ async function canProxySharedMedia(env: Env, url: URL, source: string, audioOnly
         JOIN sketch_revisions r ON r.id = k.saved_revision_id
         WHERE k.short_id = ? AND ${showcasePlaybackCondition("k")}
           AND ${sketchReference}
-      `).bind(showcase[1], env.ATPROTO_ADMIN_DID ?? null, showcase[2], source).first());
+      `).bind(showcase[1], showcase[2], source).first());
     }
     return Boolean(await env.DB.prepare(`
       SELECT 1 FROM sketches k JOIN sketch_revisions r ON r.id = k.saved_revision_id
@@ -557,7 +557,7 @@ async function canProxySharedMedia(env: Env, url: URL, source: string, audioOnly
       )
     )
   `).bind(
-    ...(showcaseDemo ? [showcaseDemo[1], env.ATPROTO_ADMIN_DID ?? null, showcaseDemo[2]] : [renderLease ?? demo]),
+    ...(showcaseDemo ? [showcaseDemo[1], showcaseDemo[2]] : [renderLease ?? demo]),
     source, ...(audioOnly ? [source] : []), source,
   ).first());
 }
@@ -714,8 +714,31 @@ function hex(bytes: ArrayBuffer | Uint8Array): string {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function fromHex(value: string): Uint8Array {
+  const out = new Uint8Array(value.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let difference = 0;
+  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return difference === 0;
+}
+
 async function sha256(value: string): Promise<string> {
   return hex(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+}
+
+async function passwordHash(password: string, salt: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: fromHex(salt), iterations: 100000 },
+    key,
+    256,
+  );
+  return hex(bits);
 }
 
 async function consumeLoginBucket(
@@ -763,13 +786,13 @@ async function currentUser(request: Request, env: Env): Promise<AppUser | null> 
   const token = cookieValue(request, sessionCookie);
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.atproto_did, COALESCE(u.atproto_handle, u.username) AS username, u.display_name, ${effectiveRole("u")} AS role, u.section_id, u.class, s.name AS section_name
+    `SELECT u.id, u.username, u.display_name, COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name
      FROM sessions x
      JOIN users u ON u.id = x.user_id
      LEFT JOIN sections s ON s.id = u.section_id
-     WHERE x.token_hash = ? AND x.expires_at > ? AND u.atproto_did IS NOT NULL`,
-  ).bind(env.ATPROTO_ADMIN_DID ?? null, await sha256(token), new Date().toISOString()).first<Record<string, string | null>>();
-  if (!row?.atproto_did || !isApprovedAtprotoDid(env, row.atproto_did)) return null;
+     WHERE x.token_hash = ? AND x.expires_at > ?`,
+  ).bind(await sha256(token), new Date().toISOString()).first<Record<string, string | null>>();
+  if (!row) return null;
   return {
     id: String(row.id),
     username: String(row.username),
@@ -945,39 +968,54 @@ async function addRevision(
   return { id: revisionId, unchanged: false };
 }
 
-async function handleAtprotoStart(request: Request, env: Env): Promise<Response> {
-  if (request.headers.get("Origin") !== new URL(request.url).origin) return error("Forbidden", 403);
-  const address = request.headers.get("CF-Connecting-IP");
-  if (address) {
-    const retryAfter = await consumeLoginBucket(env, await sha256(`atproto:${address}`), 30, new Date());
-    if (retryAfter) return error("Too many login attempts. Try again later.", 429, { "Retry-After": String(retryAfter) });
+async function handleLogin(request: Request, env: Env): Promise<Response> {
+  const body = await requestBody(request);
+  const username = String(body.username ?? "").trim();
+  const password = String(body.password ?? "");
+  const now = new Date();
+  const clientAddress = request.headers.get("CF-Connecting-IP") ?? "local";
+  const normalizedUsername = username.toLowerCase();
+  const credentialBucket = await sha256(`credential\u0000${clientAddress}\u0000${normalizedUsername}`);
+  const accountBucket = await sha256(`account\u0000${normalizedUsername}`);
+  const bucketChecks = [
+    consumeLoginBucket(env, credentialBucket, 8, now),
+    consumeLoginBucket(env, accountBucket, 20, now),
+  ];
+  if (clientAddress !== "local") {
+    bucketChecks.push(consumeLoginBucket(env, await sha256(`address\u0000${clientAddress}`), 120, now));
   }
-  return startAtprotoLogin(request, env);
-}
-
-async function handleAtprotoCallback(request: Request, env: Env): Promise<Response> {
-  return finishAtprotoLogin(request, env, async ({ did, handle }) => {
-    const now = new Date();
-    const maxAge = 14 * 86400;
-    const expires = new Date(now.getTime() + maxAge * 1000);
-    const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-    const previous = cookieValue(request, sessionCookie);
-    const userId = crypto.randomUUID();
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO users (id, username, display_name, role, created_at, atproto_did, atproto_handle)
-         VALUES (?, ?, ?, 'student', ?, ?, ?)
-         ON CONFLICT(atproto_did) DO UPDATE SET atproto_handle = excluded.atproto_handle`,
-      ).bind(userId, userId, handle.slice(0, 120), now.toISOString(), did, handle),
-      env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?")
-        .bind(now.toISOString(), previous ? await sha256(previous) : ""),
-      env.DB.prepare("DELETE FROM login_rate_limits WHERE updated_at < ?")
-        .bind(new Date(now.getTime() - 86400000).toISOString()),
-      env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) SELECT ?, id, ?, ? FROM users WHERE atproto_did = ?")
-        .bind(await sha256(token), expires.toISOString(), now.toISOString(), did),
-    ]);
-    return authCookie(token, request, maxAge);
-  });
+  const retryAfter = Math.max(...(await Promise.all(bucketChecks)).map((value) => value ?? 0));
+  if (retryAfter > 0) return error("Too many login attempts. Try again later.", 429, { "Retry-After": String(retryAfter) });
+  const row = await env.DB.prepare(
+    `SELECT u.id, u.username, u.display_name, u.password_salt, u.password_hash,
+            COALESCE(u.role_override, u.role) AS role, u.section_id, u.class, s.name AS section_name
+     FROM users u LEFT JOIN sections s ON s.id = u.section_id
+     WHERE u.username = ? COLLATE NOCASE`,
+  ).bind(username).first<Record<string, string | null>>();
+  const supplied = row ? await passwordHash(password, String(row.password_salt)) : await passwordHash(password, "00000000000000000000000000000000");
+  if (!row || !constantTimeEqual(supplied, String(row.password_hash))) return error("Invalid username or password", 401);
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const previous = cookieValue(request, sessionCookie);
+  const expires = new Date(now.getTime() + 14 * 86400000);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ? OR token_hash = ?")
+      .bind(now.toISOString(), previous ? await sha256(previous) : ""),
+    env.DB.prepare("DELETE FROM login_rate_limits WHERE bucket_key = ?").bind(credentialBucket),
+    env.DB.prepare("DELETE FROM login_rate_limits WHERE bucket_key = ?").bind(accountBucket),
+    env.DB.prepare("DELETE FROM login_rate_limits WHERE updated_at < ?").bind(new Date(now.getTime() - 86400000).toISOString()),
+    env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+      .bind(await sha256(token), row.id, expires.toISOString(), now.toISOString()),
+  ]);
+  const user: AppUser = {
+    id: String(row.id),
+    username: String(row.username),
+    displayName: String(row.display_name),
+    role: row.role as AppUser["role"],
+    sectionId: row.section_id,
+    sectionName: row.section_name,
+    className: String(row.class ?? ""),
+  };
+  return json({ user: publicUser(user) }, 200, { "Set-Cookie": authCookie(token, request, 14 * 86400) });
 }
 
 async function handleLogout(request: Request, env: Env): Promise<Response> {
@@ -1062,7 +1100,7 @@ async function publicSketchId(env: Env, slug: string): Promise<{ id: string } | 
     return env.DB.prepare(
       `SELECT k.id FROM sketches k JOIN users publisher ON ${showcasePublisherCondition}
        WHERE k.short_id = ? AND ${showcasePlaybackCondition("k")}`,
-    ).bind(showcase[1], env.ATPROTO_ADMIN_DID ?? null, showcase[2]).first<{ id: string }>();
+    ).bind(showcase[1], showcase[2]).first<{ id: string }>();
   }
   return env.DB.prepare("SELECT id FROM sketches WHERE public_slug = ? AND deleted_at IS NULL").bind(slug).first<{ id: string }>();
 }
@@ -1533,11 +1571,11 @@ async function adminData(env: Env, user: AppUser): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
   const [users, sections, categories, classes] = await Promise.all([
     env.DB.prepare(
-      `SELECT u.id, COALESCE(u.atproto_handle, u.username) AS username, u.display_name, ${effectiveRole("u")} AS role, COALESCE(u.role_override, u.role) AS assigned_role,
+      `SELECT u.id, u.username, u.display_name, ${effectiveRole("u")} AS role,
               u.section_id, u.class, s.name AS section_name, u.created_at
        FROM users u LEFT JOIN sections s ON s.id = u.section_id
        ORDER BY role, u.display_name`,
-    ).bind(env.ATPROTO_ADMIN_DID ?? null).all(),
+    ).all(),
     env.DB.prepare("SELECT id, name FROM sections ORDER BY name").all(),
     env.DB.prepare("SELECT name, description FROM category_order ORDER BY position").all(),
     env.DB.prepare("SELECT name FROM class_values ORDER BY position").all(),
@@ -1605,30 +1643,70 @@ async function updateCategoryOrder(request: Request, env: Env, user: AppUser): P
   return json({ categories: categories.map((category) => ({ id: category.id, name: category.name })) });
 }
 
+async function createUser(request: Request, env: Env, user: AppUser): Promise<Response> {
+  if (user.role !== "admin") return error("Forbidden", 403);
+  const body = await requestBody(request);
+  const username = String(body.username ?? "").trim().slice(0, 80);
+  const displayName = String(body.displayName ?? "").trim().slice(0, 120);
+  const password = String(body.password ?? "");
+  const role = body.role;
+  const sectionId = body.sectionId ? String(body.sectionId) : null;
+  const className = String(body.className ?? "").trim().slice(0, 80);
+  if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
+  if (!displayName) return error("Display name is required");
+  if (role !== "admin" && role !== "student" && role !== "visitor") return error("Role is required");
+  if (password.length < 10) return error("Password must be at least 10 characters");
+  if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
+  if (role === "student" && sectionId && !await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first()) return error("Section not found");
+  const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO users
+     (id, username, display_name, password_salt, password_hash, role, role_override, section_id, class, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, username, displayName, salt, await passwordHash(password, salt), role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, className, now).run();
+  return json({ id }, 201);
+}
+
 async function updateStudent(request: Request, env: Env, user: AppUser, id: string): Promise<Response> {
   if (user.role !== "admin") return error("Forbidden", 403);
   const existing = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<Record<string, string | null>>();
   if (!existing) return error("User not found", 404);
   const body = await requestBody(request);
+  const username = body.username === undefined ? String(existing.username) : String(body.username).trim().slice(0, 80);
   const displayName = body.displayName === undefined ? String(existing.display_name) : String(body.displayName).trim().slice(0, 120);
   const existingRole = existing.role_override ?? existing.role;
   const role = body.role === undefined ? existingRole : body.role;
   const sectionId = body.sectionId === undefined ? existing.section_id : body.sectionId === null ? null : String(body.sectionId);
   const className = body.className === undefined ? String(existing.class ?? "") : String(body.className).trim().slice(0, 80);
+  if (!/^[a-z0-9._@-]{2,80}$/i.test(username)) return error("Invalid username");
   if (!displayName) return error("Display name is required");
   if (role !== "admin" && role !== "student" && role !== "visitor") return error("Role is required");
   if (role === "student" && sectionId && !await env.DB.prepare("SELECT id FROM sections WHERE id = ?").bind(sectionId).first()) return error("Section not found");
   if (className && !await env.DB.prepare("SELECT name FROM class_values WHERE name = ?").bind(className).first()) return error("Class not found");
-  await env.DB.prepare("UPDATE users SET display_name = ?, role = ?, role_override = ?, section_id = ?, class = ? WHERE id = ?")
-    .bind(displayName, role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, className, id).run();
+  const password = typeof body.password === "string" ? body.password : "";
+  if (password && password.length < 10) return error("Password must be at least 10 characters");
+  const statements = [env.DB.prepare(
+    "UPDATE users SET username = ?, display_name = ?, role = ?, role_override = ?, section_id = ?, class = ? WHERE id = ?",
+  ).bind(username, displayName, role === "admin" ? "admin" : "student", role === "visitor" ? role : null, role === "student" ? sectionId : null, className, id)];
+  if (password) {
+    const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+    statements.push(
+      env.DB.prepare("UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?")
+        .bind(salt, await passwordHash(password, salt), id),
+      env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+    );
+  }
   if (existingRole === "student" && role !== "visitor" && (role !== existingRole || sectionId !== existing.section_id)) {
-    await env.DB.batch([
+    statements.push(
       env.DB.prepare("UPDATE sketches SET section_id = ?, updated_at = ? WHERE owner_id = ?")
         .bind(role === "student" ? sectionId : null, new Date().toISOString(), id),
       env.DB.prepare("UPDATE demos SET section_id = ?, updated_at = ? WHERE owner_id = ?")
         .bind(role === "student" ? sectionId : null, new Date().toISOString(), id),
-    ]);
+    );
   }
+  await env.DB.batch(statements);
   return json({ ok: true });
 }
 
@@ -1681,19 +1759,17 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   const parts = url.pathname.split("/").filter(Boolean).slice(1);
   try {
     if (request.method === "GET" && parts.join("/") === "library") return listLibrary(env);
-    if (request.method === "POST" && parts.join("/") === "auth/atproto/start") return await handleAtprotoStart(request, env);
-    if (request.method === "GET" && parts.join("/") === "auth/atproto/callback") return await handleAtprotoCallback(request, env);
-    if (request.method === "GET" && parts.join("/") === "auth/atproto/client-metadata.json") return await atprotoOAuthMetadata(request, env, false);
-    if (request.method === "GET" && parts.join("/") === "auth/atproto/jwks.json") return await atprotoOAuthMetadata(request, env, true);
+    if (request.method === "POST" && parts.join("/") === "auth/login") return await handleLogin(request, env);
     if (request.method === "POST" && parts.join("/") === "auth/logout") return handleLogout(request, env);
     if (request.method === "GET" && parts.join("/") === "public-showcase") {
       return await loadPublicShowcase(env, url.searchParams.get("public") ?? "");
     }
     if (request.method === "GET" && parts.join("/") === "public-showcase/link") {
-      const link = env.ATPROTO_ADMIN_DID
-        ? await env.DB.prepare("SELECT showcase_public_slug AS token FROM users WHERE atproto_did = ?")
-          .bind(env.ATPROTO_ADMIN_DID).first<{ token: string | null }>()
-        : null;
+      const link = await env.DB.prepare(
+        `SELECT showcase_public_slug AS token FROM users u
+         WHERE ${effectiveRole("u")} = 'admin' AND showcase_public_slug IS NOT NULL
+         ORDER BY created_at, id LIMIT 1`,
+      ).first<{ token: string }>();
       if (!link?.token) return error("Showcase not found", 404, showcaseCacheHeaders);
       return json({ token: link.token }, 200, showcaseCacheHeaders);
     }
@@ -1776,6 +1852,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     if (request.method === "PATCH" && parts[0] === "admin" && parts[1] === "library" && parts.length === 3) return updateLibraryTextureMetadata(request, env, user, decodeURIComponent(parts[2]));
     if (request.method === "DELETE" && parts[0] === "admin" && parts[1] === "library" && parts.length === 3) return deleteLibraryTexture(env, user, decodeURIComponent(parts[2]));
     if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "GET") return adminData(env, user);
+    if (parts[0] === "admin" && parts[1] === "users" && parts.length === 2 && request.method === "POST") return await createUser(request, env, user);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "PATCH") return updateStudent(request, env, user, parts[2]);
     if (parts[0] === "admin" && parts[1] === "users" && parts[2] && request.method === "DELETE") return deleteStudent(env, user, parts[2]);
     if (parts[0] === "rooms" && parts.length === 1 && request.method === "GET") return listRooms(env, user);

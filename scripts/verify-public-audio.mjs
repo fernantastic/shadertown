@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium, request } from 'playwright';
-import { localOrigin } from './fixtures/atproto-session.mjs';
+import { localOrigin } from './fixtures/local-session.mjs';
 
 const baseURL = localOrigin(process.env.BASE_URL ?? 'http://127.0.0.1:8788');
 const source = process.env.AUDIO_FIXTURE_URL ?? 'https://interactive-examples.mdn.mozilla.net/media/cc0-audio/t-rex-roar.mp3';

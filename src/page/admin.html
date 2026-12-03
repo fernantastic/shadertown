@@ -1,13 +1,14 @@
 <main id="admin-page">
   <section id="admin-panel">
-    <div class="admin-header"><h2><span class="icon-label" data-icon="human person"></span>Users</h2></div>
+    <div class="admin-header"><h2><span class="icon-label" data-icon="human person"></span>Users</h2><button id="admin-new" type="button"><span class="icon-label" data-icon="symbol plus add addition maths operators"></span>Add User</button></div>
     <form id="admin-form" hidden>
       <input id="admin-user-id" type="hidden">
       <label>Display name<input id="admin-display-name" required maxlength="120"></label>
-      <label>Handle<input id="admin-username" readonly></label>
-      <label>Role<select id="admin-role" required><option value="student">Member</option><option value="admin">Admin</option><option value="visitor">Visitor</option></select></label>
+      <label>Username<input id="admin-username" required maxlength="80"></label>
+      <label>Role<select id="admin-role" required><option value="student">Student</option><option value="admin">Admin</option><option value="visitor">Visitor</option></select></label>
       <label>Section<select id="admin-section"></select></label>
       <label>Class<select id="admin-class"></select></label>
+      <label>New password<input id="admin-password" type="password" minlength="10" autocomplete="new-password"><small>Leave blank to keep the current password.</small></label>
       <div class="admin-form-actions"><button type="submit"><span class="icon-label" data-icon="symbol check tick checkmark punctuation correct grade"></span>Save User</button><button id="admin-cancel" type="button"><span class="icon-label" data-icon="symbol cross delete remove multiply"></span>Cancel</button><button id="admin-delete" type="button"><span class="icon-label" data-icon="object trashcan"></span>Delete</button></div>
       <div id="admin-error" role="alert"></div>
     </form>

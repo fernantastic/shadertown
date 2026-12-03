@@ -14,7 +14,6 @@ Install the dependencies once:
 
 ~~~bash
 npx --yes pnpm@11.21.0 install
-pnpm site:sync
 ~~~
 
 Start the complete local app with live reload:
@@ -23,37 +22,21 @@ Start the complete local app with live reload:
 npx --yes pnpm@11.21.0 dev:full
 ~~~
 
-Open the URL printed by Vite, not the latest one by Wrangler. Usually [http://127.0.0.1:3001](http://127.0.0.1:3001).
+Open the URL printed by Vite. The accounts below are created in local D1 on startup.
 
-## Cloudflare setup (For hosting online)
+| Role | Username | Password |
+| --- | --- | --- |
+| Administrator | `demo-admin` | `demo-admin-password` |
+| Student | `demo-student` | `demo-student-password` |
 
-1. Set your `slug` and `title` in `site.config.json`. In Cloudflare, create the Pages project `<slug>`, D1 database `<slug>-atproto-db`, and R2 buckets `<slug>-assets` and `<slug>-exports`.
-2. Copy `site.local.example.json` to `site.local.json` and fill in your Cloudflare account ID (`accountId`) and D1 UUID (`databaseId`). Run `pnpm site:sync` to generate the ignored Wrangler configs.
-3. Run `pnpm db:migrate:remote` and `pnpm deploy:realtime`. Set `ATPROTO_PRIVATE_JWK` as a Pages secret with an ES256 private JWK and configure approved identities below, then run `pnpm deploy` from `online`.
+## Hosting online using Cloudflare setup (Free tier is enough)
 
-### Approved Bluesky and AT Protocol identities
-
-In Cloudflare, open **Workers & Pages → your Pages project → Settings → Variables and Secrets**. Add the following values for **Production** and separately for **Preview** if you use the testing deployment. Use the same settings location as `ATPROTO_PRIVATE_JWK`. Changes take effect on the next deployment. [Cloudflare Pages environment variables](https://developers.cloudflare.com/pages/configuration/build-configuration/#environment-variables)
-
-- `ATPROTO_APPROVED_DIDS` contains approved account DIDs separated by commas or whitespace. Copy each account's DID, which starts with `did:plc:` or `did:web:`.
-- `ATPROTO_ADMIN_DID` contains the single DID that receives the admin role at sign-in. This identity is automatically approved.
-
-For local Pages development, set the same keys in `.dev.vars` beside `wrangler.jsonc`. If both values are empty, sign-in is closed to everyone. Removing a DID blocks subsequent authenticated requests from that identity unless it is still configured as the admin.
-
-## Local browser authentication
-
-For local D1 browser checks, set `ATPROTO_ADMIN_DID=did:web:e2e.invalid` in
-`.dev.vars` before starting the local Pages backend. Run `pnpm test:auth`
-against `http://127.0.0.1:8788`, or set `BASE_URL` to the loopback URL
-printed by Vite when using the local D1 backend. The helper creates an
-AT Protocol user and session in local D1, checks the session against the
-app, and saves browser state to `playwright/.auth/local-state.json`.
-Use the backend's Wrangler persistence directory for the fixture.
-
-To verify the OAuth sign-in itself, configure a real approved DID locally
-and set `TEST_ATPROTO_HANDLE` before running `pnpm test:auth`. Complete
-authorization in the browser that opens. Use a `127.0.0.1` URL with either
-mode.
+1. Choose a project ID as your 'slug' e.g. myshadersite. Set your `slug` and `title` in `site.config.json`.
+2. In Cloudflare dashboard, create a Pages project `<slug>`, D1 database `<slug>-db`, and R2 buckets `<slug>-assets` and `<slug>-exports`. You can ask the Cloudflare AI to do this for you.
+3. Rename `site.local.example.json` to `site.local.json` and fill in your Cloudflare account ID (`accountId`) and D1 UUID (`databaseId`).
+4. Run `pnpm site:sync` to generate the ignored Wrangler configs.
+5. Run `pnpm db:migrate:remote` and `pnpm deploy:realtime`. Run `pnpm deploy` from `online`.
+6. Run `pnpm admin:create:remote` once to create the first administrator. Save the generated password, then open `/login` on your site and sign in as `admin`.
 
 ## Develop in VS Code or Zed
 
@@ -72,12 +55,7 @@ npx --yes pnpm@11.21.0 build                # Create a build
 npx --yes pnpm@11.21.0 db:migrate:local     # Apply local database migrations
 ~~~
 
-## Upload showcase videos
-
-1. Create R2 S3 access keys with Object Read & Write access scoped to `<slug>-exports`. Run `rclone config` and create an S3 remote named `r2` with provider **Cloudflare R2**. Use your account’s R2 S3 endpoint and set `no_check_bucket = true`. [Cloudflare rclone setup](https://developers.cloudflare.com/r2/examples/rclone/)
-2. Run `pnpm upload:showcase-videos ~/Desktop/showcase` or the Zed task **Showcase: Upload Videos to R2**. The script reads `slug` from `site.config.json`, copies top-level MP4 and WebM files to `r2:<slug>-exports/showcase/`, and skips existing objects.
-
-## Optional Cloudflare Stream
+## Using Cloudflare Stream for demo video exports (optional)
 
 `useLegacyVideoExportAndPlay` is `false`. Showcase uses realtime playback when Stream is unconfigured and no published video is available.
 

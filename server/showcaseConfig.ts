@@ -109,7 +109,7 @@ async function showcaseVideoDemo(env: Env, slug: string) {
     LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
     WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
       AND (video.stream_uid IS NOT NULL OR json_type(config.settings_json, '$.playDemoVideo') = 'true')
-  `).bind(link[1], env.ATPROTO_ADMIN_DID ?? null, link[2]).first<{ id: string; short_id: string; published_master_key: string | null; error: string | null }>();
+  `).bind(link[1], link[2]).first<{ id: string; short_id: string; published_master_key: string | null; error: string | null }>();
 }
 
 export async function serveShowcaseStream(env: Env, slug: string): Promise<Response> {
@@ -243,16 +243,16 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
   const row = await env.DB.prepare(`
     SELECT ${configColumns} FROM showcase_config config
     JOIN users publisher ON ${showcasePublisherCondition} WHERE config.id = 1
-  `).bind(token, env.ATPROTO_ADMIN_DID ?? null).first<ConfigRow>();
+  `).bind(token).first<ConfigRow>();
   if (!row) return fail("Showcase link unavailable", 404);
 
   const { results } = await env.DB.prepare(`
     WITH items(kind, id, shortId, title, ownerName, ownerUsername, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo, savedAt) AS (
-      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, COALESCE(u.atproto_handle, u.username), u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', 0, k.saved_at
+      SELECT 'sketch', k.id, k.short_id, k.title, u.display_name, u.username, u.section_id, s.name, k.note, '/api/public/' || 'showcase.' || ? || '.' || k.short_id || '/thumbnail', 0, k.saved_at
       FROM sketches k JOIN users u ON u.id = k.owner_id LEFT JOIN sections s ON s.id = u.section_id
       WHERE ${showcasePlaybackCondition("k")}
       UNION ALL
-      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, COALESCE(u.atproto_handle, u.username), u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.error IS NULL AND video.stream_uid IS NOT NULL, d.updated_at
+      SELECT 'demo', d.id, d.short_id, d.title, u.display_name, u.username, u.section_id, s.name, d.note, '/api/public-demos/' || 'showcase.' || ? || '.' || d.short_id || '/thumbnail', video.error IS NULL AND video.stream_uid IS NOT NULL, d.updated_at
       FROM demos d JOIN users u ON u.id = d.owner_id LEFT JOIN sections s ON s.id = u.section_id
       LEFT JOIN showcase_video_exports video ON video.demo_id = d.id
       WHERE ${showcasePlaybackCondition("d")}
@@ -260,7 +260,7 @@ export async function loadPublicShowcase(env: Env, token: string): Promise<Respo
     SELECT kind, id, shortId, title, ownerName, ownerUsername, sectionId, sectionName, note, thumbnailUrl, hasStreamVideo FROM items
     WHERE EXISTS (SELECT 1 FROM users publisher WHERE ${showcasePublisherCondition})
     ORDER BY savedAt DESC, kind, id
-  `).bind(token, token, token, env.ATPROTO_ADMIN_DID ?? null).all<Omit<PublicShowcaseItem, "hasStreamVideo"> & { hasStreamVideo: number }>();
+  `).bind(token, token, token).all<Omit<PublicShowcaseItem, "hasStreamVideo"> & { hasStreamVideo: number }>();
 
   const config = readConfig(row);
   const videos = config.settings.playDemoVideo

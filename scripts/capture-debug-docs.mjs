@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { createLocalAtprotoSession, localOrigin, useLocalAtprotoSession } from "./fixtures/atproto-session.mjs";
+import { createLocalSession, localOrigin, useLocalSession } from "./fixtures/local-session.mjs";
 import { chromium } from "playwright";
 
 const base = new URL(localOrigin(process.env.BASE_URL ?? "http://127.0.0.1:8790"));
@@ -47,7 +47,7 @@ const output = "public/docs/images/debugging";
 await mkdir(output, { recursive: true });
 await mkdir("playwright/debug-docs", { recursive: true });
 try {
-  await useLocalAtprotoSession(context, base.origin, createLocalAtprotoSession());
+  await useLocalSession(context, base.origin, createLocalSession());
   await page.goto(`${base.origin}/browse`);
   for (const [name, fixture] of Object.entries(cases)) {
     const id = await page.evaluate(async ({ shader, name }) => {

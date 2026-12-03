@@ -132,13 +132,13 @@ export async function me(): Promise<OnlineUser | null> {
   }
 }
 
-export async function startAtprotoLogin(handle: string | undefined, destination: string): Promise<string> {
-  const response = await fetch("/api/auth/atproto/start", {
+export async function login(username: string, password: string): Promise<OnlineUser> {
+  const response = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(handle === undefined ? { provider: "bluesky", destination } : { handle, destination }),
+    body: JSON.stringify({ username, password }),
   });
-  return (await responseJson<{ url: string }>(response)).url;
+  return (await responseJson<{ user: OnlineUser }>(response)).user;
 }
 
 export async function logout(): Promise<void> {
@@ -315,7 +315,6 @@ export interface AdminUserRecord {
   username: string;
   display_name: string;
   role: "student" | "admin" | "visitor";
-  assigned_role: OnlineUser["role"];
   section_id: string | null;
   section_name: string | null;
   class: string;
@@ -394,8 +393,25 @@ export async function updateCategoryOrder(categories: Array<{ id: string; origin
   }))).categories;
 }
 
-export async function updateStudent(id: string, input: {
+export async function createUser(input: {
+  username: string;
   displayName: string;
+  password: string;
+  role: "student" | "admin" | "visitor";
+  sectionId: string | null;
+  className?: string;
+}): Promise<void> {
+  await responseJson(await fetch("/api/admin/users", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }));
+}
+
+export async function updateStudent(id: string, input: {
+  username: string;
+  displayName: string;
+  password?: string;
   role: "student" | "admin" | "visitor";
   sectionId: string | null;
   className?: string;

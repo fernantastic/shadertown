@@ -8,7 +8,6 @@
   },
   "scripts": {
     "site:sync": "node scripts/sync-site-config.mjs",
-    "user:allow": "node scripts/allow-user.mjs",
     "dev": "vite",
     "dev:frontend": "vite",
     "dev:backend": "pnpm exec wrangler pages dev dist --port 8788",
@@ -17,7 +16,8 @@
     "dev:remote-backend": "pnpm exec wrangler dev --config wrangler.remote-dev.jsonc --port 8788",
     "dev:cloudflare": "pnpm exec wrangler pages dev dist",
     "dev:realtime": "pnpm exec wrangler dev --config realtime/wrangler.jsonc",
-    "dev:local": "pnpm run db:migrate:local && pnpm run build && pnpm exec wrangler pages dev dist",
+    "dev:local": "pnpm run db:migrate:local && pnpm run build && node scripts/dev-local.mjs --pages-only",
+    "admin:create:remote": "node scripts/reset-local-password.mjs --create-remote-admin",
     "reset:local-password": "node scripts/reset-local-password.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
@@ -46,7 +46,7 @@
     "test:collaboration-scrubber": "node scripts/verify-collaboration-scrubber.mjs",
     "test:collaboration-textures": "node scripts/verify-collaboration-textures.mjs",
     "test:create-user": "node scripts/create-test-user.mjs",
-    "db:migrate:local": "node scripts/migrate-local.mjs",
+    "db:migrate:local": "pnpm site:sync && node scripts/migrate-local.mjs",
     "db:migrate:remote": "node scripts/migrate-local.mjs --remote",
     "db:backup": "node scripts/backup-db.mjs",
     "deploy": "node scripts/deploy-pages.mjs online",
@@ -68,8 +68,6 @@
     "wrangler": "^4.131.2"
   },
   "dependencies": {
-    "@atproto/jwk-jose": "0.2.4",
-    "@atproto/oauth-client": "0.9.8",
     "@mediabunny/aac-encoder": "1.52.3",
     "@noble/hashes": "2.2.0",
     "apng-js": "^1.1.5",

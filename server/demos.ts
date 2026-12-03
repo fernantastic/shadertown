@@ -94,7 +94,7 @@ export async function handlePublicDemo(request: Request, env: Env, parts: string
     ? await env.DB.prepare(`
       ${demoQuery} JOIN users publisher ON ${showcasePublisherCondition}
       WHERE d.short_id = ? AND ${showcasePlaybackCondition("d")}
-    `).bind(showcase[1], env.ATPROTO_ADMIN_DID ?? null, showcase[2]).first<DemoRow>()
+    `).bind(showcase[1], showcase[2]).first<DemoRow>()
     : render
       ? await env.DB.prepare(`${demoQuery} ${exportScope}`).bind(parts[0].slice(7)).first<DemoRow>()
       : await env.DB.prepare(`${demoQuery} WHERE d.public_slug = ? AND d.deleted_at IS NULL`).bind(parts[0]).first<DemoRow>();

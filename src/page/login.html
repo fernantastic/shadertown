@@ -2,9 +2,9 @@
   <div id="account-scrim">
     <form id="account-form" class="modal" method="post" action="/login">
       <h1 data-site-title></h1>
-      <button type="submit" id="account-bluesky" formnovalidate>Login with Bluesky</button>
-      <label>Or login with an Atproto handle<input id="account-handle" name="handle" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
-      <button type="submit">Sign in with atproto</button>
+      <label>Username<input id="account-username" name="username" autocomplete="username" required></label>
+      <label>Password<input id="account-password" name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Sign in</button>
       <div id="account-error" role="alert"></div>
     </form>
   </div>

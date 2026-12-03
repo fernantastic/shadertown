@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
-import { createLocalAtprotoSession, localOrigin, useLocalAtprotoSession } from "./fixtures/atproto-session.mjs";
+import { createLocalSession, localOrigin, useLocalSession } from "./fixtures/local-session.mjs";
 import { chromium } from "playwright";
 
 const baseUrl = localOrigin(process.env.BASE_URL ?? "http://127.0.0.1:8790");
@@ -159,7 +159,7 @@ try {
   assert.equal(new URL(page.url()).searchParams.get("return"), "/docs#howto");
   console.log("Help, Docs and sign-in return links passed");
   assert(await page.locator("#account-handle").isVisible());
-  await useLocalAtprotoSession(context, baseUrl, createLocalAtprotoSession());
+  await useLocalSession(context, baseUrl, createLocalSession());
   await page.goto(`${baseUrl}/docs#howto`);
   await ready();
   assert.equal(await page.locator("#header-signin-name").innerText(), "E2E Test");

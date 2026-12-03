@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createLocalAtprotoSession, localOrigin, useLocalAtprotoSession } from "./fixtures/atproto-session.mjs";
+import { createLocalSession, localOrigin, useLocalSession } from "./fixtures/local-session.mjs";
 import { mkdir, readdir } from "node:fs/promises";
 import { chromium } from "playwright";
 
@@ -19,7 +19,7 @@ const shader = `void main() {
     fragColor = vec4(key.pressed, button.pressed, min(key.timeSincePressed, 1.0), 1.0);
 }`;
 try {
-  await useLocalAtprotoSession(context, baseUrl, createLocalAtprotoSession());
+  await useLocalSession(context, baseUrl, createLocalSession());
   await page.goto(`${baseUrl}/browse`);
   errors.length = 0;
   id = await page.evaluate(async shader => {

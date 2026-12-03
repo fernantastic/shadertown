@@ -13,29 +13,33 @@ let sections: Online.SectionRecord[] = [];
 let categories: Array<{ id: string; originalId: string; name: string }> = [];
 let classNames: string[] = [];
 
-function fillForm(user: Online.AdminUserRecord): void {
+function fillForm(user?: Online.AdminUserRecord): void {
   const form = document.getElementById("admin-form") as HTMLFormElement;
+  const deleteButton = document.getElementById("admin-delete") as HTMLButtonElement;
+  const password = document.getElementById("admin-password") as HTMLInputElement;
   const role = document.getElementById("admin-role") as HTMLSelectElement;
   const select = document.getElementById("admin-section") as HTMLSelectElement;
   form.hidden = false;
-  (document.getElementById("admin-user-id") as HTMLInputElement).value = user.id;
-  (document.getElementById("admin-display-name") as HTMLInputElement).value = user.display_name;
-  (document.getElementById("admin-username") as HTMLInputElement).value = user.username;
-  role.value = user.assigned_role;
+  deleteButton.hidden = !user;
+  (document.getElementById("admin-user-id") as HTMLInputElement).value = user?.id ?? "";
+  (document.getElementById("admin-display-name") as HTMLInputElement).value = user?.display_name ?? "";
+  (document.getElementById("admin-username") as HTMLInputElement).value = user?.username ?? "";
+  role.value = user?.role ?? "student";
+  password.value = "";
+  password.required = !user;
   select.replaceChildren(new Option("No section", ""));
   const classSelect = document.getElementById("admin-class") as HTMLSelectElement;
   classSelect.replaceChildren(new Option("No class", ""), ...classNames.map((value) => new Option(value, value)));
-  classSelect.value = user.class ?? "";
+  classSelect.value = user?.class ?? "";
   for (const section of sections) {
     const option = document.createElement("option");
     option.value = section.id;
     option.textContent = section.name;
     select.appendChild(option);
   }
-  select.value = user.section_id ?? "";
+  select.value = user?.section_id ?? "";
   const syncSection = () => {
-    const isStudent = role.value === "student";
-    select.disabled = !isStudent;
+    select.disabled = role.value !== "student";
   };
   role.onchange = syncSection;
   syncSection();
@@ -185,6 +189,7 @@ export async function initAdmin(): Promise<void> {
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("header-admin")!.hidden = true;
   document.getElementById("header-library")!.hidden = false;
+  document.getElementById("admin-new")!.addEventListener("click", () => fillForm());
   document.getElementById("admin-room-new")!.addEventListener("click", () => void createPartySketch());
   document.getElementById("admin-categories-save")!.addEventListener("click", async () => {
     const status = document.getElementById("admin-categories-status")!;
@@ -255,13 +260,16 @@ export async function initAdmin(): Promise<void> {
     error.textContent = "Saving…";
     const id = (document.getElementById("admin-user-id") as HTMLInputElement).value;
     const input = {
+      username: (document.getElementById("admin-username") as HTMLInputElement).value.trim(),
       displayName: (document.getElementById("admin-display-name") as HTMLInputElement).value.trim(),
+      password: (document.getElementById("admin-password") as HTMLInputElement).value,
       role: (document.getElementById("admin-role") as HTMLSelectElement).value as Online.OnlineUser["role"],
       sectionId: (document.getElementById("admin-section") as HTMLSelectElement).value || null,
       className: (document.getElementById("admin-class") as HTMLSelectElement).value,
     };
     try {
-      await Online.updateStudent(id, input);
+      if (id) await Online.updateStudent(id, { ...input, password: input.password || undefined });
+      else await Online.createUser(input);
       form.hidden = true;
       error.textContent = "";
       await loadUsers();

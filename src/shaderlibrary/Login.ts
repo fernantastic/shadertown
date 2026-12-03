@@ -13,24 +13,24 @@ export async function initLogin(): Promise<void> {
   const safeDestination = returnUrl.origin === window.location.origin && !returnUrl.pathname.startsWith("//") && returnUrl.pathname !== "/login"
     ? `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}` : "/browse";
   const form = document.getElementById("account-form") as HTMLFormElement;
-  const handle = document.getElementById("account-handle") as HTMLInputElement;
+  const username = document.getElementById("account-username") as HTMLInputElement;
+  const password = document.getElementById("account-password") as HTMLInputElement;
   const error = document.getElementById("account-error")!;
-  const buttons = form.querySelectorAll<HTMLButtonElement>('button[type="submit"]');
-  const blueskyButton = document.getElementById("account-bluesky");
+  const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   let signingIn = false;
-  if (params.get("atproto") === "failed") error.textContent = "Atproto sign-in failed. Try again.";
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (signingIn) return;
     signingIn = true;
-    buttons.forEach(button => { button.disabled = true; });
+    button.disabled = true;
     error.textContent = "Signing in…";
     try {
-      const url = await Online.startAtprotoLogin(event.submitter === blueskyButton ? undefined : handle.value, safeDestination);
-      window.location.assign(url);
+      await Online.login(username.value, password.value);
+      window.location.replace(safeDestination);
     } catch (cause) {
       signingIn = false;
-      buttons.forEach(button => { button.disabled = false; });
+      button.disabled = false;
+      password.value = "";
       error.textContent = cause instanceof Error ? cause.message : String(cause);
     }
   });
