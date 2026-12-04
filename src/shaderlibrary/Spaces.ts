@@ -31,9 +31,10 @@ function hookForm(id: string, action: (fields: FormData) => Promise<void | false
   };
 }
 
-function inviteLink(uri: string) {
-  const url = new URL("/spaces", location.origin);
-  url.searchParams.set("join", uri);
+function inviteLink(space: Studio) {
+  const url = new URL("/login", location.origin);
+  url.searchParams.set("join", space.uri);
+  url.searchParams.set("name", space.title);
   return url.href;
 }
 
@@ -41,7 +42,7 @@ function inviteUri(input: string) {
   if (input.startsWith("at:space/")) return input;
   const url = URL.canParse(input) ? new URL(input) : null;
   const uri = url?.searchParams.get("join");
-  if (url?.origin !== location.origin || url.pathname !== "/spaces" || !uri?.startsWith("at:space/")) {
+  if (url?.origin !== location.origin || !["/login", "/spaces"].includes(url.pathname) || !uri?.startsWith("at:space/")) {
     throw new Error("Enter a Shadertown invitation link");
   }
   return uri;
@@ -171,7 +172,7 @@ export async function initSpaces() {
     copy.className = "squarebutton";
     copy.textContent = "Copy invite link";
     copy.onclick = async () => {
-      const link = inviteLink(space.uri);
+      const link = inviteLink(space);
       try {
         await navigator.clipboard.writeText(link);
         copy.textContent = "Copied";
@@ -306,6 +307,10 @@ export async function initSpaces() {
     closeRename();
     rename.focus();
   };
+  document.addEventListener("pointerdown", event => {
+    if (renameForm.hidden || renameSave.disabled || event.composedPath().includes(renameForm)) return;
+    closeRename();
+  }, { capture: true });
   deleteSpace.onclick = async () => {
     const space = selected;
     if (!space?.owned) return;
@@ -404,7 +409,7 @@ export async function initSpaces() {
     if (active !== generation) return;
     list.querySelector(`[data-did="${CSS.escape(invited.did)}"]`)?.remove();
     showInvited(space, invited);
-    inviteField.value = inviteLink(space.uri);
+    inviteField.value = inviteLink(space);
     inviteForm.hidden = true;
     inviteResult.hidden = false;
     inviteCopy.focus();

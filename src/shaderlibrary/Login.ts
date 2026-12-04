@@ -8,8 +8,10 @@ export async function initLogin(): Promise<void> {
     return;
   }
   const params = new URLSearchParams(window.location.search);
-  const studio = params.get("mode") !== "legacy";
-  const destination = params.get("return") || "/browse";
+  const invitation = params.get("join");
+  const joining = invitation?.startsWith("at:space/") === true;
+  const studio = joining || params.get("mode") !== "legacy";
+  const destination = joining ? `/spaces?${new URLSearchParams({ join: invitation! })}` : params.get("return") || "/browse";
   const returnUrl = new URL(/^\/(?![\\/])/.test(destination) ? destination : "/browse", window.location.origin);
   const safeDestination = returnUrl.origin === window.location.origin && !returnUrl.pathname.startsWith("//") && returnUrl.pathname !== "/login"
     ? `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}` : "/browse";
@@ -21,6 +23,13 @@ export async function initLogin(): Promise<void> {
   const alternate = document.getElementById("account-spaces") as HTMLAnchorElement;
   alternate.href = studio ? "/login?mode=legacy" : "/login";
   alternate.textContent = studio ? "Open the legacy library" : "Log in to Spaces";
+  if (joining) {
+    document.getElementById("account-site-title")!.hidden = true;
+    document.getElementById("account-invite")!.hidden = false;
+    document.getElementById("account-invite-space")!.textContent = params.get("name")?.trim().slice(0, 120) || "a Space";
+    document.getElementById("account-login-heading")!.textContent = "Log in with your Atmosphere account to join the Space.";
+    alternate.hidden = true;
+  }
   let signingIn = false;
   if (params.get("atproto") === "failed") error.textContent = "Log in failed. Try again.";
   form.addEventListener("submit", async (event) => {

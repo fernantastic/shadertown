@@ -1,9 +1,10 @@
 <main id="login-page">
   <div id="account-scrim">
     <form id="account-form" class="modal" inert method="post" action="/login">
-      <h1 data-site-title></h1>
+      <h1 id="account-site-title" data-site-title></h1>
+      <h1 id="account-invite" hidden>You're invited to<br><span id="account-invite-space"></span></h1>
       <div class="account-panel">
-        <h2>Log in with your Atmosphere account</h2>
+        <h2 id="account-login-heading">Log in with your Atmosphere account</h2>
         <label for="account-handle">Atmosphere handle</label>
         <div class="account-handle-row">
           <input id="account-handle" name="handle" placeholder="name.example.com" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
