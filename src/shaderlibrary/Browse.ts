@@ -659,7 +659,7 @@ let hidePickerClassShowcase = false;
 let pickerListStorageKey: string | null = null;
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
-type BrowseFilter = "all" | "group" | "assignments";
+type BrowseFilter = "all" | "group" | "list" | "assignments";
 type BrowseList = Online.SketchList | "recent" | "demos" | "demos-class" | "demos-professor" | `group:${string}`;
 let browseSpace: Studio | undefined;
 let initialCategories: Online.CategoryRecord[] | undefined;
@@ -690,34 +690,16 @@ function isInClassSketch(sketch: Online.SketchSummary): boolean {
   return sketch.category.trim().toLowerCase() === "inclass";
 }
 
-let manageMode = false;
-let manageAvailable = false;
-let manageData: { sketches: Online.SketchSummary[]; categories: Online.CategoryRecord[] } | undefined;
+let showingManageList = false;
 let manageView: ReturnType<typeof createBrowseManage> | undefined;
 
 function syncManageView() {
-  const active = manageAvailable && manageMode;
-  const toggle = document.querySelector<HTMLButtonElement>("#library-manage")!;
   const save = document.querySelector<HTMLButtonElement>("#library-manage-save")!;
   const reset = document.querySelector<HTMLButtonElement>("#library-manage-reset")!;
-  toggle.hidden = !manageAvailable;
-  toggle.disabled = (!manageView && !manageData) || !!manageView?.busy;
-  toggle.setAttribute("aria-pressed", String(active));
-  save.hidden = reset.hidden = !active || !manageView?.dirty;
+  save.hidden = reset.hidden = !showingManageList || !manageView?.dirty;
   save.disabled = reset.disabled = !!manageView?.busy;
-  document.getElementById("library-manage-list")!.hidden = !active;
-  document.getElementById("library-sketches")!.hidden = active;
-}
-
-function mountManageView() {
-  if (!manageData || manageView) return;
-  manageView = createBrowseManage(
-    document.getElementById("library-manage-list")!,
-    manageData.sketches,
-    manageData.categories,
-    browseUser,
-    syncManageView,
-  );
+  document.getElementById("library-manage-list")!.hidden = !showingManageList;
+  document.getElementById("library-sketches")!.hidden = showingManageList;
 }
 
 async function render(list: BrowseList, push = true): Promise<void> {
@@ -756,10 +738,15 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
-  manageAvailable = list === "my" && !picker;
-  if (manageAvailable) manageData = undefined;
+  const canShowManageList = list === "my" && !picker;
+  showingManageList = canShowManageList && filter === "list";
+  if (!showingManageList && !manageView?.dirty && !manageView?.busy) {
+    manageView = undefined;
+    document.getElementById("library-manage-list")!.replaceChildren();
+  }
   syncManageView();
-  if (libraryFilter) libraryFilter.hidden = (manageAvailable && manageMode) || layout !== "my" && layout !== "class";
+  if (libraryFilter) libraryFilter.hidden = layout !== "my" && layout !== "class";
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="list"]')!.hidden = !canShowManageList;
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = layout === "class" && !browseSpace;
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = layout !== "class";
   if (exportAllButton) exportAllButton.hidden = layout !== "my" || picker;
@@ -769,7 +756,9 @@ async function render(list: BrowseList, push = true): Promise<void> {
     button.classList.toggle("active", button.dataset.list === list);
   });
   document.querySelectorAll<HTMLButtonElement>("#library-filter [data-library-filter]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.libraryFilter === filter);
+    const active = button.dataset.libraryFilter === filter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
   });
   document.querySelectorAll<HTMLElement>("[data-list-description]").forEach((description) => {
     description.hidden = description.dataset.listDescription !== list;
@@ -805,15 +794,14 @@ async function render(list: BrowseList, push = true): Promise<void> {
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
     if (!browseSpace || list !== "recent" && !group) sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-    if (manageAvailable) {
-      manageData = { sketches: sketches.filter(sketch => sketch.owned), categories };
-      if (manageMode) {
-        mountManageView();
-        if (!manageView?.busy) status.textContent = "";
-        syncManageView();
-        return;
+    if (showingManageList) {
+      const owned = sketches.filter(sketch => sketch.owned);
+      if (!manageView?.dirty && !manageView?.busy) {
+        manageView = createBrowseManage(document.getElementById("library-manage-list")!, owned, categories, browseUser, syncManageView);
       }
+      status.textContent = owned.length ? "" : "No sketches here yet.";
       syncManageView();
+      return;
     }
     if (list === "rooms") {
       const own = sketches.filter((sketch) => sketch.owned);
@@ -999,6 +987,7 @@ function selectedFilter(list: BrowseList): BrowseFilter {
   const layout = layoutList(list);
   if (layout === "professor") return "group";
   const value = localStorage.getItem(filterStorageKey(list));
+  if (value === "list" && list === "my" && !pickerListStorageKey) return "list";
   if (!browseSpace && layout === "class" && value === "group") return "all";
   if (browseSpace && !value && (layout === "my" || layout === "class")) return "group";
   if (value === "assignments" && layout !== "class") return layout === "my" ? "all" : "group";
@@ -1076,18 +1065,6 @@ export async function initBrowse(): Promise<void> {
   document.querySelector("shader-library")?.removeAttribute("hidden");
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("browse-user-name")!.textContent = user.displayName;
-  document.getElementById("library-manage")!.onclick = () => {
-    manageMode = !manageMode;
-    if (manageMode) {
-      mountManageView();
-      document.getElementById("library-filter")!.hidden = true;
-      document.getElementById("library-status")!.textContent = "";
-      syncManageView();
-    } else {
-      if (!manageView?.dirty) manageView = undefined;
-      void render("my", false);
-    }
-  };
   document.getElementById("library-manage-save")!.onclick = () => void manageView?.save();
   document.getElementById("library-manage-reset")!.onclick = () => manageView?.reset();
   document.getElementById("library-export-all")!.addEventListener("click", () => openExportPopup());
