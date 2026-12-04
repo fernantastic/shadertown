@@ -183,6 +183,11 @@ test("projected classroom lists honor membership, current writers, section and a
   put.run(origin, space, teacher, "four", JSON.stringify({ ...record, sectionId: "section-2" }));
   const path = `/api/spaces/classroom/sketches?${query}&list=class`;
   assert.deepEqual((await api(student, path)).sketches.map(row => row.title), ["Indexed"]);
+  const { sketch: party } = await api(teacher, "/api/sketches", "POST", {
+    space, shader, title: "Teacher Party Shader", purpose: "party", visibility: "professor", sectionId: "",
+  }, 201);
+  const rooms = `/api/spaces/classroom/sketches?${query}&list=rooms`;
+  assert.deepEqual((await api(student, rooms)).sketches.map(row => row.id), [party.id]);
   await api(peer, path, "GET", undefined, 403);
   db.prepare("INSERT INTO studio_stream_account VALUES (?, ?, 0)").run(origin, teacher);
   assert.deepEqual((await api(student, path)).sketches, []);

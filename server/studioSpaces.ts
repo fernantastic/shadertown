@@ -1,6 +1,7 @@
 import { readStudioAssignment, removeStudioAssignment, saveStudioAssignment, studioProfile } from "./studioClassroom";
 import { SpaceClient, type SpaceRef } from "@atproto/lex-space";
 import type { OAuthSession } from "@atproto/oauth-client";
+import { ScopePermissions } from "@atproto/oauth-scopes";
 import { type restoreStudioSession } from "./atprotoAuth";
 import { spaceRequest, SpaceRequestError } from "./atprotoSpaces";
 import { studioAccountType, studioInfo, studioLink, studioRef, studioSchema, studioType } from "./studioSchema";
@@ -97,10 +98,14 @@ export async function studioDetails(actor: StudioActor, ref: SpaceRef) {
   }
 }
 
+async function studioLinkKey(uri: string) {
+  const linkHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uri)));
+  return Array.from(linkHash, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 async function saveLink(session: OAuthSession, ref: SpaceRef, title: string) {
   const uri = ref.toString();
-  const linkHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(uri)));
-  const rkey = Array.from(linkHash, byte => byte.toString(16).padStart(2, "0")).join("");
+  const rkey = await studioLinkKey(uri);
   await ensurePrivateSpace(session, studioAccountType, "self", "com.atproto.personalspace.policy");
   const space = accountSpace(session.did);
   const { policy } = await spaceRequest<{ policy?: { $type?: string } }>(
@@ -162,6 +167,28 @@ export async function renameStudio(actor: StudioActor, ref: SpaceRef, input: unk
   }
   await saveLink(actor.session, ref, title);
   return { uri: ref.toString(), title, owned: true };
+}
+
+export async function deleteStudio(actor: StudioActor, ref: SpaceRef) {
+  if (ref.spaceDid !== actor.did) throw new StudioError("Only the Space owner can delete it", 403);
+  const { scope } = await actor.session.getTokenInfo();
+  if (!new ScopePermissions(scope).allowsSpace(ref, { manage: "delete" })) {
+    throw new StudioError("Sign out and log in again to authorize Space deletion", 403);
+  }
+  const space = ref.toString();
+  try {
+    await requirePrivatePolicy(actor, ref);
+    await spaceRequest(actor.session, "com.atproto.space.deleteSpace", { json: { space } });
+  } catch (error) {
+    if (!(error instanceof SpaceRequestError) || error.code !== "SpaceNotFound") throw error;
+  }
+  try {
+    await spaceRequest(actor.session, "com.atproto.space.deleteRecord", { json: {
+      space: accountSpace(actor.did), repo: actor.did, collection: studioLink, rkey: await studioLinkKey(space),
+    } });
+  } catch (error) {
+    if (!isMissingRecord(error) && !(error instanceof SpaceRequestError && error.code === "SpaceNotFound")) throw error;
+  }
 }
 
 export async function listStudios(actor: StudioActor) {

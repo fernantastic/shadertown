@@ -3,7 +3,7 @@ import { setupSpaceGroups } from "./spaceGroups";
 import { classroomContext, logout, type OnlineUser } from "../online";
 import { initBrowseSides } from "./browseSides";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
-import { applyStudioHeader, chooseStudio, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi as api, studioPages, studioQuery, StudioRequestError, type Studio } from "./studioNavigation";
+import { applyStudioHeader, chooseStudio, forgetStudio, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi as api, studioPages, studioQuery, StudioRequestError, type Studio } from "./studioNavigation";
 
 type Member = { did: string; displayName?: string; handle?: string | null; read: boolean; write: boolean };
 
@@ -107,6 +107,8 @@ export async function initSpaces() {
   const list = element("spaces-members");
   const create = element<HTMLButtonElement>("spaces-create-open");
   const rename = element<HTMLButtonElement>("spaces-rename-open");
+  const deleteSpace = element<HTMLButtonElement>("spaces-delete");
+  const management = element("spaces-management");
   const switchSpace = element<HTMLButtonElement>("spaces-switch-open");
   const placeholders = Array.from(list.children);
   const invite = element<HTMLButtonElement>("spaces-invite-open");
@@ -233,8 +235,9 @@ export async function initSpaces() {
     list.setAttribute("aria-busy", "true");
     heading.textContent = space?.title ?? "Your Spaces";
     current.hidden = !space;
-    rename.hidden = !space?.owned;
+    management.hidden = !space?.owned;
     rename.disabled = true;
+    deleteSpace.disabled = true;
     invite.hidden = !!space && !space.owned;
     invite.disabled = true;
     status.textContent = space ? "" : "Create a Space or open an invitation to get started.";
@@ -251,7 +254,9 @@ export async function initSpaces() {
       heading.textContent = context.studio.title;
       user = { ...context.user, did: user.did };
       applyStudioHeader(user, context.studio);
+      management.hidden = !context.studio.owned;
       rename.disabled = !context.studio.owned;
+      deleteSpace.disabled = !context.studio.owned;
       await members(context.studio, active);
       if (active === generation) invite.disabled = !space.owned;
     } catch (error) {
@@ -276,6 +281,20 @@ export async function initSpaces() {
     if (!selected?.owned) return;
     element<HTMLFormElement>("spaces-rename").querySelector("input")!.value = selected.title;
     openPopup("rename");
+  };
+  deleteSpace.onclick = async () => {
+    const space = selected;
+    if (!space?.owned) return;
+    if (!await confirmPopup("Delete space?", `Permanently delete "${space.title}" and its contents from the PDS?`, "Delete space")) return;
+    deleteSpace.disabled = true;
+    try {
+      await api("/info", "DELETE", { space: space.uri });
+      forgetStudio(user.did, space.uri);
+      location.replace("/spaces");
+    } catch (error) {
+      report(error);
+      deleteSpace.disabled = false;
+    }
   };
   invite.onclick = () => {
     inviteForm.hidden = false;

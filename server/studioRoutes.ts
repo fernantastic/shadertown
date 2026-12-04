@@ -10,7 +10,7 @@ import { restoreStudioSession, studioIdentity } from "./atprotoAuth";
 import { studioGroups } from "./studioGroups";
 import { SpaceRequestError } from "./atprotoSpaces";
 import { addSharedSketchHeads, createStudioSketch, handleStudioSketch, listClassroomSketches, listStudioSketches } from "./studioSketches";
-import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, joinStudio, registerStudio, renameStudio, listStudios, studioDetails, studioWriters, StudioError } from "./studioSpaces";
+import { asStudioRef, createStudio, deleteStudio, handleStudioMembers, isMissingRecord, joinStudio, registerStudio, renameStudio, listStudios, studioDetails, studioWriters, StudioError } from "./studioSpaces";
 
 export function studioUser(identity: { did: string; handle: string }, env: AtprotoAuthEnv) {
   return {
@@ -96,6 +96,11 @@ export async function studioActorRoute(
   if (action === "join" && method === "POST") return json(await joinStudio(actor, ref));
   if (action === "info" && method === "GET") return json(await studioDetails(actor, ref));
   if (action === "info" && method === "PATCH") return json(await renameStudio(actor, ref, input.title));
+  if (action === "info" && method === "DELETE") {
+    await deleteStudio(actor, ref);
+    await invalidateStudioRoomAccess(env, ref.toString());
+    return json({ ok: true });
+  }
   if (action === "media" && method === "GET") return json(await listStudioMedia(actor, ref));
   if (action === "media" && method === "POST") return json(await uploadStudioMedia(actor, ref, input), 201);
   if (action === "groups") return json(await studioGroups(actor, ref, method, input));

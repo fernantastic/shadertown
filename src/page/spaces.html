@@ -13,7 +13,6 @@
           <div class="browse-create-actions">
             <button id="spaces-create-open" type="button" disabled>Create new space</button>
             <button id="spaces-switch-open" type="button" disabled>Open another space</button>
-            <button id="spaces-rename-open" type="button" hidden disabled>Rename space</button>
           </div>
           <div class="separator"></div>
           <section class="showcase-editor-section spaces-users" id="spaces-current" aria-labelledby="spaces-members-heading">
@@ -51,6 +50,13 @@
             </form>
             <p id="spaces-media-status" role="status"></p>
             <ul id="spaces-media-list"></ul>
+          </section>
+          <section id="spaces-management" aria-labelledby="spaces-management-heading" hidden>
+            <h3 id="spaces-management-heading">Space Management</h3>
+            <div class="browse-create-actions">
+              <button id="spaces-rename-open" type="button" disabled>Rename space</button>
+              <button id="spaces-delete" type="button" disabled>Delete space</button>
+            </div>
           </section>
         </div>
         <dialog class="popup spaces-popup" id="spaces-switch-popup" aria-labelledby="spaces-switch-title">

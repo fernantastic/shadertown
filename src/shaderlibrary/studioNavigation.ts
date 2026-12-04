@@ -69,6 +69,14 @@ function viewKey(did: string, space: string) {
   return `shadertown-space-recent:${did}:${space}`;
 }
 
+export function forgetStudio(did: string, uri: string) {
+  try {
+    if (selectedStudio(did) === uri) localStorage.removeItem(`shadertown-space:${did}`);
+    localStorage.removeItem(`shadertown-space-title:${did}:${uri}`);
+    localStorage.removeItem(viewKey(did, uri));
+  } catch {}
+}
+
 export function recentStudioSketches(did: string, space: string): string[] {
   try {
     const ids: unknown = JSON.parse(localStorage.getItem(viewKey(did, space)) ?? "[]");
@@ -156,8 +164,6 @@ export function applyStudioHeader(user: OnlineUser, studio?: Studio) {
     showcase.hidden = !studio;
     if (studio) showcase.href = `/showcase?${studioQuery(studio.uri)}`;
   }
-  const help = document.getElementById("header-help");
-  if (help) help.hidden = false;
   const selectSpace = document.getElementById("header-space");
   if (selectSpace) selectSpace.hidden = false;
 }

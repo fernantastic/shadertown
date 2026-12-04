@@ -64,9 +64,11 @@ export async function acknowledgedStudioWrite(actor: StudioActor, ref: Target["r
   return false;
 }
 
-export async function invalidateStudioRoomAccess(env: RoomEnv, space: string, did: string) {
-  const { results } = await env.DB.prepare("DELETE FROM studio_room_access WHERE space_uri = ? AND did = ? RETURNING room_id")
-    .bind(space, did).all<{ room_id: string }>();
+export async function invalidateStudioRoomAccess(env: RoomEnv, space: string, did?: string) {
+  const query = did === undefined
+    ? env.DB.prepare("DELETE FROM studio_room_access WHERE space_uri = ? RETURNING room_id").bind(space)
+    : env.DB.prepare("DELETE FROM studio_room_access WHERE space_uri = ? AND did = ? RETURNING room_id").bind(space, did);
+  const { results } = await query.all<{ room_id: string }>();
   await Promise.allSettled([...new Set(results.map(row => row.room_id))].map(async id => {
     await (await roomObject(env, id)).fetch("https://room.internal/studio-revalidate", { method: "POST" });
   }));

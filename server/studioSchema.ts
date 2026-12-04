@@ -29,7 +29,7 @@ export const studioSchema = l.space("any", studioType, [...contributorCollection
 export function studioScopes(): string[] {
   return [
     new SpacePermission("*", studioType, "*", contributorCollections, ["read", "create", "update", "delete"], undefined).toString(),
-    new SpacePermission("self", studioType, "*", studioCollections, ["read_self"], ["create", "update"]).toString(),
+    new SpacePermission("self", studioType, "*", studioCollections, ["read_self"], ["create", "update", "delete"]).toString(),
     new SpacePermission("self", studioType, "*", groupCollections, ["create", "update", "delete"], undefined).toString(),
     new SpacePermission("self", studioAccountType, "self", [studioLink], ["read_self", "create", "update", "delete"], ["create"]).toString(),
     workspaceBlobScope,

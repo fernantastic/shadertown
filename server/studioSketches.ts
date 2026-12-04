@@ -292,14 +292,14 @@ export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo
 export async function listClassroomSketches(actor: StudioActor, ref: SpaceRef, list: string) {
   const [studio, user] = await Promise.all([studioDetails(actor, ref), studioProfile(actor, ref)]);
   if (!["my", "class", "professor", "rooms"].includes(list)) throw new StudioError("Unknown shader list");
-  const writers = list === "my" ? [] : await pageThrough(async cursor => {
+  const writers = list === "my" || list === "rooms" ? [] : await pageThrough(async cursor => {
     const page = await studioWriters(actor, ref, cursor ?? null);
     return { items: page.writers, cursor: page.cursor };
   });
-  const repos = list === "my" ? [actor.did] : [...new Set([actor.did, ref.spaceDid, ...writers])] as Did[];
+  const repos = list === "my" ? [actor.did] : list === "rooms" ? [ref.spaceDid] : [...new Set([actor.did, ref.spaceDid, ...writers])] as Did[];
   const items: SketchSummary[] = [];
   let direct = repos;
-  if (actor.stream && list !== "my") {
+  if (actor.stream && list !== "my" && list !== "rooms") {
     const { db, origin } = actor.stream;
     const space = ref.toString();
     const eligible = JSON.stringify(repos);
@@ -345,7 +345,7 @@ export async function requirePartySection(actor: StudioActor, target: Target, sk
 
 function partyListed(user: import("../src/online").OnlineUser, item: SketchSummary) {
   return item.owned || user.role === "admin" || item.visibility !== "private" &&
-    (item.sectionId === null || item.sectionId === user.sectionId);
+    (!item.sectionId || item.sectionId === user.sectionId);
 }
 
 
