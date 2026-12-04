@@ -107,6 +107,9 @@ export async function initSpaces() {
   const list = element("spaces-members");
   const create = element<HTMLButtonElement>("spaces-create-open");
   const rename = element<HTMLButtonElement>("spaces-rename-open");
+  const renameForm = element<HTMLFormElement>("spaces-rename");
+  const renameField = renameForm.querySelector("input")!;
+  const renameSave = renameForm.querySelector("button")!;
   const deleteSpace = element<HTMLButtonElement>("spaces-delete");
   const management = element("spaces-management");
   const switchSpace = element<HTMLButtonElement>("spaces-switch-open");
@@ -130,7 +133,7 @@ export async function initSpaces() {
     try { return localStorage.getItem(handleKey(space, did)); } catch { return null; }
   }
 
-  for (const name of ["switch", "create", "rename", "invite"]) {
+  for (const name of ["switch", "create", "invite"]) {
     const popup = element<HTMLDialogElement>(`spaces-${name}-popup`);
     popup.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => popup.close();
     closePopupOnBackdrop(popup);
@@ -226,6 +229,14 @@ export async function initSpaces() {
     if (active === generation) for (const placeholder of placeholders) placeholder.remove();
   }
 
+  function closeRename() {
+    renameForm.hidden = true;
+    heading.hidden = false;
+    rename.hidden = rename.disabled;
+    renameSave.disabled = false;
+    renameField.readOnly = false;
+  }
+
   async function open(space?: Studio) {
     const active = ++generation;
     selected = space;
@@ -237,6 +248,7 @@ export async function initSpaces() {
     current.hidden = !space;
     management.hidden = !space?.owned;
     rename.disabled = true;
+    closeRename();
     deleteSpace.disabled = true;
     invite.hidden = !!space && !space.owned;
     invite.disabled = true;
@@ -256,9 +268,11 @@ export async function initSpaces() {
       applyStudioHeader(user, context.studio);
       management.hidden = !context.studio.owned;
       rename.disabled = !context.studio.owned;
+      rename.hidden = rename.disabled;
       deleteSpace.disabled = !context.studio.owned;
+      invite.hidden = !context.studio.owned;
+      invite.disabled = !context.studio.owned;
       await members(context.studio, active);
-      if (active === generation) invite.disabled = !space.owned;
     } catch (error) {
       if (active === generation) {
         for (const placeholder of placeholders) placeholder.remove();
@@ -279,8 +293,18 @@ export async function initSpaces() {
   create.onclick = () => openPopup("create");
   rename.onclick = () => {
     if (!selected?.owned) return;
-    element<HTMLFormElement>("spaces-rename").querySelector("input")!.value = selected.title;
-    openPopup("rename");
+    renameField.value = selected.title;
+    heading.hidden = true;
+    rename.hidden = true;
+    renameForm.hidden = false;
+    renameField.focus();
+    renameField.select();
+  };
+  renameForm.onkeydown = event => {
+    if (event.key !== "Escape" || renameSave.disabled) return;
+    event.preventDefault();
+    closeRename();
+    rename.focus();
   };
   deleteSpace.onclick = async () => {
     const space = selected;
@@ -344,17 +368,31 @@ export async function initSpaces() {
     const joined = await api<Studio>("/join", "POST", { space: inviteUri(String(fields.get("link")).trim()) });
     await refresh(joined.uri);
   });
-  hookForm("spaces-rename", async fields => {
+  renameForm.onsubmit = async event => {
+    event.preventDefault();
     const space = selected;
-    if (!space?.owned) return;
+    if (!space?.owned || renameSave.disabled) return;
     const active = generation;
-    const updated = await api<Studio>("/info", "PATCH", { space: space.uri, title: fields.get("title") });
-    space.title = updated.title;
-    spaces = spaces.map(entry => entry.uri === updated.uri ? updated : entry);
-    if (active !== generation) return;
-    heading.textContent = updated.title;
-    applyStudioHeader(user, updated);
-  });
+    renameSave.disabled = true;
+    renameField.readOnly = true;
+    status.textContent = "";
+    try {
+      const updated = await api<Studio>("/info", "PATCH", { space: space.uri, title: renameField.value });
+      space.title = updated.title;
+      spaces = spaces.map(entry => entry.uri === updated.uri ? updated : entry);
+      if (active !== generation) return;
+      heading.textContent = updated.title;
+      applyStudioHeader(user, updated);
+      closeRename();
+      rename.focus();
+    } catch (error) {
+      if (active !== generation) return;
+      renameSave.disabled = false;
+      renameField.readOnly = false;
+      report(error);
+      renameField.focus();
+    }
+  };
   hookForm("spaces-invite", async fields => {
     const space = selected;
     if (!space?.owned) return;

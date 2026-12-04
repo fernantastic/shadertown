@@ -180,7 +180,7 @@ export async function deleteStudio(actor: StudioActor, ref: SpaceRef) {
     await requirePrivatePolicy(actor, ref);
     await spaceRequest(actor.session, "com.atproto.space.deleteSpace", { json: { space } });
   } catch (error) {
-    if (!(error instanceof SpaceRequestError) || error.code !== "SpaceNotFound") throw error;
+    if (!(error instanceof SpaceRequestError) || !["SpaceNotFound", "SpaceDeleted"].includes(error.code)) throw error;
   }
   try {
     await spaceRequest(actor.session, "com.atproto.space.deleteRecord", { json: {
@@ -194,7 +194,7 @@ export async function deleteStudio(actor: StudioActor, ref: SpaceRef) {
 export async function listStudios(actor: StudioActor) {
   const { session, did } = actor;
   const found = new Map<string, { uri: string; title: string; owned: boolean }>();
-  const [stored, repos] = await Promise.all([
+  const [stored, listed] = await Promise.all([
     pageThrough(async cursor => {
       const result = await spaceRequest<{ records: { value?: { $type?: string; uri?: string; title?: string } }[]; cursor?: string }>(
         session, "com.atproto.space.listRecords",
@@ -212,18 +212,21 @@ export async function listStudios(actor: StudioActor) {
       return { items: result.spaces, cursor: result.cursor };
     }),
   ]);
+  const listedSpaces = listed.map(({ space }) => asStudioRef(space));
+  const listedUris = new Set(listedSpaces.map(ref => ref.toString()));
   for (const { value } of stored) {
     if (value?.$type !== studioLink || !value.uri) continue;
     try {
       const ref = studioRef(value.uri);
       const uri = ref.toString();
-      found.set(uri, { uri, title: trimmed(value.title, 120, "Untitled Space"), owned: ref.spaceDid === did });
+      const owned = ref.spaceDid === did;
+      if (owned && !listedUris.has(uri)) continue;
+      found.set(uri, { uri, title: trimmed(value.title, 120, "Untitled Space"), owned });
     } catch {
       // Ignore invalid records written by another client.
     }
   }
-  for (const { space } of repos) {
-    const ref = asStudioRef(space);
+  for (const ref of listedSpaces) {
     const uri = ref.toString();
     if (!found.has(uri)) found.set(uri, { uri, title: ref.skey, owned: ref.spaceDid === did });
   }

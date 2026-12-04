@@ -4,7 +4,14 @@
     <section id="library-panel">
       <div id="spaces-page">
         <header class="spaces-heading">
-          <h1 id="spaces-name">Your Spaces</h1>
+          <div class="revision-header">
+            <h1 id="spaces-name">Your Spaces</h1>
+            <button id="spaces-rename-open" class="squarebutton" type="button" aria-label="Rename space" title="Rename space" hidden disabled><span class="icon-label" data-icon="pencil" aria-hidden="true"></span></button>
+            <form id="spaces-rename" class="revision-header" hidden>
+              <input name="title" aria-label="Space name" maxlength="120" required>
+              <button class="squarebutton" type="submit" aria-label="Save space name" title="Save space name"><span class="icon-label" data-icon="symbol check tick checkmark punctuation correct grade" aria-hidden="true"></span></button>
+            </form>
+          </div>
           <a class="squarebutton" href="/login?mode=spaces" id="spaces-signin" hidden>Log in</a>
           <button type="button" class="squarebutton" id="spaces-signout" hidden>Sign out</button>
         </header>
@@ -54,7 +61,6 @@
           <section id="spaces-management" aria-labelledby="spaces-management-heading" hidden>
             <h3 id="spaces-management-heading">Space Management</h3>
             <div class="browse-create-actions">
-              <button id="spaces-rename-open" type="button" disabled>Rename space</button>
               <button id="spaces-delete" type="button" disabled>Delete space</button>
             </div>
           </section>
@@ -73,14 +79,6 @@
           <form id="spaces-create">
             <label>Space name<input name="title" maxlength="120" required autofocus></label>
             <div class="popup-actions"><button type="submit">Create space</button></div>
-          </form>
-          <p role="status"></p>
-        </dialog>
-        <dialog class="popup spaces-popup" id="spaces-rename-popup" aria-labelledby="spaces-rename-title">
-          <header class="popup-header"><h2 id="spaces-rename-title">Rename space</h2><button type="button" data-close>Close</button></header>
-          <form id="spaces-rename">
-            <label>Space name<input name="title" maxlength="120" required autofocus></label>
-            <div class="popup-actions"><button type="submit">Save</button></div>
           </form>
           <p role="status"></p>
         </dialog>
