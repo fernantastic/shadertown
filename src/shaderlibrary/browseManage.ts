@@ -115,8 +115,13 @@ export function createBrowseManage(
     };
     element.onclick = event => {
       if (!(event.target instanceof Element) || event.target.closest("input, button, select, a")) return;
-      selected.clear();
-      for (const key of selectionRange([...rows.keys()], id, event.shiftKey ? anchor : undefined)) selected.add(key);
+      const additive = event.ctrlKey || event.metaKey;
+      if (!additive) selected.clear();
+      if (additive && !event.shiftKey && selected.has(id)) {
+        selected.delete(id);
+      } else {
+        for (const key of selectionRange([...rows.keys()], id, event.shiftKey ? anchor : undefined)) selected.add(key);
+      }
       if (!event.shiftKey || !anchor || !rows.has(anchor)) anchor = id;
       syncSelection();
       element.focus({ preventScroll: true });
