@@ -1,3 +1,4 @@
+import { registerSpaceIncludes } from "../spaceIncludes";
 import { applyStudioHeader, rememberStudioSketch, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
 import { studioSketchPrefix } from "../studioIds";
 import { showcaseDemoCompletionMessage, showcaseDemoProgressMessage, showcaseFrameOverrides } from "../showcaseConfig";
@@ -767,6 +768,7 @@ function onlineDefinition(
     date: compactDate(sketch.createdAt),
     draft: false,
     getExperimentCtor: async () => {
+      if (sketch.includes) registerSpaceIncludes(sketch.id, sketch.includes);
       let draftRecovered = false;
       const emergency = !revisionId && sketch.editable && !sketch.room
         ? localStorage.getItem(Online.emergencyDraftKey(sketch.id)) ?? localStorage.getItem(Online.legacyEmergencyDraftKey(sketch.id))
@@ -919,6 +921,7 @@ async function openTransientSketch(
     historical: false,
     provenance: [],
   };
+  if (editorStudio) sketch.includes = await Online.loadSpaceIncludes(editorStudio.uri);
   if (input.thumbnailUrl) cachedThumbnailUrls.set(id, input.thumbnailUrl);
   showEditorPage();
   await launch(onlineDefinition(sketch, undefined, null, input), false, true);
@@ -1317,6 +1320,7 @@ function exportActiveSketch(): void {
           ownerName: sketch?.ownerName ?? "Unknown",
           note: sketch?.note,
           thumbnailUrl: await thumbnailUrlFor(id),
+          includes: sketchIncludeFiles[id],
         };
       },
     },

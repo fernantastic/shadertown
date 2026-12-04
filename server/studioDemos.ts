@@ -1,3 +1,4 @@
+import { publicationIncludes } from "./studioIncludes";
 import { classroomCatalog, classroomFields, classroomListed, editClassroomFields, studioProfile } from "./studioClassroom";
 import type { SpaceRef } from "@atproto/lex-space";
 import type { DemoRecord, SketchPackage } from "../src/online";
@@ -223,6 +224,7 @@ export async function snapshotStudioDemo(
       throw new StudioError("Save a copy of each private shader before publishing this demo", 403);
     }
     const shader = await readStudioShader(actor, source, sketch, undefined, false, options?.db);
+    shader.includes = await publicationIncludes(actor, source.ref, shader.shader);
     const safe = publicSketchSnapshot(shader);
     safe.tweaks = await media.capture(safe.tweaks);
     sources[sourceId] = safe;

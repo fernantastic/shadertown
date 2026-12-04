@@ -193,7 +193,7 @@ export function createSketchExporter(zip: ZipArchive, onWarning: (warning: strin
   let viewerIconsReady: Promise<void[]> | undefined;
   let renderRuntimeReady: Promise<void> | undefined;
   archive["README.txt"] = "Serve this folder with a local web server, for example: python -m http.server 8000\nThen open http://localhost:8000 in your browser.\n";
-  return async (title: string, shader: string, tweaks: unknown, folder: string, aspect: number | null = null, creator = "Unknown", note = "", demoOptions?: { id: string; onError(cause: unknown, source: string, include?: boolean): void }): Promise<Set<string>> => {
+  return async (title: string, shader: string, tweaks: unknown, folder: string, aspect: number | null = null, creator = "Unknown", note = "", demoOptions?: { id: string; onError(cause: unknown, source: string, include?: boolean): void }, sourceIncludes?: Record<string, string>): Promise<Set<string>> => {
     signal?.throwIfAborted();
     await (viewerIconsReady ??= trackAssetDownload(progress, () => Promise.all([...iconPaths].map(async path => {
       const response = await fetch(path, { signal });
@@ -217,7 +217,7 @@ export function createSketchExporter(zip: ZipArchive, onWarning: (warning: strin
     await loadDepotTextures();
     signal?.throwIfAborted();
     const payload = tweaks as TweaksFile;
-    const localIncludes = demoOptions ? sketchIncludeFiles[demoOptions.id] : undefined;
+    const localIncludes = sourceIncludes ?? (demoOptions ? sketchIncludeFiles[demoOptions.id] : undefined);
     const parser = new UniformParser(expandIncludes(shader, localIncludes));
     const saved = savedUniforms(parser, payload);
     const uniforms = parser.textures;

@@ -1,3 +1,4 @@
+import { studioIncludes } from "./studioIncludes";
 import { classroomCatalog, saveClassroomCatalog, studioProfile, updateStudioProfile } from "./studioClassroom";
 import { studioShowcaseRoute } from "./studioShowcase";
 import { invalidateStudioRoomAccess, openStudioRoom, type RoomEnv } from "./studioRooms";
@@ -81,6 +82,7 @@ export async function studioActorRoute(
     return json({ user, studio, ...catalog });
   }
   if (action === "profile" && method === "PATCH") return json({ user: await updateStudioProfile(actor, ref, input.displayName) });
+  if (action === "includes" && ["GET", "POST", "PATCH", "DELETE"].includes(method)) return json(await studioIncludes(actor, ref, method, input));
   if (action === "classroom" && method === "PATCH") return json(await saveClassroomCatalog(actor, ref, input));
   if (action === "browse" && method === "GET") {
     const studio = await studioDetails(actor, ref);

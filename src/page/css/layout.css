@@ -3566,3 +3566,11 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     justify-content: flex-end;
     margin-block-end: var(--control-padding);
 }
+
+#spaces-include-editor {
+    width: min(64rem, calc(100% - 2 * var(--page-padding)));
+}
+
+#spaces-include-code {
+    block-size: 55dvh;
+}

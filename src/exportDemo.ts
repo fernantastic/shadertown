@@ -115,7 +115,7 @@ export async function packageDemo(
           dependencyError(context, cause, source);
           missingInclude ||= include === true;
         },
-      });
+      }, pack.includes);
       for (const asset of assets) usedAssets.add(asset.startsWith("./") ? relative + asset.slice(1) : asset);
       let thumbnail = false;
       try {
@@ -125,7 +125,7 @@ export async function packageDemo(
         if (cause instanceof ExportMemoryLimit || cause instanceof ExportCancelled) throw cause;
         onWarning(context, cause);
       }
-      const { shader, tweaks, ...summary } = pack;
+      const { shader, tweaks, includes, ...summary } = pack;
       archive[`${sketchFolder}/sketch.json`] = JSON.stringify({
         ...summary, publicLink: null, room: null, thumbnailUrl: thumbnail ? "thumbnail.jpg" : "",
       }, null, 2);

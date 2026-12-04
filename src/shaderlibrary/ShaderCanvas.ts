@@ -1,3 +1,5 @@
+import { sketchIncludeFiles } from "../spaceIncludes";
+export { sketchIncludeFiles } from "../spaceIncludes";
 import type { DemoSketchAudioSettings } from "./demoAudioClip";
 import { usesBlackWebcamTexture } from "../publicLinks";
 import { removeUniformDeclarations, scanUniformDeclarations } from "./shaderDeclarations";
@@ -61,18 +63,6 @@ function loadIncludesFromGlob(globMap: Record<string, string>): void {
     includeFiles[`./includes/${filename}`] = content;
   }
 }
-
-/**
- * Include files that belong to one sketch, as sketch id → basename → source.
- * Looked up before {@link includeFiles}, so a sketch's own file wins over a
- * shared include of the same name — and, more to the point, two sketches can
- * hold files of the same name without one clobbering the other. That is what
- * makes duplicating a multi-file sketch a matter of copying its folder.
- */
-export const sketchIncludeFiles: Record<
-  string,
-  Record<string, string>
-> = {};
 
 // Core engine includes (shared across every project) with ./includes/ prefix.
 const bundledIncludes = { ...coreIncludes, ...localIncludes };

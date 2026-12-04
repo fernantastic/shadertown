@@ -1,3 +1,4 @@
+import { publicationIncludes } from "./studioIncludes";
 import { classroomCatalog, classroomFields, editClassroomFields, studioProfile, classroomListed, type ClassroomMetadata } from "./studioClassroom";
 import { acknowledgedStudioWrite, canEditStudioRoom, checkpointStudioRoom, roomObject, type RoomEnv } from "./studioRooms";
 import { studioMediaSnapshot } from "./studioMedia";
@@ -393,6 +394,7 @@ export async function snapshotStudioShader(actor: StudioActor, id: string, origi
   const pack = await readStudioShader(actor, target, sketch, undefined, false, db);
   const thumbnail = await studioShaderThumbnail(actor, target, sketch, true);
   const media = studioMediaSnapshot(actor, origin, token);
+  pack.includes = await publicationIncludes(actor, target.ref, pack.shader);
   const exported = publicSketchSnapshot(pack, thumbnail ? `/api/public/${token}/thumbnail` : "");
   exported.tweaks = await media.capture(exported.tweaks);
   return { title: pack.title, sketch: exported, thumbnail, assets: media.assets };

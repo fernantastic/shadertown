@@ -27,7 +27,7 @@ async function openZipDestination(filename: string): Promise<FileSystemWritableF
   return file.createWritable();
 }
 
-type ExportPack = Pick<Online.SketchPackage, "shader" | "ownerName"> & {
+type ExportPack = Pick<Online.SketchPackage, "shader" | "ownerName" | "includes"> & {
   tweaks: unknown;
   note?: string;
   aspect?: number | null;
@@ -64,7 +64,7 @@ async function packageExportItem(
     return { thumbnailUrl: demo.thumbnailUrl || sketch.thumbnailUrl, styles };
   }
   const pack: ExportPack = sketch.load ? await sketch.load(signal) : await Online.loadSketch(sketch.id, undefined, { signal });
-  await addSketch(sketch.title, pack.shader, pack.tweaks, folder, pack.aspect, pack.ownerName, pack.note);
+  await addSketch(sketch.title, pack.shader, pack.tweaks, folder, pack.aspect, pack.ownerName, pack.note, undefined, pack.includes);
   return { thumbnailUrl: pack.thumbnailUrl ?? sketch.thumbnailUrl };
 }
 

@@ -119,6 +119,7 @@ export function confirmUnsavedChanges(options: {
   saveError: () => string | null;
   onDiscard?: () => void;
   unsavableMessage?: string;
+  message?: string;
 }): Promise<boolean> {
   const dialog = document.querySelector<HTMLDialogElement>("#unsaved-changes-popup")!;
   if (dialog.open) return Promise.resolve(false);
@@ -129,7 +130,7 @@ export function confirmUnsavedChanges(options: {
   const buttons = [keep, save, discard];
 
   dialog.querySelector("h2")!.textContent = `Unsaved ${options.kind} changes`;
-  dialog.querySelector("p")!.textContent = `You have unsaved ${options.kind} changes. If you leave this page, those changes will be lost.`;
+  dialog.querySelector("p")!.textContent = options.message ?? `You have unsaved ${options.kind} changes. If you leave this page, those changes will be lost.`;
   save.hidden = !options.save;
   status.textContent = options.save ? "" : options.unsavableMessage ?? "";
   status.hidden = !status.textContent;

@@ -9,6 +9,7 @@ import spacesHtml from "../page/spaces.html?raw";
 import browseHtml from "../page/browse.html?raw";
 import adminHtml from "../page/admin.html?raw";
 import loginHtml from "../page/login.html?raw";
+import unsavedChangesHtml from "../page/unsaved-changes.html?raw";
 import userHtml from "../page/user.html?raw";
 import exportHtml from "../page/export.html?raw";
 import headerHtml from "../page/header.html?raw";
@@ -52,7 +53,7 @@ class ShaderLibrary extends HTMLElement {
     document.documentElement.classList.toggle("docs-view", showingDocs);
     const kiosk = new URLSearchParams(window.location.search).has("kiosk");
     const page = showingDocs ? docsHtml : loggingIn ? loginHtml : spaces ? spacesHtml : browsing ? browseHtml : administering ? adminHtml : showingIcons ? iconsHtml : showingLibrary ? library2Html : kiosk ? kioskHtml : editHtml;
-    const pageWithPopups = `${page}${helpHtml}${userHtml}${exportHtml}`;
+    const pageWithPopups = `${page}${spaces || page === editHtml ? unsavedChangesHtml : ""}${helpHtml}${userHtml}${exportHtml}`;
     this.innerHTML = showingDocs ? `<div class="page-shell">${headerHtml}${pageWithPopups}</div>` : loggingIn || showingIcons ? page : kiosk ? pageWithPopups : `<div class="page-shell">${headerHtml}${pageWithPopups}</div>`;
     for (const title of this.querySelectorAll("[data-site-title]")) title.textContent = site.title;
     if (kiosk && window.parent !== window && isShowcasePlaybackSlug(new URLSearchParams(location.search).get("public"))) {

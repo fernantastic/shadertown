@@ -58,6 +58,14 @@
             <p id="spaces-media-status" role="status"></p>
             <ul id="spaces-media-list"></ul>
           </section>
+          <section id="spaces-includes" aria-labelledby="spaces-includes-heading" hidden>
+            <div class="revision-header">
+              <h3 id="spaces-includes-heading">Shader Files</h3>
+              <button id="spaces-includes-new" type="button" disabled>New Shader File</button>
+            </div>
+            <p id="spaces-includes-status" role="status"></p>
+            <ul id="spaces-includes-list"></ul>
+          </section>
           <section id="spaces-management" aria-labelledby="spaces-management-heading" hidden>
             <h3 id="spaces-management-heading">Space Management</h3>
             <div class="browse-create-actions">
@@ -65,6 +73,25 @@
             </div>
           </section>
         </div>
+        <dialog class="popup spaces-popup" id="spaces-include-name" aria-labelledby="spaces-include-name-title">
+          <header class="popup-header"><h2 id="spaces-include-name-title">New Shader File</h2><button type="button" data-close>Close</button></header>
+          <form>
+            <label>Filename <input name="name" required maxlength="85" autofocus></label>
+            <button type="submit">Continue</button>
+            <p role="status"></p>
+          </form>
+        </dialog>
+        <dialog class="popup" id="spaces-include-editor" aria-labelledby="spaces-include-editor-title">
+          <header class="popup-header">
+            <h2 id="spaces-include-editor-title"></h2>
+            <div class="popup-header-actions">
+              <button class="button-accent" type="button" data-save disabled>Save</button>
+              <button type="button" data-close>Close</button>
+            </div>
+          </header>
+          <div id="spaces-include-code"></div>
+          <p role="status"></p>
+        </dialog>
         <dialog class="popup spaces-popup" id="spaces-switch-popup" aria-labelledby="spaces-switch-title">
           <header class="popup-header"><h2 id="spaces-switch-title">Open another space</h2><button type="button" data-close>Close</button></header>
           <ul id="spaces-choices" aria-label="Available Spaces"></ul>

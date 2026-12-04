@@ -1,3 +1,4 @@
+import { setupSpaceIncludes } from "./spaceIncludes";
 import { setupSpaceMedia } from "./spaceMedia";
 import { setupSpaceGroups } from "./spaceGroups";
 import { classroomContext, logout, type OnlineUser } from "../online";
@@ -127,6 +128,7 @@ export async function initSpaces() {
   let newSpaceKey: string | undefined;
   const showGroups = setupSpaceGroups(user.did);
   const showMedia = setupSpaceMedia();
+  const showIncludes = setupSpaceIncludes();
   function handleKey(space: Studio, did: string) {
     return `shadertown-invite:${user.did}:${space.uri}:${did}`;
   }
@@ -243,6 +245,7 @@ export async function initSpaces() {
     selected = space;
     showGroups(space);
     showMedia(space);
+    showIncludes(space);
     list.replaceChildren(...placeholders);
     list.setAttribute("aria-busy", "true");
     heading.textContent = space?.title ?? "Your Spaces";

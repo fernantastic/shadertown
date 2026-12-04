@@ -1,3 +1,4 @@
+import { registerSpaceIncludes, spaceIncludePrefix, type SpaceInclude } from "./spaceIncludes";
 import { resolveStudio, selectedStudio, studioApi, studioFetch, studioFromSketch, studioQuery, StudioRequestError, type Studio } from "./shaderlibrary/studioNavigation";
 import site from "../site.config.json" with { type: "json" };
 import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
@@ -87,6 +88,7 @@ export interface SketchSummary {
 }
 
 export interface SketchPackage extends SketchSummary {
+  includes?: Record<string, string>;
   shader: string;
   tweaks: Record<string, unknown>;
   revisionId: string;
@@ -221,16 +223,41 @@ export async function deleteRoom(roomId: string): Promise<void> {
   await responseJson(await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "DELETE" }));
 }
 
+const spaceIncludeRequests = new Map<string, Promise<Record<string, string>>>();
+
+export function loadSpaceIncludes(space: string): Promise<Record<string, string>> {
+  let request = spaceIncludeRequests.get(space);
+  if (!request) {
+    request = studioApi<{ files: SpaceInclude[] }>(`/includes?${studioQuery(space)}`)
+      .then(({ files }) => Object.fromEntries(files.map(file => [spaceIncludePrefix + file.name, file.source])))
+      .finally(() => spaceIncludeRequests.delete(space));
+    spaceIncludeRequests.set(space, request);
+  }
+  return request;
+}
+
+function prepareSketchIncludes(sketch: SketchPackage, includes = sketch.includes): SketchPackage {
+  if (includes) {
+    sketch.includes = includes;
+    registerSpaceIncludes(sketch.id, includes);
+  }
+  return sketch;
+}
+
 export async function loadSketch(id: string, revisionId?: string, options?: RequestInit): Promise<SketchPackage> {
   const query = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : "";
-  const read = studioFromSketch(id) ? studioFetch : fetch;
-  const response = await read(`/api/sketches/${encodeURIComponent(id)}${query}`, options);
-  return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
+  const space = studioFromSketch(id);
+  const read = space ? studioFetch : fetch;
+  const [response, includes] = await Promise.all([
+    read(`/api/sketches/${encodeURIComponent(id)}${query}`, options),
+    space ? loadSpaceIncludes(space) : undefined,
+  ]);
+  return prepareSketchIncludes((await responseJson<{ sketch: SketchPackage }>(response)).sketch, includes);
 }
 
 export async function loadPublicSketch(slug: string, options?: RequestInit): Promise<SketchPackage> {
   const response = await fetch(`/api/public/${encodeURIComponent(slug)}`, options);
-  return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
+  return prepareSketchIncludes((await responseJson<{ sketch: SketchPackage }>(response)).sketch);
 }
 
 export async function createPublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<string> {
@@ -560,7 +587,8 @@ export async function loadDemo(id: string, token?: string | null, revisionId?: s
 }
 
 export async function loadDemoSketch(token: string, id: string): Promise<SketchPackage | null> {
-  return (await responseJson<{ sketch: SketchPackage | null }>(await fetch(`/api/public-demos/${encodeURIComponent(token)}/sketches/${encodeURIComponent(id)}`))).sketch;
+  const sketch = (await responseJson<{ sketch: SketchPackage | null }>(await fetch(`/api/public-demos/${encodeURIComponent(token)}/sketches/${encodeURIComponent(id)}`))).sketch;
+  return sketch ? prepareSketchIncludes(sketch) : null;
 }
 
 export async function loadLastCompiledDemoSketch(id: string, token: string | null, signal: AbortSignal, before?: string): Promise<SketchPackage> {
@@ -568,7 +596,9 @@ export async function loadLastCompiledDemoSketch(id: string, token: string | nul
   const path = token ? `/api/public-demos/${encodeURIComponent(token)}/sketches/${sketchId}` : `/api/sketches/${sketchId}`;
   const params = new URLSearchParams({ lastCompiled: "1" });
   if (before) params.set("revision", before);
-  return (await responseJson<{ sketch: SketchPackage }>(await fetch(`${path}?${params}`, { signal }))).sketch;
+  const sketch = (await responseJson<{ sketch: SketchPackage }>(await fetch(`${path}?${params}`, { signal }))).sketch;
+  const space = token ? "" : studioFromSketch(id);
+  return prepareSketchIncludes(sketch, space ? await loadSpaceIncludes(space) : undefined);
 }
 
 export async function createDemo(input: Partial<import("./shaderlibrary/demoEditing").DemoDraft> & { space?: string } = {}): Promise<DemoRecord> {
