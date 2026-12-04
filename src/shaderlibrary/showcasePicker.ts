@@ -8,7 +8,7 @@ export function isShowcaseCandidate(item: ShowcaseCatalogItem): boolean {
   return (item.id.startsWith(studioSketchPrefix) ? item.owned || item.visibility !== "private" : item.visibility !== "private") && item.editableBy !== "everyone";
 }
 
-export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (items: ShowcaseCatalogItem[]) => void): void {
+export async function openShowcasePicker(loadItems: () => Promise<ShowcaseCatalogItem[]>, addItems: (items: ShowcaseCatalogItem[]) => void): Promise<void> {
   if (document.getElementById("showcase-picker")) return;
   const template = document.createElement("template");
   template.innerHTML = pickerHtml;
@@ -19,6 +19,7 @@ export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (item
   const selectAll = dialog.querySelector<HTMLInputElement>("#showcase-picker-select-all")!;
   const add = dialog.querySelector<HTMLButtonElement>("#showcase-picker-add")!;
   const body = dialog.querySelector<HTMLTableSectionElement>("#showcase-picker-rows")!;
+  let items: ShowcaseCatalogItem[] = [];
   const selected = new Set<string>();
   const visible = new Map<string, HTMLInputElement>();
 
@@ -82,5 +83,19 @@ export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (item
   closePopupOnBackdrop(dialog);
   render();
   document.body.append(dialog);
+  body.setAttribute("aria-busy", "true");
   dialog.showModal();
+  try {
+    items = await loadItems();
+    if (dialog.open) render();
+  } catch (cause) {
+    if (!dialog.open) return;
+    const message = body.insertRow().insertCell();
+    message.colSpan = 6;
+    message.setAttribute("role", "status");
+    message.textContent = cause instanceof Error ? cause.message : String(cause);
+    filter.disabled = kind.disabled = sort.disabled = true;
+  } finally {
+    body.removeAttribute("aria-busy");
+  }
 }

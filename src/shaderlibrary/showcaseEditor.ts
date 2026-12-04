@@ -15,15 +15,6 @@ import { checkVideoExportStorage, uploadVideoExport } from "./capture/videoUploa
 import { canEncode, DEFAULT_SETTINGS, downloadBlob, type CaptureSettings } from "./capture/capture";
 
 export async function initShowcaseEditor(): Promise<void> {
-  const user = await Online.me().catch(() => null);
-  if (!user) {
-    location.replace(`/login?return=${encodeURIComponent(location.pathname + location.search)}`);
-    return;
-  }
-  if (user.role !== "admin" || user.studio && !user.spaceOwner) {
-    location.replace("/browse");
-    return;
-  }
   document.title = `Configure Showcase - ${document.title}`;
   const template = document.createElement("template");
   template.innerHTML = editorHtml;
@@ -316,8 +307,21 @@ export async function initShowcaseEditor(): Promise<void> {
   exportCancel.onclick = () => cancelExport?.();
   exportDialog.addEventListener("cancel", event => { if (exportingAll) { event.preventDefault(); cancelExport?.(); } });
   document.body.append(dialog, previewDialog, exportDialog);
+  exportAllButton.disabled = true;
+  form.setAttribute("aria-busy", "true");
   dialog.showModal();
 
+  const user = await Online.me().catch(() => null);
+  if (!dialog.open) return;
+  if (!user) {
+    location.replace(`/login?return=${encodeURIComponent(location.pathname + location.search)}`);
+    return;
+  }
+  if (user.role !== "admin" || user.studio && !user.spaceOwner) {
+    location.replace("/browse");
+    return;
+  }
+  exportAllButton.disabled = false;
   try {
     const [config, publicLink] = await Promise.all([Online.loadShowcaseConfig(), Online.showcasePublicLink()]);
     if (!dialog.open) return;
@@ -1075,23 +1079,28 @@ export async function initShowcaseEditor(): Promise<void> {
       insertEntries(additions.map(({ kind, id }) => ({ kind, id })));
     }
 
-    async function withAvailableItems(useItems: (items: ShowcaseCatalogItem[]) => void) {
-      addSketch.disabled = addNew.disabled = true;
-      try {
-        const latest = await Online.loadShowcaseConfig();
-        if (!dialog.open || saving) return;
-        for (const item of latest.catalog) catalog.set(showcaseEntryKey(item), item);
-        const queued = new Set(queue.map(showcaseEntryKey));
-        useItems(latest.catalog.filter(item => !queued.has(showcaseEntryKey(item))));
-      } catch (cause) {
-        showStatus(cause instanceof Error ? cause.message : String(cause));
-      } finally {
-        addSketch.disabled = addNew.disabled = false;
-      }
+    async function loadAvailableItems(): Promise<ShowcaseCatalogItem[]> {
+      const latest = await Online.loadShowcaseConfig();
+      if (!dialog.open || saving) return [];
+      for (const item of latest.catalog) catalog.set(showcaseEntryKey(item), item);
+      const queued = new Set(queue.map(showcaseEntryKey));
+      return latest.catalog.filter(item => !queued.has(showcaseEntryKey(item)));
     }
 
-    addSketch.onclick = () => void withAvailableItems(items => openShowcasePicker(items, addItems));
-    addNew.onclick = () => void withAvailableItems(items => addItems(items.filter(item => item.visibility === "class")));
+    addSketch.onclick = () => void openShowcasePicker(loadAvailableItems, addItems);
+    addNew.onclick = async () => {
+      addSketch.disabled = addNew.disabled = true;
+      addNew.setAttribute("aria-busy", "true");
+      try {
+        const items = await loadAvailableItems();
+        if (dialog.open && !saving) addItems(items.filter(item => item.visibility === "class"));
+      } catch (cause) {
+        if (dialog.open) showStatus(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        addNew.removeAttribute("aria-busy");
+        addSketch.disabled = addNew.disabled = false;
+      }
+    };
 
     dialog.querySelector<HTMLButtonElement>("#showcase-add-moment")!.onclick = () => {
       const moment = { id: randomUUID(), title: "", label: "", description: "" };
@@ -1159,5 +1168,7 @@ export async function initShowcaseEditor(): Promise<void> {
     fields.disabled = false;
   } catch (cause) {
     showStatus(cause instanceof Error ? cause.message : String(cause));
+  } finally {
+    form.removeAttribute("aria-busy");
   }
 }

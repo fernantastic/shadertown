@@ -86,11 +86,39 @@ class ShaderLibrary extends HTMLElement {
     });
     if (helpPopup) closePopupOnBackdrop(helpPopup);
     const userPopup = this.querySelector<HTMLDialogElement>("#user-popup");
+    let userSettingsRequest: AbortController | undefined;
     this.querySelectorAll<HTMLButtonElement>("#header-signin, #browse-user-settings").forEach((button) => {
       button.addEventListener("click", async () => {
         if (!userPopup || userPopup.open) return;
-        const { openUserPopup } = await import("./User");
-        await openUserPopup(userPopup);
+        userSettingsRequest?.abort();
+        const request = new AbortController();
+        userSettingsRequest = request;
+        userPopup.addEventListener("close", () => request.abort(), { once: true });
+        const controls = userPopup.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, button:not(#user-close)");
+        const status = userPopup.querySelector<HTMLElement>("#user-status")!;
+        const form = userPopup.querySelector<HTMLFormElement>("#user-form")!;
+        form.setAttribute("aria-busy", "true");
+        for (const control of controls) control.disabled = true;
+        for (const id of ["user-username", "user-section", "user-class", "user-downsample-value"]) {
+          userPopup.querySelector<HTMLElement>(`#${id}`)!.textContent = "";
+        }
+        userPopup.querySelector<HTMLInputElement>("#user-display-name")!.value = "";
+        userPopup.querySelector<HTMLAnchorElement>("#user-configure-showcase")!.hidden = true;
+        status.hidden = true;
+        userPopup.showModal();
+        try {
+          const { populateUserPopup } = await import("./User");
+          if (request.signal.aborted || !userPopup.open) return;
+          if (await populateUserPopup(userPopup, request.signal)) {
+            for (const control of controls) control.disabled = false;
+          }
+        } catch (cause) {
+          if (request.signal.aborted || !userPopup.open) return;
+          status.textContent = cause instanceof Error ? cause.message : String(cause);
+          status.hidden = false;
+        } finally {
+          if (userSettingsRequest === request) form.removeAttribute("aria-busy");
+        }
       });
     });
     this.querySelector<HTMLButtonElement>("#user-close")?.addEventListener("click", () => userPopup?.close());

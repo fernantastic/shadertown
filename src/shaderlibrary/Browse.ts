@@ -13,8 +13,8 @@ import { closePopupOnBackdrop, confirmPopup } from "./popup";
 import { initBrowseSides } from "./browseSides";
 
 async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoRecord, onSaved: () => void, kind: "sketch" | "demo" = "sketch"): Promise<void> {
-  const user = await Online.me();
-  const [sections, categories, classes] = await Promise.all([Online.sections(), Online.categories(), Online.classes()]);
+  let user = browseUser;
+  let { sections, categories, classes } = browseSettings;
   const dialog = document.createElement("dialog");
   dialog.className = "popup sketch-settings-popup";
   const heading = document.createElement("h2");
@@ -31,6 +31,8 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
   previewName.textContent = sketch.title;
   preview.append(thumbnail, previewName);
   const settings = document.createElement("div");
+  settings.inert = true;
+  form.setAttribute("aria-busy", "true");
   settings.className = "popup-settings";
   content.append(preview, settings);
   form.appendChild(content);
@@ -44,7 +46,8 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
   revert.textContent = "REVERT SETTINGS";
   const exportShader = document.createElement("button");
   exportShader.type = "button";
-  exportShader.hidden = !sketch.owned && user?.role !== "admin";
+  exportShader.hidden = !sketch.owned && user.role !== "admin";
+  exportShader.disabled = true;
   const exportIcon = document.createElement("span");
   exportIcon.className = "icon-label";
   exportIcon.dataset.icon = "symbol download enter emergency";
@@ -55,6 +58,7 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
   const remove = document.createElement("button");
   remove.type = "button";
   remove.className = "button-accent";
+  remove.disabled = true;
   const removeIcon = document.createElement("span");
   removeIcon.className = "icon-label";
   removeIcon.dataset.icon = "symbol cross delete remove multiply";
@@ -158,6 +162,37 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
   renderFields();
   sync();
   dialog.showModal();
+  try {
+    if (browseSpace) {
+      ({ user, sections, categories, classes } = await Online.classroomContext(browseSpace.uri));
+    } else {
+      const [currentUser, currentSections, currentCategories, currentClasses] = await Promise.all([
+        Online.me(), Online.sections(), Online.categories(), Online.classes(),
+      ]);
+      if (!currentUser) {
+        dialog.close();
+        return;
+      }
+      user = currentUser;
+      sections = currentSections;
+      categories = currentCategories;
+      classes = currentClasses;
+    }
+    if (!dialog.open) return;
+    browseSettings = { sections, categories, classes };
+    renderFields();
+    sync();
+    settings.inert = false;
+    exportShader.hidden = !sketch.owned && user.role !== "admin";
+    exportShader.disabled = false;
+    remove.disabled = false;
+  } catch (cause) {
+    if (!dialog.open) return;
+    exportStatus.textContent = cause instanceof Error ? cause.message : String(cause);
+    exportStatus.hidden = false;
+  } finally {
+    form.removeAttribute("aria-busy");
+  }
 }
 
 async function requireUser(): Promise<Online.OnlineUser> {
@@ -334,31 +369,24 @@ function card(
 let demoPlaybackDialog: HTMLDialogElement | null = null;
 let browseIsAdmin = false;
 
-async function syncDemoPlayback(): Promise<void> {
+function syncDemoPlayback(): void {
   const id = new URLSearchParams(location.search).get("demo");
   if (demoPlaybackDialog?.dataset.demoId === id) return;
   const previousDialog = demoPlaybackDialog;
   demoPlaybackDialog = null;
   previousDialog?.close();
   if (!id || new URLSearchParams(location.search).has("picker")) return;
-  try {
-    const demo = await Online.loadDemo(id);
-    if (new URLSearchParams(location.search).get("demo") !== id || demoPlaybackDialog) return;
-    openDemoPlayback(`/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, demo.title, demo.ownerName, demo.render?.aspect ?? 16 / 9, demo.owned, false);
-  } catch (cause) {
-    if (new URLSearchParams(location.search).get("demo") === id) document.getElementById("library-status")!.textContent = cause instanceof Error ? cause.message : String(cause);
-  }
+  openDemoPlayback(`/demo/${encodeURIComponent(id)}`);
 }
 
-function openDemoPlayback(href: string, title: string, author: string, aspect = 16 / 9, owned = false, push = true): void {
+function openDemoPlayback(href: string, title?: string, author = "", aspect = 16 / 9, owned = false): void {
   const previousDialog = demoPlaybackDialog;
   demoPlaybackDialog = null;
   previousDialog?.close();
   const demoId = decodeURIComponent(new URL(href, location.href).pathname.split("/").filter(Boolean).pop()!);
   const browseUrl = new URL(location.href);
   browseUrl.searchParams.set("demo", demoId);
-  if (push) history.pushState({}, "", browseUrl);
-  else history.replaceState(history.state, "", browseUrl);
+  if (title !== undefined) history.pushState({}, "", browseUrl);
   const dialog = document.createElement("dialog");
   dialog.className = "popup demo-playback-popup";
   dialog.dataset.demoId = demoId;
@@ -367,7 +395,7 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   close.type = "button";
   close.textContent = "CLOSE";
   const heading = document.createElement("h2");
-  heading.textContent = `${title} by ${author}`;
+  heading.textContent = title === undefined ? "" : `${title} by ${author}`;
   const headerActions = document.createElement("div");
   headerActions.className = "popup-header-actions";
   const edit = document.createElement("button");
@@ -376,7 +404,9 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   const icon = document.createElement("span");
   icon.className = "icon-label";
   icon.dataset.icon = "pencil";
-  edit.append(icon, owned ? "EDIT DEMO" : "SHOW IN EDITOR");
+  const editLabel = document.createTextNode(owned ? "EDIT DEMO" : "SHOW IN EDITOR");
+  edit.append(icon, editLabel);
+  edit.disabled = title === undefined;
   edit.onclick = () => { window.location.href = href; };
   const realtime = document.createElement("button");
   const video = document.createElement("button");
@@ -393,14 +423,16 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   separator.className = "demo-playback-action-separator";
   separator.setAttribute("aria-hidden", "true");
   headerActions.append(realtime, video, best, separator, edit);
-  if (owned || browseIsAdmin) {
+  const lookup = new AbortController();
+  const loadDemo = () => Online.loadDemo(demoId, null, null, { signal: lookup.signal });
+  const addShare = (demoRequest: Promise<Online.DemoRecord>) => {
     let publicLink: string | null = null;
     const share = document.createElement("button");
     share.type = "button";
     share.textContent = "MAKE PUBLIC LINK";
     share.disabled = true;
     const updateShareLabel = () => { share.textContent = publicLink ? "COPY PUBLIC LINK" : "MAKE PUBLIC LINK"; };
-    void Online.loadDemo(demoId).then(demo => {
+    void demoRequest.then(demo => {
       publicLink = demo.publicLink ?? null;
       updateShareLabel();
       share.disabled = false;
@@ -425,8 +457,8 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
         window.setTimeout(updateShareLabel, 1800);
       } finally { share.disabled = false; }
     };
-    headerActions.append(share);
-  }
+    headerActions.insertBefore(share, close);
+  };
   headerActions.append(close);
   const header = document.createElement("div");
   header.className = "popup-header";
@@ -443,12 +475,8 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   masterPlayer.autoplay = true;
   masterPlayer.playsInline = true;
   masterPlayer.hidden = true;
-  masterPlayer.setAttribute("aria-label", title);
-  const url = new URL(href, location.href);
-  url.searchParams.set("kiosk", "");
-  url.searchParams.set("realtime", "");
+  masterPlayer.setAttribute("aria-label", title ?? frame.title);
   const preference = `${site.slug}-demo-playback-mode`;
-  const lookup = new AbortController();
   let videoUrl: string | null = null;
   let masterUrl: string | null = null;
   const clearMaster = () => {
@@ -474,6 +502,9 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
       return;
     }
     clearMaster();
+    const url = new URL(href, location.href);
+    url.searchParams.set("kiosk", "");
+    url.searchParams.set("realtime", "");
     const playbackUrl = source ?? url.href;
     if (frame.src === playbackUrl) return;
     frame.src = playbackUrl;
@@ -490,13 +521,15 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   realtime.onclick = () => setMode("realtime", true);
   video.onclick = () => setMode("video", true);
   best.onclick = () => setMode("best", true);
-  void fetchDemoPlayback(demoId, url.searchParams.get("public"), lookup.signal).catch(() => null).then(result => {
-    if (lookup.signal.aborted) return;
+  const loadPlayback = async (id: string) => {
+    const token = new URL(href, location.href).searchParams.get("public");
+    const result = await fetchDemoPlayback(id, token, lookup.signal).catch(() => null);
+    if (!dialog.open || lookup.signal.aborted) return;
     videoUrl = result?.url ?? null;
     masterUrl = result?.masterUrl ?? null;
     const savedMode = sessionStorage.getItem(preference);
     setMode(savedMode === "realtime" || savedMode === "best" ? savedMode : "video");
-  });
+  };
   const fit = () => {
     if (!dialog.open) return;
     const style = getComputedStyle(dialog);
@@ -519,7 +552,7 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
     if (demoPlaybackDialog === dialog) {
       demoPlaybackDialog = null;
       const browseUrl = new URL(location.href);
-      if (browseUrl.searchParams.get("demo") === demoId) {
+      if (browseUrl.searchParams.get("demo") === dialog.dataset.demoId) {
         browseUrl.searchParams.delete("demo");
         history.replaceState(history.state, "", browseUrl);
       }
@@ -536,6 +569,35 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   closePopupOnBackdrop(dialog);
   dialog.showModal();
   fit();
+  if (title === undefined) {
+    realtime.disabled = true;
+    const demoRequest = loadDemo();
+    void demoRequest.then(demo => {
+      if (!dialog.open || lookup.signal.aborted) return;
+      const canonicalId = demo.shortId ?? demo.id;
+      href = `/demo/${encodeURIComponent(canonicalId)}`;
+      const currentUrl = new URL(location.href);
+      if (currentUrl.searchParams.get("demo") === demoId && canonicalId !== demoId) {
+        currentUrl.searchParams.set("demo", canonicalId);
+        history.replaceState(history.state, "", currentUrl);
+        dialog.dataset.demoId = canonicalId;
+      }
+      heading.textContent = `${demo.title} by ${demo.ownerName}`;
+      masterPlayer.setAttribute("aria-label", demo.title);
+      aspect = demo.render?.aspect ?? 16 / 9;
+      editLabel.data = demo.owned ? "EDIT DEMO" : "SHOW IN EDITOR";
+      edit.disabled = realtime.disabled = false;
+      if (demo.owned || browseIsAdmin) addShare(demoRequest);
+      fit();
+      void loadPlayback(canonicalId);
+    }).catch(cause => {
+      if (!dialog.open || lookup.signal.aborted) return;
+      heading.textContent = cause instanceof Error ? cause.message : String(cause);
+    });
+  } else {
+    if (owned || browseIsAdmin) addShare(loadDemo());
+    void loadPlayback(demoId);
+  }
 }
 
 function relativeTime(value: string): string {
@@ -601,6 +663,9 @@ type BrowseList = Online.SketchList | "recent" | "demos" | "demos-class" | "demo
 let browseSpace: Studio | undefined;
 let initialCategories: Online.CategoryRecord[] | undefined;
 let browseUser: Online.OnlineUser;
+let browseSettings: Pick<Online.ClassroomContext, "sections" | "categories" | "classes"> = {
+  sections: [], categories: [], classes: [],
+};
 let browseGroups: StudioGroup[] = [];
 type BrowseEntry = Online.SketchSummary & { demo?: Online.DemoRecord };
 const isDemoList = (list: string) => list === "demos" || list === "demos-class" || list === "demos-professor";
@@ -701,6 +766,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
     }
     const categories = list === "rooms" ? [] : initialCategories ?? await Online.categories();
     initialCategories = undefined;
+    if (list !== "rooms" && requestId === browseRequest) browseSettings.categories = categories;
     const categoryOrder = categories.map((category) => category.id);
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
@@ -920,6 +986,7 @@ export async function initBrowse(): Promise<void> {
       user = context.user;
       browseSpace = context.studio;
       initialCategories = context.categories;
+      browseSettings = { sections: context.sections, categories: context.categories, classes: context.classes };
       applyStudioHeader(user, browseSpace);
       if (!params.has("picker")) {
         loadGroups = (async () => {
@@ -1021,12 +1088,12 @@ export async function initBrowse(): Promise<void> {
   });
   window.addEventListener("popstate", () => {
     void render(selectedList(), false);
-    void syncDemoPlayback();
+    syncDemoPlayback();
   });
+  syncDemoPlayback();
   if (params.get("list")?.startsWith("group:")) await loadGroups;
   await render(selectedList(), window.location.pathname === "/");
   if (typeof requestIdleCallback === "function") requestIdleCallback(initBrowseSides);
   else requestAnimationFrame(initBrowseSides);
-  await syncDemoPlayback();
   if (new URLSearchParams(window.location.search).get("new") === "1") void createSketch();
 }

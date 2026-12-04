@@ -2,11 +2,12 @@ import { openExportPopup } from "./exportPopup";
 import * as Online from "../online";
 import { readUserSettings, writeUserSettings } from "./downsampling";
 
-export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
-  const user = await Online.me().catch(() => null);
+export async function populateUserPopup(dialog: HTMLDialogElement, signal: AbortSignal): Promise<boolean> {
+  const user = await Online.me();
+  if (signal.aborted || !dialog.open) return false;
   if (!user) {
     window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search + window.location.hash)}`);
-    return;
+    return false;
   }
   const form = document.getElementById("user-form") as HTMLFormElement;
   const name = document.getElementById("user-display-name") as HTMLInputElement;
@@ -53,5 +54,5 @@ export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
     }
   };
   dialog.querySelector<HTMLAnchorElement>("#user-configure-showcase")!.hidden = user.studio ? !user.spaceOwner : user.role !== "admin";
-  if (!dialog.open) dialog.showModal();
+  return true;
 }
