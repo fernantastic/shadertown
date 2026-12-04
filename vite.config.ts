@@ -278,13 +278,9 @@ export default defineConfig({
     allowedHosts: true,
     port: 3001,
     proxy: {
-      "/api/auth/atproto/": {
-        target: apiTarget,
-        changeOrigin: false,
-      },
       "/api": {
         target: apiTarget,
-        changeOrigin: true,
+        changeOrigin: false,
         ws: true,
       },
     },

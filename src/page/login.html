@@ -2,23 +2,16 @@
   <div id="account-scrim">
     <form id="account-form" class="modal" inert method="post" action="/login">
       <h1 data-site-title></h1>
-      <div id="account-tabs" role="tablist" aria-label="Account access">
-        <button id="account-login-tab" type="button" role="tab" aria-controls="account-login-panel" aria-selected="true">Log In</button>
-        <button id="account-signup-tab" type="button" role="tab" aria-controls="account-signup-panel" aria-selected="false" tabindex="-1">Sign Up</button>
-      </div>
-      <div id="account-login-panel" class="account-panel" role="tabpanel" aria-labelledby="account-login-tab">
+      <div class="account-panel">
         <h2>Log in with your Atmosphere account</h2>
         <label for="account-handle">Atmosphere handle</label>
         <div class="account-handle-row">
           <input id="account-handle" name="handle" placeholder="name.example.com" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required>
           <button type="submit" aria-label="Sign in with atproto" title="Continue with your handle">→</button>
         </div>
-        <button type="submit" id="account-bluesky" formnovalidate>Log in with email</button>
       </div>
-      <div id="account-signup-panel" class="account-panel" role="tabpanel" aria-labelledby="account-signup-tab" hidden>
-        <h2>Create an Atmosphere account</h2>
-        <p>Create an account to join or host Spaces.</p>
-        <button type="submit" id="account-create" formnovalidate>Sign up</button>
+      <div class="inline-buttons">
+        <button type="submit" id="account-bluesky" formnovalidate>Log in with Bluesky</button>
       </div>
       <details id="account-atmosphere">
         <summary>What’s the Atmosphere?</summary>

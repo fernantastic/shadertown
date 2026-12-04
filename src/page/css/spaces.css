@@ -199,20 +199,7 @@
     line-height: 1.25;
 }
 
-#account-tabs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: .35rem;
-    padding-bottom: .45rem;
-    border-bottom: 1px solid var(--border-color);
-}
-
-#account-tabs button {
-    min-height: 2.5rem;
-}
-
-#account-tabs [aria-selected="true"],
-.account-panel button[type="submit"]:not(#account-bluesky) {
+.account-handle-row button {
     color: var(--button-accent-color) !important;
     background: var(--button-accent-background) !important;
     border-color: var(--button-accent-border) !important;
@@ -239,12 +226,6 @@
     min-width: 0;
     margin: 0;
     padding: .55rem;
-}
-
-#account-bluesky,
-#account-create {
-    width: 100%;
-    min-height: 2.55rem;
 }
 
 #account-atmosphere {

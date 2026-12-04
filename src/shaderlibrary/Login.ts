@@ -18,30 +18,6 @@ export async function initLogin(): Promise<void> {
   const error = document.getElementById("account-error")!;
   const buttons = form.querySelectorAll<HTMLButtonElement>('button[type="submit"]');
   const blueskyButton = document.getElementById("account-bluesky");
-  const signupButton = document.getElementById("account-create")!;
-  const tablist = document.getElementById("account-tabs")!;
-  const tabs = Array.from(tablist.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-  tablist.hidden = !studio;
-  function showTab(active: HTMLButtonElement) {
-    for (const tab of tabs) {
-      const current = tab === active;
-      tab.setAttribute("aria-selected", String(current));
-      tab.tabIndex = current ? 0 : -1;
-      document.getElementById(tab.getAttribute("aria-controls")!)!.hidden = !current;
-    }
-    handle.disabled = active === tabs[1];
-    error.textContent = "";
-  }
-  for (const tab of tabs) {
-    tab.onclick = () => showTab(tab);
-    tab.onkeydown = event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-      event.preventDefault();
-      const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[1] : tabs[tab === tabs[0] ? 1 : 0];
-      showTab(next);
-      next.focus();
-    };
-  }
   const alternate = document.getElementById("account-spaces") as HTMLAnchorElement;
   alternate.href = studio ? "/login?mode=legacy" : "/login";
   alternate.textContent = studio ? "Open the legacy library" : "Log in to Spaces";
@@ -52,10 +28,9 @@ export async function initLogin(): Promise<void> {
     if (signingIn) return;
     signingIn = true;
     buttons.forEach(button => { button.disabled = true; });
-    const signup = event.submitter === signupButton;
-    error.textContent = signup ? "Opening sign-up…" : "Signing in…";
+    error.textContent = "Signing in…";
     try {
-      const url = await Online.startAtprotoLogin(event.submitter === blueskyButton || signup ? undefined : handle.value, safeDestination, studio, signup);
+      const url = await Online.startAtprotoLogin(event.submitter === blueskyButton ? { provider: "bluesky" } : { handle: handle.value }, safeDestination, studio);
       window.location.assign(url);
     } catch (cause) {
       signingIn = false;

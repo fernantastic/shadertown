@@ -52,7 +52,6 @@ for (const [path, name] of configs) {
     if (path === "wrangler.jsonc") {
       Object.assign(config.vars, streamVars, {
         ATPROTO_ORIGIN: site.productionOrigin,
-        ATPROTO_PDS_ORIGIN: `https://pds.${site.slug}.party`,
         ATPROTO_ORIGIN_ALIASES: site.productionOriginAliases.join(","),
       });
       Object.assign(config.env.preview, {

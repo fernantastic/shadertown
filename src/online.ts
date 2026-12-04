@@ -135,11 +135,11 @@ export async function me(): Promise<OnlineUser | null> {
   }
 }
 
-export async function startAtprotoLogin(handle: string | undefined, destination: string, studio = false, signup = false): Promise<string> {
+export async function startAtprotoLogin(account: { handle: string } | { provider: "bluesky" }, destination: string, studio = false): Promise<string> {
   const response = await fetch("/api/auth/atproto/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(handle === undefined ? { provider: "default", destination, studio, signup } : { handle, destination, studio }),
+    body: JSON.stringify({ ...account, destination, studio }),
   });
   return (await responseJson<{ url: string }>(response)).url;
 }
