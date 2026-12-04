@@ -690,16 +690,29 @@ function isInClassSketch(sketch: Online.SketchSummary): boolean {
   return sketch.category.trim().toLowerCase() === "inclass";
 }
 
-let showingManageList = false;
-let manageView: ReturnType<typeof createBrowseManage> | undefined;
+type ManageList = "my" | "demos";
+const manageViews = new Map<ManageList, ReturnType<typeof createBrowseManage>>();
+let activeManageList: ManageList | undefined;
+
+function currentManageView() {
+  return activeManageList ? manageViews.get(activeManageList) : undefined;
+}
 
 function syncManageView() {
+  const view = currentManageView();
   const save = document.querySelector<HTMLButtonElement>("#library-manage-save")!;
   const reset = document.querySelector<HTMLButtonElement>("#library-manage-reset")!;
-  save.hidden = reset.hidden = !showingManageList || !manageView?.dirty;
-  save.disabled = reset.disabled = !!manageView?.busy;
-  document.getElementById("library-manage-list")!.hidden = !showingManageList;
-  document.getElementById("library-sketches")!.hidden = showingManageList;
+  const mount = document.getElementById("library-manage-list")!;
+  const showingList = activeManageList !== undefined;
+  save.disabled = reset.disabled = !view?.dirty || view.busy;
+  document.getElementById("library-manage-actions")!.hidden = !showingList;
+  mount.hidden = !showingList;
+  if (mount.firstElementChild !== (view?.element ?? null)) {
+    if (view) mount.replaceChildren(view.element);
+    else mount.replaceChildren();
+    mount.scrollTop = 0;
+  }
+  document.getElementById("library-sketches")!.hidden = showingList;
 }
 
 async function render(list: BrowseList, push = true): Promise<void> {
@@ -738,15 +751,11 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
-  const canShowManageList = list === "my" && !picker;
-  showingManageList = canShowManageList && filter === "list";
-  if (!showingManageList && !manageView?.dirty && !manageView?.busy) {
-    manageView = undefined;
-    document.getElementById("library-manage-list")!.replaceChildren();
-  }
+  const availableManageList = !picker && (list === "my" || list === "demos") ? list : undefined;
+  activeManageList = filter === "list" ? availableManageList : undefined;
   syncManageView();
   if (libraryFilter) libraryFilter.hidden = layout !== "my" && layout !== "class";
-  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="list"]')!.hidden = !canShowManageList;
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="list"]')!.hidden = !availableManageList;
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = layout === "class" && !browseSpace;
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = layout !== "class";
   if (exportAllButton) exportAllButton.hidden = layout !== "my" || picker;
@@ -787,19 +796,25 @@ async function render(list: BrowseList, push = true): Promise<void> {
           : await Online.listSketches(list === "recent" ? "my" : list as Online.SketchList);
       }
     }
-    const categories = list === "rooms" ? [] : initialCategories ?? await Online.categories();
+    const [categories, classes] = await Promise.all([
+      list === "rooms" ? [] : initialCategories ?? Online.categories(),
+      filter === "list" && availableManageList && browseUser.role === "admin"
+        ? (browseSpace ? browseSettings.classes : Online.classes())
+        : [],
+    ]);
     initialCategories = undefined;
     if (list !== "rooms" && requestId === browseRequest) browseSettings.categories = categories;
     const categoryOrder = categories.map((category) => category.id);
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
     if (!browseSpace || list !== "recent" && !group) sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-    if (showingManageList) {
-      const owned = sketches.filter(sketch => sketch.owned);
-      if (!manageView?.dirty && !manageView?.busy) {
-        manageView = createBrowseManage(document.getElementById("library-manage-list")!, owned, categories, browseUser, syncManageView);
+    if (activeManageList) {
+      const owned = sketches.filter(sketch => sketch.owned).map(sketch => sketch.demo ?? sketch);
+      const view = currentManageView();
+      if (!view?.dirty && !view?.busy) {
+        manageViews.set(activeManageList, createBrowseManage(owned, demosOnly ? "demo" : "sketch", categories, classes, browseUser, syncManageView));
       }
-      status.textContent = owned.length ? "" : "No sketches here yet.";
+      status.textContent = owned.length ? "" : demosOnly ? "No demos here yet." : "No sketches here yet.";
       syncManageView();
       return;
     }
@@ -987,7 +1002,7 @@ function selectedFilter(list: BrowseList): BrowseFilter {
   const layout = layoutList(list);
   if (layout === "professor") return "group";
   const value = localStorage.getItem(filterStorageKey(list));
-  if (value === "list" && list === "my" && !pickerListStorageKey) return "list";
+  if (value === "list" && (list === "my" || list === "demos") && !pickerListStorageKey) return "list";
   if (!browseSpace && layout === "class" && value === "group") return "all";
   if (browseSpace && !value && (layout === "my" || layout === "class")) return "group";
   if (value === "assignments" && layout !== "class") return layout === "my" ? "all" : "group";
@@ -1065,8 +1080,8 @@ export async function initBrowse(): Promise<void> {
   document.querySelector("shader-library")?.removeAttribute("hidden");
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("browse-user-name")!.textContent = user.displayName;
-  document.getElementById("library-manage-save")!.onclick = () => void manageView?.save();
-  document.getElementById("library-manage-reset")!.onclick = () => manageView?.reset();
+  document.getElementById("library-manage-save")!.onclick = () => void currentManageView()?.save();
+  document.getElementById("library-manage-reset")!.onclick = () => currentManageView()?.reset();
   document.getElementById("library-export-all")!.addEventListener("click", () => openExportPopup());
   document.getElementById("header-admin")!.hidden = user.role !== "admin" || (!!browseSpace && !user.spaceOwner);
   document.getElementById("header-library")!.hidden = user.role !== "admin";

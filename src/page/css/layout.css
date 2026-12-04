@@ -3561,7 +3561,8 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     max-block-size: 70dvh;
 }
 
-#library-header > .popup-header-actions {
+#library-manage-actions {
     flex-wrap: wrap;
     justify-content: flex-end;
+    margin-block-end: var(--control-padding);
 }

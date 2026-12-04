@@ -1739,7 +1739,8 @@
     gap: 0.5rem;
 }
 
-.popup .button-accent {
+.popup .button-accent,
+#library-manage-actions .button-accent {
     color: var(--button-accent-color) !important;
     background-color: var(--button-accent-background) !important;
     border-color: var(--button-accent-border) !important;
