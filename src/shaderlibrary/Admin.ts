@@ -1,3 +1,4 @@
+import { applyStudioHeader, resolveStudio, studioApi, studioPages, studioQuery, type Studio } from "./studioNavigation";
 import * as Online from "../online";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultTweaks from "./assets/default/tweaks.json";
@@ -12,30 +13,40 @@ async function requireUser(): Promise<Online.OnlineUser> {
 let sections: Online.SectionRecord[] = [];
 let categories: Array<{ id: string; originalId: string; name: string }> = [];
 let classNames: string[] = [];
+let classroom: Studio | undefined;
+let account: Online.OnlineUser;
 
-function fillForm(user: Online.AdminUserRecord): void {
+function fillForm(user?: Online.AdminUserRecord): void {
   const form = document.getElementById("admin-form") as HTMLFormElement;
   const role = document.getElementById("admin-role") as HTMLSelectElement;
   const select = document.getElementById("admin-section") as HTMLSelectElement;
   form.hidden = false;
-  (document.getElementById("admin-user-id") as HTMLInputElement).value = user.id;
-  (document.getElementById("admin-display-name") as HTMLInputElement).value = user.display_name;
-  (document.getElementById("admin-username") as HTMLInputElement).value = user.username;
-  role.value = user.assigned_role;
-  select.replaceChildren(new Option("No section", ""));
+  (document.getElementById("admin-user-id") as HTMLInputElement).value = user?.id ?? "";
+  (document.getElementById("admin-display-name") as HTMLInputElement).value = user?.display_name ?? "";
+  const handle = document.querySelector<HTMLInputElement>("#admin-username")!;
+  handle.value = user?.username ?? "";
+  handle.readOnly = !!user;
+  handle.placeholder = user ? "" : "Handle or DID";
+  handle.required = !user;
+  const name = document.querySelector<HTMLInputElement>("#admin-display-name")!;
+  name.required = !!user;
+  role.value = user?.assigned_role ?? "student";
+  role.disabled = user?.id === account.did;
+  document.getElementById("admin-delete")!.hidden = !user || user.id === account.did;
+  select.replaceChildren(new Option(classroom ? "All sections" : "No section", ""));
   const classSelect = document.getElementById("admin-class") as HTMLSelectElement;
   classSelect.replaceChildren(new Option("No class", ""), ...classNames.map((value) => new Option(value, value)));
-  classSelect.value = user.class ?? "";
+  classSelect.value = user?.class ?? "";
   for (const section of sections) {
     const option = document.createElement("option");
     option.value = section.id;
     option.textContent = section.name;
     select.appendChild(option);
   }
-  select.value = user.section_id ?? "";
+  select.value = user?.section_id ?? "";
   const syncSection = () => {
     const isStudent = role.value === "student";
-    select.disabled = !isStudent;
+    select.disabled = !classroom && !isStudent;
   };
   role.onchange = syncSection;
   syncSection();
@@ -44,13 +55,30 @@ function fillForm(user: Online.AdminUserRecord): void {
 async function loadUsers(): Promise<void> {
   const list = document.getElementById("admin-users")!;
   list.textContent = "Loading…";
-  const data = await Online.adminData();
+  const space = classroom?.uri;
+  const data = space ? await (async () => {
+    const [context, members] = await Promise.all([
+      Online.classroomContext(space),
+      studioPages(async cursor => {
+        const response = await studioApi<{ members: Array<Online.OnlineUser & { createdAt: string }>; cursor?: string }>(
+          `/members?${studioQuery(space, { classroom: "1", ...(cursor ? { cursor } : {}) })}`);
+        return { items: response.members, cursor: response.cursor };
+      }),
+    ]);
+    const users: Online.AdminUserRecord[] = members.map(member => ({
+      id: member.did!, username: member.username, display_name: member.displayName, role: member.role, assigned_role: member.role,
+      section_id: member.sectionId, section_name: member.sectionName, class: member.className, created_at: member.createdAt,
+    }));
+    return { ...context, users, categories: context.categories.map(category => ({ name: category.id, description: category.name })) };
+  })() : await Online.adminData();
   sections = data.sections;
   categories = data.categories.map((category) => ({ id: category.name, originalId: category.name, name: category.description }));
   classNames = data.classes;
   renderCategories();
   renderClasses();
-  await renderRooms();
+  void renderRooms().catch(cause => {
+    document.getElementById("admin-room-status")!.textContent = cause instanceof Error ? cause.message : String(cause);
+  });
   list.replaceChildren();
   for (const user of data.users) {
     const row = document.createElement("div");
@@ -80,6 +108,7 @@ async function createPartySketch(): Promise<void> {
       title: id,
       shader: defaultShaderSource,
       tweaks: defaultTweaks,
+      ...(classroom ? { purpose: "party" as const } : {}),
       editableBy: "everyone",
       visibility: "professor",
     });
@@ -177,14 +206,28 @@ function renderClasses(): void {
 }
 
 export async function initAdmin(): Promise<void> {
-  const user = await requireUser();
-  if (user.role !== "admin") {
+  let user = await requireUser();
+  if (user.studio && user.did) {
+    const { spaces } = await studioApi<{ spaces: Studio[] }>();
+    const selected = resolveStudio(spaces, user.did, new URLSearchParams(location.search).get("space"));
+    if (selected) {
+      const context = await Online.classroomContext(selected.uri);
+      user = context.user;
+      classroom = context.studio;
+      applyStudioHeader(user, classroom);
+    }
+  }
+  account = user;
+  if (user.role !== "admin" || user.studio && !user.spaceOwner) {
     window.location.href = "/browse";
     return;
   }
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("header-admin")!.hidden = true;
   document.getElementById("header-library")!.hidden = false;
+  const invite = document.getElementById("admin-invite")!;
+  invite.hidden = !classroom;
+  invite.addEventListener("click", () => fillForm());
   document.getElementById("admin-room-new")!.addEventListener("click", () => void createPartySketch());
   document.getElementById("admin-categories-save")!.addEventListener("click", async () => {
     const status = document.getElementById("admin-categories-status")!;
@@ -242,7 +285,8 @@ export async function initAdmin(): Promise<void> {
     const name = (document.getElementById("admin-display-name") as HTMLInputElement).value;
     if (!id || !window.confirm(`Delete ${name}? This cannot be undone.`)) return;
     try {
-      await Online.deleteStudent(id);
+      if (classroom) await studioApi(`/members?${studioQuery(classroom.uri)}`, "DELETE", { did: id });
+      else await Online.deleteStudent(id);
       form.hidden = true;
       error.textContent = "";
       await loadUsers();
@@ -261,7 +305,13 @@ export async function initAdmin(): Promise<void> {
       className: (document.getElementById("admin-class") as HTMLSelectElement).value,
     };
     try {
-      await Online.updateStudent(id, input);
+      if (classroom) {
+        const handle = document.querySelector<HTMLInputElement>("#admin-username")!.value;
+        await studioApi(`/members?${studioQuery(classroom.uri)}`, id ? "PATCH" : "PUT", {
+          did: id, handle, classroomRole: input.role, sectionId: input.sectionId, className: input.className,
+          ...(input.displayName ? { displayName: input.displayName } : {}),
+        });
+      } else await Online.updateStudent(id, input);
       form.hidden = true;
       error.textContent = "";
       await loadUsers();

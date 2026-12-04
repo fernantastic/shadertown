@@ -1,3 +1,4 @@
+import { readStudioAssignment, removeStudioAssignment, saveStudioAssignment, studioProfile } from "./studioClassroom";
 import { SpaceClient, type SpaceRef } from "@atproto/lex-space";
 import type { OAuthSession } from "@atproto/oauth-client";
 import { type restoreStudioSession } from "./atprotoAuth";
@@ -194,27 +195,45 @@ export async function handleStudioMembers(actor: StudioActor, ref: SpaceRef, met
   const space = ref.toString();
   if (method === "GET") {
     const page = await memberPage(actor, space, "12", cursor);
-    const signal = AbortSignal.timeout(2500);
-    const members = await Promise.all(page.members.map(async member => {
-      const identity = await actor.resolveIdentity(member.did, signal).catch(() => null);
-      return { ...member, handle: identity?.handle === "handle.invalid" ? null : identity?.handle ?? null };
+    const rows = input.classroom === true && !cursor
+      ? [{ did: actor.did, read: true, write: true }, ...page.members.filter(member => member.did !== actor.did)]
+      : page.members;
+    const members = await Promise.all(rows.map(async member => {
+      const did = member.did as Did;
+      const [profile, assignment] = await Promise.all([
+        studioProfile(actor, ref, did), readStudioAssignment(actor, ref, did),
+      ]);
+      const role = member.write ? profile.role === "visitor" ? "student" : profile.role : "visitor";
+      return { ...member, handle: profile.username === did ? null : profile.username, ...profile, role, createdAt: assignment?.createdAt ?? "" };
     }));
     return { members, cursor: page.cursor };
   }
   if (method === "PUT" || method === "PATCH") {
-    const role = input.role ?? (method === "PUT" ? "editor" : undefined);
+    const role = input.classroomRole === undefined ? input.role ?? (method === "PUT" ? "editor" : undefined)
+      : input.classroomRole === "visitor" ? "viewer" : "editor";
     if (role !== "editor" && role !== "viewer") throw new StudioError("Choose Editor or Viewer");
     let handle: string | undefined;
-    let did: string;
+    let did: Did;
     if (method === "PUT") {
-      handle = trimmed(input.handle, 253).replace(/^@/, "").toLowerCase();
-      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z][a-z0-9-]*$/.test(handle)) {
-        throw new StudioError("Enter the account’s AT Protocol handle");
+      const identifier = trimmed(input.handle, 2048).replace(/^@/, "");
+      if (identifier.startsWith("did:")) {
+        did = invitedDid(identifier, actor.did) as Did;
+        const identity = await actor.resolveIdentity(did);
+        handle = identity.handle === "handle.invalid" ? undefined : identity.handle;
+      } else {
+        handle = identifier.toLowerCase();
+        if (handle.length > 253 || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z][a-z0-9-]*$/.test(handle)) {
+          throw new StudioError("Enter an AT Protocol handle or DID");
+        }
+        did = (await actor.resolveIdentity(handle)).did;
+        if (did === actor.did) throw new StudioError("You already own this Space");
       }
-      did = (await actor.resolveIdentity(handle)).did;
-      if (did === actor.did) throw new StudioError("You already own this Space");
     } else {
-      did = invitedDid(input.did, actor.did);
+      if (input.did === actor.did && input.classroomRole !== undefined) {
+        await saveStudioAssignment(actor, ref, actor.did, actor.handle, true, input);
+        return { did: actor.did, handle: actor.handle, read: true, write: true };
+      }
+      did = invitedDid(input.did, actor.did) as Did;
       const members = await pageThrough(async next => {
         const page = await memberPage(actor, space, "100", next);
         return { items: page.members, cursor: page.cursor };
@@ -222,14 +241,15 @@ export async function handleStudioMembers(actor: StudioActor, ref: SpaceRef, met
       if (!members.some(member => member.did === did)) throw new StudioError("This user no longer has access", 404);
     }
     const member = { did, read: true, write: role === "editor" };
-    await spaceRequest(actor.session, "com.atproto.memberspace.putMembers", {
-      json: { space, members: [member] },
-    });
+    await saveStudioAssignment(actor, ref, did, handle, member.write, input, () =>
+      spaceRequest(actor.session, "com.atproto.memberspace.putMembers", { json: { space, members: [member] } }),
+    );
     return { ...member, handle };
   }
   if (method === "DELETE") {
     const did = invitedDid(input.did, actor.did);
     await spaceRequest(actor.session, "com.atproto.memberspace.removeMembers", { json: { space, dids: [did] } });
+    await removeStudioAssignment(actor, ref, did as Did);
     return { ok: true };
   }
   throw new StudioError("Method not allowed", 405);

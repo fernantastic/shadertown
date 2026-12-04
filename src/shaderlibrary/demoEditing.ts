@@ -28,15 +28,26 @@ function signature(demo: DemoDraft): string {
   return JSON.stringify(demoDraft(demo));
 }
 
+function contentSignature(demo: DemoDraft): string {
+  const draft = demoDraft(demo);
+  return JSON.stringify([draft.items, draft.defaultDuration, draft.fadeInDuration, draft.fadeOutDuration, draft.audio, draft.extraAudio, draft.render]);
+}
+
 export class DemoEditing {
   private saved: string;
+  private savedContent: string;
 
   constructor(demo: DemoDraft) {
     this.saved = signature(demo);
+    this.savedContent = contentSignature(demo);
   }
 
   dirty(demo: DemoDraft): boolean {
     return signature(demo) !== this.saved;
+  }
+
+  contentDirty(demo: DemoDraft): boolean {
+    return contentSignature(demo) !== this.savedContent;
   }
 
   matches(a: DemoDraft, b: DemoDraft): boolean {
@@ -46,5 +57,6 @@ export class DemoEditing {
   accept(submitted: DemoDraft, response: DemoDraft): void {
     if (!this.matches(submitted, response)) throw new Error("The server did not preserve the demo changes, including keyframes. Your draft is still unsaved. Check that this app is connected to the updated backend.");
     this.saved = signature(response);
+    this.savedContent = contentSignature(response);
   }
 }

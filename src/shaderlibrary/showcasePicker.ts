@@ -1,10 +1,11 @@
+import { studioSketchPrefix } from "../studioIds";
 import pickerHtml from "../page/showcase-picker.html?raw";
 import { showcaseEntryKey, type ShowcaseCatalogItem } from "../showcaseConfig";
 import { closePopupOnBackdrop } from "./popup";
 import { createSelectionRow } from "./selectionTable";
 
 export function isShowcaseCandidate(item: ShowcaseCatalogItem): boolean {
-  return (item.id.startsWith("space~") ? item.owned : item.visibility !== "private") && item.editableBy !== "everyone";
+  return (item.id.startsWith(studioSketchPrefix) ? item.owned || item.visibility !== "private" : item.visibility !== "private") && item.editableBy !== "everyone";
 }
 
 export function openShowcasePicker(items: ShowcaseCatalogItem[], addItems: (items: ShowcaseCatalogItem[]) => void): void {

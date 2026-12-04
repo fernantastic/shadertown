@@ -67,6 +67,30 @@
             "items": {
               "type": "unknown"
             }
+          },
+          "categoryKey": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "knownValues": [
+              "private",
+              "class",
+              "professor"
+            ]
+          },
+          "editableBy": {
+            "type": "string",
+            "knownValues": [
+              "only_me",
+              "everyone"
+            ]
+          },
+          "sectionId": {
+            "type": "string"
+          },
+          "className": {
+            "type": "string"
           }
         }
       }

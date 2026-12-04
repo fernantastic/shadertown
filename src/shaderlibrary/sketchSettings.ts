@@ -1,4 +1,3 @@
-import { studioSketchPrefix } from "../studioIds";
 import { sharePath } from "../publicLinks";
 import { createPublicLinkControls, type PublicLinkActions } from "./publicLinkControls";
 
@@ -33,6 +32,7 @@ export interface SketchRenderSettingsState {
 
 export interface SketchMetadata {
   kind?: "sketch" | "demo";
+  studio?: boolean;
   id: string | null;
   shortId?: string;
   title: string;
@@ -69,11 +69,13 @@ export function createSketchMetadataSettings(
 ): HTMLElement {
   const root = document.createElement("div");
   root.className = "sketch-metadata-settings";
-  const editable = metadata.editable && !metadata.historical;
+  const editable = metadata.manageable && !metadata.historical;
   const canEditVisitorPermissions = !metadata.isVisitor || (metadata.manageable && metadata.visibility === "private");
   let sectionControl: HTMLSelectElement | null = null;
   const row = (labelText: string, control: HTMLElement) => {
-    const label = document.createElement(control.matches("input, textarea, select") ? "label" : "div");
+    const isField = control.matches("input, textarea, select");
+    if (isField && labelText) control.setAttribute("aria-label", labelText);
+    const label = document.createElement(isField ? "label" : "div");
     label.className = "code-sketch-row";
     const caption = document.createElement("span");
     caption.className = "code-sketch-label";
@@ -118,8 +120,8 @@ export function createSketchMetadataSettings(
   if (!editable) {
     const notice = document.createElement("div");
     notice.className = "code-sketch-readonly-notice";
-    notice.append(metadata.kind === "demo" ? "This demo is read only. " : "This shader is read only, fork it to make your own copy. ");
-    if (onFork) {
+    notice.append(metadata.editable ? "Only the author can change these settings." : metadata.kind === "demo" ? "This demo is read only. " : "This shader is read only, fork it to make your own copy. ");
+    if (onFork && !metadata.editable) {
       const fork = document.createElement("a");
       fork.href = "#fork";
       fork.textContent = metadata.kind === "demo" ? "Use Save As to make your own version" : "Fork this shader";
@@ -144,18 +146,10 @@ export function createSketchMetadataSettings(
     publicLinkSection.append(controls, warning);
     row("public link", publicLinkSection);
   };
-  if (metadata.kind === "demo") heading("Info");
   text("name", "title");
   text("note", "note", true);
-  if (metadata.id?.startsWith(studioSketchPrefix)) {
-    const access = document.createElement("small");
-    access.textContent = "Visible to members of this Space.";
-    row("Access", access);
-    addPublicLink();
-    return root;
-  }
   heading("Permissions");
-  if (metadata.purpose === "party") {
+  if (metadata.purpose === "party" && !metadata.studio) {
     const visibility = document.createElement("span");
     visibility.textContent = "Logged-in students with the link";
     row("visible to", visibility);
@@ -163,67 +157,50 @@ export function createSketchMetadataSettings(
     editableBy.textContent = "Anyone";
     row("editable by", editableBy);
   } else {
-  const visibilityValue = String(changes.visibility ?? metadata.visibility);
-  const myList = metadata.kind === "demo" ? "My Demos" : "My Shaders";
-  const visibilityOptions: Array<[string, string]> = [["private", `Only in '${myList}'`]];
-  const teacherList = metadata.kind === "demo" ? "Teacher's Demos" : "Teacher's Shaders";
-  if (!metadata.isVisitor) {
-    if (metadata.sectionId || metadata.isAdmin) visibilityOptions.push(["class", "Class Showcase"]);
-    if (metadata.isAdmin) visibilityOptions.push(["professor", teacherList]);
-  }
-  const visibilityNote = document.createElement("small");
-  const syncVisibilityNote = (value: string) => {
-    visibilityNote.textContent = value === "private" ? `Shown only in ${myList}. Use a public link to share it.` : value === "class" ? "Shown in Class Showcase." : `Shown in ${teacherList}.`;
-  };
-  const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
-    changes.visibility = value as SketchMetadata["visibility"];
-    const activeSection = changes.sectionId === undefined ? metadata.sectionId : changes.sectionId;
-    if (metadata.kind !== "demo" && value === "class" && !activeSection && metadata.sections[0]) changes.sectionId = metadata.sections[0].id;
-    if (sectionControl) sectionControl.value = (changes.sectionId === undefined ? metadata.sectionId : changes.sectionId) ?? "";
-    syncVisibilityNote(value);
-  });
-  visibility.disabled ||= metadata.canSetPermissions === false;
-  syncVisibilityNote(visibilityValue);
-  row("", visibilityNote);
-  if (metadata.isVisitor && visibilityValue !== "private") {
-    const current = new Option(visibilityValue === "class" ? "Class Showcase" : teacherList, visibilityValue);
-    current.hidden = true;
-    current.disabled = true;
-    visibility.appendChild(current);
-    current.selected = true;
-  }
-  if (metadata.kind !== "demo" && metadata.canSetEditableBy && canEditVisitorPermissions && (!metadata.isVisitor || metadata.editableBy === "everyone")) {
-    const editableByWarning = document.createElement("small");
-    const editableOptions: Array<[string, string]> = [["only_me", "Only me"], ["everyone", "Anyone"]];
-    const editableBy = select("editable by", String(changes.editableBy ?? metadata.editableBy), editableOptions, (value) => {
-      changes.editableBy = value as SketchMetadata["editableBy"];
-      editableByWarning.hidden = value !== "everyone";
+    const visibilityValue = String(changes.visibility ?? metadata.visibility);
+    const myList = metadata.kind === "demo" ? "My Demos" : "My Shaders";
+    const visibilityOptions: Array<[string, string]> = [["private", `Only in '${myList}'`]];
+    const teacherList = metadata.kind === "demo" ? "Teacher's Demos" : "Teacher's Shaders";
+    if (!metadata.isVisitor) {
+      if (metadata.sectionId || metadata.isAdmin) visibilityOptions.push(["class", "Class Showcase"]);
+      if (metadata.isAdmin) visibilityOptions.push(["professor", teacherList]);
+    }
+    const visibilityNote = document.createElement("small");
+    const syncVisibilityNote = (value: string) => {
+      visibilityNote.textContent = value === "private" ? `Shown only in ${myList}. Logged-in users with the link can view it.` : value === "class" ? "Shown in Class Showcase." : `Shown in ${teacherList}.`;
+    };
+    const visibility = select("show in", visibilityValue, visibilityOptions, (value) => {
+      changes.visibility = value as SketchMetadata["visibility"];
+      if (sectionControl) sectionControl.value = (changes.sectionId === undefined ? metadata.sectionId : changes.sectionId) ?? "";
+      syncVisibilityNote(value);
     });
-    if (metadata.isVisitor) {
-      const current = editableBy.options[1];
+    visibility.disabled ||= metadata.canSetPermissions === false;
+    syncVisibilityNote(visibilityValue);
+    row("", visibilityNote);
+    if (metadata.isVisitor && visibilityValue !== "private") {
+      const current = new Option(visibilityValue === "class" ? "Class Showcase" : teacherList, visibilityValue);
       current.hidden = true;
       current.disabled = true;
+      visibility.appendChild(current);
+      current.selected = true;
     }
-    editableByWarning.textContent = "Anyone who can open this shader can edit it.";
-    editableByWarning.hidden = editableBy.value !== "everyone";
-    row("", editableByWarning);
+    if (metadata.kind !== "demo" && metadata.purpose !== "party" && metadata.canSetEditableBy && canEditVisitorPermissions && (!metadata.isVisitor || metadata.editableBy === "everyone")) {
+      const editableByWarning = document.createElement("small");
+      const editableOptions: Array<[string, string]> = [["only_me", "Only me"], ["everyone", "Anyone"]];
+      const editableBy = select("editable by", String(changes.editableBy ?? metadata.editableBy), editableOptions, (value) => {
+        changes.editableBy = value as SketchMetadata["editableBy"];
+        editableByWarning.hidden = value !== "everyone";
+      });
+      if (metadata.isVisitor) {
+        const current = editableBy.options[1];
+        current.hidden = true;
+        current.disabled = true;
+      }
+      editableByWarning.textContent = "Anyone who can open this shader can edit it.";
+      editableByWarning.hidden = editableBy.value !== "everyone";
+      row("", editableByWarning);
+    }
   }
-  }
-  // if (editable && visibilityValue === "private") {
-  //   const publish = document.createElement("button");
-  //   publish.type = "button";
-  //   publish.className = "code-sketch-save";
-  //   publish.textContent = "Publish to the class";
-  //   publish.addEventListener("click", () => {
-  //     if (!window.confirm("Publish this shader to your section?")) return;
-  //     changes.visibility = "class";
-  //     changes.editableBy = "only_me";
-  //     visibility.value = "class";
-  //     visibilityNote.textContent = "Published to the class.";
-  //     onChange();
-  //   });
-  //   row("", publish);
-  // }
   if (metadata.manageable && metadata.id && publicLinkActions) {
     heading("Share");
     const classLinkSection = document.createElement("div");
@@ -273,22 +250,6 @@ export function createSketchMetadataSettings(
         next = next.nextElementSibling;
         current.remove();
       }
-    }
-  }
-  if (metadata.kind === "demo") {
-    const headings = [...root.querySelectorAll<HTMLHeadingElement>("h3")];
-    const permissions = headings.find(heading => heading.textContent === "Permissions");
-    const share = headings.find(heading => heading.textContent === "Share");
-    const organization = headings.find(heading => heading.textContent === "Organization");
-    if (permissions && share && organization) {
-      const section = document.createDocumentFragment();
-      let current: Element | null = permissions;
-      while (current && current !== share) {
-        const next: Element | null = current.nextElementSibling;
-        section.append(current);
-        current = next;
-      }
-      root.insertBefore(section, organization);
     }
   }
   return root;

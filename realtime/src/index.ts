@@ -274,7 +274,7 @@ export class MultiuserRoom {
       return new Response(null, { status: 204 });
     }
     if (request.method === "POST" && path === "/studio-initialize") {
-      const input = await request.json<{ id: string; shader: string; tweaks: object; title: string; note: string; states: string[] }>();
+      const input = await request.json<{ id: string; shader: string; tweaks: object; title: string; note: string; category: string; className: string; sectionId: string | null; visibility: string; states: string[] }>();
       if (this.roomId) return new Response(null, { status: this.roomId === input.id ? 204 : 409 });
       if (!input.id.startsWith("space~")) return new Response(null, { status: 400 });
       if (input.states.length) {
@@ -284,7 +284,7 @@ export class MultiuserRoom {
           this.doc.getText("shader").insert(0, input.shader);
           this.doc.getMap("room").set("tweaks", JSON.stringify(input.tweaks));
           this.doc.getMap("room").set("metadata", JSON.stringify({
-            title: input.title, note: input.note, category: "", className: "", sectionId: null, visibility: "private",
+            title: input.title, note: input.note, category: input.category, className: input.className, sectionId: input.sectionId, visibility: input.visibility,
           }));
         }, this);
       }
@@ -317,7 +317,8 @@ export class MultiuserRoom {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("Expected WebSocket", { status: 426 });
     const roomId = request.headers.get("x-room-id") ?? "";
     const userId = request.headers.get("x-room-user-id") ?? "";
-    const name = request.headers.get("x-room-user-name") ?? "";
+    const suppliedName = request.headers.get("x-room-user-name") ?? "";
+    const name = request.headers.get("x-room-user-name-encoded") === "1" ? decodeURIComponent(suppliedName) : suppliedName;
     if (!roomId || !userId || !name) return new Response("Forbidden", { status: 403 });
     if (roomId.startsWith("space~") && roomId !== this.roomId) return new Response(null, { status: 404 });
     await this.initialize(roomId);

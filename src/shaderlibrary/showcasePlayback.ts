@@ -95,6 +95,13 @@ export async function initShowcase(): Promise<void> {
   };
 
   try {
+    if (!token && params.has("space")) {
+      const response = await fetch(`/api/spaces/showcase/public-link?${new URLSearchParams({ space: params.get("space")! })}`);
+      if (!response.ok) throw new Error("Showcase not available");
+      const { publicLink } = await response.json() as { publicLink: string | null };
+      if (!publicLink) throw new Error("This Space has no published Showcase.");
+      token = new URL(publicLink, location.origin).searchParams.get("public") ?? "";
+    }
     if (!token) {
       const response = await fetch("/api/public-showcase/link");
       if (!response.ok) throw new Error("Showcase not found");

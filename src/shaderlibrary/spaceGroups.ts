@@ -54,7 +54,6 @@ export function setupSpaceGroups(did: string) {
       ]);
       if (active !== space) return;
       const byId = new Map(sketches.map(sketch => [sketch.id, sketch]));
-      const custom = groups.filter(group => !group.builtIn);
       const expanded = new Set(Array.from(list.querySelectorAll<HTMLDetailsElement>("details[open]"), row => row.dataset.group));
       list.replaceChildren(...groups.map(group => {
         const row = document.createElement("details");
@@ -66,23 +65,21 @@ export function setupSpaceGroups(did: string) {
         if (space.owned) {
           const actions = document.createElement("div");
           actions.className = "space-group-actions";
-          if (!group.builtIn) {
-            const name = document.createElement("input");
-            name.value = group.title;
-            name.maxLength = 80;
-            name.setAttribute("aria-label", `Name for ${group.title}`);
-            const change = (action: string, more: object = {}) => mutate(space, { action, group: group.id, ...more });
-            const up = button("Move up", () => void change("move", { direction: "up" }));
-            const down = button("Move down", () => void change("move", { direction: "down" }));
-            up.disabled = custom[0] === group;
-            down.disabled = custom.at(-1) === group;
-            actions.append(name, button("Rename", () => void change("rename", { title: name.value })), up, down,
-              button("Remove Group", async () => {
-                if (await confirmPopup("Remove Group?", `Remove ${group.title} from this Space? Its shaders will stay in Browse.`, "Remove Group")) {
-                  void change("remove");
-                }
-              }));
-          }
+          const name = document.createElement("input");
+          name.value = group.title;
+          name.maxLength = 80;
+          name.setAttribute("aria-label", `Name for ${group.title}`);
+          const change = (action: string, more: object = {}) => mutate(space, { action, group: group.id, ...more });
+          const up = button("Move up", () => void change("move", { direction: "up" }));
+          const down = button("Move down", () => void change("move", { direction: "down" }));
+          up.disabled = groups[0] === group;
+          down.disabled = groups.at(-1) === group;
+          actions.append(name, button("Rename", () => void change("rename", { title: name.value })), up, down,
+            button("Remove Group", async () => {
+              if (await confirmPopup("Remove Group?", `Remove ${group.title} from this Space? Its shaders will stay in Browse.`, "Remove Group")) {
+                void change("remove");
+              }
+            }));
           const picker = document.createElement("select");
           picker.setAttribute("aria-label", `Shader to add to ${group.title}`);
           picker.add(new Option("Choose a shader", ""));

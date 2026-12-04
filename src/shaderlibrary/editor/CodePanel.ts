@@ -120,6 +120,7 @@ export interface CodePanelHost {
   /** Whether Yjs is synchronously applying another client's edit to Monaco. */
   isApplyingRemoteChange(): boolean;
   onlineMetadata(): {
+    studio?: boolean;
     id: string | null;
     title: string;
     note: string;
@@ -2361,7 +2362,7 @@ export async function setupCodePanel(
     const screenshotMetadata = host.onlineMetadata();
     const unsavedSketch = !!screenshotMetadata?.transient;
     screenshotBtn.disabled = unsavedSketch ||
-      (!!screenshotMetadata && (!screenshotMetadata.editable || screenshotMetadata.historical));
+      (!!screenshotMetadata && (!screenshotMetadata.manageable || screenshotMetadata.historical));
     screenshotBtn.title = unsavedSketch
       ? "Save your shader before creating a cover"
       : "Save the next frame as this sketch's thumbnail";
@@ -2651,7 +2652,7 @@ export async function setupCodePanel(
     reloadForModeChange = true,
   ): Promise<boolean> => {
     const metadata = host.onlineMetadata();
-    if (metadata && (!metadata.manageable || metadata.historical)) {
+    if (metadata && (!metadata.editable || metadata.historical)) {
       setSketchSaveState("This shader is read only. Fork it to save changes.", "error");
       return false;
     }
@@ -2663,9 +2664,12 @@ export async function setupCodePanel(
       const savingExperimentId = host.activeExperimentId();
       const savingMetadata = pendingMetadata;
       pendingMetadata = {};
-      const modeChanging = !!metadata && !metadata.transient &&
+      const modeChanging = !!metadata && !metadata.studio && !metadata.transient &&
         savingMetadata.editableBy !== undefined &&
         savingMetadata.editableBy !== metadata.editableBy;
+      const saveContent = !metadata?.studio || metadata.transient || allFiles.some(file => file.dirty) ||
+        host.hasUnsavedTweaks() || host.sketchSnapshot() !== savedSketch ||
+        host.screenshotRevision() !== savedScreenshotRevision || renderSettingsDirty;
       let metadataSaved = false;
       let saved = false;
       let reloadAfterSave = false;
@@ -2679,7 +2683,7 @@ export async function setupCodePanel(
         } else {
           reloadAfterSave = await host.saveOnlineMetadata(savingMetadata);
           metadataSaved = true;
-          saved = await host.saveRuntimeSketch(liveFiles);
+          saved = !saveContent || await host.saveRuntimeSketch(liveFiles);
         }
         if (!saved) throw new Error("save did not complete");
         if (host.activeExperimentId() === savingExperimentId) {

@@ -1,5 +1,5 @@
 import type { StudioGroup } from "../studioGroups";
-import { chooseStudio, listStudioGallery, recentStudioSketches, resolveStudio, selectedStudio, selectedStudioTitle, showStudioTitle, studioApi, studioQuery, type Studio } from "./studioNavigation";
+import { applyStudioHeader, recentStudioSketches, resolveStudio, studioApi, studioQuery, type Studio } from "./studioNavigation";
 import site from "../../site.config.json" with { type: "json" };
 import { fetchDemoPlayback, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
@@ -14,7 +14,7 @@ import { initBrowseSides } from "./browseSides";
 
 async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoRecord, onSaved: () => void, kind: "sketch" | "demo" = "sketch"): Promise<void> {
   const user = await Online.me();
-  const [sections, categories, classes] = user?.studio ? [[], [], []] : await Promise.all([Online.sections(), Online.categories(), Online.classes()]);
+  const [sections, categories, classes] = await Promise.all([Online.sections(), Online.categories(), Online.classes()]);
   const dialog = document.createElement("dialog");
   dialog.className = "popup sketch-settings-popup";
   const heading = document.createElement("h2");
@@ -85,14 +85,15 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
     settings.replaceChildren(createSketchMetadataSettings({
       ...sketch,
       kind,
+      studio: user?.studio,
       purpose: "purpose" in sketch ? sketch.purpose : null,
       publicLink: sketch.publicLink ?? null,
       id: sketch.id,
       editable: sketch.editable,
       historical: false,
-      isAdmin: !user?.studio && user?.role === "admin",
+      isAdmin: user?.role === "admin",
       isVisitor: user?.role === "visitor",
-      canSetEditableBy: !user?.studio,
+      canSetEditableBy: sketch.manageable && (!user?.studio || kind === "sketch"),
       sections,
       categories,
       classes,
@@ -160,7 +161,7 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
 }
 
 async function requireUser(): Promise<Online.OnlineUser> {
-  const existing = await Online.me().catch(() => null);
+  const existing = await Online.me(false).catch(() => null);
   if (existing) {
     return existing;
   }
@@ -178,7 +179,7 @@ function card(
   thumbnail: string | null,
   href: string,
   detailTitle = "",
-  source?: Pick<Online.SketchSummary, "sourceSketchId" | "sourceSketchTitle" | "sourceSketchType">,
+  source?: Pick<Online.SketchSummary, "sourceSketchId" | "sourceSketchTitle" | "sourceSketchType" | "provenance">,
   onSettings?: () => void,
   mineLabel = false,
   publicLabel = false,
@@ -234,6 +235,7 @@ function card(
   const nameLink = document.createElement("a");
   nameLink.href = href;
   const titleLimit = demo ? 48 : 24;
+  nameLink.title = title;
   name.textContent = title.length > titleLimit ? `${title.slice(0, titleLimit)}...` : title;
   nameLink.appendChild(name);
   const meta = document.createElement("small");
@@ -246,7 +248,7 @@ function card(
     const sourceLink = document.createElement("a");
     sourceLink.href = sourceSketchHref(source.sourceSketchId, source.sourceSketchType);
     sourceLink.textContent = source.sourceSketchTitle.slice(0, 10);
-    sourceLink.title = source.sourceSketchTitle;
+    sourceLink.title = [source.sourceSketchTitle, source.provenance?.[0]?.ownerName].filter(Boolean).join(" · ");
     sourceLink.addEventListener("click", (event) => event.stopPropagation());
     fork.append(sourceLink, "]");
     meta.textContent = detail;
@@ -563,7 +565,7 @@ async function copyThumbnail(toId: string): Promise<void> {
 }
 
 async function createSketch(): Promise<void> {
-  window.location.href = "/new-shader";
+  window.location.href = browseSpace ? `/new-shader?${studioQuery(browseSpace.uri)}` : "/new-shader";
 }
 
 async function createPartySketch(): Promise<void> {
@@ -576,6 +578,7 @@ async function createPartySketch(): Promise<void> {
       title: id,
       shader: defaultShaderSource,
       tweaks: defaultTweaks,
+      ...(browseSpace ? { purpose: "party" as const } : {}),
       editableBy: "everyone",
       visibility: "professor",
     });
@@ -593,7 +596,10 @@ let pickerListStorageKey: string | null = null;
 const browseListStorageKey = "shaderlibrary-browse-list";
 const browseFilterStorageKey = "shaderlibrary-browse-filter";
 type BrowseFilter = "all" | "group" | "assignments";
-type BrowseList = Online.SketchList | "recent" | "demos" | "demos-class" | "demos-professor";
+type BrowseList = Online.SketchList | "recent" | "demos" | "demos-class" | "demos-professor" | `group:${string}`;
+let browseSpace: Studio | undefined;
+let browseUser: Online.OnlineUser;
+let browseGroups: StudioGroup[] = [];
 type BrowseEntry = Online.SketchSummary & { demo?: Online.DemoRecord };
 const isDemoList = (list: string) => list === "demos" || list === "demos-class" || list === "demos-professor";
 const layoutList = (list: BrowseList) => list === "demos" ? "my" : list === "demos-class" ? "class" : list === "demos-professor" ? "professor" : list;
@@ -605,7 +611,7 @@ function assignmentNumber(value: string): number | null {
 
 function sketchAssignmentNumber(sketch: Online.SketchSummary): number | null {
   if (sketch.category.trim().toLowerCase() === "inclass") return null;
-  for (const value of [sketch.category, sketch.sourceSketchTitle ?? "", sketch.title]) {
+  for (const value of [...(sketch.provenance ?? []).slice().reverse().map(source => source.title), sketch.category, sketch.sourceSketchTitle ?? "", sketch.title]) {
     const number = assignmentNumber(value);
     if (number !== null) return number;
   }
@@ -635,22 +641,27 @@ async function render(list: BrowseList, push = true): Promise<void> {
     professor: "Teacher Shaders",
     rooms: "Party Shaders",
   };
-  const browseLabels = { ...labels, recent: "Recent", demos: "My Demos", "demos-class": "Demos: Class Showcase", "demos-professor": "Teacher's Demos" };
+  const browseLabels = { ...labels, recent: "Recently Viewed", demos: "My Demos", "demos-class": "Demos: Class Showcase", "demos-professor": "Teacher's Demos" };
   if (push) {
     const params = new URLSearchParams(window.location.search);
+    if (browseSpace) params.set("space", browseSpace.uri);
+    params.delete("new");
     params.set("list", list);
     history.pushState({}, "", `/browse?${params}`);
   }
   localStorage.setItem(pickerListStorageKey ?? browseListStorageKey, list);
-  title.textContent = browseLabels[list];
+  const group = list.startsWith("group:") ? browseGroups.find(item => list === `group:${item.id}`) : undefined;
+  const groupControl = document.querySelector<HTMLSelectElement>("#browse-custom-groups");
+  if (groupControl) groupControl.value = group ? list : "";
+  title.textContent = group?.title ?? browseLabels[list as keyof typeof browseLabels] ?? "Custom group";
   const exportAllButton = document.getElementById("library-export-all");
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
   if (libraryFilter) libraryFilter.hidden = layout !== "my" && layout !== "class";
-  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = layout === "class";
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = layout === "class" && !browseSpace;
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = layout !== "class";
-  if (exportAllButton) exportAllButton.hidden = demosOnly || layout !== "my" || new URLSearchParams(location.search).has("picker");
+  if (exportAllButton) exportAllButton.hidden = layout !== "my" || picker;
   status.textContent = "Loading…";
   container.replaceChildren();
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
@@ -676,25 +687,33 @@ async function render(list: BrowseList, push = true): Promise<void> {
       const demos = (await Online.listDemos()).filter(demo => layout === "my" ? demo.owned : layout === "class" ? demo.visibility === "class" : demo.visibility === "professor");
       sketches = demos.map(demo => ({ ...demo, demo, purpose: null, isDraft: false, sourceSketchId: null, sourceSketchTitle: null, sourceSketchType: null, savedRevisionId: "", publicLink: demo.publicLink ?? null, hasPublicLink: demo.hasPublicLink ?? false, room: null }));
     } else {
-      sketches = picker && (list === "my" || list === "class" || list === "professor")
-        ? await Online.listSelectableSketches(list)
-        : await Online.listSketches(list === "recent" ? "my" : list as Online.SketchList);
+      if (browseSpace && (list === "recent" || group)) {
+        const ids = group ? group.sketches : recentStudioSketches(browseUser.did!, browseSpace.uri);
+        const rows = await Promise.all(ids.slice(0, group ? ids.length : 10).map(id => Online.loadSketch(id).catch(() => null)));
+        sketches = rows.filter(row => row !== null).filter(row => !group || row.owned || row.visibility !== "private");
+      } else {
+        sketches = picker && (list === "my" || list === "class" || list === "professor")
+          ? await Online.listSelectableSketches(list)
+          : await Online.listSketches(list === "recent" ? "my" : list as Online.SketchList);
+      }
     }
     const categories = list === "rooms" ? [] : await Online.categories();
     const categoryOrder = categories.map((category) => category.id);
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
-    sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    if (!browseSpace || list !== "recent" && !group) sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     if (list === "rooms") {
       const own = sketches.filter((sketch) => sketch.owned);
-      const teacher = sketches.filter((sketch) => !sketch.owned && sketch.visibility === "professor");
+      const teacher = sketches.filter((sketch) => !sketch.owned);
       const appendPartyGroup = (headingText: string, items: BrowseEntry[]) => {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
         heading.textContent = headingText;
         container.appendChild(heading);
         for (const sketch of items) {
-          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch, undefined, sketch.owned, false, false, false, sketch.note, sketch.owned, !!sketch.demo, sketch.ownerName));
+          container.appendChild(card(sketch.title, [`Created by ${sketch.ownerName}`, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl, `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch,
+            sketch.manageable ? () => void openSketchSettings(sketch, () => void render(list)) : undefined,
+            sketch.owned, sketch.hasPublicLink, sketch.visibility === "class", false, sketch.note, sketch.owned, !!sketch.demo, sketch.ownerName));
         }
       };
       if (teacher.length) appendPartyGroup("Class Party shaders", teacher);
@@ -709,10 +728,10 @@ async function render(list: BrowseList, push = true): Promise<void> {
       `/${sketch.demo ? "demo" : "sketch"}/${encodeURIComponent(sketch.shortId ?? sketch.id)}`,
       new Date(sketch.savedAt).toLocaleString(),
       smaller ? undefined : sketch,
-      !smaller && layout === "my" && sketch.manageable && !new URLSearchParams(location.search).has("picker") ? () => void openSketchSettings(sketch.demo ?? sketch, () => void render(list), sketch.demo ? "demo" : "sketch") : undefined,
+      !smaller && sketch.manageable && !new URLSearchParams(location.search).has("picker") ? () => void openSketchSettings(sketch.demo ?? sketch, () => void render(list), sketch.demo ? "demo" : "sketch") : undefined,
       layout !== "my" && sketch.owned,
-      layout === "my" && sketch.owned && sketch.hasPublicLink,
-      layout === "my" && sketch.owned && sketch.visibility === "class",
+      sketch.hasPublicLink,
+      sketch.visibility === "class",
       smaller,
       sketch.note,
       sketch.owned,
@@ -738,7 +757,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
           demoCards.appendChild(card(demo.title, demo.ownerName, demo.thumbnailUrl, `/demo/${encodeURIComponent(demo.shortId ?? demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined, undefined, demo.owned, false, false, true, demo.note, demo.owned, true, demo.ownerName, false, demo.render?.aspect ?? 16 / 9));
         }
       }
-      status.textContent = container.childElementCount ? "" : "No recent shaders yet.";
+      status.textContent = sketches.length || recentDemos.length ? "" : "No recent shaders yet.";
       return;
     }
     const savedSketches = layout === "my" ? sketches.filter((sketch) => !sketch.isDraft) : sketches;
@@ -851,6 +870,7 @@ function selectedList(): BrowseList {
     if (list === "professor" || (list === "class" && !hidePickerClassShowcase)) return list;
     return "my";
   }
+  if (value?.startsWith("group:") && browseGroups.some(group => value === `group:${group.id}`)) return `group:${value.slice(6)}`;
   if (value && isDemoList(value) && !showDemoFeature) return "my";
   if (value === "recent" || value === "my" || value === "class" || value === "professor" || value === "rooms" || value === "demos" || value === "demos-class" || value === "demos-professor") return value;
   const stored = localStorage.getItem(browseListStorageKey);
@@ -866,215 +886,10 @@ function selectedFilter(list: BrowseList): BrowseFilter {
   const layout = layoutList(list);
   if (layout === "professor") return "group";
   const value = localStorage.getItem(filterStorageKey(list));
-  if (layout === "class" && value === "group") return "all";
+  if (!browseSpace && layout === "class" && value === "group") return "all";
+  if (browseSpace && !value && (layout === "my" || layout === "class")) return "group";
   if (value === "assignments" && layout !== "class") return layout === "my" ? "all" : "group";
   return value === "all" || value === "group" || value === "assignments" ? value : layout === "my" || layout === "class" ? "all" : "group";
-}
-
-type StudioBrowseList = "space" | "my" | "recent" | "demos" | "rooms" | `group:${string}`;
-
-function studioBrowseList(): StudioBrowseList {
-  const list = new URLSearchParams(location.search).get("list");
-  if (list?.startsWith("group:")) return `group:${list.slice(6)}`;
-  return list === "my" || list === "recent" || list === "demos" || list === "rooms" ? list : "space";
-}
-
-async function initStudioBrowse(user: Online.OnlineUser) {
-  const did = user.did!;
-  document.body.classList.add("studio-browse");
-  document.getElementById("header-space")!.hidden = false;
-  document.getElementById("header-signin-name")!.textContent = user.displayName;
-  const requested = new URLSearchParams(location.search).get("space");
-  const cachedTitle = selectedStudioTitle(did, requested ?? undefined);
-  if (cachedTitle) showStudioTitle(cachedTitle);
-  const picker = new URLSearchParams(location.search).get("picker");
-  const inPicker = !!picker && window.parent !== window;
-  for (const id of ["browse-new-room", "library-export-all"]) document.getElementById(id)!.hidden = true;
-  if (user.role === "admin" && !inPicker) document.getElementById("header-library")!.hidden = false;
-  if (inPicker) {
-    for (const id of ["browse-create-actions", "header-new", "header-space"]) document.getElementById(id)!.hidden = true;
-    document.addEventListener("click", event => {
-      const link = (event.target as Element).closest<HTMLAnchorElement>("#library-sketches a");
-      const match = link && new URL(link.href).pathname.match(/^\/sketch\/([^/]+)$/);
-      if (!match) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      window.parent.postMessage({ type: "demo-sketch-selection", picker, sketchId: decodeURIComponent(match[1]) }, location.origin);
-    }, true);
-  }
-  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]"));
-  for (const tab of tabs) tab.hidden = !(inPicker ? ["space", "my"] : ["space", "my", "recent", "demos", "rooms"]).includes(tab.dataset.list!);
-  const demoTab = tabs.find(tab => tab.dataset.list === "demos");
-  if (demoTab?.lastChild) demoTab.lastChild.textContent = "Space Demos";
-  document.getElementById("browse-page")!.removeAttribute("data-loading");
-  const action = document.querySelector<HTMLButtonElement>("#browse-new")!;
-  const headerAction = document.querySelector<HTMLAnchorElement>("#header-new")!;
-  const status = document.getElementById("library-status")!;
-  const container = document.getElementById("library-sketches")!;
-  let selected: Studio | undefined;
-  let sketches: Online.SketchSummary[] | undefined;
-  let groups: StudioGroup[] = [];
-  let demos: Online.DemoRecord[] = [];
-  let galleryComplete = false;
-  let demosLoaded = false;
-  let demosStarted = false;
-  let demoError = "";
-  let groupError = "";
-  let displayed: Online.SketchSummary[] = [];
-  const exportButton = document.querySelector<HTMLButtonElement>("#library-export-all")!;
-  exportButton.textContent = "Export Shaders…";
-  exportButton.onclick = () => openExportPopup(studioBrowseList() === "demos" ? { demos } : { sketches: displayed });
-  const descriptions = document.querySelectorAll<HTMLElement>("[data-list-description]");
-
-  function render(list: StudioBrowseList) {
-    if (list === "demos" && selected && !demosStarted && !inPicker) {
-      demosStarted = true;
-      void Online.listDemos(undefined, selected.uri).then(result => { demos = result ?? []; demosLoaded = true; })
-        .catch(error => { demoError = error instanceof Error ? error.message : String(error); })
-        .finally(() => { if (studioBrowseList() === "demos") render("demos"); });
-    }
-    const group = groups.find(item => list === `group:${item.id}`);
-    if (sketches && list.startsWith("group:") && !group) list = "space";
-    for (const tab of tabs) {
-      const active = tab.dataset.list === list;
-      tab.classList.toggle("active", active);
-      if (!tab.hidden) tab.setAttribute("aria-pressed", String(active));
-    }
-    for (const description of descriptions) description.hidden = description.dataset.listDescription !== list;
-    if (!selected || !sketches) return;
-    const recent = recentStudioSketches(did, selected.uri);
-    const rows = list === "my" ? sketches.filter(sketch => sketch.owned)
-      : list === "recent" ? sketches.filter(sketch => recent.includes(sketch.id)).sort((a, b) => recent.indexOf(a.id) - recent.indexOf(b.id))
-      : list === "rooms" ? sketches.filter(sketch => sketch.purpose === "party")
-      : group ? sketches.filter(sketch => group.sketches.includes(sketch.id)) : sketches;
-    displayed = rows;
-    document.getElementById("library-header")!.hidden = false;
-    exportButton.textContent = list === "demos" ? "Export Demos…" : "Export Shaders…";
-    exportButton.hidden = inPicker || (list === "demos" ? !demos.length : !galleryComplete || !rows.length);
-    if (list === "demos" && !inPicker) {
-      container.replaceChildren(...demos.map(demo => card(
-        demo.title, [demo.ownerName, relativeTime(demo.savedAt)].join(" · "), demo.thumbnailUrl,
-        `/demo/${encodeURIComponent(demo.id)}`, new Date(demo.savedAt).toLocaleString(), undefined,
-        demo.manageable ? () => void openSketchSettings(demo, () => location.reload(), "demo") : undefined,
-        demo.owned, false, false, true, demo.note, demo.owned, true, demo.ownerName, demo.editable, demo.render?.aspect ?? 16 / 9,
-      )));
-      status.textContent = demoError || (!demosLoaded ? "Loading demos…" : demos.length ? "" : "No demos in this Space yet.");
-      return;
-    }
-    container.replaceChildren(...rows.map(sketch => card(
-      sketch.title, [sketch.ownerName, relativeTime(sketch.savedAt)].join(" · "), sketch.thumbnailUrl,
-      `/sketch/${encodeURIComponent(sketch.id)}`, new Date(sketch.savedAt).toLocaleString(), sketch,
-      sketch.manageable ? () => void openSketchSettings(sketch, () => location.reload()) : undefined,
-      sketch.owned, false, false, false, sketch.note, sketch.owned,
-    )));
-    status.textContent = groupError || (rows.length ? "" : group ? "No shaders in this Group yet." : list === "recent" ? "No recently viewed shaders in this Space."
-      : list === "my" ? "You haven’t created any shaders in this Space." : "No shaders in this Space yet.");
-  }
-
-  function wireTab(tab: HTMLButtonElement) {
-    tab.onclick = () => {
-      const list = tab.dataset.list as StudioBrowseList;
-      const url = new URL(location.href);
-      if (list === "space") url.searchParams.delete("list");
-      else url.searchParams.set("list", list);
-      if (url.href !== location.href) history.pushState(null, "", url);
-      render(list);
-    };
-  }
-  for (const tab of tabs) if (!tab.hidden) wireTab(tab);
-  window.addEventListener("popstate", () => render(studioBrowseList()));
-  render(studioBrowseList());
-
-  try {
-    type FirstPage = { studio: Studio; sketches: Online.SketchSummary[]; cursor?: string };
-    const loadPage = (uri: string) => studioApi<FirstPage>(`/browse?${studioQuery(uri)}`);
-    const remembered = requested ?? selectedStudio(did);
-    let first = remembered ? await loadPage(remembered).catch(() => undefined) : undefined;
-    if (!first) {
-      const { spaces } = await studioApi<{ spaces: Studio[] }>();
-      const fallback = resolveStudio(spaces, did, requested);
-      if (fallback) first = await loadPage(fallback.uri);
-    }
-    const studio = first?.studio;
-    if (!studio || !first) {
-      const link = document.createElement("a");
-      link.href = "/spaces";
-      link.textContent = "Create a Space or open an invitation";
-      status.replaceChildren(link);
-      container.replaceChildren();
-      return;
-    }
-
-    selected = studio;
-    chooseStudio(did, selected);
-    const space = selected.uri;
-    if (!inPicker) {
-      const newDemo = document.querySelector<HTMLButtonElement>("#browse-new-demo")!;
-      newDemo.hidden = false;
-      newDemo.onclick = () => location.assign(`/new-demo?${studioQuery(space)}`);
-      const party = document.querySelector<HTMLButtonElement>("#browse-new-room")!;
-      party.hidden = !selected.owned;
-      party.onclick = () => void newShader(true);
-    }
-    const newShader = async (party = false) => {
-      action.disabled = true;
-      try {
-        const { sketch } = await studioApi<{ sketch: Online.SketchSummary }>("/sketches", "POST", {
-          space, title: party ? "Untitled Party Shader" : "Untitled Shader", shader: defaultShaderSource, tweaks: defaultTweaks,
-          ...(party ? { purpose: "party" } : {}),
-        });
-        location.assign(`/sketch/${encodeURIComponent(sketch.id)}`);
-      } catch (error) {
-        status.textContent = error instanceof Error ? error.message : String(error);
-        action.disabled = false;
-      }
-    };
-    action.disabled = false;
-    action.onclick = () => void newShader();
-    headerAction.href = `/browse?${studioQuery(space, { new: "1" })}`;
-    headerAction.onclick = event => {
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      if (!action.disabled) void newShader();
-    };
-    if (new URLSearchParams(location.search).get("new") === "1") {
-      const url = new URL(location.href);
-      url.searchParams.delete("new");
-      history.replaceState(null, "", url);
-      await newShader();
-      if (action.disabled) return;
-    }
-
-    sketches = first.sketches;
-    render(studioBrowseList());
-    const [, groupData] = await Promise.all([
-      listStudioGallery(space, did, first).then(result => {
-        galleryComplete = true;
-        sketches = result;
-        render(studioBrowseList());
-      }),
-      studioApi<{ groups: StudioGroup[] }>(`/groups?${studioQuery(space)}`).catch(error => {
-        groupError = `Groups could not load. ${error instanceof Error ? error.message : String(error)}`;
-        return { groups: [] };
-      }),
-    ]);
-    groups = groupData.groups ?? [];
-    for (const group of groups) {
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.dataset.list = `group:${group.id}`;
-      tab.textContent = group.title;
-      wireTab(tab);
-      tabs.push(tab);
-      document.getElementById("library-tabs")!.append(tab);
-    }
-    render(studioBrowseList());
-  } catch (error) {
-    container.replaceChildren();
-    status.textContent = error instanceof Error ? error.message : String(error);
-  } finally {
-    container.removeAttribute("aria-busy");
-  }
 }
 
 export async function initBrowse(): Promise<void> {
@@ -1088,14 +903,52 @@ export async function initBrowse(): Promise<void> {
     event.preventDefault();
     openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9, card.classList.contains("library-card-owned"));
   });
-  const user = await requireUser();
-  if (user.studio) {
-    await initStudioBrowse(user);
-    return;
+  let user = await requireUser();
+  const params = new URLSearchParams(location.search);
+  const groupsTab = document.querySelector<HTMLSelectElement>("#browse-custom-groups");
+  if (user.studio && user.did) {
+    document.getElementById("header-space")!.hidden = false;
+    try {
+      const { spaces } = await studioApi<{ spaces: Studio[] }>();
+      const selected = resolveStudio(spaces, user.did, params.get("space"));
+      if (!selected) {
+        location.replace("/spaces");
+        return;
+      }
+      const context = await Online.classroomContext(selected.uri);
+      user = context.user;
+      browseSpace = context.studio;
+      applyStudioHeader(user, browseSpace);
+      if (!params.has("picker")) {
+        const result = await studioApi<{ groups: StudioGroup[] }>(`/groups?${studioQuery(browseSpace.uri)}`).catch(() => ({ groups: [] }));
+        browseGroups = result.groups;
+        if (groupsTab && browseGroups.length) {
+          groupsTab.hidden = false;
+          for (const group of browseGroups) {
+            const option = new Option(group.title, `group:${group.id}`);
+            groupsTab.appendChild(option);
+          }
+          groupsTab.addEventListener("change", () => {
+            if (groupsTab.value.startsWith("group:")) void render(groupsTab.value as BrowseList);
+          });
+        }
+      }
+    } catch (error) {
+      document.getElementById("browse-page")!.removeAttribute("data-loading");
+      document.getElementById("library-sketches")!.replaceChildren();
+      document.getElementById("library-status")!.textContent = error instanceof Error ? error.message : String(error);
+      return;
+    }
   }
+  browseUser = user;
+  window.addEventListener("classroom-profile-change", event => {
+    browseUser = (event as CustomEvent<Online.OnlineUser>).detail;
+    document.getElementById("browse-user-name")!.textContent = browseUser.displayName;
+    void render(selectedList(), false);
+  });
   document.getElementById("browse-page")!.removeAttribute("data-loading");
   document.getElementById("library-sketches")!.removeAttribute("aria-busy");
-  document.querySelector<HTMLButtonElement>("#browse-new")!.disabled = false;
+  document.querySelector<HTMLButtonElement>("#browse-new")!.disabled = user.studio === true && user.role === "visitor";
   browseIsAdmin = user.role === "admin";
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
@@ -1103,13 +956,14 @@ export async function initBrowse(): Promise<void> {
   } catch {
     showDemoFeature = false;
   }
+  if (browseSpace) showDemoFeature = true;
   document.querySelector("shader-library")?.removeAttribute("hidden");
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("browse-user-name")!.textContent = user.displayName;
   document.getElementById("library-export-all")!.addEventListener("click", () => openExportPopup());
-  document.getElementById("header-admin")!.hidden = user.role !== "admin";
+  document.getElementById("header-admin")!.hidden = user.role !== "admin" || (!!browseSpace && !user.spaceOwner);
   document.getElementById("header-library")!.hidden = user.role !== "admin";
-  document.getElementById("browse-new-room")!.hidden = user.role !== "admin";
+  document.getElementById("browse-new-room")!.hidden = user.role !== "admin" || (!!browseSpace && !user.spaceOwner);
   const picker = new URLSearchParams(window.location.search).get("picker");
   pickerListStorageKey = picker ? `shaderlibrary-demo-picker-list:${user.username}` : null;
   hidePickerClassShowcase = !!picker && user.role === "visitor";
@@ -1117,7 +971,7 @@ export async function initBrowse(): Promise<void> {
   for (const element of document.querySelectorAll<HTMLElement>("#library-tabs [data-demo-navigation]")) element.hidden = !showDemoFeature || !!picker;
   if (picker && window.parent !== window) {
     document.getElementById("browse-create-actions")!.hidden = true;
-    for (const id of ["header-new", "header-admin", "header-library"]) document.getElementById(id)!.hidden = true;
+    for (const id of ["header-new", "header-admin", "header-library", "header-showcase", "header-space"]) document.getElementById(id)!.hidden = true;
     for (const list of ["rooms", "recent"]) document.querySelector<HTMLButtonElement>(`#library-tabs [data-list="${list}"]`)!.hidden = true;
     document.querySelector<HTMLButtonElement>('[data-list="demos"]')!.hidden = true;
     document.addEventListener("click", event => {
@@ -1129,9 +983,9 @@ export async function initBrowse(): Promise<void> {
       window.parent.postMessage({ type: "demo-sketch-selection", picker, sketchId: decodeURIComponent(match[1]) }, window.location.origin);
     }, true);
   }
-  document.getElementById("browse-new-demo")!.hidden = !showDemoFeature || !!picker;
+  document.getElementById("browse-new-demo")!.hidden = !showDemoFeature || !!picker || user.studio === true && user.role === "visitor";
   document.getElementById("browse-new-demo")!.addEventListener("click", () => {
-    if (showDemoFeature) window.location.href = "/new-demo";
+    if (showDemoFeature) window.location.href = browseSpace ? `/new-demo?${studioQuery(browseSpace.uri)}` : "/new-demo";
   });
   document.getElementById("header-menu")!.addEventListener("click", () => void render("my"));
   document.getElementById("header-browse")!.addEventListener("click", (event) => {
@@ -1147,7 +1001,7 @@ export async function initBrowse(): Promise<void> {
   document.getElementById("browse-new")!.addEventListener("click", () => void createSketch());
   document.getElementById("browse-new-room")!.addEventListener("click", () => void createPartySketch());
   document.getElementById("header-admin")!.addEventListener("click", () => {
-    window.location.href = "/admin";
+    window.location.href = browseSpace ? `/admin?${studioQuery(browseSpace.uri)}` : "/admin";
   });
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.addEventListener("click", () => void render(button.dataset.list as BrowseList));

@@ -1,4 +1,5 @@
-import { canEditStudioRoom, checkpointStudioRoom, roomObject, type RoomEnv } from "./studioRooms";
+import { classroomCatalog, classroomFields, editClassroomFields, studioProfile, classroomListed, type ClassroomMetadata } from "./studioClassroom";
+import { acknowledgedStudioWrite, canEditStudioRoom, checkpointStudioRoom, roomObject, type RoomEnv } from "./studioRooms";
 import { studioMediaSnapshot } from "./studioMedia";
 import { publicationPath, publicSketchSnapshot, publishedToken, publishStudioSnapshot, revokeStudioSnapshot, toPublicationAsset, type PublicationEnv } from "./studioPublications";
 import { asStringFormat } from "@atproto/lex-schema";
@@ -7,12 +8,12 @@ import type { SketchPackage, SketchRevision, SketchSummary } from "../src/online
 import { ScopePermissions } from "@atproto/oauth-scopes";
 import { spaceRequest } from "./atprotoSpaces";
 import { studioCoverTypes as imageTypes, studioRevision, studioSketch } from "./studioSchema";
-import { asStudioRef, createStudio, isMissingRecord, pageThrough, spaceClient, studioDetails, StudioError, type Did, type StudioActor } from "./studioSpaces";
+import { asStudioRef, createStudio, isMissingRecord, pageThrough, spaceClient, studioDetails, studioWriters, requireStudioAccess, StudioError, type Did, type StudioActor } from "./studioSpaces";
 
 import { studioSketchPrefix } from "../src/studioIds";
 export type Target = { ref: SpaceRef; repo: Did; key: string };
 type BlobRef = { $type: "blob"; ref: { $link: string } | { toString(): string }; size: number; mimeType: string };
-type Sketch = {
+type Sketch = ClassroomMetadata & {
   $type: typeof studioSketch; title: string; note: string; createdAt: string; updatedAt: string;
   head: string; savedHead?: string; savedAt?: string; thumbnail?: BlobRef; thumbnailType?: string; deleted?: boolean; party?: boolean; partyVersion?: string; provenance?: SketchPackage["provenance"];
 };
@@ -91,17 +92,20 @@ function text(value: unknown, limit: number, fallback: string) {
   return typeof value === "string" ? value.trim().slice(0, limit) : fallback;
 }
 
-export function summary(actor: StudioActor, target: Target, sketch: Sketch): SketchSummary {
+export async function summary(actor: StudioActor, target: Target, sketch: Sketch): Promise<SketchSummary> {
+  const [catalog, author] = await Promise.all([classroomCatalog(actor, target.ref), studioProfile(actor, target.ref, target.repo)]);
+  const fields = classroomFields(catalog, sketch);
   const id = encodeTarget(target);
   const own = actor.did === target.repo;
   const party = sketch.party && target.repo === target.ref.spaceDid;
   return {
-    id, title: sketch.title, visibility: "private", editableBy: party ? "everyone" : "only_me", className: "",
-    purpose: party ? "party" : null, owned: own, isDraft: false, ownerName: own ? actor.handle : target.repo,
-    sectionId: null, sectionName: null, sourceSketchId: sketch.provenance?.[0]?.ancestorId ?? null,
+    id, title: sketch.title, ...fields, visibility: party && !sketch.visibility ? "professor" : fields.visibility,
+    editableBy: party ? "everyone" : fields.editableBy,
+    purpose: party ? "party" : null, owned: own, isDraft: false, ownerName: author.displayName,
+    provenance: sketch.provenance, sourceSketchId: sketch.provenance?.[0]?.ancestorId ?? null,
     sourceSketchTitle: sketch.provenance?.[0]?.title ?? null, sourceSketchType: sketch.provenance?.[0]?.sourceType ?? null,
     savedRevisionId: sketch.savedHead ?? sketch.head, savedAt: sketch.savedAt ?? sketch.updatedAt, createdAt: sketch.createdAt, updatedAt: sketch.updatedAt,
-    note: sketch.note, category: "", editable: own, manageable: own, publicLink: null, hasPublicLink: false, room: party ? { id } : null,
+    note: sketch.note, editable: own, manageable: own, publicLink: null, hasPublicLink: false, room: party ? { id } : null,
     thumbnailUrl: sketch.thumbnail ? `/api/sketches/${id}/thumbnail?v=${encodeURIComponent(sketch.updatedAt)}` : "",
   };
 }
@@ -122,51 +126,151 @@ async function getRevision(actor: StudioActor, target: Target, key: string): Pro
   return value;
 }
 
+type SharedRevision = { revision_id: string; author_did: Did; saved_at: string };
+
+async function sharedRevision(db: D1Database | undefined, target: Target, key?: string, since?: string) {
+  if (!db) return null;
+  const id = encodeTarget(target);
+  return key
+    ? db.prepare("SELECT revision_id, author_did, saved_at FROM studio_shared_revisions WHERE sketch_id = ? AND revision_id = ?")
+      .bind(id, key).first<SharedRevision>()
+    : db.prepare("SELECT revision_id, author_did, saved_at FROM studio_shared_revisions WHERE sketch_id = ? AND saved_at >= ? ORDER BY rowid DESC LIMIT 1")
+      .bind(id, since ?? "").first<SharedRevision>();
+}
+
+export async function addSharedSketchHeads(db: D1Database, sketches: SketchSummary[]) {
+  if (!sketches.length) return;
+  const { results } = await db.prepare(`SELECT sketch_id, revision_id, saved_at FROM (
+    SELECT sketch_id, revision_id, saved_at, ROW_NUMBER() OVER (PARTITION BY sketch_id ORDER BY rowid DESC) AS position
+    FROM studio_shared_revisions WHERE sketch_id IN (SELECT value FROM json_each(?))
+  ) WHERE position = 1`).bind(JSON.stringify(sketches.map(sketch => sketch.id)))
+    .all<{ sketch_id: string; revision_id: string; saved_at: string }>();
+  const revisions = new Map(results.map(revision => [revision.sketch_id, revision]));
+  for (const sketch of sketches) {
+    const revision = revisions.get(sketch.id);
+    if (revision && revision.saved_at >= sketch.savedAt) {
+      sketch.savedAt = revision.saved_at;
+      sketch.savedRevisionId = revision.revision_id;
+      if (revision.saved_at > sketch.updatedAt) sketch.updatedAt = revision.saved_at;
+    }
+  }
+}
+
+async function revisionContent(actor: StudioActor, target: Target, key: string, db?: D1Database) {
+  const shared = await sharedRevision(db, target, key);
+  const repo = shared ? { ...target, repo: shared.author_did } : target;
+  return { repo, revision: await getRevision(actor, repo, key) };
+}
+
+async function sharedSave(
+  actor: StudioActor, target: Target, sketch: Sketch, input: Record<string, unknown>, env: PublicationEnv,
+) {
+  const user = await studioProfile(actor, target.ref);
+  if (sketch.party || sketch.editableBy !== "everyone" || user.role === "visitor") {
+    throw new StudioError("Only the shader author can edit it. Use Save As to make a copy.", 403);
+  }
+  const timestamp = sketch.savedAt ?? sketch.updatedAt;
+  const previous = await sharedRevision(env.DB, target, undefined, timestamp);
+  const base = previous?.revision_id ?? sketch.savedHead ?? sketch.head;
+  if (input.kind === "autosave" && input.action === "autosave") return { id: base, unchanged: true };
+  if (input.kind !== "manual" || input.action !== "save") throw new StudioError("Invalid shared revision");
+  if (input.baseRevisionId !== base) throw new StudioError("The shader changed. Reopen it before saving again.", 409);
+  const payload = jsonBlob(await upload(actor, new TextEncoder().encode(JSON.stringify(packageFields(input)))));
+  const revisionId = crypto.randomUUID();
+  const now = new Date(Math.max(Date.now(), Date.parse(previous?.saved_at ?? timestamp) + 1)).toISOString();
+  const revision: Revision = { $type: studioRevision, sketch: target.key, kind: "manual", action: "save", createdAt: now, payload,
+    sourceRevisionId: base, compiled: input.trigger === "compile" };
+  await spaceRequest(actor.session, "com.atproto.space.createRecord", { json: {
+    space: target.ref.toString(), repo: actor.did, collection: studioRevision, rkey: revisionId, record: revision,
+  } });
+  if (!await acknowledgedStudioWrite(actor, target.ref)) {
+    throw new StudioError("The Space has not accepted this revision. Try saving again.", 409);
+  }
+  // Recheck author permissions and the head after the native write. Only revisions
+  // accepted by the app are candidates for the shared head.
+  const current = await getSketch(actor, target);
+  if (current.editableBy !== "everyone" || current.party || (current.savedHead ?? current.head) !== (sketch.savedHead ?? sketch.head)) {
+    throw new StudioError("The shader changed. Reopen it before saving again.", 409);
+  }
+  const result = await env.DB.prepare(`INSERT INTO studio_shared_revisions (sketch_id, revision_id, author_did, saved_at, base_revision_id)
+    SELECT ?, ?, ?, ?, ? WHERE COALESCE((SELECT revision_id FROM studio_shared_revisions
+      WHERE sketch_id = ? AND saved_at >= ? ORDER BY rowid DESC LIMIT 1), ?) = ?`)
+    .bind(encodeTarget(target), revisionId, actor.did, now, base, encodeTarget(target), timestamp, sketch.savedHead ?? sketch.head, base).run();
+  if (!result.meta.changes) throw new StudioError("The shader changed. Reopen it before saving again.", 409);
+  return { id: revisionId, unchanged: false };
+}
+
+function sketchWrites(target: Target, write: "create" | "update", sketch: Sketch, revision?: Revision) {
+  const operations = [{ $type: `com.atproto.space.applyWrites#${write}`, collection: studioSketch as string, rkey: target.key,
+    value: { ...sketch, ...(sketch.thumbnail ? { thumbnail: jsonBlob(sketch.thumbnail) } : {}) } as unknown }];
+  if (revision) operations.unshift({ $type: "com.atproto.space.applyWrites#create", collection: studioRevision, rkey: sketch.head,
+    value: { ...revision, payload: jsonBlob(revision.payload) } });
+  return operations;
+}
+
 async function applySketch(actor: StudioActor, target: Target, write: "create" | "update", sketch: Sketch, revision?: Revision) {
-  const operations = [{ $type: `com.atproto.space.applyWrites#${write}`, collection: studioSketch as string, rkey: target.key, value: { ...sketch, ...(sketch.thumbnail ? { thumbnail: jsonBlob(sketch.thumbnail) } : {}) } as unknown }];
-  if (revision) operations.unshift({ $type: "com.atproto.space.applyWrites#create", collection: studioRevision, rkey: sketch.head, value: { ...revision, payload: jsonBlob(revision.payload) } });
   await spaceRequest(actor.session, "com.atproto.space.applyWrites", {
-    json: { space: target.ref.toString(), repo: actor.did, writes: operations },
+    json: { space: target.ref.toString(), repo: actor.did, writes: sketchWrites(target, write, sketch, revision) },
   });
 }
 
-export async function createStudioSketch(actor: StudioActor, input: Record<string, unknown>) {
+export async function createStudioSketch(actor: StudioActor, input: Record<string, unknown>, db?: D1Database) {
+  const ref = input.space ? asStudioRef(input.space) : asStudioRef((await createStudio(actor, "My Space", "private")).uri);
+  await requireStudioAccess(actor, ref);
+  const { target, sketch, writes } = await prepareStudioSketch(actor, ref, input, db);
+  await spaceRequest(actor.session, "com.atproto.space.applyWrites", {
+    json: { space: ref.toString(), repo: actor.did, writes },
+  });
+  return { sketch: await summary(actor, target, sketch) };
+}
+
+export async function prepareStudioSketch(
+  actor: StudioActor, ref: SpaceRef, input: Record<string, unknown>, db?: D1Database, copyCover = false,
+) {
   const fields = packageFields(input);
   const title = text(input.title, 120, "") || "Untitled Shader";
-  const ref = input.space ? asStudioRef(input.space) : asStudioRef((await createStudio(actor, "My Space", "private")).uri);
-  if (ref.spaceDid !== actor.did) await studioDetails(actor, ref);
   const target = { ref, repo: actor.did, key: input.id ? keyValue(input.id) : crypto.randomUUID() };
   const now = new Date().toISOString();
   const head = crypto.randomUUID();
   const payload = await upload(actor, new TextEncoder().encode(JSON.stringify(fields)));
-  const sketch: Sketch = { $type: studioSketch, title, note: text(input.note, 1000, ""), head, createdAt: now, updatedAt: now };
+  const [catalog, author] = await Promise.all([classroomCatalog(actor, ref), studioProfile(actor, ref)]);
+  if (author.role === "visitor") throw new StudioError("Editor access is required", 403);
+  const fieldsToSave = editClassroomFields(catalog, author, input);
+  const sketch: Sketch = { ...fieldsToSave, $type: studioSketch, title, note: text(input.note, 4000, ""), head, createdAt: now, updatedAt: now };
   const action = input.action === "fork" || input.action === "save_as" ? input.action : "create";
   if (input.purpose === "party") {
     if (ref.spaceDid !== actor.did) throw new StudioError("Only the Space owner can start a Party Shader", 403);
     sketch.party = true;
   }
   let sourceRevisionId: string | undefined;
-  if (action !== "create" && typeof input.sourceSketchId === "string" && input.sourceSketchId.startsWith(studioSketchPrefix)) {
+  if (action === "fork" && typeof input.sourceSketchId === "string" && input.sourceSketchId.startsWith(studioSketchPrefix)) {
     const source = parseTarget(input.sourceSketchId);
     const original = await getSketch(actor, source);
     if (input.sourceRevisionId) {
       sourceRevisionId = keyValue(input.sourceRevisionId);
-      await getRevision(actor, source, sourceRevisionId);
+      await revisionContent(actor, source, sourceRevisionId, db);
     }
     // A copy in another Space must not disclose a private source identifier or name.
     if (source.ref.toString() === ref.toString()) {
-      const identity = source.repo === actor.did ? actor.handle : (await actor.resolveIdentity(source.repo, AbortSignal.timeout(1500)).catch(() => null))?.handle;
+      const author = await studioProfile(actor, source.ref, source.repo);
+      if (copyCover && original.thumbnail && original.thumbnailType && imageTypes.includes(original.thumbnailType)) {
+        sketch.thumbnail = source.repo === actor.did ? original.thumbnail
+          : await upload(actor, new Uint8Array(await content(actor, source, original.thumbnail)), original.thumbnailType);
+        sketch.thumbnailType = original.thumbnailType;
+      }
       sketch.provenance = [{ ancestorId: encodeTarget(source), depth: 0, sourceType: "online", title: original.title,
-        ownerName: identity && identity !== "handle.invalid" ? identity : source.repo,
-        sourceCreatedAt: original.createdAt, forkedAt: now }];
+        ownerName: author.displayName, sourceDid: source.repo, sourceRevisionId: sourceRevisionId ?? original.savedHead ?? original.head,
+        sourceCreatedAt: original.createdAt, forkedAt: now },
+        ...(original.provenance ?? []).map(ancestor => ({ ...ancestor, depth: ancestor.depth + 1 }))];
     } else sourceRevisionId = undefined;
-  } else if (action !== "create" && input.sourceType === "bundled" && typeof input.sourceSketchId === "string") {
+  } else if (action === "fork" && input.sourceType === "bundled" && typeof input.sourceSketchId === "string") {
     sketch.provenance = [{ ancestorId: text(input.sourceSketchId, 120, ""), depth: 0, sourceType: "bundled",
       title: text(input.sourceTitle, 120, "Shader"), ownerName: text(input.sourceOwnerName, 253, ""),
-      sourceCreatedAt: null, forkedAt: now }];
+      sourceCreatedAt: text(input.sourceCreatedAt, 40, "") || null, forkedAt: now }];
   }
-  await applySketch(actor, target, "create", sketch, { ...(sourceRevisionId ? { sourceRevisionId } : {}), $type: studioRevision, sketch: target.key, kind: "create", action, createdAt: now, payload });
-  return { sketch: summary(actor, target, sketch) };
+  const revision: Revision = { $type: studioRevision, sketch: target.key, kind: "create", action, createdAt: now, payload,
+    ...(sourceRevisionId ? { sourceRevisionId } : {}) };
+  return { target, sketch, writes: sketchWrites(target, "create", sketch, revision) };
 }
 
 export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo: Did, cursor: string | null, verified?: Awaited<ReturnType<typeof studioDetails>>) {
@@ -178,18 +282,54 @@ export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo
       return row?.$type === studioSketch && !row.deleted && typeof row.title === "string" && typeof row.head === "string"
         ? [summary(actor, { ref, repo, key: rkey }, row)] : [];
     });
-    return { sketches, cursor: body.cursor };
+    return { sketches: await Promise.all(sketches), cursor: body.cursor };
   } catch (error) {
     if (isMissingRecord(error)) return { sketches: [] };
     throw error;
   }
 }
 
+export async function listClassroomSketches(actor: StudioActor, ref: SpaceRef, list: string) {
+  const studio = await studioDetails(actor, ref);
+  const user = await studioProfile(actor, ref);
+  if (!["my", "class", "professor", "rooms"].includes(list)) throw new StudioError("Unknown shader list");
+  const writers = list === "my" ? [] : await pageThrough(async cursor => {
+    const page = await studioWriters(actor, ref, cursor ?? null);
+    return { items: page.writers, cursor: page.cursor };
+  });
+  const repos = list === "my" ? [actor.did] : [...new Set([actor.did, ref.spaceDid, ...writers])] as Did[];
+  const items: SketchSummary[] = [];
+  for (let i = 0; i < repos.length; i += 6) {
+    const batch = await Promise.all(repos.slice(i, i + 6).map(repo => pageThrough(async cursor => {
+      const page = await listStudioSketches(actor, ref, repo, cursor ?? null, studio);
+      return { items: page.sketches, cursor: page.cursor };
+    })));
+    items.push(...batch.flat());
+  }
+  return items.filter(item => {
+    if (list === "rooms") return item.purpose === "party" && partyListed(user, item);
+    return item.purpose !== "party" && classroomListed(user, item, list as "my" | "class" | "professor");
+  }).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
 
-export async function readStudioShader(actor: StudioActor, target: Target, sketch: Sketch, requested?: string | null, lastCompiled = false): Promise<SketchPackage> {
-  const savedHead = sketch.savedHead ?? sketch.head;
+export async function requirePartySection(actor: StudioActor, target: Target, sketch: Sketch) {
+  const member = await studioProfile(actor, target.ref);
+  if (member.role !== "admin" && sketch.sectionId && sketch.sectionId !== member.sectionId) {
+    throw new StudioError("This Party Shader is for another section", 403);
+  }
+}
+
+function partyListed(user: import("../src/online").OnlineUser, item: SketchSummary) {
+  return item.owned || user.role === "admin" || item.visibility !== "private" &&
+    (item.sectionId === null || item.sectionId === user.sectionId);
+}
+
+
+export async function readStudioShader(actor: StudioActor, target: Target, sketch: Sketch, requested?: string | null, lastCompiled = false, db?: D1Database): Promise<SketchPackage> {
+  const shared = await sharedRevision(db, target, undefined, sketch.savedAt ?? sketch.updatedAt);
+  const savedHead = shared?.revision_id ?? sketch.savedHead ?? sketch.head;
   let revisionId = requested ?? savedHead;
-  let revision = await getRevision(actor, target, revisionId);
+  let { revision, repo } = await revisionContent(actor, target, revisionId, db);
   if (lastCompiled && !revision.compiled) {
     const client = spaceClient(actor, target.ref);
     const records = await pageThrough(async cursor => {
@@ -204,10 +344,12 @@ export async function readStudioShader(actor: StudioActor, target: Target, sketc
     if (!valid) throw new StudioError("No compiled revision found", 404);
     revisionId = valid.rkey;
     revision = valid.row;
+    repo = target;
   }
-  const payload = await content(actor, target, revision.payload);
+  const payload = await content(actor, repo, revision.payload);
   return {
-    ...summary(actor, target, sketch), ...packageFields(JSON.parse(new TextDecoder().decode(payload))),
+    ...await summary(actor, target, sketch), ...packageFields(JSON.parse(new TextDecoder().decode(payload))),
+    savedRevisionId: savedHead, savedAt: shared?.saved_at ?? sketch.savedAt ?? sketch.updatedAt,
     revisionId, revisionKind: revision.kind, revisionCreatedAt: revision.createdAt,
     historical: revisionId !== savedHead, provenance: sketch.provenance ?? [],
   };
@@ -221,10 +363,10 @@ export async function studioShaderThumbnail(actor: StudioActor, target: Target, 
   return blob && type && imageTypes.includes(type) ? toPublicationAsset(await content(actor, target, blob), type) : undefined;
 }
 
-export async function snapshotStudioShader(actor: StudioActor, id: string, origin: string, token: string) {
+export async function snapshotStudioShader(actor: StudioActor, id: string, origin: string, token: string, db?: D1Database) {
   const target = parseTarget(id);
   const sketch = await getSketch(actor, target);
-  const pack = await readStudioShader(actor, target, sketch);
+  const pack = await readStudioShader(actor, target, sketch, undefined, false, db);
   const thumbnail = await studioShaderThumbnail(actor, target, sketch, true);
   const media = studioMediaSnapshot(actor, origin, token);
   const exported = publicSketchSnapshot(pack, thumbnail ? `/api/public/${token}/thumbnail` : "");
@@ -234,9 +376,10 @@ export async function snapshotStudioShader(actor: StudioActor, id: string, origi
 
 export async function handleStudioSketch(request: Request, actor: StudioActor, id: string, parts: string[], env: PublicationEnv & RoomEnv) {
   const target = parseTarget(id);
-  if (target.ref.spaceDid !== actor.did && target.repo === actor.did) await studioDetails(actor, target.ref);
+  await requireStudioAccess(actor, target.ref);
   const sketch = await getSketch(actor, target);
   if (target.repo !== target.ref.spaceDid) sketch.party = false;
+  if (sketch.party) await requirePartySection(actor, target, sketch);
   const url = new URL(request.url);
   const [route, subroute, tail] = parts;
   if (route === "public-link" && parts.length === 1 && (request.method === "POST" || request.method === "DELETE")) {
@@ -245,7 +388,7 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
       await revokeStudioSnapshot(env, "sketch", id, actor.did);
       return { ok: true };
     }
-    const token = await publishStudioSnapshot(env, "sketch", id, actor.did, token => snapshotStudioShader(actor, id, url.origin, token));
+    const token = await publishStudioSnapshot(env, "sketch", id, actor.did, token => snapshotStudioShader(actor, id, url.origin, token, env.DB));
     return { publicLink: publicationPath("sketch", id, token) };
   }
   if (request.method === "GET") {
@@ -262,26 +405,39 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
         const { body } = await client.listRecords({ repo: target.repo, collection: studioRevision, limit: 50, cursor });
         return { items: body.records, cursor: body.cursor };
       });
+      const author = await studioProfile(actor, target.ref, target.repo);
       const revisions = records.flatMap(({ value, rkey }) => {
         const stored = value as unknown as Revision | undefined;
         if (stored?.$type !== studioRevision || stored.sketch !== target.key) return [];
         const revision: SketchRevision = {
           id: rkey, kind: stored.kind, action: stored.action, createdAt: stored.createdAt,
-          sourceRevisionId: stored.sourceRevisionId ?? null, trigger: null, createdByName: summary(actor, target, sketch).ownerName,
+          sourceRevisionId: stored.sourceRevisionId ?? null, trigger: null, createdByName: author.displayName,
           saved: stored.kind !== "autosave", compiled: stored.compiled === true,
           thumbnailUrl: stored.thumbnail ? `/api/sketches/${id}/revisions/${encodeURIComponent(rkey)}/thumbnail` : "",
         };
         return [revision];
       });
+      const { results } = await env.DB.prepare("SELECT revision_id, author_did, saved_at FROM studio_shared_revisions WHERE sketch_id = ?")
+        .bind(id).all<SharedRevision>();
+      revisions.push(...await Promise.all(results.map(async row => {
+        const { revision } = await revisionContent(actor, target, row.revision_id, env.DB);
+        const author = await studioProfile(actor, target.ref, row.author_did);
+        return { id: row.revision_id, kind: revision.kind, action: revision.action, createdAt: row.saved_at,
+          sourceRevisionId: revision.sourceRevisionId ?? null, trigger: null, createdByName: author.displayName,
+          saved: true, compiled: revision.compiled === true, thumbnailUrl: "" } satisfies SketchRevision;
+      })));
       revisions.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       return { revisions };
     }
     if (route && !(route === "revisions" && subroute && parts.length === 2)) throw new StudioError("Not found", 404);
-    const saved = await readStudioShader(actor, target, sketch, subroute ?? url.searchParams.get("revision"), url.searchParams.has("lastCompiled"));
+    const saved = await readStudioShader(actor, target, sketch, subroute ?? url.searchParams.get("revision"), url.searchParams.has("lastCompiled"), env.DB);
     if (sketch.party && !saved.historical) saved.editable = await canEditStudioRoom(actor, target);
-    const token = target.repo === actor.did ? await publishedToken(env, "sketch", id) : null;
+    else if (!saved.owned && !saved.historical && sketch.editableBy === "everyone") {
+      saved.editable = (await studioProfile(actor, target.ref)).role !== "visitor";
+    }
+    const token = await publishedToken(env, "sketch", id);
     if (token) {
-      saved.publicLink = publicationPath("sketch", id, token);
+      if (saved.owned) saved.publicLink = publicationPath("sketch", id, token);
       saved.hasPublicLink = true;
     }
     return { sketch: saved };
@@ -306,11 +462,17 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
     return { id: head, unchanged: false };
   }
 
-  if (target.repo !== actor.did) throw new StudioError("Only the sketch author can edit it. Use Save As to make a copy.", 403);
+  if (target.repo !== actor.did) {
+    if (request.method === "POST" && route === "revisions" && !subroute) {
+      return sharedSave(actor, target, sketch, await request.json<Record<string, unknown>>(), env);
+    }
+    throw new StudioError("Only the sketch author can change its settings.", 403);
+  }
   const now = new Date().toISOString();
   if (request.method === "DELETE" && !route) {
     await revokeStudioSnapshot(env, "sketch", id, actor.did);
     await applySketch(actor, target, "update", { ...sketch, deleted: true, updatedAt: now });
+    await env.DB.prepare("DELETE FROM studio_shared_revisions WHERE sketch_id = ?").bind(id).run();
     if (sketch.party) {
       await env.DB.prepare("DELETE FROM studio_room_access WHERE room_id = ?").bind(id).run();
       await (await roomObject(env, id)).fetch("https://room.internal/close", { method: "POST" });
@@ -319,9 +481,15 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
   }
   const input = await request.json<Record<string, unknown>>();
   if (request.method === "PATCH" && !route) {
-    const updated = { ...sketch, title: text(input.title, 120, sketch.title) || sketch.title, note: text(input.note, 1000, sketch.note), updatedAt: now };
+    const [catalog, author] = await Promise.all([classroomCatalog(actor, target.ref), studioProfile(actor, target.ref)]);
+    const fields = editClassroomFields(catalog, author, input, sketch);
+    const updated = { ...sketch, savedAt: sketch.savedAt ?? sketch.updatedAt, ...fields, title: text(input.title, 120, sketch.title) || sketch.title, note: text(input.note, 4000, sketch.note), updatedAt: now };
     await applySketch(actor, target, "update", updated);
-    return { sketch: summary(actor, target, updated) };
+    if (sketch.party && fields.sectionId !== (sketch.sectionId ?? "")) {
+      await env.DB.prepare("DELETE FROM studio_room_access WHERE room_id = ?").bind(id).run();
+      await (await roomObject(env, id)).fetch("https://room.internal/studio-revalidate", { method: "POST" });
+    }
+    return { sketch: await summary(actor, target, updated) };
   }
   if (request.method === "POST" && route === "revisions" && !subroute) {
     const source = input.action === "restore" ? keyValue(input.sourceRevisionId) : undefined;
@@ -329,15 +497,25 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
     if (kind === "autosave" && input.action !== "autosave" || kind === "manual" && input.action !== "restore" && input.action !== "save") {
       throw new StudioError("Invalid shader revision");
     }
-    const base = source ? await getRevision(actor, target, source) : null;
-    const payload = base?.payload ?? await upload(actor, new TextEncoder().encode(JSON.stringify(packageFields(input))));
+    const restored = source ? await revisionContent(actor, target, source, env.DB) : null;
+    const base = restored?.revision;
+    const payload = restored && restored.repo.repo !== target.repo
+      ? await upload(actor, new Uint8Array(await content(actor, restored.repo, restored.revision.payload)))
+      : base?.payload ?? await upload(actor, new TextEncoder().encode(JSON.stringify(packageFields(input))));
+    const shared = kind === "manual" ? await sharedRevision(env.DB, target, undefined, sketch.savedAt ?? sketch.updatedAt) : null;
+    const savedHead = shared?.revision_id ?? sketch.savedHead ?? sketch.head;
+    if (kind === "manual" && input.baseRevisionId !== undefined && input.baseRevisionId !== savedHead) {
+      throw new StudioError("The shader changed. Reopen it before saving again.", 409);
+    }
+    const savedAt = kind === "manual" && shared ? new Date(Math.max(Date.now(), Date.parse(shared.saved_at) + 1)).toISOString() : now;
     const revision: Revision = {
       $type: studioRevision, sketch: target.key, kind, action: source ? "restore" : kind === "manual" ? "save" : "autosave",
       createdAt: now, payload, compiled: input.trigger === "compile" || base?.compiled === true,
       ...(source ? { sourceRevisionId: source } : {}),
     };
     const head = crypto.randomUUID();
-    const saved = kind === "manual" ? { savedHead: head, savedAt: now } : { savedHead: sketch.savedHead ?? sketch.head };
+    const saved = kind === "manual" ? { savedHead: head, savedAt }
+      : { savedHead: sketch.savedHead ?? sketch.head, savedAt: sketch.savedAt ?? sketch.updatedAt };
     await applySketch(actor, target, "update", { ...sketch, ...saved, head, updatedAt: now }, revision);
     return { id: head, unchanged: false };
   }
@@ -363,7 +541,7 @@ export async function handleStudioSketch(request: Request, actor: StudioActor, i
     const writes = [];
     if (canonical && canonicalBlob) {
       writes.push({ collection: studioSketch, rkey: target.key,
-        value: { ...sketch, thumbnail: jsonBlob(canonicalBlob), thumbnailType: canonical.type, updatedAt: now } });
+        value: { ...sketch, savedAt: sketch.savedAt ?? sketch.updatedAt, thumbnail: jsonBlob(canonicalBlob), thumbnailType: canonical.type, updatedAt: now } });
     }
     if (key && revision && historical && historicalBlob) {
       writes.push({ collection: studioRevision, rkey: key, value: {

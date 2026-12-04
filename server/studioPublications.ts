@@ -42,16 +42,15 @@ export async function addPublicationLinks(
   env: PublicationEnv, kind: "sketch" | "demo", did: string,
   items: Array<{ id: string; owned: boolean; publicLink?: string | null; hasPublicLink?: boolean }>,
 ) {
-  const owned = items.filter(item => item.owned);
-  if (!owned.length) return;
-  const { results } = await env.DB.prepare(`SELECT subject, token FROM studio_publications
-    WHERE kind = ? AND owner_did = ? AND subject IN (SELECT value FROM json_each(?))`)
-    .bind(kind, did, JSON.stringify(owned.map(item => item.id))).all<{ subject: string; token: string }>();
-  const tokens = new Map(results.map(row => [row.subject, row.token]));
-  for (const item of owned) {
-    const token = tokens.get(item.id);
-    if (!token) continue;
-    item.publicLink = publicationPath(kind, item.id, token);
+  if (!items.length) return;
+  const { results } = await env.DB.prepare(`SELECT subject, token, owner_did FROM studio_publications
+    WHERE kind = ? AND subject IN (SELECT value FROM json_each(?))`)
+    .bind(kind, JSON.stringify(items.map(item => item.id))).all<{ subject: string; token: string; owner_did: string }>();
+  const tokens = new Map(results.map(row => [row.subject, row]));
+  for (const item of items) {
+    const publication = tokens.get(item.id);
+    if (!publication) continue;
+    if (item.owned && publication.owner_did === did) item.publicLink = publicationPath(kind, item.id, publication.token);
     item.hasPublicLink = true;
   }
 }

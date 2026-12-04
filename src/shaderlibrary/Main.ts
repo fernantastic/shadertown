@@ -1,4 +1,4 @@
-import { chooseStudio, rememberStudioSketch, selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
+import { applyStudioHeader, rememberStudioSketch, resolveStudio, selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
 import { studioSketchPrefix } from "../studioIds";
 import { showcaseDemoCompletionMessage, showcaseDemoProgressMessage, showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
@@ -660,6 +660,19 @@ let pendingRuntimeRecovery: {
 let lastRuntimeRecoveryContent = "";
 let rafId = 0;
 let onlineUser: Online.OnlineUser;
+let editorStudio: Studio | undefined;
+
+async function loadEditorClassroom(space: string, generation = navigationGeneration) {
+  const context = await Online.classroomContext(space);
+  if (generation !== navigationGeneration) return;
+  editorStudio = context.studio;
+  onlineUser = context.user;
+  availableSections = context.sections;
+  availableCategories = context.categories;
+  availableClasses = context.classes;
+  categoryOrder.splice(0, categoryOrder.length, ...availableCategories.map(category => category.id));
+  updateAccountUi();
+}
 let anonymousPublicViewer = false;
 let availableSections: Online.SectionRecord[] = [];
 let availableClasses: string[] = [];
@@ -907,7 +920,7 @@ async function openTransientSketch(
   await launch(onlineDefinition(sketch, undefined, null, input), false, true);
   const url = new URL(window.location.href);
   url.pathname = "/new-shader";
-  url.search = "";
+  url.search = editorStudio ? studioQuery(editorStudio.uri) : "";
   if (input.action === "fork" && input.sourceSketchId) {
     url.searchParams.set("fork", input.sourceSketchId);
     url.searchParams.set("source", input.sourceType ?? "online");
@@ -969,6 +982,9 @@ async function openOnlineSketch(
     throw cause;
   }
   if (generation !== navigationGeneration) return;
+  const space = !publicSlug ? studioFromSketch(sketch.id) : "";
+  if (space && onlineUser.did && editorStudio?.uri !== space) await loadEditorClassroom(space, generation);
+  if (generation !== navigationGeneration) return;
   let roomClient: SketchCollaboration | null = null;
   if (import.meta.env.MODE !== "demo-archive" && sketch.room && !sketch.historical) {
     const { SketchCollaboration } = await import("../collaboration/SketchCollaboration");
@@ -985,7 +1001,7 @@ async function openOnlineSketch(
       roomClient.destroy();
       return;
     }
-    const sharedMetadata = roomClient.getMetadata();
+    const sharedMetadata = space ? null : roomClient.getMetadata();
     if (sharedMetadata) {
       sketch.title = sharedMetadata.title;
       sketch.note = sharedMetadata.note;
@@ -993,7 +1009,7 @@ async function openOnlineSketch(
       sketch.className = sharedMetadata.className;
       sketch.sectionId = sharedMetadata.sectionId;
       sketch.visibility = sharedMetadata.visibility;
-    } else if (sketch.editable) {
+    } else if (!space && sketch.editable) {
       roomClient.setMetadata({
         title: sketch.title,
         note: sketch.note,
@@ -1014,14 +1030,7 @@ async function openOnlineSketch(
   showEditorPage();
   await launch(onlineDefinition(sketch, revisionId, roomClient), shouldPushState, true, generation);
   if (generation !== navigationGeneration) return;
-  const space = studioFromSketch(sketch.id);
-  if (space && onlineUser.did) {
-    const did = onlineUser.did;
-    rememberStudioSketch(did, space, sketch.id);
-    void studioApi<Studio>(`/info?${studioQuery(space)}`).then(studio => {
-      if (generation === navigationGeneration) chooseStudio(did, studio);
-    }).catch(() => {});
-  }
+  if (space && onlineUser.did) rememberStudioSketch(onlineUser.did, space, sketch.id);
   const url = urlForSketch(sketch.id, revisionId);
   if (publicSlug) url.searchParams.set("public", publicSlug);
   else url.searchParams.delete("public");
@@ -1049,6 +1058,14 @@ async function requireOnlineUser(): Promise<Online.OnlineUser> {
   return new Promise(() => {});
 }
 
+window.addEventListener("classroom-profile-change", event => {
+  const user = (event as CustomEvent<Online.OnlineUser>).detail;
+  if (!onlineUser || user.did !== onlineUser.did) return;
+  onlineUser = user;
+  if (runtimeSketch?.owned) runtimeSketch.ownerName = user.displayName;
+  updateAccountUi();
+});
+
 function updateAccountUi(): void {
   const account = document.getElementById("header-signin");
   const accountName = document.getElementById("header-signin-name");
@@ -1056,16 +1073,12 @@ function updateAccountUi(): void {
   accountName.textContent = onlineUser.displayName;
   if (onlineUser.studio && onlineUser.did) {
     document.body.classList.add("studio-editor");
-    document.getElementById("header-space")!.hidden = false;
-    const did = onlineUser.did;
-    const uri = studioFromSketch(sketchIdFromLocation() ?? "") ? "" : selectedStudio(did);
-    if (uri) void studioApi<Studio>(`/info?${studioQuery(uri)}`).then(studio => chooseStudio(did, studio)).catch(() => {});
+    applyStudioHeader(onlineUser, editorStudio);
   }
-  const section = document.getElementById("header-title-class")!;
   const all = document.getElementById("library-all");
   if (all) all.hidden = onlineUser.studio === true || onlineUser.role !== "admin";
   const admin = document.getElementById("header-admin");
-  if (admin) admin.hidden = onlineUser.studio === true || onlineUser.role !== "admin";
+  if (admin) admin.hidden = onlineUser.studio ? !onlineUser.spaceOwner : onlineUser.role !== "admin";
   const textureLibrary = document.getElementById("header-library");
   if (textureLibrary) textureLibrary.hidden = onlineUser.role !== "admin";
 }
@@ -1120,7 +1133,7 @@ async function openLibrary(list: Online.SketchList, shouldPushState = true): Pro
     demoPlayback?.setNavigatingAway();
     codePanel?.setNavigatingAway(true);
   }
-  window.location.href = onlineUser.studio ? "/browse" : `/browse?list=${encodeURIComponent(list)}`;
+  window.location.href = `/browse?${editorStudio ? studioQuery(editorStudio.uri, { list }) : new URLSearchParams({ list })}`;
 }
 
 async function showRevisions(): Promise<void> {
@@ -1379,7 +1392,7 @@ async function openSketchCopy(
     action: kind,
     metadata: {
       note: changes.note ?? source.note,
-      category: changes.category ?? source.category,
+      category: changes.category ?? (onlineUser.studio && !availableCategories.some(category => category.id === source.category) ? "" : source.category),
       className: onlineUser.role === "admin" ? changes.className ?? source.className : onlineUser.className,
       sectionId: onlineUser.role === "admin"
         ? changes.sectionId === undefined ? source.sectionId : changes.sectionId
@@ -1547,7 +1560,7 @@ function startCollaborativeRuntime(): void {
       }
     });
   });
-  stopMetadataObserver = collaboration.onMetadata(applyCollaborativeMetadata);
+  if (!studioFromSketch(runtimeSketch?.id ?? "")) stopMetadataObserver = collaboration.onMetadata(applyCollaborativeMetadata);
   if (!runtimeSketch.editable) return;
   collaborationUniformTimer = window.setInterval(() => {
     if (!collaboration || !activeExperiment) return;
@@ -1610,7 +1623,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
           const createdId = randomUUID();
           const createInput: Parameters<typeof Online.createSketch>[0] = {
             id: createdId,
-            space: onlineUser.did ? selectedStudio(onlineUser.did) || undefined : undefined,
+            space: editorStudio?.uri,
             title: current.title,
             shader,
             tweaks: savedTweaks,
@@ -1633,7 +1646,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
           try {
             created = await Online.createSketch(createInput);
           } catch (error) {
-            if (transient.action !== "fork" || transient.sourceType !== "online" || !(error instanceof Error) || error.message !== "Source sketch not found") throw error;
+            if (onlineUser.studio || transient.action !== "fork" || transient.sourceType !== "online" || !(error instanceof Error) || error.message !== "Source sketch not found") throw error;
             created = await Online.createSketch({
               ...createInput,
               sourceSketchId: undefined,
@@ -1672,7 +1685,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
             current.savedRevisionId = revision.id;
             current.loadedRevisionId = revision.id;
             try {
-              if (await requestRuntimeScreenshot(current)) {
+              if (current.manageable && await requestRuntimeScreenshot(current)) {
                 await savePendingThumbnail(current, revision.id, true);
               }
             } catch (err) {
@@ -1693,6 +1706,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
           const revision = await Online.saveRevision(current.id, {
             shader,
             tweaks: savedTweaks,
+            baseRevisionId: current.savedRevisionId,
             kind: "manual",
             action: "save",
           });
@@ -1708,7 +1722,7 @@ async function saveRuntimeSketch(files: Record<string, string>): Promise<boolean
             lastRuntimeRecoveryContent = JSON.stringify([shader, savedTweaks]);
           }
           try {
-            if (await requestRuntimeScreenshot(current)) {
+            if (current.manageable && await requestRuntimeScreenshot(current)) {
               await savePendingThumbnail(current, revision.id, true);
             }
           } catch (err) {
@@ -3042,7 +3056,16 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
     await loadFeatures();
     onlineUser = await requireOnlineUser();
   }
-  if (!anonymousPublicViewer && !demoPlayer && !onlineUser.studio) {
+  if (!anonymousPublicViewer && !demoPlayer && onlineUser.studio && onlineUser.did) {
+    const params = new URLSearchParams(location.search);
+    let space = studioFromSketch(sketchIdFromLocation() ?? "") || studioFromSketch(params.get("fork") ?? "") ||
+      params.get("space") || selectedStudio(onlineUser.did);
+    if (!space) {
+      const { spaces } = await studioApi<{ spaces: Studio[] }>();
+      space = resolveStudio(spaces, onlineUser.did)?.uri ?? "";
+    }
+    if (space) await loadEditorClassroom(space);
+  } else if (!anonymousPublicViewer && !demoPlayer) {
     availableSections = await Online.sections();
     availableClasses = await Online.classes();
     availableCategories = await Online.categories();
@@ -3204,7 +3227,8 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             className: runtimeSketch.className,
             editableBy: runtimeSketch.editableBy,
             purpose: runtimeSketch.purpose,
-            canSetEditableBy: runtimeSketch.manageable && (allowUsersToSetEditableBy || onlineUser.role !== "student"),
+            studio: onlineUser.studio,
+            canSetEditableBy: runtimeSketch.manageable && (onlineUser.studio || allowUsersToSetEditableBy || onlineUser.role !== "student"),
             sectionId: runtimeSketch.sectionId,
             visibility: runtimeSketch.visibility,
             userSectionId: onlineUser.sectionId,
@@ -3263,7 +3287,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
               if (runtimeSketch === current) document.getElementById("header-editing-name")!.textContent = current.title;
               return false;
             }
-            const roomModeChanged = input.editableBy !== undefined && input.editableBy !== current.editableBy;
+            const roomModeChanged = !onlineUser.studio && input.editableBy !== undefined && input.editableBy !== current.editableBy;
             const currentCollaboration = current.room ? collaboration : null;
             const updated = await Online.updateSketch(current.id, input);
             current.title = updated.title;
@@ -3275,7 +3299,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             current.visibility = updated.visibility;
             if (runtimeSketch !== current) return false;
             document.getElementById("header-editing-name")!.textContent = updated.title;
-            if (currentCollaboration && collaboration === currentCollaboration && current.room) {
+            if (!onlineUser.studio && currentCollaboration && collaboration === currentCollaboration && current.room) {
               currentCollaboration.setMetadata({
                 title: current.title,
                 note: current.note,
@@ -3661,7 +3685,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
   document.getElementById("header-admin")?.addEventListener("click", (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    void navigateAway("/admin");
+    void navigateAway(editorStudio ? `/admin?${studioQuery(editorStudio.uri)}` : "/admin");
   });
   document.querySelectorAll<HTMLButtonElement>("#library-tabs [data-list]").forEach((button) => {
     button.addEventListener("click", () => void openLibrary(button.dataset.list as Online.SketchList));

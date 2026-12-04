@@ -1,4 +1,4 @@
-import { selectedStudio, studioFromSketch } from "./studioNavigation";
+import { applyStudioHeader, selectedStudio, studioFromSketch } from "./studioNavigation";
 import site from "../../site.config.json" with { type: "json" };
 import { setupMasterVolume } from "./masterVolume";
 import { createValueControl, updateValueControls } from "./valueControl";
@@ -157,8 +157,17 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     demoAudio.forEach((audio, index) => audio.sync(readAudio(index), 0, false, 0, total, 1, true));
   }
   const user = player ? null : newUser ?? await Online.me().catch(() => null);
-  const [sections, categories, classes] = player || publicToken || user?.studio ? [[], [], []] : await Promise.all([Online.sections(), Online.categories(), Online.classes()]);
   const studioSpace = newUser?.did ? new URLSearchParams(location.search).get("space") ?? selectedStudio(newUser.did) : studioFromSketch(demo.id);
+  const classroom = !player && !publicToken && studioSpace && user?.studio ? await Online.classroomContext(studioSpace) : null;
+  if (classroom) {
+    applyStudioHeader(classroom.user, classroom.studio);
+    window.addEventListener("classroom-profile-change", event => {
+      if (demo.owned) demo.ownerName = (event as CustomEvent<Online.OnlineUser>).detail.displayName;
+    });
+  }
+  const [sections, categories, classes] = player || publicToken ? [[], [], []]
+    : classroom ? [classroom.sections, classroom.categories, classroom.classes]
+    : await Promise.all([Online.sections(), Online.categories(), Online.classes()]);
   const canExport = user?.role !== "visitor" || demo.owned;
   let draftStore = !readOnly && host.draftsEnabled && user && !publicToken && !demo.historical ? new DemoDraftStore(user.username, demo.id) : null;
   const pendingDraft = draftStore?.read();
@@ -2499,6 +2508,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       }
       const submitted = demoDraft(demo);
       const wasUnsaved = unsaved;
+      const coverChanged = wasUnsaved || editing.contentDirty(submitted);
       const updated = unsaved ? await Online.createDemo({ ...submitted, ...(studioSpace ? { space: studioSpace } : {}) }) : await Online.updateDemo(demo.id, submitted, demo.editVersion ?? 0);
       if (wasUnsaved) {
         draftStore?.clear();
@@ -2530,7 +2540,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       renderSlots();
       if (wasUnsaved) settings.click();
       let thumbnailError = "";
-      if (!demo.thumbnailManual) {
+      if (!demo.thumbnailManual && coverChanged) {
         const restoreTime = currentTime;
         const restoreIndex = selected;
         const resumePlaying = playing;

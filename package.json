@@ -39,6 +39,7 @@
     "test:demo:latest": "node scripts/verify-demo-latest.mjs",
     "test:demo:gestures": "node scripts/verify-demo-gestures.mjs",
     "test:demo:all": "pnpm test:demo && pnpm test:demo:reliability && pnpm test:demo:parity && pnpm test:demo:waveforms && pnpm test:demo:layout",
+    "test:classroom": "node --test scripts/studio-classroom.test.mjs",
     "test:spaces": "node --experimental-strip-types --test scripts/atproto-spaces.test.mjs",
     "test:auth": "node scripts/playwright-auth.mjs",
     "test:frame-feedback": "node scripts/verify-frame-feedback.mjs",

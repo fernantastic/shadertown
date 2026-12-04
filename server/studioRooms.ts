@@ -1,7 +1,8 @@
+import { studioProfile } from "./studioClassroom";
 import { ScopePermissions } from "@atproto/oauth-scopes";
 import { spaceRequest, SpaceRequestError } from "./atprotoSpaces";
 import { studioPartyCheckpoint, studioPartyPresence, studioSketch } from "./studioSchema";
-import { content, encodeTarget, getSketch, jsonBlob, parseTarget, readStudioShader, studioRecordUri, upload, type Target } from "./studioSketches";
+import { content, encodeTarget, getSketch, jsonBlob, parseTarget, readStudioShader, requirePartySection, studioRecordUri, upload, type Target } from "./studioSketches";
 import { isMissingRecord, pageThrough, spaceClient, studioDetails, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
 
 export type RoomEnv = { DB: D1Database; ROOMS: DurableObjectNamespace };
@@ -18,6 +19,7 @@ export async function roomObject(env: RoomEnv, id: string) {
 
 export async function canEditStudioRoom(actor: StudioActor, target: Target) {
   if (actor.did === target.ref.spaceDid) return true;
+  if ((await studioProfile(actor, target.ref)).role === "visitor") return false;
   const { scope } = await actor.session.getTokenInfo();
   const permissions = new ScopePermissions(scope);
   if (!permissions.allowsSpace(target.ref, { collection: studioPartyPresence, action: "create" })) return false;
@@ -26,36 +28,40 @@ export async function canEditStudioRoom(actor: StudioActor, target: Target) {
       space: target.ref.toString(), repo: actor.did, collection: studioPartyPresence, rkey: await roomKey(encodeTarget(target)),
       record: { $type: studioPartyPresence, room: studioRecordUri(target, studioSketch), createdAt: new Date().toISOString(), nonce: crypto.randomUUID() },
     } });
-    // A PDS can accept a local write before the Space authority checks it.
-    // Wait for that authority to acknowledge this or a later commit.
-    const client = spaceClient(actor, target.ref);
-    let revision: string | undefined;
-    for (const delay of [0, 250, 600, 1200, 2400]) {
-      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-      if (!revision) {
-        try {
-          const { commit } = await spaceRequest<{ commit: { rev: string } }>(actor.session, "com.atproto.space.getLatestCommit", {
-            params: { space: target.ref.toString(), repo: actor.did },
-          });
-          revision = commit.rev;
-        } catch (error) {
-          if (!isMissingRecord(error)) throw error;
-          continue;
-        }
-      }
-      const expectedRevision = revision;
-      const writers = await pageThrough(async cursor => {
-        const { body } = await client.listWriters({ limit: 100, cursor });
-        return { items: body.repos, cursor: body.cursor };
-      });
-      if (writers.some(writer => writer.$type === "com.atproto.space.defs#repoWrite" &&
-          "repo" in writer && writer.repo === actor.did && writer.repoRev >= expectedRevision)) return true;
-    }
-    return false;
+    return await acknowledgedStudioWrite(actor, target.ref);
   } catch (error) {
     if (error instanceof SpaceRequestError && (error.status === 401 || error.status === 403 || error.code === "NotAuthorized")) return false;
     throw error;
   }
+}
+
+export async function acknowledgedStudioWrite(actor: StudioActor, ref: Target["ref"]) {
+  // A PDS can accept a local write before the Space authority checks it.
+  // Wait for that authority to acknowledge this or a later commit.
+  const client = spaceClient(actor, ref);
+  let revision: string | undefined;
+  for (const delay of [0, 250, 600, 1200, 2400]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (!revision) {
+      try {
+        const { commit } = await spaceRequest<{ commit: { rev: string } }>(actor.session, "com.atproto.space.getLatestCommit", {
+          params: { space: ref.toString(), repo: actor.did },
+        });
+        revision = commit.rev;
+      } catch (error) {
+        if (!isMissingRecord(error)) throw error;
+        continue;
+      }
+    }
+    const expectedRevision = revision;
+    const writers = await pageThrough(async cursor => {
+      const { body } = await client.listWriters({ limit: 100, cursor });
+      return { items: body.repos, cursor: body.cursor };
+    });
+    if (writers.some(writer => writer.$type === "com.atproto.space.defs#repoWrite" &&
+        "repo" in writer && writer.repo === actor.did && writer.repoRev >= expectedRevision)) return true;
+  }
+  return false;
 }
 
 export async function invalidateStudioRoomAccess(env: RoomEnv, space: string, did: string) {
@@ -100,13 +106,14 @@ export async function openStudioRoom(request: Request, actor: StudioActor, id: s
   await studioDetails(actor, target.ref);
   const sketch = await getSketch(actor, target);
   if (!sketch.party || target.repo !== target.ref.spaceDid) throw new StudioError("Party Shader not found", 404);
+  await requirePartySection(actor, target, sketch);
   const writable = await canEditStudioRoom(actor, target);
   const object = await roomObject(env, id);
   const exists = await object.fetch("https://room.internal/studio-ready");
   if (exists.status !== 204) {
     const [shader, states] = await Promise.all([readStudioShader(actor, target, sketch), checkpoints(actor, target, id)]);
     const response = await object.fetch("https://room.internal/studio-initialize", {
-      method: "POST", body: JSON.stringify({ id, shader: shader.shader, tweaks: shader.tweaks, title: shader.title, note: shader.note, states }),
+      method: "POST", body: JSON.stringify({ id, shader: shader.shader, tweaks: shader.tweaks, title: shader.title, note: shader.note, category: shader.category, className: shader.className, sectionId: shader.sectionId, visibility: shader.visibility, states }),
     });
     if (!response.ok) throw new StudioError("Could not initialize Party Shader", 503);
   }
@@ -119,7 +126,8 @@ export async function openStudioRoom(request: Request, actor: StudioActor, id: s
   headers.set("x-room-id", id);
   headers.set("x-room-session", actor.hash);
   headers.set("x-room-user-id", actor.did);
-  headers.set("x-room-user-name", actor.handle);
+  headers.set("x-room-user-name", encodeURIComponent((await studioProfile(actor, target.ref)).displayName));
+  headers.set("x-room-user-name-encoded", "1");
   return object.fetch(new Request(request, { headers }));
 }
 

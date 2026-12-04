@@ -1,4 +1,4 @@
-import type { SketchSummary } from "../online";
+import type { OnlineUser, SketchSummary } from "../online";
 import { studioSketchPrefix } from "../studioIds";
 
 export type Studio = { uri: string; title: string; owned: boolean };
@@ -111,4 +111,32 @@ export async function listStudioGallery(space: string, did: string, firstPage?: 
     for (const items of batch) own.push(...items);
   }
   return own.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
+
+export function applyStudioHeader(user: OnlineUser, studio?: Studio) {
+  if (!user.studio) return;
+  if (studio && user.did) chooseStudio(user.did, studio);
+  const name = document.getElementById("header-signin-name");
+  if (name) name.textContent = user.displayName;
+  const context = document.getElementById("header-title-class");
+  if (context) {
+    context.textContent = [user.sectionName, user.className].filter(Boolean).join(" · ");
+    context.hidden = !context.textContent;
+  }
+  const browse = document.querySelector<HTMLAnchorElement>("#header-browse");
+  if (browse && studio) browse.href = `/browse?${studioQuery(studio.uri)}`;
+  const admin = document.querySelector<HTMLAnchorElement>("#header-admin");
+  if (admin) {
+    admin.hidden = !user.spaceOwner;
+    if (studio) admin.href = `/admin?${studioQuery(studio.uri)}`;
+  }
+  const showcase = document.querySelector<HTMLAnchorElement>("#header-showcase");
+  if (showcase) {
+    showcase.hidden = !studio;
+    if (studio) showcase.href = `/showcase?${studioQuery(studio.uri)}`;
+  }
+  const help = document.getElementById("header-help");
+  if (help) help.hidden = false;
+  const selectSpace = document.getElementById("header-space");
+  if (selectSpace) selectSpace.hidden = false;
 }

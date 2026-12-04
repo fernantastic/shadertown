@@ -20,7 +20,7 @@ export async function initShowcaseEditor(): Promise<void> {
     location.replace(`/login?return=${encodeURIComponent(location.pathname + location.search)}`);
     return;
   }
-  if (user.role !== "admin") {
+  if (user.role !== "admin" || user.studio && !user.spaceOwner) {
     location.replace("/browse");
     return;
   }

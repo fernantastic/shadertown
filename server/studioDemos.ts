@@ -1,3 +1,4 @@
+import { classroomCatalog, classroomFields, classroomListed, editClassroomFields, studioProfile } from "./studioClassroom";
 import type { SpaceRef } from "@atproto/lex-space";
 import type { DemoRecord, SketchPackage } from "../src/online";
 import { readDemoFile, writeDemoFile } from "../src/shaderlibrary/demoFile";
@@ -6,7 +7,7 @@ import { spaceRequest, SpaceRequestError } from "./atprotoSpaces";
 import { studioMediaSnapshot } from "./studioMedia";
 import { publicationPath, publicSketchSnapshot, publishedToken, publishStudioSnapshot, revokeStudioSnapshot, toPublicationAsset, type PublicationEnv, type PublicationSnapshot } from "./studioPublications";
 import { studioCoverTypes as imageTypes, studioDemo, studioDemoRevision, studioRef as refFromCreated, studioSketch } from "./studioSchema";
-import { content, encodeTarget, getSketch, jsonBlob, parseTarget, readStudioShader, studioRecordUri, targetFromUri, upload, type Target } from "./studioSketches";
+import { content, encodeTarget, getSketch, jsonBlob, parseTarget, prepareStudioSketch, readStudioShader, studioRecordUri, summary as sketchSummary, targetFromUri, upload, type Target } from "./studioSketches";
 import { createStudio, isMissingRecord, pageThrough, spaceClient, requireStudioAccess, studioWriters, StudioError, type StudioActor } from "./studioSpaces";
 
 type Blob = ReturnType<typeof jsonBlob>;
@@ -25,7 +26,7 @@ const defaultDraft: DemoDraft = {
 };
 
 function validDraft(input: Record<string, unknown>, previous: DemoDraft, ref: SpaceRef): DemoDraft {
-  const draft = { ...previous, ...input, visibility: "private" as const, editableBy: "only_me" as const, sectionId: null, className: "" };
+  const draft = { ...previous, ...input };
   if (typeof draft.title !== "string" || typeof draft.note !== "string" || typeof draft.category !== "string" ||
       !Number.isFinite(draft.defaultDuration) || draft.defaultDuration < .25 || !Array.isArray(draft.items) || draft.items.length > 200) {
     throw new StudioError("Invalid demo timeline");
@@ -55,7 +56,13 @@ function validDraft(input: Record<string, unknown>, previous: DemoDraft, ref: Sp
 async function ensureSources(actor: StudioActor, draft: DemoDraft, previous: DemoDraft) {
   const previousIds = new Set(previous.items.map(item => item.sketchId));
   for (const id of new Set(draft.items.map(item => item.sketchId))) {
-    if (id && !previousIds.has(id)) await getSketch(actor, parseTarget(id));
+    if (!id || previousIds.has(id)) continue;
+    const target = parseTarget(id);
+    const [user, sketch] = await Promise.all([studioProfile(actor, target.ref), getSketch(actor, target)]);
+    const item = await sketchSummary(actor, target, sketch);
+    if (item.purpose === "party" || !(item.owned || classroomListed(user, item, "class") || classroomListed(user, item, "professor"))) {
+      throw new StudioError("Choose shaders from My Shaders, Class Showcase, or Teacher’s Shaders", 403);
+    }
   }
 }
 
@@ -83,17 +90,24 @@ async function getDraft(actor: StudioActor, target: Target, revision: DemoRevisi
   return validDraft(stored, defaultDraft, target.ref);
 }
 
-async function authorName(actor: StudioActor, repo: Target["repo"]) {
-  if (actor.did === repo) return actor.handle;
-  const identity = await actor.resolveIdentity(repo, AbortSignal.timeout(1500)).catch(() => null);
-  return identity?.handle && identity.handle !== "handle.invalid" ? identity.handle : repo;
+async function demoFields(actor: StudioActor, ref: SpaceRef, input: Record<string, unknown>, previous?: DemoDraft) {
+  const [catalog, user] = await Promise.all([classroomCatalog(actor, ref), studioProfile(actor, ref)]);
+  if (user.role === "visitor") throw new StudioError("Editor access is required", 403);
+  const fields = editClassroomFields(catalog, user, input, previous && {
+    ...previous, categoryKey: previous.category, sectionId: previous.sectionId ?? "",
+  }, true);
+  return { category: fields.categoryKey, className: fields.className, sectionId: fields.sectionId || null,
+    visibility: fields.visibility, editableBy: fields.editableBy };
 }
 
 async function demoDto(actor: StudioActor, target: Target, head: DemoHead, draft: DemoDraft, revisionId = head.head, ownerName?: string): Promise<DemoRecord> {
   const id = encodeTarget(target);
   const owned = actor.did === target.repo;
-  return { ...draft, id, ownerName: ownerName ?? await authorName(actor, target.repo), owned, editable: owned, manageable: owned,
-    sectionName: null, historical: revisionId !== head.head, canRestore: owned && revisionId !== head.head,
+  const organization = classroomFields(await classroomCatalog(actor, target.ref), {
+    ...draft, categoryKey: draft.category, sectionId: draft.sectionId ?? undefined,
+  });
+  return { ...draft, ...organization, id, ownerName: ownerName ?? (await studioProfile(actor, target.ref, target.repo)).displayName,
+    owned, editable: owned, manageable: owned, historical: revisionId !== head.head, canRestore: owned && revisionId !== head.head,
     revisionId, editVersion: head.editVersion, createdAt: head.createdAt, updatedAt: head.updatedAt, savedAt: head.updatedAt,
     thumbnailUrl: head.thumbnail ? `/api/demos/${encodeURIComponent(id)}/thumbnail?v=${encodeURIComponent(head.updatedAt)}` : "",
     thumbnailManual: head.thumbnailManual, sourceDemoId: head.sourceDemoId?.startsWith("at:space/")
@@ -101,14 +115,21 @@ async function demoDto(actor: StudioActor, target: Target, head: DemoHead, draft
   };
 }
 
-async function save(actor: StudioActor, target: Target, draft: DemoDraft, action: DemoRevision["action"], previous?: DemoHead, source?: { id: string; revision: string }) {
+async function save(
+  actor: StudioActor, target: Target, draft: DemoDraft, action: DemoRevision["action"], previous?: DemoHead,
+  copied?: {
+    id: string; revision: string; cover?: Pick<DemoHead, "thumbnail" | "thumbnailType" | "thumbnailManual">;
+    writes?: Awaited<ReturnType<typeof prepareStudioSketch>>["writes"];
+  },
+) {
   const editVersion = (previous?.editVersion ?? 0) + 1;
   const key = `${target.key}.${editVersion}`;
   const now = new Date().toISOString();
   const head: DemoHead = {
     ...previous, $type: studioDemo, head: key, editVersion, title: draft.title,
     createdAt: previous?.createdAt ?? now, updatedAt: now,
-    ...(source ? { sourceDemoId: studioRecordUri(parseTarget(source.id), studioDemo), sourceRevisionId: source.revision } : {}),
+    ...(copied ? { ...copied.cover, sourceRevisionId: copied.revision } : {}),
+    ...(copied && action === "fork" ? { sourceDemoId: studioRecordUri(parseTarget(copied.id), studioDemo) } : {}),
   };
   if (head.thumbnail) head.thumbnail = jsonBlob(head.thumbnail);
   const stored = { ...draft, items: draft.items.map(item => ({
@@ -121,6 +142,7 @@ async function save(actor: StudioActor, target: Target, draft: DemoDraft, action
   try {
     await spaceRequest(actor.session, "com.atproto.space.applyWrites", { json: {
       space: target.ref.toString(), repo: actor.did, writes: [
+        ...(copied?.writes ?? []),
         { $type: "com.atproto.space.applyWrites#create", collection: studioDemoRevision, rkey: key, value: revision },
         { $type: previous ? "com.atproto.space.applyWrites#update" : "com.atproto.space.applyWrites#create", collection: studioDemo, rkey: target.key, value: head },
       ],
@@ -155,7 +177,7 @@ export async function listStudioDemos(actor: StudioActor, ref: SpaceRef) {
       return row?.$type === studioDemo && !row.deleted && typeof row.head === "string" ? [{ rkey, row }] : [];
     });
     if (!heads.length) continue;
-    const name = await authorName(actor, repo);
+    const name = (await studioProfile(actor, ref, repo)).displayName;
     for (let i = 0; i < heads.length; i += 4) {
       demos.push(...await Promise.all(heads.slice(i, i + 4).map(async ({ rkey, row }) => {
         const target = { ref, repo, key: rkey };
@@ -164,19 +186,23 @@ export async function listStudioDemos(actor: StudioActor, ref: SpaceRef) {
       })));
     }
   }
-  return { demos: demos.sort((a, b) => b.savedAt.localeCompare(a.savedAt)) };
+  const user = await studioProfile(actor, ref);
+  return { demos: demos.filter(demo => ["my", "class", "professor"].some(list =>
+    classroomListed(user, demo, list as "my" | "class" | "professor"))).sort((a, b) => b.savedAt.localeCompare(a.savedAt)) };
 }
 
 export async function createStudioDemo(actor: StudioActor, ref: SpaceRef | undefined, input: Record<string, unknown>) {
   ref ??= refFromCreated((await createStudio(actor, "My Space", "private")).uri);
   await requireStudioAccess(actor, ref);
-  const draft = validDraft(input, defaultDraft, ref);
+  const draft = validDraft({ ...input, ...await demoFields(actor, ref, input) }, defaultDraft, ref);
   await ensureSources(actor, draft, defaultDraft);
   return { demo: await save(actor, { ref, repo: actor.did, key: crypto.randomUUID() }, draft, "create") };
 }
 
 
-export async function snapshotStudioDemo(actor: StudioActor, id: string, origin: string, token: string): Promise<PublicationSnapshot> {
+export async function snapshotStudioDemo(
+  actor: StudioActor, id: string, origin: string, token: string, options?: { showcase?: boolean; db?: D1Database },
+): Promise<PublicationSnapshot> {
   const target = parseTarget(id);
   const head = await getHead(actor, target);
   const draft = await getDraft(actor, target, await getRevision(actor, target, head.head));
@@ -191,8 +217,12 @@ export async function snapshotStudioDemo(actor: StudioActor, id: string, origin:
   for (const sourceId of new Set(draft.items.map(item => item.sketchId))) {
     if (!sourceId) continue;
     const source = parseTarget(sourceId);
-    if (source.repo !== actor.did) throw new StudioError("Save your own copy of each shader before publishing this demo", 403);
-    const shader = await readStudioShader(actor, source, await getSketch(actor, source));
+    const sketch = await getSketch(actor, source);
+    if (source.repo !== (options?.showcase ? target.repo : actor.did) &&
+        !(options?.showcase && (sketch.visibility === "class" || sketch.visibility === "professor"))) {
+      throw new StudioError("Save a copy of each private shader before publishing this demo", 403);
+    }
+    const shader = await readStudioShader(actor, source, sketch, undefined, false, options?.db);
     const safe = publicSketchSnapshot(shader);
     safe.tweaks = await media.capture(safe.tweaks);
     sources[sourceId] = safe;
@@ -220,7 +250,7 @@ export async function handleStudioDemo(request: Request, actor: StudioActor, id:
         const { body } = await client.listRecords({ repo: target.repo, collection: studioDemoRevision, cursor, limit: 50 });
         return { items: body.records, cursor: body.cursor };
       });
-      const name = await authorName(actor, target.repo);
+      const name = (await studioProfile(actor, target.ref, target.repo)).displayName;
       const revisions = records.flatMap(({ rkey, value }) => {
         const row = value as unknown as DemoRevision;
         return row?.$type === studioDemoRevision && row.demo === target.key
@@ -231,9 +261,9 @@ export async function handleStudioDemo(request: Request, actor: StudioActor, id:
     if (parts.length) throw new StudioError("Not found", 404);
     const key = url.searchParams.get("revision") ?? head.head;
     const demo = await demoDto(actor, target, head, await getDraft(actor, target, await getRevision(actor, target, key)), key);
-    const token = own ? await publishedToken(env, "demo", id) : null;
+    const token = await publishedToken(env, "demo", id);
     if (token) {
-      demo.publicLink = publicationPath("demo", id, token);
+      if (own) demo.publicLink = publicationPath("demo", id, token);
       demo.hasPublicLink = true;
     }
     return { demo };
@@ -242,10 +272,41 @@ export async function handleStudioDemo(request: Request, actor: StudioActor, id:
     const input = await request.json<Record<string, unknown>>();
     const revision = typeof input.revisionId === "string" ? input.revisionId : head.head;
     const original = await getDraft(actor, target, await getRevision(actor, target, revision));
-    const draft = validDraft(input.draft as Record<string, unknown>, original, target.ref);
+    const requested = input.draft as Record<string, unknown> | undefined;
+    const action = input.action;
+    if (action !== "fork" && action !== "save_as") throw new StudioError("Invalid copy action");
+    const user = await studioProfile(actor, target.ref);
+    const baseTitle = typeof requested?.title === "string" ? requested.title : original.title;
+    const metadata = {
+      ...requested, visibility: "private", sectionId: user.sectionId, className: user.className,
+      title: action === "save_as" ? `${baseTitle.slice(0, 113).trimEnd()} (Copy)` : baseTitle,
+    };
+    const inherited = { ...original, sectionId: user.sectionId, className: user.className };
+    const draft = validDraft({ ...metadata, ...await demoFields(actor, target.ref, metadata, inherited) }, original, target.ref);
     await ensureSources(actor, draft, original);
-    return { demo: await save(actor, { ...target, repo: actor.did, key: crypto.randomUUID() }, draft,
-      input.action === "fork" ? "fork" : "save_as", undefined, { id, revision }) };
+    const cover = head.thumbnail && head.thumbnailType ? {
+      thumbnail: own ? head.thumbnail : await upload(actor, new Uint8Array(await content(actor, target, head.thumbnail)), head.thumbnailType),
+      thumbnailType: head.thumbnailType, ...(head.thumbnailManual ? { thumbnailManual: true } : {}),
+    } : undefined;
+    const writes: Awaited<ReturnType<typeof prepareStudioSketch>>["writes"] = [];
+    if (action === "save_as" && !own) {
+      const forks = new Map<string, string>();
+      for (const id of new Set(draft.items.map(item => item.sketchId))) {
+        if (!id) continue;
+        const source = parseTarget(id);
+        if (source.repo === actor.did) continue;
+        const sketch = await readStudioShader(actor, source, await getSketch(actor, source), undefined, false, env.DB);
+        const fork = await prepareStudioSketch(actor, target.ref, {
+          title: sketch.title, note: sketch.note, category: sketch.category, shader: sketch.shader, tweaks: sketch.tweaks,
+          action: "fork", sourceSketchId: id, sourceRevisionId: sketch.revisionId,
+        }, env.DB, true);
+        forks.set(id, encodeTarget(fork.target));
+        writes.push(...fork.writes);
+      }
+      draft.items = draft.items.map(item => item.sketchId && forks.has(item.sketchId)
+        ? { ...item, sketchId: forks.get(item.sketchId)! } : item);
+    }
+    return { demo: await save(actor, { ...target, repo: actor.did, key: crypto.randomUUID() }, draft, action, undefined, { id, revision, cover, writes }) };
   }
   if (!own) throw new StudioError("Only the demo author can change it", 403);
   if (route === "public-link" && parts.length === 1) {
@@ -254,7 +315,7 @@ export async function handleStudioDemo(request: Request, actor: StudioActor, id:
       return { ok: true };
     }
     if (request.method === "POST") {
-      const token = await publishStudioSnapshot(env, "demo", id, actor.did, token => snapshotStudioDemo(actor, id, url.origin, token));
+      const token = await publishStudioSnapshot(env, "demo", id, actor.did, token => snapshotStudioDemo(actor, id, url.origin, token, { db: env.DB }));
       return { publicLink: publicationPath("demo", id, token) };
     }
   }
@@ -288,7 +349,7 @@ export async function handleStudioDemo(request: Request, actor: StudioActor, id:
     const old = await getDraft(actor, target, await getRevision(actor, target, head.head));
     const restore = typeof input.restoreRevisionId === "string";
     const draft = restore ? await getDraft(actor, target, await getRevision(actor, target, input.restoreRevisionId as string))
-      : validDraft(input, old, target.ref);
+      : validDraft({ ...input, ...await demoFields(actor, target.ref, input, old) }, old, target.ref);
     await ensureSources(actor, draft, old);
     return { demo: await save(actor, target, draft, restore ? "restore" : "save", head) };
   }

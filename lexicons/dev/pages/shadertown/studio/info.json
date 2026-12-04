@@ -4,13 +4,9 @@
   "defs": {
     "main": {
       "type": "record",
-      "key": "literal:self",
+      "key": "any",
       "record": {
         "type": "object",
-        "required": [
-          "title",
-          "createdAt"
-        ],
         "properties": {
           "title": {
             "type": "string"
@@ -18,7 +14,98 @@
           "createdAt": {
             "type": "string",
             "format": "datetime"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "#category"
+            }
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "#section"
+            }
+          },
+          "handle": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "knownValues": [
+              "admin",
+              "student",
+              "visitor"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "namedAt": {
+            "type": "string",
+            "format": "datetime"
+          },
+          "sectionId": {
+            "type": "string"
+          },
+          "className": {
+            "type": "string"
           }
+        },
+        "nullable": [
+          "sectionId"
+        ]
+      },
+      "description": "Space title at self, catalog at classroom, owner assignments at member.<DID hash>, and a contributor display name at profile."
+    },
+    "category": {
+      "type": "object",
+      "required": [
+        "id",
+        "key",
+        "name",
+        "sortOrder"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "sortOrder": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
         }
       }
     }

@@ -1,4 +1,4 @@
-import { selectedStudio } from "./shaderlibrary/studioNavigation";
+import { selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./shaderlibrary/studioNavigation";
 import site from "../site.config.json" with { type: "json" };
 import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
 
@@ -10,6 +10,7 @@ export interface MultiuserRoomSummary {
 
 export interface OnlineUser {
   studio?: boolean;
+  spaceOwner?: boolean;
   did?: string;
   username: string;
   displayName: string;
@@ -70,6 +71,7 @@ export interface SketchSummary {
   sourceSketchId: string | null;
   sourceSketchTitle: string | null;
   sourceSketchType: "online" | "bundled" | null;
+  provenance?: SketchProvenance[];
   savedRevisionId: string;
   savedAt: string;
   createdAt: string;
@@ -96,6 +98,8 @@ export interface SketchPackage extends SketchSummary {
 
 export interface SketchProvenance {
   ancestorId: string;
+  sourceDid?: string;
+  sourceRevisionId?: string;
   depth: number;
   sourceType: "online" | "bundled";
   title: string;
@@ -123,13 +127,38 @@ async function responseJson<T>(response: Response): Promise<T> {
   return data;
 }
 
-export async function me(): Promise<OnlineUser | null> {
+let nativeSpace = "";
+
+export type ClassroomContext = {
+  user: OnlineUser; studio: Studio; categories: CategoryRecord[]; sections: SectionRecord[]; classes: string[];
+};
+
+const classroomRequests = new Map<string, Promise<ClassroomContext>>();
+
+export async function classroomContext(space: string): Promise<ClassroomContext> {
+  let request = classroomRequests.get(space);
+  if (!request) {
+    request = studioApi<ClassroomContext>(`/session?${studioQuery(space)}`).finally(() => classroomRequests.delete(space));
+    classroomRequests.set(space, request);
+  }
+  const context = await request;
+  nativeSpace = space;
+  return context;
+}
+
+export async function me(resolveClassroom = true): Promise<OnlineUser | null> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 5000);
   try {
     const response = await fetch("/api/auth/me", { signal: controller.signal });
     if (response.status === 401) return null;
-    return (await responseJson<{ user: OnlineUser }>(response)).user;
+    const { user } = await responseJson<{ user: OnlineUser }>(response);
+    if (!resolveClassroom || !user.studio || !user.did) return user;
+    const id = location.pathname.match(/^\/(?:sketch|demo)\/([^/]+)/)?.[1];
+    const space = (id ? studioFromSketch(decodeURIComponent(id)) : "") ||
+      new URLSearchParams(location.search).get("space") || selectedStudio(user.did);
+    if (!space) return user;
+    return (await classroomContext(space).catch(() => null))?.user ?? user;
   } finally {
     window.clearTimeout(timeout);
   }
@@ -149,6 +178,7 @@ export async function logout(): Promise<void> {
 }
 
 export async function updateProfile(displayName: string): Promise<OnlineUser> {
+  if (nativeSpace) return (await studioApi<{ user: OnlineUser }>(`/profile?${studioQuery(nativeSpace)}`, "PATCH", { displayName })).user;
   const response = await fetch("/api/auth/profile", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -158,17 +188,21 @@ export async function updateProfile(displayName: string): Promise<OnlineUser> {
 }
 
 export async function listSketches(list: SketchList, options?: RequestInit): Promise<SketchSummary[]> {
+  if (nativeSpace) return (await studioApi<{ sketches: SketchSummary[] }>(
+    `/classroom/sketches?${studioQuery(nativeSpace, { list })}`)).sketches;
   if (list === "rooms") return listRooms();
   const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`, options);
   return (await responseJson<{ sketches: SketchSummary[] }>(response)).sketches;
 }
 
 export async function listRooms(): Promise<SketchSummary[]> {
+  if (nativeSpace) return listSketches("rooms");
   const response = await fetch("/api/rooms");
   return (await responseJson<{ rooms: SketchSummary[] }>(response)).rooms;
 }
 
 export async function deleteRoom(roomId: string): Promise<void> {
+  if (studioFromSketch(roomId)) return deleteSketch(roomId);
   await responseJson(await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, { method: "DELETE" }));
 }
 
@@ -195,7 +229,7 @@ export async function revokePublicLink(id: string, kind: import("./publicLinks")
 export async function showcaseEndpoint(action: string) {
   const user = await me();
   if (!user?.studio || !user.did) return `/api/admin/showcase/${action}`;
-  const space = new URLSearchParams(location.search).get("space") ?? selectedStudio(user.did);
+  const space = nativeSpace || new URLSearchParams(location.search).get("space") || selectedStudio(user.did);
   if (!space) throw new Error("Open a Space before configuring its Showcase.");
   return `/api/spaces/showcase/${action}?${new URLSearchParams({ space })}`;
 }
@@ -262,7 +296,7 @@ export async function createSketch(input: {
   const response = await fetch("/api/sketches", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...(nativeSpace ? { space: nativeSpace } : {}), ...input }),
   });
   return (await responseJson<{ sketch: SketchSummary }>(response)).sketch;
 }
@@ -275,6 +309,7 @@ export async function saveRevision(
     kind: "autosave" | "manual";
     action: "save" | "autosave" | "restore" | "collaboration_snapshot";
     sourceRevisionId?: string;
+    baseRevisionId?: string;
     trigger?: "compile" | "tweak_change" | "periodic" | "collaboration_periodic";
   },
 ): Promise<{ id: string; unchanged: boolean }> {
@@ -336,11 +371,13 @@ export interface AdminUserRecord {
 }
 
 export async function sections(): Promise<SectionRecord[]> {
+  if (nativeSpace) return (await classroomContext(nativeSpace)).sections;
   const response = await fetch("/api/sections");
   return (await responseJson<{ sections: SectionRecord[] }>(response)).sections;
 }
 
 export async function categories(): Promise<CategoryRecord[]> {
+  if (nativeSpace) return (await classroomContext(nativeSpace)).categories;
   return (await responseJson<{ categories: CategoryRecord[] }>(await fetch("/api/categories"))).categories;
 }
 
@@ -388,10 +425,12 @@ export async function adminData(): Promise<{ users: AdminUserRecord[]; sections:
 }
 
 export async function classes(): Promise<string[]> {
+  if (nativeSpace) return (await classroomContext(nativeSpace)).classes;
   return (await responseJson<{ classes: string[] }>(await fetch("/api/classes"))).classes;
 }
 
 export async function updateClassOrder(classes: string[]): Promise<string[]> {
+  if (nativeSpace) return (await studioApi<{ classes: string[] }>(`/classroom?${studioQuery(nativeSpace)}`, "PATCH", { classes })).classes;
   return (await responseJson<{ classes: string[] }>(await fetch("/api/admin/classes", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -400,6 +439,7 @@ export async function updateClassOrder(classes: string[]): Promise<string[]> {
 }
 
 export async function updateCategoryOrder(categories: Array<{ id: string; originalId: string; name: string }>): Promise<CategoryRecord[]> {
+  if (nativeSpace) return (await studioApi<{ categories: CategoryRecord[] }>(`/classroom?${studioQuery(nativeSpace)}`, "PATCH", { categories })).categories;
   return (await responseJson<{ categories: CategoryRecord[] }>(await fetch("/api/admin/categories", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -493,6 +533,7 @@ export interface DemoRecord {
 }
 
 export async function listDemos(options?: RequestInit, space?: string): Promise<DemoRecord[]> {
+  space ??= nativeSpace;
   const query = space ? `?${new URLSearchParams({ space })}` : "";
   return (await responseJson<{ demos: DemoRecord[] }>(await fetch(`/api/demos${query}`, options))).demos;
 }
@@ -543,5 +584,6 @@ export async function uploadDemoThumbnail(id: string, blob: Blob, manual = true)
 }
 
 export async function listSelectableSketches(scope: "my" | "class" | "professor" = "class"): Promise<SketchSummary[]> {
+  if (nativeSpace) return listSketches(scope);
   return (await responseJson<{ sketches: SketchSummary[] }>(await fetch(`/api/sketches?list=available&scope=${scope}`))).sketches;
 }

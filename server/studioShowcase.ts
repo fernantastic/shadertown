@@ -1,3 +1,4 @@
+import { studioProfile } from "./studioClassroom";
 import type { SpaceRef } from "@atproto/lex-space";
 import { studioSketchPrefix } from "../src/studioIds";
 import { defaultShowcaseSettings, validShowcaseAspect, validShowcaseDuration, validShowcaseQuality, type PublicShowcase, type ShowcaseCatalogItem, type ShowcaseConfig } from "../src/showcaseConfig";
@@ -48,7 +49,7 @@ async function catalog(actor: StudioActor, ref: SpaceRef) {
     for (const sketch of sketches) items.push({ ...sketch, kind: "sketch", playbackDuration: null });
   }
   // Implied publication consent applies only to content authored by the publisher.
-  return items.filter(item => item.owned && item.editableBy !== "everyone").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return items.filter(item => (item.owned || item.visibility !== "private") && item.editableBy !== "everyone").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 function validateConfig(body: Partial<ShowcaseConfig>, ref: SpaceRef) {
@@ -107,8 +108,9 @@ async function saveConfig(actor: StudioActor, ref: SpaceRef, input: Partial<Show
   return { version: next.version };
 }
 
-async function release(actor: StudioActor, ref: SpaceRef, origin: string, token: string): Promise<PublicationSnapshot> {
-  const config = await readConfig(actor, ref);
+async function release(actor: StudioActor, ref: SpaceRef, origin: string, token: string, env: PublicationEnv): Promise<PublicationSnapshot> {
+  const [config, items] = await Promise.all([readConfig(actor, ref), catalog(actor, ref)]);
+  const eligible = new Set(items.map(item => `${item.kind}/${item.id}`));
   const showcase: PublicShowcase = { settings: config.settings, groups: [] };
   const children: NonNullable<PublicationSnapshot["children"]> = [];
   let group: PublicShowcase["groups"][number] = { moment: null, items: [] };
@@ -122,17 +124,18 @@ async function release(actor: StudioActor, ref: SpaceRef, origin: string, token:
     }
     if (entry.skipped) continue;
     const target = parseTarget(entry.id);
-    if (target.repo !== actor.did || target.ref.toString() !== ref.toString()) throw new StudioError("A Showcase can only publish your own content in this Space", 403);
+    if (!eligible.has(`${entry.kind}/${entry.id}`) || target.ref.toString() !== ref.toString()) throw new StudioError("A queued item is no longer available for the Showcase", 403);
     const itemToken = `${token}.${children.length}`;
-    const snapshot = entry.kind === "demo" ? await snapshotStudioDemo(actor, entry.id, origin, itemToken)
-      : await snapshotStudioShader(actor, entry.id, origin, itemToken);
+    const snapshot = entry.kind === "demo" ? await snapshotStudioDemo(actor, entry.id, origin, itemToken, { showcase: true, db: env.DB })
+      : await snapshotStudioShader(actor, entry.id, origin, itemToken, env.DB);
     snapshotSize += JSON.stringify(snapshot).length;
     if (snapshotSize > 48_000_000) throw new StudioError("The Showcase exceeds the publication size limit", 413);
     children.push({ kind: entry.kind, subject: entry.id, snapshot });
     const item = (snapshot.demo ?? snapshot.sketch)!;
+    const author = await studioProfile(actor, ref, target.repo);
     group.items.push({
       kind: entry.kind, id: entry.id, shortId: entry.id, publicToken: itemToken, title: item.title,
-      ownerName: item.ownerName, ownerUsername: actor.handle, sectionId: null, sectionName: null,
+      ownerName: author.displayName, ownerUsername: author.username, sectionId: author.sectionId, sectionName: author.sectionName,
       thumbnailUrl: item.thumbnailUrl, note: item.note, aspect: entry.aspect, quality: entry.quality,
     });
   }
@@ -199,7 +202,9 @@ async function manageJobs(request: Request, env: PublicationEnv, token: string |
 }
 
 export async function studioShowcaseRoute(request: Request, actor: StudioActor, ref: SpaceRef, env: PublicationEnv, route: string) {
-  if (actor.did !== ref.spaceDid) throw new StudioError("Only the Space owner can configure its Showcase", 403);
+  if (actor.did !== ref.spaceDid && !(route === "public-link" && request.method === "GET")) {
+    throw new StudioError("Only the Space owner can configure its Showcase", 403);
+  }
   const space = ref.toString();
   const url = new URL(request.url);
   await studioDetails(actor, ref);
@@ -214,7 +219,7 @@ export async function studioShowcaseRoute(request: Request, actor: StudioActor, 
     return { ok: true };
   }
   if ((route === "public-link" || route === "video-check") && request.method === "GET" || route === "public-link" && request.method === "POST") {
-    const token = request.method === "POST" ? await publishStudioSnapshot(env, "showcase", space, actor.did, token => release(actor, ref, url.origin, token))
+    const token = request.method === "POST" ? await publishStudioSnapshot(env, "showcase", space, actor.did, token => release(actor, ref, url.origin, token, env))
       : await publishedToken(env, "showcase", space);
     if (route === "video-check") {
       const row = token && await env.DB.prepare("SELECT object_key, error FROM studio_showcase_jobs WHERE publication_token = ? AND demo_id = ?")

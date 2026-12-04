@@ -1,7 +1,7 @@
 import { asStringFormat } from "@atproto/lex-schema";
 import { ScopePermissions } from "@atproto/oauth-scopes";
 import type { SpaceRef } from "@atproto/lex-space";
-import { studioBuiltInGroups, type StudioGroup } from "../src/studioGroups";
+import type { StudioGroup } from "../src/studioGroups";
 import { SpaceRequestError, spaceRequest } from "./atprotoSpaces";
 import { studioGroup, studioGroupEntry, studioSketch } from "./studioSchema";
 import { encodeTarget, getSketch, parseTarget } from "./studioSketches";
@@ -9,7 +9,6 @@ import { isMissingRecord, pageThrough, spaceClient, requireStudioAccess, StudioE
 
 type GroupRecord = { $type: typeof studioGroup; title: string; position: number };
 const customKey = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-const builtIn = (id: string) => studioBuiltInGroups.some(group => group.id === id);
 
 function parseShaderUri(ref: SpaceRef, uri: unknown) {
   const prefix = ref.toString() + "/";
@@ -46,8 +45,7 @@ async function customGroups(actor: StudioActor, ref: SpaceRef) {
 async function listGroups(actor: StudioActor, ref: SpaceRef) {
   const [custom, entries] = await Promise.all([customGroups(actor, ref), records(actor, ref, studioGroupEntry)]);
   const groups = new Map<string, StudioGroup>();
-  for (const group of studioBuiltInGroups) groups.set(group.id, { ...group, builtIn: true, sketches: [] });
-  for (const { id, record } of custom) groups.set(id, { id, title: record.title, builtIn: false, sketches: [] });
+  for (const { id, record } of custom) groups.set(id, { id, title: record.title, sketches: [] });
   const seen = new Map<string, Set<string>>();
   for (const { value } of entries) {
     if (value?.$type !== studioGroupEntry || typeof value.group !== "string") continue;
@@ -113,7 +111,7 @@ export async function studioGroups(actor: StudioActor, ref: SpaceRef, method: st
           });
       }
     } else if (action === "assign" || action === "unassign") {
-      if (!current && !builtIn(id)) throw new StudioError("Group not found", 404);
+      if (!current) throw new StudioError("Group not found", 404);
       const target = parseTarget(typeof input.sketch === "string" ? input.sketch : "");
       if (target.ref.toString() !== space) throw new StudioError("Choose a shader from this Space");
       const shader = `${space}/${target.repo}/${studioSketch}/${target.key}`;
@@ -128,7 +126,6 @@ export async function studioGroups(actor: StudioActor, ref: SpaceRef, method: st
         });
       }
     } else {
-      if (builtIn(id)) throw new StudioError("Built-in Groups have fixed names and positions");
       if (!current) throw new StudioError("Group not found", 404);
       if (action === "rename") {
         await updateGroups([{ id, record: { ...current.record, title: groupTitle(input.title) } }]);

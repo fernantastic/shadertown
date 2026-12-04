@@ -1,11 +1,11 @@
 import { setupSpaceMedia } from "./spaceMedia";
 import { setupSpaceGroups } from "./spaceGroups";
-import { logout, type OnlineUser } from "../online";
+import { classroomContext, logout, type OnlineUser } from "../online";
 import { initBrowseSides } from "./browseSides";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
-import { chooseStudio, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi as api, studioPages, studioQuery, type Studio } from "./studioNavigation";
+import { applyStudioHeader, chooseStudio, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi as api, studioPages, studioQuery, type Studio } from "./studioNavigation";
 
-type Member = { did: string; handle?: string | null; read: boolean; write: boolean };
+type Member = { did: string; displayName?: string; handle?: string | null; read: boolean; write: boolean };
 
 function element<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
@@ -76,7 +76,7 @@ export async function initSpaces() {
   signin.href = `/login?mode=spaces&return=${encodeURIComponent(url.pathname + url.search)}`;
   const status = element("spaces-status");
   const report = (error: unknown) => { status.textContent = message(error); };
-  type SpaceUser = Pick<OnlineUser, "displayName" | "role"> & { did: string };
+  type SpaceUser = OnlineUser & { did: string };
   let user: SpaceUser;
   try {
     ({ user } = await api<{ user: SpaceUser }>("/session"));
@@ -233,14 +233,14 @@ export async function initSpaces() {
       return;
     }
     chooseStudio(user.did, space);
-    const updateTitle = api<Studio>(`/info?${studioQuery(space.uri)}`).then(details => {
-      if (active !== generation) return;
-      selected = details;
-      heading.textContent = details.title;
-      chooseStudio(user.did, details);
-    });
     try {
-      await Promise.all([members(space, active), updateTitle]);
+      const context = await classroomContext(space.uri);
+      if (active !== generation) return;
+      selected = context.studio;
+      heading.textContent = context.studio.title;
+      user = { ...context.user, did: user.did };
+      applyStudioHeader(user, context.studio);
+      await members(context.studio, active);
       if (active === generation) invite.disabled = !space.owned;
     } catch (error) {
       if (active === generation) {
