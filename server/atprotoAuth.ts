@@ -2,7 +2,7 @@ import { SimpleStoreMemory } from "@atproto-labs/simple-store-memory";
 import type { SpaceClient } from "@atproto/lex-space";
 import site from "../site.config.json" with { type: "json" };
 import { JoseKey } from "@atproto/jwk-jose";
-import { AtprotoDohHandleResolver, OAuthClient, buildAtprotoLoopbackClientMetadata, type AtprotoDid, type Fetch, type InternalStateData, type Jwk, type OAuthClientMetadataInput, type OAuthSession, type Session, type SessionStore, type RuntimeLock } from "@atproto/oauth-client";
+import { AtprotoDohHandleResolver, AuthMethodUnsatisfiableError, OAuthClient, OAuthSession, buildAtprotoLoopbackClientMetadata, type AtprotoDid, type Fetch, type InternalStateData, type Jwk, type OAuthClientMetadataInput, type OAuthServerAgent, type Session, type SessionStore, type RuntimeLock, type TokenSet } from "@atproto/oauth-client";
 
 import { ensureMembershipSpace, hasWorkspaceGrant, membershipManagementScope, membershipScope, membershipSpace, verifyMembership, workspaceBlobScope, workspaceScope } from "./atprotoSpaces";
 import { ScopePermissions } from "@atproto/oauth-scopes";
@@ -156,6 +156,43 @@ const authorizationServerMetadataCache = new SimpleStoreMemory<string, OAuthSess
   ttl: 60_000,
 });
 
+function usableStudioToken(token: TokenSet) {
+  return token.expires_at !== undefined && Date.parse(token.expires_at) > Date.now() + 40_000;
+}
+
+class StudioOAuthSession extends OAuthSession {
+  constructor(
+    server: OAuthServerAgent,
+    did: AtprotoDid,
+    getter: ConstructorParameters<typeof OAuthSession>[2],
+    fetch: Fetch,
+    private access: TokenSet | undefined,
+  ) {
+    super(server, did, getter, fetch);
+  }
+
+  protected override async getTokenSet(refresh: boolean | "auto") {
+    if (refresh !== true && this.access && usableStudioToken(this.access)) return this.access;
+    this.access = undefined;
+    return super.getTokenSet(refresh);
+  }
+}
+
+class StudioOAuthClient extends OAuthClient {
+  async restoreStudio(did: AtprotoDid, store: SessionStore) {
+    const stored = await store.get(did);
+    if (!stored || stored.tokenSet.sub !== did || !usableStudioToken(stored.tokenSet)) return this.restore(did);
+    const { tokenSet, authMethod, dpopKey } = stored;
+    try {
+      const server = await this.serverFactory.fromIssuer(tokenSet.iss, authMethod, dpopKey);
+      return new StudioOAuthSession(server, did, this.sessionGetter, this.fetch, tokenSet);
+    } catch (error) {
+      if (!(error instanceof AuthMethodUnsatisfiableError)) throw error;
+      return this.restore(did);
+    }
+  }
+}
+
 function makeClient(
   config: ClientConfig,
   db: D1Database,
@@ -165,7 +202,7 @@ function makeClient(
   requestLock?: RuntimeLock,
 ) {
   const { metadata, origin } = config;
-  return new OAuthClient({
+  return new StudioOAuthClient({
     clientMetadata: metadata,
     authorizationServerMetadataCache,
     keyset: config.key ? [config.key] : undefined,
@@ -457,7 +494,7 @@ export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv
     throw new Error("The Spaces session is busy. Try again.");
   };
   const client = makeClient(config, db, store, "", undefined, requestLock);
-  const session = await client.restore(did);
+  const session = await client.restoreStudio(did, store);
   const clients = new Map<string, SpaceClient<typeof studioSchema>>();
   return { ...identity, session, clients, fetch: oauthFetch, resolveIdentity: (identifier: string, signal?: AbortSignal) => client.identityResolver.resolve(identifier, { signal }) };
 }

@@ -5,6 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { JoseKey } from "@atproto/jwk-jose";
+import site from "../site.config.json" with { type: "json" };
+import { importSpacesKey, sealSpacesData, toBase64 } from "../server/spacesCrypto.ts";
 
 const project = new URL("../", import.meta.url);
 const origin = process.env.SHADERTOWN_CLASSROOM_TEST_ORIGIN ?? "https://classroom.test";
@@ -27,7 +30,7 @@ async function setup(t) {
     entryPoints: [fileURLToPath(new URL("server/studioRoutes.ts", project))],
     bundle: true, packages: "external", platform: "node", format: "esm", outfile,
   });
-  const { studioActorRoute, studioUser } = await import(pathToFileURL(outfile));
+  const { studioActorRoute, studioRoute, studioUser } = await import(pathToFileURL(outfile));
   const records = new Map();
   const blobs = new Map();
   const members = new Map();
@@ -154,7 +157,7 @@ async function setup(t) {
     assert.equal(response.status, expected, JSON.stringify(result));
     return result;
   }
-  return { api, route, publications };
+  return { api, route, publications, studioRoute, db, env };
 }
 
 async function invite(api, did, sectionId = "section-1") {
@@ -243,6 +246,72 @@ test("classroom metadata, section eligibility, forks, shared revisions, demos an
   await api(teacher, catalog, "PATCH", { categories: [] });
   assert.equal((await api(student, `/api/demos/${demo.id}`)).demo.category, "");
   assert.equal((await list(student, "my"))[0].category, "");
+});
+
+test("Spaces discovery reads a valid OAuth token while the refresh lock is held", async t => {
+  const { studioRoute, db, env } = await setup(t);
+  const localOrigin = "http://127.0.0.1:8788";
+  const pds = "https://space-fixture.example";
+  const cookie = "1".repeat(64);
+  const hash = createHash("sha256").update(cookie).digest("hex");
+  const storageKey = toBase64(crypto.getRandomValues(new Uint8Array(32)));
+  const key = await importSpacesKey(storageKey);
+  const dpop = await JoseKey.generate(["ES256"]);
+  const payload = JSON.stringify({
+    dpopJwk: dpop.privateJwk,
+    authMethod: { method: "none" },
+    tokenSet: {
+      iss: pds, aud: pds, sub: teacher, scope: "atproto",
+      token_type: "DPoP", access_token: "fixture-access-token",
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+    },
+  });
+  const sealed = toBase64(new Uint8Array(await sealSpacesData(key, `shadertown-studio-session:${localOrigin}:${hash}:${teacher}`, payload)));
+  db.prepare(`INSERT INTO atproto_studio_sessions (token_hash, origin, did, handle, payload, expires_at, lock_id, lock_until)
+    VALUES (?, ?, ?, ?, ?, unixepoch() + 300, 'other-request', unixepoch() + 60)`).run(hash, localOrigin, teacher, handles.get(teacher), sealed);
+
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async request => {
+    const url = new URL(request.url);
+    assert.equal(url.origin, pds);
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return Response.json({
+        issuer: pds,
+        authorization_endpoint: pds + "/oauth/authorize",
+        token_endpoint: pds + "/oauth/token",
+        pushed_authorization_request_endpoint: pds + "/oauth/par",
+        scopes_supported: ["atproto"],
+        response_types_supported: ["code"],
+        response_modes_supported: ["query"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+        dpop_signing_alg_values_supported: ["ES256"],
+        token_endpoint_auth_signing_alg_values_supported: ["ES256"],
+        authorization_response_iss_parameter_supported: true,
+        client_id_metadata_document_supported: true,
+        require_pushed_authorization_requests: true,
+      });
+    }
+    assert.equal(request.headers.get("Authorization"), "DPoP fixture-access-token");
+    assert.ok(request.headers.get("DPoP"));
+    requests.push(url.pathname);
+    if (url.pathname === "/xrpc/com.atproto.space.listSpaces") return Response.json({ spaces: [{ space }] });
+    assert.equal(url.pathname, "/xrpc/com.atproto.space.listRecords");
+    return Response.json({ records: [] });
+  });
+
+  const request = new Request(localOrigin + "/api/spaces", {
+    headers: { Cookie: `${site.slug}_spaces_session=${cookie}` },
+  });
+  const results = await Promise.all(Array.from({ length: 4 }, () =>
+    studioRoute(request, { ...env, ATPROTO_STORAGE_KEY: storageKey }, [])));
+  for (const result of results) {
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).spaces.map(item => item.uri), [space]);
+  }
+  assert.equal(requests.length, 8);
+  assert.equal(db.prepare("SELECT lock_id FROM atproto_studio_sessions WHERE token_hash = ?").get(hash).lock_id, "other-request");
 });
 
 test("teacher and student browser sessions file a shader and see the same settings", {
