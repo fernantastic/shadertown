@@ -1,4 +1,4 @@
-import { applyStudioHeader, rememberStudioSketch, resolveStudio, selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
+import { applyStudioHeader, rememberStudioSketch, studioFromSketch, studioQuery, type Studio } from "./studioNavigation";
 import { studioSketchPrefix } from "../studioIds";
 import { showcaseDemoCompletionMessage, showcaseDemoProgressMessage, showcaseFrameOverrides } from "../showcaseConfig";
 import { isShowcasePlaybackSlug } from "../publicLinks";
@@ -665,6 +665,10 @@ let editorStudio: Studio | undefined;
 async function loadEditorClassroom(space: string, generation = navigationGeneration) {
   const context = await Online.classroomContext(space);
   if (generation !== navigationGeneration) return;
+  applyEditorClassroom(context);
+}
+
+function applyEditorClassroom(context: Online.ClassroomContext) {
   editorStudio = context.studio;
   onlineUser = context.user;
   availableSections = context.sections;
@@ -1038,7 +1042,7 @@ async function openOnlineSketch(
 }
 
 async function requireOnlineUser(): Promise<Online.OnlineUser> {
-  const existing = await Online.me().catch(() => null);
+  const existing = await Online.me(false).catch(() => null);
   if (existing) {
     return existing;
   }
@@ -3058,13 +3062,18 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
   }
   if (!anonymousPublicViewer && !demoPlayer && onlineUser.studio && onlineUser.did) {
     const params = new URLSearchParams(location.search);
-    let space = studioFromSketch(sketchIdFromLocation() ?? "") || studioFromSketch(params.get("fork") ?? "") ||
-      params.get("space") || selectedStudio(onlineUser.did);
-    if (!space) {
-      const { spaces } = await studioApi<{ spaces: Studio[] }>();
-      space = resolveStudio(spaces, onlineUser.did)?.uri ?? "";
+    const space = studioFromSketch(sketchIdFromLocation() ?? "") || studioFromSketch(params.get("fork") ?? "") || params.get("space");
+    try {
+      const context = await Online.selectedClassroom(onlineUser.did, space);
+      if (context) applyEditorClassroom(context);
+    } catch (cause) {
+      document.getElementById("app-row")!.hidden = true;
+      const status = document.createElement("p");
+      status.setAttribute("role", "alert");
+      status.textContent = cause instanceof Error ? cause.message : String(cause);
+      document.getElementById("app-content")!.append(status);
+      return;
     }
-    if (space) await loadEditorClassroom(space);
   } else if (!anonymousPublicViewer && !demoPlayer) {
     availableSections = await Online.sections();
     availableClasses = await Online.classes();

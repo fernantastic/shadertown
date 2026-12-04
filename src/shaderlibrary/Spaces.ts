@@ -3,7 +3,7 @@ import { setupSpaceGroups } from "./spaceGroups";
 import { classroomContext, logout, type OnlineUser } from "../online";
 import { initBrowseSides } from "./browseSides";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
-import { applyStudioHeader, chooseStudio, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi as api, studioPages, studioQuery, type Studio } from "./studioNavigation";
+import { applyStudioHeader, chooseStudio, resolveStudio, selectedStudioTitle, showStudioTitle, studioApi as api, studioPages, studioQuery, StudioRequestError, type Studio } from "./studioNavigation";
 
 type Member = { did: string; displayName?: string; handle?: string | null; read: boolean; write: boolean };
 
@@ -80,7 +80,11 @@ export async function initSpaces() {
   let user: SpaceUser;
   try {
     ({ user } = await api<{ user: SpaceUser }>("/session"));
-  } catch {
+  } catch (error) {
+    if (!(error instanceof StudioRequestError) || error.status !== 401) {
+      report(error);
+      return;
+    }
     signin.hidden = false;
     element("spaces-account").hidden = true;
     status.textContent = "Log in with your Atmosphere account to open your Spaces.";

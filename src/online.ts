@@ -1,4 +1,4 @@
-import { selectedStudio, studioApi, studioFromSketch, studioQuery, type Studio } from "./shaderlibrary/studioNavigation";
+import { resolveStudio, selectedStudio, studioApi, studioFetch, studioFromSketch, studioQuery, StudioRequestError, type Studio } from "./shaderlibrary/studioNavigation";
 import site from "../site.config.json" with { type: "json" };
 import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
 
@@ -123,7 +123,7 @@ export interface SketchRevision {
 
 async function responseJson<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => ({})) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error ?? response.statusText);
+  if (!response.ok) throw new Error(data.error ?? (response.statusText || `HTTP ${response.status}`));
   return data;
 }
 
@@ -144,6 +144,21 @@ export async function classroomContext(space: string): Promise<ClassroomContext>
   const context = await request;
   nativeSpace = space;
   return context;
+}
+
+export async function selectedClassroom(did: string, requested?: string | null): Promise<ClassroomContext | null> {
+  if (requested) return classroomContext(requested);
+  const saved = selectedStudio(did);
+  if (saved) {
+    try {
+      return await classroomContext(saved);
+    } catch (error) {
+      if (!(error instanceof StudioRequestError) || ![400, 403, 404].includes(error.status)) throw error;
+    }
+  }
+  const { spaces } = await studioApi<{ spaces: Studio[] }>();
+  const selected = resolveStudio(spaces.filter(space => space.uri !== saved), did);
+  return selected ? classroomContext(selected.uri) : null;
 }
 
 export async function me(resolveClassroom = true): Promise<OnlineUser | null> {
@@ -208,7 +223,8 @@ export async function deleteRoom(roomId: string): Promise<void> {
 
 export async function loadSketch(id: string, revisionId?: string, options?: RequestInit): Promise<SketchPackage> {
   const query = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : "";
-  const response = await fetch(`/api/sketches/${encodeURIComponent(id)}${query}`, options);
+  const read = studioFromSketch(id) ? studioFetch : fetch;
+  const response = await read(`/api/sketches/${encodeURIComponent(id)}${query}`, options);
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
 }
 

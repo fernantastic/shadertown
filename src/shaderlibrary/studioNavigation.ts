@@ -3,13 +3,34 @@ import { studioSketchPrefix } from "../studioIds";
 
 export type Studio = { uri: string; title: string; owned: boolean };
 
+export class StudioRequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function studioFetch(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set("Accept", "application/json");
+  const request = { ...init, headers };
+  const response = await fetch(path, request);
+  if ((init?.method ?? "GET") !== "GET" || ![502, 503, 504].includes(response.status) ||
+    response.headers.has("Retry-After") || init?.signal?.aborted) return response;
+  await response.body?.cancel();
+  return fetch(path, request);
+}
+
 export async function studioApi<T>(path = "", method = "GET", data?: object): Promise<T> {
-  const response = await fetch(`/api/spaces${path}`, {
+  const response = await studioFetch(`/api/spaces${path}`, {
     method,
     ...(data ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) } : {}),
   });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error ?? response.statusText);
+  const result = await response.json().catch(() => null);
+  if (!response.ok || result === null) {
+    const message = typeof result?.error === "string" ? result.error :
+      response.ok ? "Invalid Spaces response" : `Spaces request failed (HTTP ${response.status})`;
+    throw new StudioRequestError(response.status, message);
+  }
   return result as T;
 }
 

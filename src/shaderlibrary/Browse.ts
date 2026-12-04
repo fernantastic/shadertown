@@ -1,5 +1,5 @@
 import type { StudioGroup } from "../studioGroups";
-import { applyStudioHeader, recentStudioSketches, resolveStudio, studioApi, studioQuery, type Studio } from "./studioNavigation";
+import { applyStudioHeader, recentStudioSketches, studioApi, studioQuery, type Studio } from "./studioNavigation";
 import site from "../../site.config.json" with { type: "json" };
 import { fetchDemoPlayback, watchDemoVideo } from "./demoVideo";
 import { openExportPopup } from "./exportPopup";
@@ -909,13 +909,11 @@ export async function initBrowse(): Promise<void> {
   if (user.studio && user.did) {
     document.getElementById("header-space")!.hidden = false;
     try {
-      const { spaces } = await studioApi<{ spaces: Studio[] }>();
-      const selected = resolveStudio(spaces, user.did, params.get("space"));
-      if (!selected) {
+      const context = await Online.selectedClassroom(user.did, params.get("space"));
+      if (!context) {
         location.replace("/spaces");
         return;
       }
-      const context = await Online.classroomContext(selected.uri);
       user = context.user;
       browseSpace = context.studio;
       applyStudioHeader(user, browseSpace);
@@ -935,6 +933,7 @@ export async function initBrowse(): Promise<void> {
       }
     } catch (error) {
       document.getElementById("browse-page")!.removeAttribute("data-loading");
+      document.getElementById("library-sketches")!.removeAttribute("aria-busy");
       document.getElementById("library-sketches")!.replaceChildren();
       document.getElementById("library-status")!.textContent = error instanceof Error ? error.message : String(error);
       return;

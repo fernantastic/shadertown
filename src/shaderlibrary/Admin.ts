@@ -1,10 +1,10 @@
-import { applyStudioHeader, resolveStudio, studioApi, studioPages, studioQuery, type Studio } from "./studioNavigation";
+import { applyStudioHeader, studioApi, studioPages, studioQuery, type Studio } from "./studioNavigation";
 import * as Online from "../online";
 import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultTweaks from "./assets/default/tweaks.json";
 
 async function requireUser(): Promise<Online.OnlineUser> {
-  const existing = await Online.me().catch(() => null);
+  const existing = await Online.me(false).catch(() => null);
   if (existing) return existing;
   window.location.replace(`/login?return=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   return new Promise(() => {});
@@ -52,13 +52,13 @@ function fillForm(user?: Online.AdminUserRecord): void {
   syncSection();
 }
 
-async function loadUsers(): Promise<void> {
+async function loadUsers(initialContext?: Online.ClassroomContext): Promise<void> {
   const list = document.getElementById("admin-users")!;
   list.textContent = "Loading…";
   const space = classroom?.uri;
   const data = space ? await (async () => {
     const [context, members] = await Promise.all([
-      Online.classroomContext(space),
+      initialContext ?? Online.classroomContext(space),
       studioPages(async cursor => {
         const response = await studioApi<{ members: Array<Online.OnlineUser & { createdAt: string }>; cursor?: string }>(
           `/members?${studioQuery(space, { classroom: "1", ...(cursor ? { cursor } : {}) })}`);
@@ -207,15 +207,22 @@ function renderClasses(): void {
 
 export async function initAdmin(): Promise<void> {
   let user = await requireUser();
+  let initialContext: Online.ClassroomContext | undefined;
   if (user.studio && user.did) {
-    const { spaces } = await studioApi<{ spaces: Studio[] }>();
-    const selected = resolveStudio(spaces, user.did, new URLSearchParams(location.search).get("space"));
-    if (selected) {
-      const context = await Online.classroomContext(selected.uri);
+    try {
+      const context = await Online.selectedClassroom(user.did, new URLSearchParams(location.search).get("space"));
+      if (!context) {
+        location.replace("/spaces");
+        return;
+      }
+      initialContext = context;
       user = context.user;
       classroom = context.studio;
-      applyStudioHeader(user, classroom);
+    } catch (cause) {
+      document.getElementById("admin-users")!.textContent = cause instanceof Error ? cause.message : String(cause);
+      return;
     }
+    applyStudioHeader(user, classroom);
   }
   account = user;
   if (user.role !== "admin" || user.studio && !user.spaceOwner) {
@@ -320,7 +327,8 @@ export async function initAdmin(): Promise<void> {
     }
   });
   try {
-    await loadUsers();
+    await loadUsers(initialContext);
+    document.querySelectorAll<HTMLElement>("#admin-rooms, #admin-categories, #admin-classes").forEach(section => { section.inert = false; });
   } catch (cause) {
     document.getElementById("admin-users")!.textContent = cause instanceof Error ? cause.message : String(cause);
   }

@@ -260,23 +260,70 @@ test("teacher and student browser sessions file a shader and see the same settin
   });
   t.after(() => browser.close());
 
-  async function open(did) {
+  async function open(did, intercept) {
     const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 } });
     await context.route("**/api/**", async interception => {
       const raw = interception.request();
       const request = new Request(raw.url(), { method: raw.method(), headers: raw.headers(),
         ...(raw.postDataBuffer() ? { body: raw.postDataBuffer() } : {}) });
-      const response = await route(did, request);
+      const response = await intercept?.(request) ?? await route(did, request);
       await interception.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
     });
     const page = await context.newPage();
     page.setDefaultTimeout(20_000);
     return page;
   }
-  const teacherPage = await open(teacher);
-  const studentPage = await open(student);
+  const gateway = (headers = {}) => new Response("<!doctype html><title>Bad gateway</title>", {
+    status: 502, headers: { "Content-Type": "text/html", ...headers },
+  });
+  const errors = [];
+  let failedDiscovery = 0;
+  let retriedDiscovery = 0;
+  const recoveryPage = await open(student, request => {
+    const { pathname } = new URL(request.url);
+    if (pathname !== "/api/spaces") return;
+    if (failedDiscovery === 0) {
+      failedDiscovery++;
+      return gateway({ "Retry-After": "60" });
+    }
+    retriedDiscovery++;
+    if (retriedDiscovery === 1) return gateway();
+  });
+  recoveryPage.on("pageerror", error => errors.push(error.message));
+  await recoveryPage.goto("/");
+  await recoveryPage.locator("#library-status").getByText("Spaces request failed (HTTP 502)").waitFor();
+  assert.equal(await recoveryPage.locator("#browse-new").isDisabled(), true);
+  assert.equal(retriedDiscovery, 0);
+  await recoveryPage.reload();
+  await recoveryPage.locator("#browse-new:enabled").waitFor();
+  assert.ok(retriedDiscovery >= 2);
+
+  let failedShowcase = false;
+  const teacherPage = await open(teacher, request => {
+    const url = new URL(request.url);
+    if (!failedShowcase && url.pathname === "/api/spaces/classroom/sketches" && url.searchParams.get("list") === "class") {
+      failedShowcase = true;
+      return gateway();
+    }
+  });
+  let failedSession = false;
+  let unexpectedDiscovery = 0;
+  const studentPage = await open(student, request => {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/spaces") {
+      unexpectedDiscovery++;
+      return Response.json({ spaces: [] });
+    }
+    if (!failedSession && pathname === "/api/spaces/session" && request.headers.get("referer")?.includes("/new-shader")) {
+      failedSession = true;
+      return gateway();
+    }
+  });
+  teacherPage.on("pageerror", error => errors.push(error.message));
+  studentPage.on("pageerror", error => errors.push(error.message));
 
   await teacherPage.goto(`/admin?${query}`);
+  await teacherPage.locator(".admin-user-row").filter({ hasText: "student.example" }).waitFor();
   await teacherPage.locator("#admin-category-new").fill("exercises");
   await teacherPage.locator("#admin-category-add-button").click();
   await teacherPage.getByRole("textbox", { name: "Category display name" }).fill("Exercises");
@@ -336,4 +383,8 @@ test("teacher and student browser sessions file a shader and see the same settin
   await studentPage.waitForURL(/\/demo\/space~/);
   assert.equal(await demoForm.getByLabel("category", { exact: true }).inputValue(), "exercises");
   assert.equal(await demoForm.getByLabel("show in", { exact: true }).inputValue(), "class");
+  assert.equal(unexpectedDiscovery, 0);
+  assert.equal(failedSession, true);
+  assert.equal(failedShowcase, true);
+  assert.deepEqual(errors, []);
 });
