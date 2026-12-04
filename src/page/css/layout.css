@@ -3556,3 +3556,12 @@ body.demo-editor.is-fullscreen #code-panel-resize-handle {
     flex: 1 1 0;
     min-height: 0;
 }
+
+#library-manage-list {
+    max-block-size: 70dvh;
+}
+
+#library-header > .popup-header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}

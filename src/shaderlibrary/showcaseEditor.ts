@@ -9,7 +9,7 @@ import { closePopupOnBackdrop, confirmPopup } from "./popup";
 import { createPublicLinkControls } from "./publicLinkControls";
 import { openShowcasePicker } from "./showcasePicker";
 import { enableShowcaseQueueDrag } from "./showcaseQueueDrag";
-import { createSelectionRow } from "./selectionTable";
+import { createSelectionRow, selectionRange } from "./selectionTable";
 import { visualAspectOptions } from "./visualSettings";
 import { checkVideoExportStorage, uploadVideoExport } from "./capture/videoUpload";
 import { canEncode, DEFAULT_SETTINGS, downloadBlob, type CaptureSettings } from "./capture/capture";
@@ -820,16 +820,12 @@ export async function initShowcaseEditor(): Promise<void> {
     }
 
     function selectRange(index: number, extend: boolean) {
-      const anchor = extend ? queue.findIndex(entry => showcaseEntryKey(entry) === selectionAnchor) : -1;
+      const keys = queue.map(showcaseEntryKey);
+      const key = keys[index];
+      const anchor = extend ? selectionAnchor : undefined;
       selection.clear();
-      if (anchor === -1) {
-        selectionAnchor = showcaseEntryKey(queue[index]);
-        selection.add(selectionAnchor);
-      } else {
-        for (const entry of queue.slice(Math.min(anchor, index), Math.max(anchor, index) + 1)) {
-          selection.add(showcaseEntryKey(entry));
-        }
-      }
+      if (!anchor || !keys.includes(anchor)) selectionAnchor = key;
+      for (const selected of selectionRange(keys, key, anchor)) selection.add(selected);
       syncSelection();
     }
 

@@ -9,7 +9,12 @@
     <div class="separator"></div>
     <div id="library-header" hidden>
       <h2 id="library-title" hidden>My Shaders</h2>
-      <button id="library-export-all" type="button"><span class="icon-label" data-icon="symbol download enter emergency"></span>Export All...</button>
+      <div class="popup-header-actions">
+        <button id="library-export-all" type="button"><span class="icon-label" data-icon="symbol download enter emergency"></span>Export All...</button>
+        <button id="library-manage" type="button" aria-pressed="false" disabled hidden>Manage</button>
+        <button id="library-manage-reset" type="button" hidden>Reset</button>
+        <button id="library-manage-save" class="button-accent" type="button" hidden>Save changes</button>
+      </div>
     </div>
     <div id="library-tabs">
         <button type="button" data-list="recent"><span class="icon-label" data-icon="symbol eye pupil big brother surveillance"></span>Recently Viewed</button>
@@ -40,6 +45,7 @@
       <button type="button" data-library-filter="assignments"><span class="icon-label" data-icon="symbol eye pupil big brother surveillance"></span>Group by Assignments</button>
     </div>
     <p id="library-status" role="status">Loading shaders…</p>
+    <div id="library-manage-list" class="export-table-scroll" hidden></div>
     <div id="library-sketches" aria-busy="true">
       <div class="library-card space-loading-card" aria-hidden="true"><div class="library-card-placeholder"></div><span class="space-loading-line"></span></div>
       <div class="library-card space-loading-card" aria-hidden="true"><div class="library-card-placeholder"></div><span class="space-loading-line"></span></div>

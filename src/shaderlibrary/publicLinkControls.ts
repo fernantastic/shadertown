@@ -1,13 +1,13 @@
 export interface PublicLinkActions {
   create(): Promise<string>;
-  revoke(): Promise<void>;
+  revoke?(): Promise<void>;
 }
 
 export function createPublicLinkControls(
   state: { publicLink?: string | null },
   publicLinkActions: PublicLinkActions,
   confirmAction: (title: string, message: string, confirmLabel: string) => Promise<boolean>,
-  { kiosk = false, createLabel = "MAKE PUBLIC LINK" } = {},
+  { kiosk = false, createLabel = "MAKE PUBLIC LINK", copyLabel = "COPY PUBLIC LINK", copiedLabel = "LINK COPIED" } = {},
 ): HTMLDivElement {
   const controls = document.createElement("div");
   const renderPublicLink = () => {
@@ -38,16 +38,19 @@ export function createPublicLinkControls(
     const copy = document.createElement("button");
     copy.type = "button";
     copy.className = "code-sketch-save";
-    copy.textContent = "COPY PUBLIC LINK";
+    copy.textContent = copyLabel;
     copy.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(link);
-        copy.textContent = "LINK COPIED";
+        copy.textContent = copiedLabel;
       } catch {
         copy.textContent = "COPY FAILED";
       }
-      window.setTimeout(() => { copy.textContent = "COPY PUBLIC LINK"; }, 1800);
+      window.setTimeout(() => { copy.textContent = copyLabel; }, 1800);
     });
+    controls.append(copy);
+    const revokeLink = publicLinkActions.revoke;
+    if (!revokeLink) return;
     const revoke = document.createElement("button");
     revoke.type = "button";
     revoke.className = "code-sketch-save";
@@ -56,7 +59,7 @@ export function createPublicLinkControls(
       if (!await confirmAction("Remove public link", "Remove this public link? Anyone using it will lose access.", "Remove public link")) return;
       revoke.disabled = true;
       try {
-        await publicLinkActions.revoke();
+        await revokeLink.call(publicLinkActions);
         state.publicLink = null;
         renderPublicLink();
       } catch (cause) {
@@ -64,7 +67,7 @@ export function createPublicLinkControls(
         revoke.textContent = cause instanceof Error ? cause.message : "REMOVE FAILED";
       }
     });
-    controls.append(copy, revoke);
+    controls.append(revoke);
   };
   renderPublicLink();
   return controls;

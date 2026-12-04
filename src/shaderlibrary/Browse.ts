@@ -10,6 +10,7 @@ import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
 import { closePopupOnBackdrop, confirmPopup } from "./popup";
+import { createBrowseManage } from "./browseManage";
 import { initBrowseSides } from "./browseSides";
 
 async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoRecord, onSaved: () => void, kind: "sketch" | "demo" = "sketch"): Promise<void> {
@@ -689,6 +690,36 @@ function isInClassSketch(sketch: Online.SketchSummary): boolean {
   return sketch.category.trim().toLowerCase() === "inclass";
 }
 
+let manageMode = false;
+let manageAvailable = false;
+let manageData: { sketches: Online.SketchSummary[]; categories: Online.CategoryRecord[] } | undefined;
+let manageView: ReturnType<typeof createBrowseManage> | undefined;
+
+function syncManageView() {
+  const active = manageAvailable && manageMode;
+  const toggle = document.querySelector<HTMLButtonElement>("#library-manage")!;
+  const save = document.querySelector<HTMLButtonElement>("#library-manage-save")!;
+  const reset = document.querySelector<HTMLButtonElement>("#library-manage-reset")!;
+  toggle.hidden = !manageAvailable;
+  toggle.disabled = (!manageView && !manageData) || !!manageView?.busy;
+  toggle.setAttribute("aria-pressed", String(active));
+  save.hidden = reset.hidden = !active || !manageView?.dirty;
+  save.disabled = reset.disabled = !!manageView?.busy;
+  document.getElementById("library-manage-list")!.hidden = !active;
+  document.getElementById("library-sketches")!.hidden = active;
+}
+
+function mountManageView() {
+  if (!manageData || manageView) return;
+  manageView = createBrowseManage(
+    document.getElementById("library-manage-list")!,
+    manageData.sketches,
+    manageData.categories,
+    browseUser,
+    syncManageView,
+  );
+}
+
 async function render(list: BrowseList, push = true): Promise<void> {
   const picker = new URLSearchParams(location.search).has("picker");
   if (picker && list !== "my" && list !== "professor" && (list !== "class" || hidePickerClassShowcase)) {
@@ -725,7 +756,10 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
-  if (libraryFilter) libraryFilter.hidden = layout !== "my" && layout !== "class";
+  manageAvailable = list === "my" && !picker;
+  if (manageAvailable) manageData = undefined;
+  syncManageView();
+  if (libraryFilter) libraryFilter.hidden = (manageAvailable && manageMode) || layout !== "my" && layout !== "class";
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = layout === "class" && !browseSpace;
   document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = layout !== "class";
   if (exportAllButton) exportAllButton.hidden = layout !== "my" || picker;
@@ -771,6 +805,16 @@ async function render(list: BrowseList, push = true): Promise<void> {
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
     if (!browseSpace || list !== "recent" && !group) sketches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+    if (manageAvailable) {
+      manageData = { sketches: sketches.filter(sketch => sketch.owned), categories };
+      if (manageMode) {
+        mountManageView();
+        if (!manageView?.busy) status.textContent = "";
+        syncManageView();
+        return;
+      }
+      syncManageView();
+    }
     if (list === "rooms") {
       const own = sketches.filter((sketch) => sketch.owned);
       const teacher = sketches.filter((sketch) => !sketch.owned);
@@ -1032,6 +1076,20 @@ export async function initBrowse(): Promise<void> {
   document.querySelector("shader-library")?.removeAttribute("hidden");
   document.getElementById("header-signin-name")!.textContent = user.displayName;
   document.getElementById("browse-user-name")!.textContent = user.displayName;
+  document.getElementById("library-manage")!.onclick = () => {
+    manageMode = !manageMode;
+    if (manageMode) {
+      mountManageView();
+      document.getElementById("library-filter")!.hidden = true;
+      document.getElementById("library-status")!.textContent = "";
+      syncManageView();
+    } else {
+      if (!manageView?.dirty) manageView = undefined;
+      void render("my", false);
+    }
+  };
+  document.getElementById("library-manage-save")!.onclick = () => void manageView?.save();
+  document.getElementById("library-manage-reset")!.onclick = () => manageView?.reset();
   document.getElementById("library-export-all")!.addEventListener("click", () => openExportPopup());
   document.getElementById("header-admin")!.hidden = user.role !== "admin" || (!!browseSpace && !user.spaceOwner);
   document.getElementById("header-library")!.hidden = user.role !== "admin";

@@ -37,7 +37,7 @@ export function showDetailsPopup(title: string, messages: string[]): Promise<voi
   });
 }
 
-export function confirmPopup(title: string, message: string, confirmLabel: string): Promise<boolean> {
+export function confirmPopup(title: string, message: string, confirmLabel: string, details: readonly string[] = []): Promise<boolean> {
   let dialog = document.getElementById("unsaved-changes-popup") as HTMLDialogElement | null;
   const temporary = !dialog;
   if (!dialog) {
@@ -77,6 +77,13 @@ export function confirmPopup(title: string, message: string, confirmLabel: strin
   const buttons = [keep, confirm, discard].map(button => ({ button, text: button.textContent, hidden: button.hidden, disabled: button.disabled, onclick: button.onclick }));
   heading.textContent = title;
   description.textContent = message;
+  const list = document.createElement("ul");
+  for (const detail of details) {
+    const item = document.createElement("li");
+    item.textContent = detail;
+    list.append(item);
+  }
+  if (details.length) description.after(list);
   status.hidden = true;
   keep.textContent = "Cancel";
   confirm.textContent = confirmLabel;
@@ -90,6 +97,7 @@ export function confirmPopup(title: string, message: string, confirmLabel: strin
       const confirmed = popup.returnValue === "confirm";
       heading.textContent = originalTitle;
       description.textContent = originalMessage;
+      list.remove();
       status.hidden = originalStatusHidden;
       for (const { button, text, hidden, disabled, onclick } of buttons) {
         button.textContent = text;

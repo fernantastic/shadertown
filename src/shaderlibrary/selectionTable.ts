@@ -30,3 +30,9 @@ export function createSelectionRow(
   }
   return { row, selected };
 }
+
+export function selectionRange(keys: readonly string[], key: string, anchor?: string): string[] {
+  const start = anchor === undefined ? -1 : keys.indexOf(anchor);
+  const end = keys.indexOf(key);
+  return start < 0 || end < 0 ? [key] : keys.slice(Math.min(start, end), Math.max(start, end) + 1);
+}

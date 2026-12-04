@@ -140,7 +140,7 @@ function createSketchRow(sketch: ExportSketch, body: HTMLTableSectionElement) {
   };
 }
 
-type ExportSelection = { single?: ExportSketch; sketches?: Online.SketchSummary[]; demos?: Online.DemoRecord[] };
+type ExportSelection = { startImmediately?: boolean; single?: ExportSketch; sketches?: Online.SketchSummary[]; demos?: Online.DemoRecord[] };
 
 function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelection) => void {
   const initiate = dialog.querySelector<HTMLButtonElement>("#export-initiate")!;
@@ -153,15 +153,16 @@ function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelectio
   let loading: AbortController | undefined;
   let active: AbortController | undefined;
   let single: ExportSketch | undefined;
+  let startImmediately = false;
   let pendingOpen: ExportSelection | undefined;
 
   const syncSelection = () => {
     const count = rows.filter(row => row.selected.checked).length;
     selectAll.checked = count > 0 && count === rows.length;
     selectAll.indeterminate = count > 0 && count < rows.length;
-    selectAll.disabled = Boolean(active || loading || single) || !rows.length;
+    selectAll.disabled = Boolean(active || loading || single || startImmediately) || !rows.length;
     initiate.disabled = Boolean(active || loading) || !count;
-    for (const row of rows) row.selected.disabled = Boolean(active || single);
+    for (const row of rows) row.selected.disabled = Boolean(active || single || startImmediately);
   };
   body.addEventListener("change", syncSelection);
   selectAll.onchange = () => {
@@ -316,7 +317,8 @@ function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelectio
     }
     loading?.abort();
     single = target;
-    initiate.hidden = Boolean(target);
+    startImmediately = selection.startImmediately === true;
+    initiate.hidden = Boolean(target || startImmediately);
     body.replaceChildren();
     error.hidden = true;
     if (target) {
@@ -337,12 +339,13 @@ function setupExportPopup(dialog: HTMLDialogElement): (selection: ExportSelectio
       ];
       rows = entries.map(sketch => {
         const row = createSketchRow(sketch, body);
-        row.selected.checked = sketch.owned;
+        row.selected.checked = startImmediately || sketch.owned;
         return row;
       });
       status.textContent = rows.length ? "" : "Nothing to export.";
       status.hidden = Boolean(rows.length);
       syncSelection();
+      if (startImmediately) void runExport();
       return;
     }
     const controller = new AbortController();
