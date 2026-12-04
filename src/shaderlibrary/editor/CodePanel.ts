@@ -48,7 +48,9 @@ import {
   saveSettings,
   type CaptureSettings,
 } from "../capture/capture";
-import { confirmUnsavedChanges } from "../popup";
+import { closePopupOnBackdrop, confirmUnsavedChanges } from "../popup";
+import { loadSpaceIncludes } from "../../online";
+import { referencedSpaceIncludes, registerSpaceIncludes } from "../../spaceIncludes";
 import { createSketchMetadataSettings, sketchRenderWarnings, type SketchMetadataChanges, type SketchPlaybackSettings } from "../sketchSettings";
 import { readUserSettings } from "../downsampling";
 
@@ -57,6 +59,7 @@ export interface CodePanelHost {
   intellisenseSettings?: { dockCodePopup?: boolean; floatingPopup?: boolean; floatingPopupUnderCaret?: boolean; floatingPopupStaysOnCaret?: boolean; transparentPopup?: boolean; popupOnHover?: boolean; showOriginOnPopup?: boolean; trimSuggestionsExtensionMacros?: boolean; trimSuggestionsBuiltinLimits?: boolean };
   /** The launched experiment, or null on the loader screen. */
   activeExperimentId(): string | null;
+  includeSpace(): string | undefined;
   /** Discovered projects, used to locate a sketch's source files. */
   projects: ProjectDefinition[];
   /** Toggle the app's menu sidebar, exactly as its own button does. The panel
@@ -485,6 +488,8 @@ export async function setupCodePanel(
   const contentEl = document.getElementById("code-content");
   const editorParentEl = document.getElementById("code-editor-parent");
   const tabsEl = document.getElementById("code-tabs");
+  const addInclude = document.querySelector<HTMLButtonElement>("#code-add-include");
+  const includePicker = document.querySelector<HTMLDialogElement>("#code-include-picker");
   const editorEl = document.getElementById("code-editor");
   const sketchEl = document.getElementById("code-sketch-view");
   const captureEl = document.getElementById("code-capture-view");
@@ -1056,7 +1061,15 @@ export async function setupCodePanel(
     }
   };
 
+  const includeTarget = () => {
+    const metadata = host.onlineMetadata();
+    return host.includeSpace() && metadata?.editable && !metadata.historical && !host.publicViewer()
+      ? allFiles.find(file => file.kind === "sketch" && file.label === "shader.frag")
+      : undefined;
+  };
+
   const renderTabs = () => {
+    if (addInclude) addInclude.disabled = !includePicker || !includeTarget();
     syncActions();
     showOthersLabel.hidden = !host.isAdmin() || !host.collaborative();
     syncRemoteVisibility();
@@ -3030,6 +3043,74 @@ export async function setupCodePanel(
     editor.executeEdits("point-pin", [{ range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column), text: pointComment(marker, coordinates) }]);
     editor.pushUndoStop();
   };
+  if (addInclude && includePicker) {
+    const list = includePicker.querySelector("ul")!;
+    const status = includePicker.querySelector<HTMLElement>('[role="status"]')!;
+    let request = 0;
+    includePicker.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => includePicker.close();
+    closePopupOnBackdrop(includePicker);
+    addInclude.onclick = async () => {
+      const file = includeTarget();
+      const space = host.includeSpace();
+      const id = host.activeExperimentId();
+      if (!file || !space || !id || includePicker.open) return;
+      const activeRequest = ++request;
+      const current = () => request === activeRequest && includePicker.open && host.activeExperimentId() === id
+        && host.includeSpace() === space && includeTarget() === file;
+      list.replaceChildren();
+      list.hidden = true;
+      status.textContent = "Loading…";
+      status.hidden = false;
+      includePicker.showModal();
+      try {
+        const [includes] = await Promise.all([loadSpaceIncludes(space), openFile(file)]);
+        if (!current() || !file.model) return;
+        const model = file.model;
+        const names = Object.keys(includes).sort();
+        const buttons = new Map<string, HTMLButtonElement>();
+        for (const name of names) {
+          const row = document.createElement("li");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = name;
+          buttons.set(name, button);
+          button.onclick = () => {
+            if (!current() || editor.getModel() !== model || model.isDisposed()) return;
+            if (referencedSpaceIncludes(model.getValue()).includes(name)) {
+              button.disabled = true;
+              return;
+            }
+            registerSpaceIncludes(id, includes);
+            const firstLine = model.getLineContent(1);
+            const position = /^\s*#version/.test(firstLine)
+              ? new monaco.Position(1, model.getLineMaxColumn(1))
+              : new monaco.Position(1, 1);
+            const directive = `#include "${name}"`;
+            const text = position.column === 1 ? directive + model.getEOL() : model.getEOL() + directive;
+            editor.pushUndoStop();
+            editor.executeEdits("space-include", [{ range: monaco.Range.fromPositions(position), text }]);
+            editor.pushUndoStop();
+            includePicker.close();
+            editor.focus();
+          };
+          row.append(button);
+          list.append(row);
+        }
+        const syncAdded = () => {
+          const added = new Set(referencedSpaceIncludes(model.getValue()));
+          for (const [name, button] of buttons) button.disabled = added.has(name);
+        };
+        syncAdded();
+        const listener = model.onDidChangeContent(syncAdded);
+        includePicker.addEventListener("close", () => listener.dispose(), { once: true });
+        list.hidden = !names.length;
+        status.hidden = !!names.length;
+        status.textContent = names.length ? "" : "No shader files in this Space.";
+      } catch (cause) {
+        if (current()) status.textContent = cause instanceof Error ? cause.message : String(cause);
+      }
+    };
+  }
   void refresh();
   return {
     selectPoint,

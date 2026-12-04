@@ -32,7 +32,10 @@
     </div>
     <div id="code-content">
         <div id="code-editor-parent">
-            <div id="code-tabs"></div>
+            <div id="code-tab-bar">
+                <div id="code-tabs"></div>
+                <button id="code-add-include" class="squarebutton" type="button" aria-label="Add Space include" aria-haspopup="dialog" disabled>+</button>
+            </div>
             <div id="code-editor">
             <!-- Monaco mounts into its own element rather than #code-editor,
                 so the actions row can be a sibling below it: Monaco sizes
@@ -138,6 +141,14 @@
   </div>
 </div>
 <div id="room-pointers"></div>
+<dialog id="code-include-picker" class="popup" aria-labelledby="code-include-title">
+  <header class="popup-header">
+    <h2 id="code-include-title">Space Shader Files</h2>
+    <button type="button" data-close>Close</button>
+  </header>
+  <p role="status" hidden></p>
+  <ul id="code-include-list" class="export-table-scroll"></ul>
+</dialog>
 <div id="menu-scrim" hidden>
   <nav id="menu-sidebar" aria-label="Sketch menu">
     <button class="menu-item" id="menu-close">Close</button>

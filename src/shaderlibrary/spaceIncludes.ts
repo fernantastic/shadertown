@@ -96,7 +96,10 @@ export function setupSpaceIncludes() {
         minimap: { enabled: false },
         ariaLabel: file.name,
       });
-      editor.onDidChangeModelContent(syncSave);
+      editor.onDidChangeModelContent(() => {
+        if (editorStatus.textContent === "Saved") editorStatus.textContent = "";
+        syncSave();
+      });
       syncSave();
       editor.focus();
     } catch (cause) {
@@ -117,6 +120,7 @@ export function setupSpaceIncludes() {
         name: current.name, source, cid: current.cid,
       });
       current = file;
+      editorStatus.textContent = "Saved";
       if (active === space) void load(space);
       return true;
     } catch (cause) {

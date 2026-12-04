@@ -445,8 +445,23 @@ body.export-viewer.kiosk-idle #viewer-panel.collapsed:not(:hover, :has(:focus-vi
     flex: 0 0 auto;
 }
 
-#code-tabs {
+#code-tab-bar {
+    display: flex;
     flex: 0 0 auto;
+    align-items: center;
+}
+
+#code-add-include {
+    flex: 0 0 var(--header-height);
+    inline-size: var(--header-height);
+    block-size: var(--header-height);
+    box-sizing: border-box;
+    padding: 0;
+}
+
+#code-tabs {
+    flex: 1 1 auto;
+    min-inline-size: 0;
     display: flex;
     align-items: stretch;
     gap: 1px;

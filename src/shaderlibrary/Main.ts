@@ -3222,6 +3222,9 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
           intellisenseEnabled,
           intellisenseSettings,
           activeExperimentId: () => activeExperimentId,
+          includeSpace: () => runtimeSketch
+            ? studioFromSketch(runtimeSketch.id) || (runtimeSketch.transient ? editorStudio?.uri : undefined)
+            : undefined,
           projects,
           runtimeSketchIndexSource: () => runtimeSketch?.indexSource ?? null,
           collaborative: () => !!runtimeSketch?.room && !runtimeSketch.historical,
