@@ -145,6 +145,25 @@ export async function joinStudio(actor: StudioActor, ref: SpaceRef) {
   return info;
 }
 
+export async function renameStudio(actor: StudioActor, ref: SpaceRef, input: unknown) {
+  if (ref.spaceDid !== actor.did) throw new StudioError("Only the Space owner can rename it", 403);
+  const title = trimmed(input, 120);
+  if (!title) throw new StudioError("Enter a name for your Space");
+  await requirePrivatePolicy(actor, ref);
+  const client = spaceClient(actor, ref);
+  const record = await client.getRecord(studioInfo, "self", { repo: actor.did })
+    .then(({ body }) => body.value)
+    .catch(error => {
+      if (!isMissingRecord(error)) throw error;
+      return { createdAt: new Date().toISOString() };
+    });
+  if (!("title" in record) || record.title !== title) {
+    await client.putRecord({ ...record, $type: studioInfo, title }, "self");
+  }
+  await saveLink(actor.session, ref, title);
+  return { uri: ref.toString(), title, owned: true };
+}
+
 export async function listStudios(actor: StudioActor) {
   const { session, did } = actor;
   const found = new Map<string, { uri: string; title: string; owned: boolean }>();

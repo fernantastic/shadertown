@@ -10,7 +10,7 @@ type Member = { did: string; displayName?: string; handle?: string | null; read:
 function element<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 function message(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
-function hookForm(id: string, action: (fields: FormData) => Promise<void>) {
+function hookForm(id: string, action: (fields: FormData) => Promise<void | false>) {
   const form = element<HTMLFormElement>(id);
   const popup = form.closest("dialog")!;
   const status = popup.querySelector<HTMLElement>('[role="status"]')!;
@@ -20,9 +20,9 @@ function hookForm(id: string, action: (fields: FormData) => Promise<void>) {
     button.disabled = true;
     status.textContent = "";
     try {
-      await action(new FormData(form));
+      const close = await action(new FormData(form));
       form.reset();
-      popup.close();
+      if (close !== false) popup.close();
     } catch (error) {
       status.textContent = message(error);
     } finally {
@@ -106,9 +106,14 @@ export async function initSpaces() {
   const current = element("spaces-current");
   const list = element("spaces-members");
   const create = element<HTMLButtonElement>("spaces-create-open");
+  const rename = element<HTMLButtonElement>("spaces-rename-open");
   const switchSpace = element<HTMLButtonElement>("spaces-switch-open");
   const placeholders = Array.from(list.children);
   const invite = element<HTMLButtonElement>("spaces-invite-open");
+  const inviteForm = element<HTMLFormElement>("spaces-invite");
+  const inviteResult = element("spaces-invite-result");
+  const inviteField = element<HTMLInputElement>("spaces-invite-link");
+  const inviteCopy = element<HTMLButtonElement>("spaces-invite-copy");
   const choices = element("spaces-choices");
   let spaces: Studio[] = [];
   let selected: Studio | undefined;
@@ -123,7 +128,7 @@ export async function initSpaces() {
     try { return localStorage.getItem(handleKey(space, did)); } catch { return null; }
   }
 
-  for (const name of ["switch", "create", "invite"]) {
+  for (const name of ["switch", "create", "rename", "invite"]) {
     const popup = element<HTMLDialogElement>(`spaces-${name}-popup`);
     popup.querySelector<HTMLButtonElement>("[data-close]")!.onclick = () => popup.close();
     closePopupOnBackdrop(popup);
@@ -228,6 +233,8 @@ export async function initSpaces() {
     list.setAttribute("aria-busy", "true");
     heading.textContent = space?.title ?? "Your Spaces";
     current.hidden = !space;
+    rename.hidden = !space?.owned;
+    rename.disabled = true;
     invite.hidden = !!space && !space.owned;
     invite.disabled = true;
     status.textContent = space ? "" : "Create a Space or open an invitation to get started.";
@@ -244,6 +251,7 @@ export async function initSpaces() {
       heading.textContent = context.studio.title;
       user = { ...context.user, did: user.did };
       applyStudioHeader(user, context.studio);
+      rename.disabled = !context.studio.owned;
       await members(context.studio, active);
       if (active === generation) invite.disabled = !space.owned;
     } catch (error) {
@@ -264,7 +272,30 @@ export async function initSpaces() {
 
   create.disabled = false;
   create.onclick = () => openPopup("create");
-  invite.onclick = () => openPopup("invite");
+  rename.onclick = () => {
+    if (!selected?.owned) return;
+    element<HTMLFormElement>("spaces-rename").querySelector("input")!.value = selected.title;
+    openPopup("rename");
+  };
+  invite.onclick = () => {
+    inviteForm.hidden = false;
+    inviteResult.hidden = true;
+    inviteField.value = "";
+    inviteCopy.textContent = "Copy invite link";
+    openPopup("invite");
+  };
+  inviteCopy.onclick = async () => {
+    const link = inviteField.value;
+    try {
+      await navigator.clipboard.writeText(link);
+      if (inviteField.value === link) inviteCopy.textContent = "Link copied";
+    } catch {
+      if (inviteField.value === link) {
+        inviteField.focus();
+        inviteField.select();
+      }
+    }
+  };
   switchSpace.onclick = () => {
     choices.replaceChildren();
     for (const space of spaces) {
@@ -294,6 +325,17 @@ export async function initSpaces() {
     const joined = await api<Studio>("/join", "POST", { space: inviteUri(String(fields.get("link")).trim()) });
     await refresh(joined.uri);
   });
+  hookForm("spaces-rename", async fields => {
+    const space = selected;
+    if (!space?.owned) return;
+    const active = generation;
+    const updated = await api<Studio>("/info", "PATCH", { space: space.uri, title: fields.get("title") });
+    space.title = updated.title;
+    spaces = spaces.map(entry => entry.uri === updated.uri ? updated : entry);
+    if (active !== generation) return;
+    heading.textContent = updated.title;
+    applyStudioHeader(user, updated);
+  });
   hookForm("spaces-invite", async fields => {
     const space = selected;
     if (!space?.owned) return;
@@ -304,8 +346,12 @@ export async function initSpaces() {
     try { localStorage.setItem(handleKey(space, invited.did), invited.handle); } catch {}
     if (active !== generation) return;
     list.querySelector(`[data-did="${CSS.escape(invited.did)}"]`)?.remove();
-    showInvited(space, invited).scrollIntoView({ block: "nearest" });
-    status.textContent = `Invited @${invited.handle}. Copy the invite link to share it.`;
+    showInvited(space, invited);
+    inviteField.value = inviteLink(space.uri);
+    inviteForm.hidden = true;
+    inviteResult.hidden = false;
+    inviteCopy.focus();
+    return false;
   });
 
   try {
