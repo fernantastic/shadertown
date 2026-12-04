@@ -10,7 +10,7 @@ import { restoreStudioSession, studioIdentity } from "./atprotoAuth";
 import { studioGroups } from "./studioGroups";
 import { SpaceRequestError } from "./atprotoSpaces";
 import { addSharedSketchHeads, createStudioSketch, handleStudioSketch, listClassroomSketches, listStudioSketches } from "./studioSketches";
-import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, joinStudio, listStudios, studioDetails, studioWriters, StudioError } from "./studioSpaces";
+import { asStudioRef, createStudio, handleStudioMembers, isMissingRecord, joinStudio, registerStudio, listStudios, studioDetails, studioWriters, StudioError } from "./studioSpaces";
 
 export function studioUser(identity: { did: string; handle: string }, env: AtprotoAuthEnv) {
   return {
@@ -38,8 +38,11 @@ export async function studioRoute(request: Request, env: AtprotoAuthEnv & Public
   } catch (error) {
     if (error instanceof StudioError) return json({ error: error.message }, error.status);
     if (isMissingRecord(error)) return json({ error: "Record not found" }, 404);
-    const status = error instanceof SpaceRequestError ? error.status : Number(error && typeof error === "object" && "status" in error ? error.status : 0);
-    if (status === 401 || status === 403) return json({ error: "Your AT Protocol account needs access to this Space" }, 403);
+    const code = error instanceof SpaceRequestError ? error.code : error instanceof Error && "error" in error ? error.error : undefined;
+    if (code === "SpaceNotFound" || code === "SpaceDeleted") return json({ error: "Record not found" }, 404);
+    const upstream = error instanceof Error && "response" in error && error.response instanceof Response ? error.response : error;
+    const status = upstream && typeof upstream === "object" && "status" in upstream ? Number(upstream.status) : 0;
+    if (status === 401 || status === 403 || ["AccountNotAuthorized", "AppNotAuthorized", "NotAuthorized", "InsufficientScope"].includes(String(code))) return json({ error: "Your AT Protocol account needs access to this Space" }, 403);
     if (status === 429) return json({ error: "Your PDS is rate-limiting requests. Try again shortly." }, 429);
     if (error instanceof SyntaxError || error instanceof TypeError) return json({ error: "Invalid Spaces request" }, 400);
     return json({ error: "Could not complete the Spaces request. Check that your PDS supports Spaces and try again." }, 502);
@@ -74,7 +77,7 @@ export async function studioActorRoute(
   const ref = asStudioRef(url.searchParams.get("space") ?? input.space);
   if (action === "session" && method === "GET") {
     const studio = await studioDetails(actor, ref);
-    const [user, catalog] = await Promise.all([studioProfile(actor, ref), classroomCatalog(actor, ref)]);
+    const [user, catalog] = await Promise.all([studioProfile(actor, ref), classroomCatalog(actor, ref), registerStudio(actor, ref)]);
     return json({ user, studio, ...catalog });
   }
   if (action === "profile" && method === "PATCH") return json({ user: await updateStudioProfile(actor, ref, input.displayName) });

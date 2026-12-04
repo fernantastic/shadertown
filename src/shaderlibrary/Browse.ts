@@ -207,9 +207,10 @@ function card(
     const imageLink = document.createElement("a");
     imageLink.href = href;
     const image = document.createElement("img");
-    image.src = thumbnail;
     image.alt = "";
     image.loading = "lazy";
+    image.decoding = "async";
+    image.src = thumbnail;
     image.addEventListener("error", () => image.replaceWith(Object.assign(document.createElement("div"), { className: "library-card-placeholder" })));
     imageLink.appendChild(image);
     card.appendChild(imageLink);
@@ -598,6 +599,7 @@ const browseFilterStorageKey = "shaderlibrary-browse-filter";
 type BrowseFilter = "all" | "group" | "assignments";
 type BrowseList = Online.SketchList | "recent" | "demos" | "demos-class" | "demos-professor" | `group:${string}`;
 let browseSpace: Studio | undefined;
+let initialCategories: Online.CategoryRecord[] | undefined;
 let browseUser: Online.OnlineUser;
 let browseGroups: StudioGroup[] = [];
 type BrowseEntry = Online.SketchSummary & { demo?: Online.DemoRecord };
@@ -680,7 +682,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       const stored: unknown = JSON.parse(localStorage.getItem("shaderlibrary-recent-demos") ?? "[]");
       if (Array.isArray(stored)) recentDemoIds = stored.filter((value): value is string => typeof value === "string");
     } catch {}
-    const recentDemos = list === "recent" && showDemoFeature && !new URLSearchParams(location.search).has("picker")
+    const recentDemos = list === "recent" && recentDemoIds.length > 0 && showDemoFeature && !new URLSearchParams(location.search).has("picker")
       ? (await Online.listDemos()).filter(demo => recentDemoIds.includes(demo.id)).sort((a, b) => recentDemoIds.indexOf(a.id) - recentDemoIds.indexOf(b.id)).slice(0, 10)
       : [];
     if (demosOnly) {
@@ -697,7 +699,8 @@ async function render(list: BrowseList, push = true): Promise<void> {
           : await Online.listSketches(list === "recent" ? "my" : list as Online.SketchList);
       }
     }
-    const categories = list === "rooms" ? [] : await Online.categories();
+    const categories = list === "rooms" ? [] : initialCategories ?? await Online.categories();
+    initialCategories = undefined;
     const categoryOrder = categories.map((category) => category.id);
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
@@ -893,7 +896,6 @@ function selectedFilter(list: BrowseList): BrowseFilter {
 }
 
 export async function initBrowse(): Promise<void> {
-  initBrowseSides();
   document.getElementById("library-sketches")!.addEventListener("click", event => {
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element).closest<HTMLAnchorElement>(".library-card-demo a");
@@ -906,6 +908,7 @@ export async function initBrowse(): Promise<void> {
   let user = await requireUser();
   const params = new URLSearchParams(location.search);
   const groupsTab = document.querySelector<HTMLSelectElement>("#browse-custom-groups");
+  let loadGroups: Promise<void> | undefined;
   if (user.studio && user.did) {
     document.getElementById("header-space")!.hidden = false;
     try {
@@ -916,20 +919,23 @@ export async function initBrowse(): Promise<void> {
       }
       user = context.user;
       browseSpace = context.studio;
+      initialCategories = context.categories;
       applyStudioHeader(user, browseSpace);
       if (!params.has("picker")) {
-        const result = await studioApi<{ groups: StudioGroup[] }>(`/groups?${studioQuery(browseSpace.uri)}`).catch(() => ({ groups: [] }));
-        browseGroups = result.groups;
-        if (groupsTab && browseGroups.length) {
-          groupsTab.hidden = false;
-          for (const group of browseGroups) {
-            const option = new Option(group.title, `group:${group.id}`);
-            groupsTab.appendChild(option);
+        loadGroups = (async () => {
+          const result = await studioApi<{ groups: StudioGroup[] }>(`/groups?${studioQuery(browseSpace.uri)}`).catch(() => ({ groups: [] }));
+          browseGroups = result.groups;
+          if (groupsTab && browseGroups.length) {
+            groupsTab.hidden = false;
+            for (const group of browseGroups) {
+              const option = new Option(group.title, `group:${group.id}`);
+              groupsTab.appendChild(option);
+            }
+            groupsTab.addEventListener("change", () => {
+              if (groupsTab.value.startsWith("group:")) void render(groupsTab.value as BrowseList);
+            });
           }
-          groupsTab.addEventListener("change", () => {
-            if (groupsTab.value.startsWith("group:")) void render(groupsTab.value as BrowseList);
-          });
-        }
+        })();
       }
     } catch (error) {
       document.getElementById("browse-page")!.removeAttribute("data-loading");
@@ -1017,7 +1023,10 @@ export async function initBrowse(): Promise<void> {
     void render(selectedList(), false);
     void syncDemoPlayback();
   });
+  if (params.get("list")?.startsWith("group:")) await loadGroups;
   await render(selectedList(), window.location.pathname === "/");
+  if (typeof requestIdleCallback === "function") requestIdleCallback(initBrowseSides);
+  else requestAnimationFrame(initBrowseSides);
   await syncDemoPlayback();
   if (new URLSearchParams(window.location.search).get("new") === "1") void createSketch();
 }

@@ -1,5 +1,5 @@
 import { SimpleStoreMemory } from "@atproto-labs/simple-store-memory";
-import type { SpaceClient } from "@atproto/lex-space";
+import { clientAttestationProviderForOAuthClient, type SpaceClient } from "@atproto/lex-space";
 import site from "../site.config.json" with { type: "json" };
 import { JoseKey } from "@atproto/jwk-jose";
 import { AtprotoDohHandleResolver, AuthMethodUnsatisfiableError, OAuthClient, OAuthSession, buildAtprotoLoopbackClientMetadata, type AtprotoDid, type Fetch, type InternalStateData, type Jwk, type OAuthClientMetadataInput, type OAuthServerAgent, type Session, type SessionStore, type RuntimeLock, type TokenSet } from "@atproto/oauth-client";
@@ -27,6 +27,7 @@ export interface AtprotoAuthEnv {
   ATPROTO_MEMBERSHIP_DID?: string;
   ATPROTO_MEMBERSHIP_REQUIRED?: string;
   ATPROTO_STORAGE_KEY?: string;
+  JETSTREAM_BRIDGE_TOKEN?: string;
 }
 
 export function isLegacyAdministrator(env: AtprotoAuthEnv, did: string): boolean {
@@ -411,6 +412,16 @@ async function studioTokenHash(token: string) {
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+async function afterStudioProof<T>(write: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + 16_000;
+  for (;;) {
+    try { return await write(); } catch (error) {
+      if (!(error instanceof Error) || !error.message.includes("studio proof in flight") || Date.now() >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+  }
+}
+
 async function createStudioSession(
   request: Request, env: AtprotoAuthEnv, origin: string, did: AtprotoDid, handle: string, grant: Session,
 ) {
@@ -423,12 +434,13 @@ async function createStudioSession(
   const label = `shadertown-studio-session:${origin}:${hash}:${did}`;
   const sealed = toBase64(new Uint8Array(await sealSpacesData(key, label, payload)));
   const previous = readStudioCookie(request);
-  await env.DB.batch([
+  const previousHash = previous ? await studioTokenHash(previous) : "";
+  await afterStudioProof(() => env.DB.batch([
     env.DB.prepare("DELETE FROM atproto_studio_sessions WHERE expires_at <= unixepoch() OR token_hash = ?")
-      .bind(previous ? await studioTokenHash(previous) : ""),
+      .bind(previousHash),
     env.DB.prepare(`INSERT INTO atproto_studio_sessions (token_hash, origin, did, handle, payload, expires_at)
       VALUES (?, ?, ?, ?, ?, unixepoch() + ?)`).bind(hash, origin, did, handle, sealed, studioSessionTtl),
-  ]);
+  ]));
   return studioCookie(request, token, studioSessionTtl);
 }
 
@@ -445,19 +457,25 @@ export async function studioIdentity(request: Request, env: AtprotoAuthEnv) {
 
 export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv) {
   const identity = await studioIdentity(request, env);
-  if (!identity || !env.ATPROTO_STORAGE_KEY) return null;
+  return identity && restoreStudioGrant(identity, env);
+}
+
+export async function restoreStudioGrant(identity: NonNullable<Awaited<ReturnType<typeof studioIdentity>>>, env: AtprotoAuthEnv) {
+  if (!env.ATPROTO_STORAGE_KEY) return null;
   const { did, hash, origin } = identity;
   const config = await clientConfig(new URL(origin), env);
   if (!config) return null;
   const key = await importSpacesKey(env.ATPROTO_STORAGE_KEY);
   const label = `shadertown-studio-session:${origin}:${hash}:${did}`;
   const { DB: db } = env;
+  let grantPayload: string | undefined;
   const store: SessionStore = {
     async get(subject) {
       if (subject !== did) return undefined;
       const row = await db.prepare(`SELECT payload FROM atproto_studio_sessions
         WHERE token_hash = ? AND expires_at > unixepoch()`).bind(hash).first<{ payload: string }>();
       if (!row) return undefined;
+      grantPayload = row.payload;
       const unsealed = await unsealSpacesData(key, label, fromBase64(row.payload).buffer);
       const { dpopJwk, ...data } = JSON.parse(unsealed) as StoredSession;
       return { ...data, dpopKey: await JoseKey.fromJWK(dpopJwk) };
@@ -467,12 +485,13 @@ export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv
       const { dpopKey, ...data } = session;
       const payload = JSON.stringify({ ...data, dpopJwk: dpopKey.privateJwk });
       const sealed = toBase64(new Uint8Array(await sealSpacesData(key, label, payload)));
-      const result = await db.prepare("UPDATE atproto_studio_sessions SET payload = ? WHERE token_hash = ?")
-        .bind(sealed, hash).run();
+      const result = await afterStudioProof(() => db.prepare("UPDATE atproto_studio_sessions SET payload = ? WHERE token_hash = ?")
+        .bind(sealed, hash).run());
+      grantPayload = sealed;
       if (!result.meta.changes) throw new Error("Spaces session expired");
     },
     async del(subject) {
-      if (subject === did) await db.prepare("DELETE FROM atproto_studio_sessions WHERE token_hash = ?").bind(hash).run();
+      if (subject === did) await afterStudioProof(() => db.prepare("DELETE FROM atproto_studio_sessions WHERE token_hash = ?").bind(hash).run());
     },
   };
   const requestLock: RuntimeLock = async (_name, run) => {
@@ -496,11 +515,16 @@ export async function restoreStudioSession(request: Request, env: AtprotoAuthEnv
   const client = makeClient(config, db, store, "", undefined, requestLock);
   const session = await client.restoreStudio(did, store);
   const clients = new Map<string, SpaceClient<typeof studioSchema>>();
-  return { ...identity, session, clients, fetch: oauthFetch, resolveIdentity: (identifier: string, signal?: AbortSignal) => client.identityResolver.resolve(identifier, { signal }) };
+  return {
+    ...identity, session, clients, fetch: oauthFetch, grantPayload: () => grantPayload,
+    clientAttestationProvider: config.key ? clientAttestationProviderForOAuthClient(client) : undefined,
+    stream: env.JETSTREAM_BRIDGE_TOKEN && env.ATPROTO_ORIGIN ? { db, origin: env.ATPROTO_ORIGIN } : undefined,
+    resolveIdentity: (identifier: string, signal?: AbortSignal) => client.identityResolver.resolve(identifier, { signal }),
+  };
 }
 
 export async function clearStudioSession(request: Request, env: AtprotoAuthEnv) {
   const identity = await studioIdentity(request, env);
-  if (identity) await env.DB.prepare("DELETE FROM atproto_studio_sessions WHERE token_hash = ?").bind(identity.hash).run();
+  if (identity) await afterStudioProof(() => env.DB.prepare("DELETE FROM atproto_studio_sessions WHERE token_hash = ?").bind(identity.hash).run());
   return studioCookie(request, "", 0);
 }

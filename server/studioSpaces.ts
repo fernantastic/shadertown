@@ -25,7 +25,7 @@ export function spaceClient(actor: StudioActor, ref: SpaceRef) {
   const uri = ref.toString();
   let client = actor.clients.get(uri);
   if (!client) {
-    client = SpaceClient.openSpace(studioSchema, ref, { agent: actor.session, fetch: actor.fetch });
+    client = SpaceClient.openSpace(studioSchema, ref, { agent: actor.session, fetch: actor.fetch, clientAttestationProvider: actor.clientAttestationProvider });
     actor.clients.set(uri, client);
   }
   return client;
@@ -112,6 +112,13 @@ async function saveLink(session: OAuthSession, ref: SpaceRef, title: string) {
   });
 }
 
+export async function registerStudio(actor: StudioActor, ref: SpaceRef) {
+  if (actor.stream && actor.did === ref.spaceDid) {
+    await actor.stream.db.prepare("INSERT OR IGNORE INTO studio_stream_spaces(origin, space, owner) VALUES (?, ?, ?)")
+      .bind(actor.stream.origin, ref.toString(), actor.did).run();
+  }
+}
+
 export async function createStudio(actor: StudioActor, input: unknown, key: string = crypto.randomUUID()) {
   const title = trimmed(input, 120);
   if (!title) throw new StudioError("Enter a name for your Space");
@@ -126,6 +133,7 @@ export async function createStudio(actor: StudioActor, input: unknown, key: stri
   }
   const created = await studioDetails(actor, ref);
   await saveLink(actor.session, ref, created.title);
+  await registerStudio(actor, ref);
   return created;
 }
 

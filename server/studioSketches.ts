@@ -290,8 +290,7 @@ export async function listStudioSketches(actor: StudioActor, ref: SpaceRef, repo
 }
 
 export async function listClassroomSketches(actor: StudioActor, ref: SpaceRef, list: string) {
-  const studio = await studioDetails(actor, ref);
-  const user = await studioProfile(actor, ref);
+  const [studio, user] = await Promise.all([studioDetails(actor, ref), studioProfile(actor, ref)]);
   if (!["my", "class", "professor", "rooms"].includes(list)) throw new StudioError("Unknown shader list");
   const writers = list === "my" ? [] : await pageThrough(async cursor => {
     const page = await studioWriters(actor, ref, cursor ?? null);
@@ -299,8 +298,33 @@ export async function listClassroomSketches(actor: StudioActor, ref: SpaceRef, l
   });
   const repos = list === "my" ? [actor.did] : [...new Set([actor.did, ref.spaceDid, ...writers])] as Did[];
   const items: SketchSummary[] = [];
-  for (let i = 0; i < repos.length; i += 6) {
-    const batch = await Promise.all(repos.slice(i, i + 6).map(repo => pageThrough(async cursor => {
+  let direct = repos;
+  if (actor.stream && list !== "my") {
+    const { db, origin } = actor.stream;
+    const space = ref.toString();
+    const eligible = JSON.stringify(repos);
+    const [ready, accounts, records] = await db.batch<Record<string, string | number>>([
+      db.prepare("SELECT 1 FROM studio_stream_spaces WHERE origin=? AND space=? AND ready_until>unixepoch()").bind(origin, space),
+      db.prepare("SELECT did, active FROM studio_stream_account WHERE origin=? AND did IN (SELECT value FROM json_each(?))").bind(origin, eligible),
+      db.prepare(`SELECT did, rkey, record FROM studio_stream_sketches WHERE origin=? AND space=? AND did!=?
+        AND did IN (SELECT value FROM json_each(?))
+        AND EXISTS (SELECT 1 FROM studio_stream_spaces WHERE origin=? AND space=? AND ready_until>unixepoch())
+        LIMIT 1001`).bind(origin, space, actor.did, eligible, origin, space),
+    ]);
+    if (ready.results.length && records.results.length <= 1000) {
+      await spaceClient(actor, ref).authorize();
+      const writers = new Set<string>(repos);
+      const lifecycle = new Map(accounts.results.map(row => [String(row.did), Number(row.active)]));
+      direct = repos.filter(did => lifecycle.get(did) === 1 || did === actor.did && !lifecycle.has(did));
+      const rows = records.results.filter(row => writers.has(String(row.did)) && !lifecycle.has(String(row.did)));
+      for (let i = 0; i < rows.length; i += 12) {
+        items.push(...await Promise.all(rows.slice(i, i + 12).map(row =>
+          summary(actor, { ref, repo: row.did as Did, key: String(row.rkey) }, JSON.parse(String(row.record)) as Sketch))));
+      }
+    }
+  }
+  for (let i = 0; i < direct.length; i += 6) {
+    const batch = await Promise.all(direct.slice(i, i + 6).map(repo => pageThrough(async cursor => {
       const page = await listStudioSketches(actor, ref, repo, cursor ?? null, studio);
       return { items: page.sketches, cursor: page.cursor };
     })));

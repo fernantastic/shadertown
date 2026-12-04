@@ -20,7 +20,7 @@ const handles = new Map([[teacher, "teacher.example"], [student, "student.exampl
 const info = "dev.pages.shadertown.studio.info";
 const shader = "void main() { gl_FragColor = vec4(1.0); }";
 
-async function setup(t) {
+async function setup(t, projected = false) {
   const cache = new URL("node_modules/.cache/", project);
   await mkdir(cache, { recursive: true });
   const dir = await mkdtemp(fileURLToPath(new URL("studio-classroom-", cache)));
@@ -44,7 +44,7 @@ async function setup(t) {
     db.exec(await readFile(new URL(migration, migrations), "utf8"));
   }
   const env = {
-    DB: { prepare(sql) {
+    DB: { batch(statements) { return Promise.all(statements.map(statement => statement.all())); }, prepare(sql) {
       return { bind(...args) {
         const statement = db.prepare(sql);
         return {
@@ -71,6 +71,9 @@ async function setup(t) {
       if (did !== teacher && !members.get(did)?.write) throw Object.assign(new Error("Read-only member"), { status: 403 });
     }
     const client = {
+      async authorize() {
+        if (did !== teacher && !members.has(did)) throw Object.assign(new Error("Not a member"), { status: 403 });
+      },
       async getRecord(collection, key, { repo }) {
         if (did !== teacher && !members.has(did)) throw Object.assign(new Error("Not a member"), { status: 403 });
         const value = records.get(`${repo}/${collection}/${key}`);
@@ -93,7 +96,7 @@ async function setup(t) {
       async getBlob({ cid }) { return { body: blobs.get(cid) }; },
     };
     return {
-      did, handle, resolveIdentity, clients: new Map([[space, client]]),
+      did, handle, resolveIdentity, stream: projected ? { db: env.DB, origin } : undefined, clients: new Map([[space, client]]),
       session: { async getTokenInfo() { return { scope: "blob:image/jpeg blob:image/png blob:image/webp" }; }, async fetchHandler(path, init) {
         const { pathname, searchParams } = new URL(path, origin);
         const method = pathname.split("/").at(-1);
@@ -165,6 +168,27 @@ async function invite(api, did, sectionId = "section-1") {
     handle: handles.get(did), classroomRole: "student", sectionId, className: "Shaders",
   });
 }
+
+test("projected classroom lists honor membership, current writers, section and account state", async t => {
+  const { db, api } = await setup(t, true);
+  await api(teacher, `/api/spaces/classroom?${query}`, "PATCH", { classes: ["Shaders"] });
+  await invite(api, student);
+  const collection = space.split("/")[2] + ".sketch";
+  const record = { $type: collection, title: "Indexed", head: "rev", visibility: "class", sectionId: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  db.prepare("INSERT INTO studio_stream_spaces VALUES (?, ?, ?, unixepoch()+60)").run(origin, space, teacher);
+  const put = db.prepare("INSERT INTO studio_stream_sketches VALUES (?, ?, ?, ?, ?)");
+  put.run(origin, space, teacher, "one", JSON.stringify(record));
+  put.run(origin, space, teacher, "two", JSON.stringify({ ...record, visibility: "private" }));
+  put.run(origin, space, peer, "three", JSON.stringify(record));
+  put.run(origin, space, teacher, "four", JSON.stringify({ ...record, sectionId: "section-2" }));
+  const path = `/api/spaces/classroom/sketches?${query}&list=class`;
+  assert.deepEqual((await api(student, path)).sketches.map(row => row.title), ["Indexed"]);
+  await api(peer, path, "GET", undefined, 403);
+  db.prepare("INSERT INTO studio_stream_account VALUES (?, ?, 0)").run(origin, teacher);
+  assert.deepEqual((await api(student, path)).sketches, []);
+  db.prepare("UPDATE studio_stream_account SET active=1").run();
+  assert.deepEqual((await api(student, path)).sketches, []);
+});
 
 test("classroom metadata, section eligibility, forks, shared revisions, demos and Showcase use the same Space", async t => {
   const { api, publications } = await setup(t);

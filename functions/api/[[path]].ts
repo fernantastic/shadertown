@@ -1,3 +1,4 @@
+import { studioJetstream } from "../../server/studioJetstream";
 import { activeStudioRender, studioMasterKey, studioRenderAction, studioShowcaseVideo, studioShowcaseVideoLink, studioVideoReady } from "../../server/studioRenderJobs";
 import { isStudioPublication, serveStudioPublication, serveStudioPublicationAsset, studioSnapshot } from "../../server/studioPublications";
 import site from "../../site.config.json" with { type: "json" };
@@ -1680,6 +1681,7 @@ async function updateProfile(request: Request, env: Env, user: AppUser): Promise
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   const url = new URL(request.url);
+  if (url.pathname.startsWith("/api/internal/jetstream/")) return studioJetstream(request, env, url.pathname.slice("/api/internal/jetstream/".length));
   if (url.pathname.startsWith("/api/assets/") && request.method === "GET") {
     const path = url.pathname.slice("/api/assets/".length);
     const headers = new Headers({ "Access-Control-Allow-Origin": "*" });
