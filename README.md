@@ -4,6 +4,18 @@ A web editor for shader sketches in GLSL. Includes a timeline editor, collaborat
 
 Uses Cloudflare Pages and Workers, D1 as a database and R2 for storage (no Cloudflare account required to run locally).
 
+See an online demo here: [https://shaderclass-demo.pages.dev](https://shaderclass-demo.pages.dev)
+
+## Screenshots
+
+![Shader library](docs/media/shader-library.jpg)
+
+![Target shader](docs/media/target-shader.jpg)
+
+![Debugging](docs/media/debugging.jpg)
+
+![Demo editor](docs/media/demo-editor.jpg)
+
 ## Install
 ~~~powershell
 git clone https://github.com/fernantastic/shadertown.git
@@ -54,16 +66,6 @@ npx --yes pnpm@11.21.0 typecheck            # Check TypeScript
 npx --yes pnpm@11.21.0 build                # Create a build
 npx --yes pnpm@11.21.0 db:migrate:local     # Apply local database migrations
 ~~~
-
-## Using Cloudflare Stream for demo video exports (optional)
-
-`useLegacyVideoExportAndPlay` is `false`. Showcase uses realtime playback when Stream is unconfigured and no published video is available.
-
-1. Enable Stream, set `streamCustomerHost` in `site.local.json` to your `customer-<code>.cloudflarestream.com` hostname, then run `pnpm site:sync` and apply the D1 migrations. The generated production Pages and renderer configs use your existing `accountId`.
-2. Set `STREAM_API_TOKEN` (Stream Write) and `SHOWCASE_RUNNER_TOKEN` as Pages secrets, then deploy Pages. Keep a copy of the runner token in a private local file.
-3. On the Mac, set `SHOWCASE_RUNNER_TOKEN_FILE` and run `./showcase-renderer/run-mac.sh`. The runner defaults to `https://<slug>.pages.dev`. Enable **Play demo video** in Showcase to prefer video.
-
-For scheduled Stream processing, set `STREAM_API_TOKEN` on the generated `<slug>-showcase-renderer` Worker and deploy it using `showcase-renderer/wrangler.jsonc`.
 
 ## Repository structure
 
