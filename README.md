@@ -8,12 +8,16 @@ See an online demo here: [https://shaderclass-demo.pages.dev](https://shaderclas
 
 ## Screenshots
 
-![Shader library](docs/media/shader-library.jpg)
-
+### GLSL editor with live recompile and uniforms
 ![Target shader](docs/media/target-shader.jpg)
 
+### Shader gallery
+![Shader library](docs/media/shader-library.jpg)
+
+### Debugging tools
 ![Debugging](docs/media/debugging.jpg)
 
+### Timeline editing
 ![Demo editor](docs/media/demo-editor.jpg)
 
 ## Install
