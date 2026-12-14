@@ -15,15 +15,13 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 11.1.3
+      - run: npm install --global pnpm@11.1.3
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
       # Use Pages preview bindings, not the local production-backed Wrangler config.
