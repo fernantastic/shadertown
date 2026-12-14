@@ -10,6 +10,12 @@ URL, not a different deployment hostname for each visit.
 - Bind an isolated D1 database as `GALLERY` and apply `server/gallery.sql`.
   This is not the existing accounts database (`DB`). Guest mode does not
   populate the gallery from account data.
+- `gallery.owner` is the verified numeric GitHub ID. Owners see **MINE** and
+  can unpublish even when the project was imported without a local copy.
+  A `gallery_users` row with the matching `github_id` and role `admin` grants
+  gallery-wide unpublishing, not access to classroom accounts or other Gists.
+  Unlisted users are ordinary members. `gallery_categories` maps the stored
+  category IDs to their display names and sort positions.
 - Without a `TEXTURES` binding, the preview reads the public catalog and
   texture files from `publicTextureOrigin` in `site.config.json`. No R2 write
   credentials are needed. Sites with their own `TEXTURES` binding use it first.
@@ -31,9 +37,12 @@ Projects over 950,000 serialized bytes remain local and report a sync error.
 Disconnect stops syncing without deleting projects or Gists. To revoke the
 app's grant as well, use GitHub's authorized application settings.
 
-Publishing is separate from sync. The gallery holds a snapshot of the saved
-project, including the shaders referenced by a demo. Remove the public link
-to unpublish it. Saving a gallery remix creates a local copy.
+Sharing is separate from sync. **Make public link** creates an unlisted
+snapshot in `shared_links` that anyone with its URL can open without signing
+in. **Publish to gallery** creates an independent snapshot in `gallery`.
+Each includes the shaders referenced by a demo. Removing one does not remove
+the other. `gallery_teacher` selects existing gallery publications for the
+teacher tabs without duplicating them.
 
 ## Local checks
 

@@ -100,6 +100,12 @@ class ShaderLibrary extends HTMLElement {
   async init(): Promise<void> {
     const github = this.querySelector<HTMLButtonElement>("#header-github");
     if (github && (await import("../online").then(api => api.me())).guest) {
+      window.addEventListener("shadertown:profile", event => {
+        const user = (event as CustomEvent<import("../online").OnlineUser>).detail;
+        for (const label of this.querySelectorAll("#header-signin-name, #browse-user-name")) {
+          label.textContent = user.displayName;
+        }
+      });
       const { initGitHub } = await import("../githubSync");
       initGitHub(github);
     }

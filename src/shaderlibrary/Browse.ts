@@ -7,7 +7,7 @@ import defaultShaderSource from "./assets/default/shader.frag?raw";
 import defaultThumbnailUrl from "./assets/default/thumbnail.jpg?url";
 import defaultTweaks from "./assets/default/tweaks.json";
 import { createSketchMetadataSettings, type SketchMetadataChanges } from "./sketchSettings";
-import { closePopupOnBackdrop, confirmPopup } from "./popup";
+import { closePopupOnBackdrop, confirmPopup, showDetailsPopup } from "./popup";
 import browseSidesFrag from "../shaders/browse_sides.frag?raw";
 
 function initBrowseSides(): void {
@@ -470,9 +470,9 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
       share.disabled = true;
       try {
         if (!publicLink) {
-          if (!await confirmPopup(guestGallery ? "Publish to gallery" : "Make public link", guestGallery
-            ? "The demo and its shaders will be public in the gallery under your GitHub username. Continue?"
-            : "Anyone with the link can view. This will be visible to the internet. Continue?", guestGallery ? "Publish" : "Make public link")) return;
+          if (!await confirmPopup("Make public link", guestGallery
+            ? "Anyone with the link can view this saved demo and its shaders without signing in. This won't publish it to the gallery."
+            : "Anyone with the link can view. This will be visible to the internet. Continue?", "Make public link")) return;
           publicLink = await Online.createPublicLink(demoId, "demo");
           updateShareLabel();
         } else {
@@ -691,6 +691,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
   if (isDemoList(list) && !showDemoFeature) list = "my";
   const layout = layoutList(list);
   const demosOnly = isDemoList(list);
+  const publicGallery = guestGallery && (layout === "class" || layout === "professor");
   const requestId = ++browseRequest;
   const title = document.getElementById("library-title")!;
   const status = document.getElementById("library-status")!;
@@ -714,9 +715,10 @@ async function render(list: BrowseList, push = true): Promise<void> {
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
   if (libraryHeader) libraryHeader.hidden = false;
-  if (libraryFilter) libraryFilter.hidden = layout !== "my" && layout !== "class";
-  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = layout === "class";
-  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = layout !== "class";
+  if (libraryFilter) libraryFilter.hidden = !publicGallery && layout !== "my" && layout !== "class";
+  const classroom = layout === "class" && !publicGallery;
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="group"]')!.hidden = classroom;
+  document.querySelector<HTMLButtonElement>('#library-filter [data-library-filter="assignments"]')!.hidden = !classroom;
   if (exportAllButton) exportAllButton.hidden = demosOnly || layout !== "my" || new URLSearchParams(location.search).has("picker");
   status.textContent = "Loading…";
   container.replaceChildren();
@@ -740,8 +742,8 @@ async function render(list: BrowseList, push = true): Promise<void> {
       ? (await Online.listDemos()).filter(demo => recentDemoIds.includes(demo.id)).sort((a, b) => recentDemoIds.indexOf(a.id) - recentDemoIds.indexOf(b.id)).slice(0, 10)
       : [];
     if (demosOnly) {
-      const demos = guestGallery && layout === "class"
-        ? await (await import("../githubSync")).galleryList("demo") as Online.DemoRecord[]
+      const demos = publicGallery
+        ? await (await import("../githubSync")).galleryList("demo", layout === "professor") as Online.DemoRecord[]
         : (await Online.listDemos()).filter(demo => layout === "my" ? demo.owned : layout === "class" ? demo.visibility === "class" : demo.visibility === "professor");
       sketches = demos.map(demo => ({ ...demo, demo, purpose: null, isDraft: false, sourceSketchId: null, sourceSketchTitle: null, sourceSketchType: null, savedRevisionId: "", publicLink: demo.publicLink ?? null, hasPublicLink: demo.hasPublicLink ?? false, room: null }));
     } else {
@@ -749,7 +751,11 @@ async function render(list: BrowseList, push = true): Promise<void> {
         ? await Online.listSelectableSketches(list)
         : await Online.listSketches(list === "recent" ? "my" : list as Online.SketchList);
     }
-    const categories = list === "rooms" ? [] : await Online.categories();
+    const [categories, access] = await Promise.all([
+      list === "rooms" ? [] as Online.CategoryRecord[] : Online.categories(),
+      publicGallery && !picker ? import("../githubSync").then(m => m.galleryAccess()).catch(() => null) : null,
+    ]);
+    const ownedPublications = new Set(access?.owned);
     const categoryOrder = categories.map((category) => category.id);
     const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
     if (requestId !== browseRequest) return;
@@ -771,7 +777,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       status.textContent = sketches.length ? "" : "No collaborative shaders yet.";
       return;
     }
-    const addGroupedCard = (sketch: BrowseEntry, smaller = false) => card(
+    const buildCard = (sketch: BrowseEntry, smaller: boolean) => card(
       sketch.title,
       [sketch.ownerName, sketch.sectionName, smaller ? "" : relativeTime(sketch.savedAt)].filter(Boolean).join(" · "),
       sketch.thumbnailUrl,
@@ -779,7 +785,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
       new Date(sketch.savedAt).toLocaleString(),
       smaller ? undefined : sketch,
       !smaller && layout === "my" && sketch.manageable && !new URLSearchParams(location.search).has("picker") ? () => void openSketchSettings(sketch.demo ?? sketch, () => void render(list), sketch.demo ? "demo" : "sketch") : undefined,
-      layout !== "my" && sketch.owned,
+      layout !== "my" && (sketch.owned || ownedPublications.has(sketch.id)),
       layout === "my" && sketch.owned && sketch.hasPublicLink,
       layout === "my" && sketch.owned && sketch.visibility === "class",
       smaller,
@@ -791,6 +797,26 @@ async function render(list: BrowseList, push = true): Promise<void> {
       sketch.demo?.render?.aspect ?? 16 / 9,
       !demosOnly,
     );
+    const addGroupedCard = (sketch: BrowseEntry, smaller = false) => {
+      const element = buildCard(sketch, smaller);
+      if (!access?.admin && !ownedPublications.has(sketch.id)) return element;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Unpublish";
+      remove.onclick = async () => {
+        if (!await confirmPopup("Unpublish from gallery", `Remove “${sketch.title}” by ${sketch.ownerName} from the gallery? Separate public links, local projects and Gists will stay intact.`, "Unpublish")) return;
+        remove.disabled = true;
+        try {
+          await (await import("../githubSync")).shareSnapshot(sketch.id, "gallery", true);
+          await render(selectedList(), false);
+        } catch (cause) {
+          remove.disabled = false;
+          await showDetailsPopup("Could not unpublish", [cause instanceof Error ? cause.message : String(cause)]);
+        }
+      };
+      element.querySelector(".library-card-actions")!.append(remove);
+      return element;
+    };
     if (list === "recent") {
       const recentCards = document.createElement("div");
       recentCards.className = "library-recent";
@@ -859,7 +885,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
     const forkGroups = new Map<string, { title: string; id: string; type: Online.SketchSummary["sourceSketchType"]; items: BrowseEntry[] }>();
     const groups = new Map<string, BrowseEntry[]>();
     for (const sketch of savedSketches) {
-      if (layout === "class" && sketch.sourceSketchId && sketch.sourceSketchTitle) {
+      if (classroom && sketch.sourceSketchId && sketch.sourceSketchTitle) {
         const key = `${sketch.sourceSketchType}:${sketch.sourceSketchId}`;
         if (!forkGroups.has(key)) forkGroups.set(key, {
           title: sketch.sourceSketchTitle,
@@ -876,10 +902,10 @@ async function render(list: BrowseList, push = true): Promise<void> {
     }
     for (const items of groups.values()) items.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     const appendCategoryGroup = (category: string, items: BrowseEntry[]) => {
-      if (category || layout === "my" || layout === "class") {
+      if (category || layout === "my" || layout === "class" || publicGallery) {
         const heading = document.createElement("h3");
         heading.className = "library-category-heading";
-        heading.textContent = category ? categoryNames.get(category) ?? category : "";
+        heading.textContent = category ? categoryNames.get(category) ?? category : publicGallery ? "Uncategorized" : "";
         container.appendChild(heading);
       }
       items.forEach((sketch) => container.appendChild(addGroupedCard(sketch)));
@@ -935,8 +961,9 @@ function filterStorageKey(list: BrowseList): string {
 
 function selectedFilter(list: BrowseList): BrowseFilter {
   const layout = layoutList(list);
-  if (layout === "professor") return "group";
   const value = localStorage.getItem(filterStorageKey(list));
+  if (layout === "professor") return guestGallery && value === "all" ? "all" : "group";
+  if (guestGallery && layout === "class") return value === "group" ? "group" : "all";
   if (layout === "class" && value === "group") return "all";
   if (value === "assignments" && layout !== "class") return layout === "my" ? "all" : "group";
   return value === "all" || value === "group" || value === "assignments" ? value : layout === "my" || layout === "class" ? "all" : "group";
@@ -955,6 +982,9 @@ export async function initBrowse(): Promise<void> {
   const user = await requireUser();
   guestGallery = !!user.guest;
   if (guestGallery) {
+    window.addEventListener("shadertown:profile", () => {
+      if (["class", "professor"].includes(layoutList(selectedList()))) void render(selectedList(), false);
+    });
     for (const [list, label] of [["class", "Public Shaders"], ["demos-class", "Public Demos"]]) {
       document.querySelector(`#library-tabs [data-list="${list}"]`)!.lastChild!.textContent = label;
       document.querySelector(`[data-list-description="${list}"]`)!.textContent = "Shared by the community. Save a copy to make it yours.";

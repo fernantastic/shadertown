@@ -2,15 +2,34 @@ import type * as Online from "./online";
 import { randomUUID } from "./uuid";
 
 const profileKey = "shadertown:guest";
+export const ownerKey = "shadertown:github:owner";
+const githubProfileKey = (id: string) => `shadertown:github:profile:${id}`;
+
+export function linkGitHub(account: { id: number; login: string }) {
+  const id = String(account.id);
+  const key = githubProfileKey(id);
+  const existing = JSON.parse(localStorage.getItem(key) ?? "{}");
+  if (existing.login !== account.login) {
+    localStorage.setItem(key, JSON.stringify({ ...existing, login: account.login }));
+  }
+  localStorage.setItem(ownerKey, id);
+}
 
 export function profile(displayName?: string): Online.OnlineUser {
   const stored = JSON.parse(localStorage.getItem(profileKey) ?? "{}");
   const username = stored.username ?? `guest-${randomUUID()}`;
-  const name = displayName?.trim() || stored.displayName || "Anonymous";
-  if (!stored.username || displayName !== undefined) {
-    localStorage.setItem(profileKey, JSON.stringify({ username, displayName: name }));
+  if (!stored.username) localStorage.setItem(profileKey, JSON.stringify({ username }));
+  // Keep the browser ID stable for draft keys; only the visible identity
+  // changes. Each GitHub account has its own optional display-name override.
+  const owner = localStorage.getItem(ownerKey);
+  const key = owner ? githubProfileKey(owner) : profileKey;
+  const identity = owner ? JSON.parse(localStorage.getItem(key) ?? "{}") : { ...stored, username };
+  if (displayName !== undefined) {
+    identity.displayName = displayName.trim();
+    localStorage.setItem(key, JSON.stringify(identity));
   }
-  return { username, displayName: name, guest: true, role: "student", sectionId: null, sectionName: null, className: "" };
+  const name = identity.displayName || identity.login || "Anonymous";
+  return { username, githubLogin: identity.login, displayName: name, guest: true, role: "student", sectionId: null, sectionName: null, className: "" };
 }
 
 export type Project = Online.SketchPackage | Online.DemoRecord;
@@ -58,7 +77,17 @@ async function transaction<T>(mode: IDBTransactionMode, work: (projects: IDBObje
 
 export async function projects() {
   const rows: Project[] = await transaction("readonly", store => read(store.getAll()));
-  return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return rows.map(normalizeSharing).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+// Before unlisted links existed, the local link field held a gallery URL.
+// Keep that publication live, but never offer its URL as an unlisted link.
+function normalizeSharing(project: Project) {
+  if (project.publicLink && /^\/(?:sketch|demo)\/gallery-(?!link-)/.test(project.publicLink)) {
+    project.publicLink = null;
+    project.hasPublicLink = false;
+  }
+  return project;
 }
 
 export function isSketch(project: Project): project is Online.SketchPackage {
@@ -70,7 +99,7 @@ export function isSketch(project: Project): project is Online.SketchPackage {
 export function restore(project: Project, expected?: Project) {
   return transaction("readwrite", async (store, history) => {
     const latest = await read(store.get(project.id));
-    if (JSON.stringify(latest) !== JSON.stringify(expected)) throw new Error("Local project changed. Sync again.");
+    if (JSON.stringify(latest && normalizeSharing(latest)) !== JSON.stringify(expected)) throw new Error("Local project changed. Sync again.");
     if (!project.revisionId || typeof project.title !== "string" || typeof project.updatedAt !== "string"
       || (isSketch(project) ? typeof project.shader !== "string" : !Array.isArray(project.items))) {
       throw new Error("Invalid Shadertown project in Gist.");
@@ -85,7 +114,7 @@ export function restore(project: Project, expected?: Project) {
 async function current(store: IDBObjectStore, id: string): Promise<Project> {
   const project = await read(store.get(id));
   if (!project) throw new Error("Project not found in this browser.");
-  return project;
+  return normalizeSharing(project);
 }
 
 async function snapshot(history: IDBObjectStore, id: string, revision: string): Promise<Project> {
@@ -271,7 +300,7 @@ export function thumbnail(id: string, input: Parameters<typeof Online.saveThumbn
 export function remove(id: string) {
   return transaction("readwrite", async (store, history) => {
     const project = await current(store, id);
-    if (project.hasPublicLink) throw new Error("Remove the public gallery link before deleting this project.");
+    if (project.hasPublicLink) throw new Error("Remove the public link before deleting this project.");
     for (const key of await read(history.index("project").getAllKeys(id))) history.delete(key);
     store.delete(id);
   });
@@ -279,7 +308,8 @@ export function remove(id: string) {
 
 export function publication(id: string, publicLink: string | null) {
   return transaction("readwrite", async store => {
-    const project = await current(store, id);
+    const project = await read(store.get(id));
+    if (!project) return; // Imported gallery entry with no local copy.
     project.publicLink = publicLink;
     project.hasPublicLink = Boolean(publicLink);
     store.put(project);

@@ -1,16 +1,18 @@
 import * as Guest from "./guestLibrary";
+import { ownerKey } from "./guestLibrary";
+import { refreshGuestProfile } from "./online";
 import { randomUUID } from "./uuid";
-import { closePopupOnBackdrop, confirmPopup } from "./shaderlibrary/popup";
+import { closePopupOnBackdrop } from "./shaderlibrary/popup";
 
 type Account = { id: number; login: string };
 type Remote = { gist: string; version: string };
 type Checkpoint = Remote & { hash: string };
-const ownerKey = "shadertown:github:owner";
 const checkpointKey = (owner: string, id: string) => `shadertown:github:${owner}:${id}`;
 
 async function api<T>(path: string, owner: string, method = "GET", data?: object): Promise<T> {
   const send = () => fetch(`/api/github/${path}`, {
     method, headers: { "Content-Type": "application/json", "X-GitHub-Owner": owner },
+    signal: AbortSignal.timeout(30000),
     body: data && JSON.stringify(data),
   });
   let response = await send();
@@ -19,26 +21,33 @@ async function api<T>(path: string, owner: string, method = "GET", data?: object
     // this session while we were waiting for the lock.
     await navigator.locks.request("shadertown:github-refresh", async () => {
       if (localStorage.getItem(ownerKey) !== owner) throw new Error("GitHub account changed.");
-      const current = await fetch("/api/github/me");
+      const current = await fetch("/api/github/me", { signal: AbortSignal.timeout(30000) });
       if (current.status !== 401) return;
-      const refreshed = await fetch("/api/github/refresh", { method: "POST" });
+      const refreshed = await fetch("/api/github/refresh", { method: "POST", signal: AbortSignal.timeout(30000) });
       if (!refreshed.ok) throw new Error("Reconnect GitHub to continue.");
     });
     response = await send();
   }
   if (response.status === 204) return undefined as T;
+  if (response.status === 401) throw new Error("Reconnect GitHub to continue.");
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? "GitHub unavailable");
   return result;
 }
 
-export async function publish(id: string, remove = false) {
+export async function galleryAccess() {
   const owner = localStorage.getItem(ownerKey);
-  if (!owner) throw new Error("Connect GitHub before publishing.");
-  const path = `gallery?id=${encodeURIComponent(id)}`;
+  if (!owner) return null;
+  return api<{ admin: boolean; owned: string[]; published: string[] }>("gallery-access", owner);
+}
+
+export async function shareSnapshot(id: string, destination: "gallery" | "links", remove = false) {
+  const owner = localStorage.getItem(ownerKey);
+  if (!owner) throw new Error(destination === "gallery" ? "Connect GitHub before publishing." : "Connect GitHub to manage links.");
+  const path = `${destination}?id=${encodeURIComponent(id)}`;
   if (remove) {
     await api(path, owner, "DELETE");
-    await Guest.publication(id, null);
+    if (destination === "links") await Guest.publication(id, null);
     return "";
   }
   const project = await Guest.load(id);
@@ -49,22 +58,23 @@ export async function publish(id: string, remove = false) {
     return { ...source, thumbnailUrl: "", note: "", provenance: [] };
   }));
   const { publicLink } = await api<{ publicLink: string }>(path, owner, "PUT", { project, sketches });
-  await Guest.publication(id, publicLink);
+  if (destination === "links") await Guest.publication(id, publicLink);
   return publicLink;
 }
 
 export async function galleryProject(id: string) {
   const [key, index] = id.split(".");
-  const data = await api<{ project: Guest.Project; dependencies: Guest.Project[] }>(`gallery?id=${encodeURIComponent(key)}`, "");
+  const route = key.startsWith("gallery-link-") ? "links" : "gallery";
+  const data = await api<{ project: Guest.Project; dependencies: Guest.Project[] }>(`${route}?id=${encodeURIComponent(key)}`, "");
   const project = index === undefined ? data.project : data.dependencies[Number(index)];
   if (!project || project.id !== id) throw new Error("Gallery project not found.");
   return project;
 }
 
-export async function galleryList(kind: "sketch" | "demo") {
+export async function galleryList(kind: "sketch" | "demo", teacher = false) {
   const projects: Guest.Project[] = [];
   for (;;) {
-    const page = await api<Guest.Project[]>(`gallery?kind=${kind}&offset=${projects.length}`, "");
+    const page = await api<Guest.Project[]>(`gallery?kind=${kind}&offset=${projects.length}${teacher ? "&teacher=1" : ""}`, "");
     projects.push(...page);
     if (page.length < 20) return projects;
   }
@@ -146,16 +156,24 @@ export function initGitHub(button: HTMLButtonElement) {
   }
   async function run(refresh: boolean) {
     const account = owner();
-    if (!account) return;
+    if (!account) return "GitHub account changed.";
     button.textContent = "Syncing…";
     try {
+      if (refresh && !Guest.profile().githubLogin) {
+        const linked = await api<Account>("me", account);
+        if (String(linked.id) !== account || owner() !== account) throw new Error("GitHub account changed.");
+        Guest.linkGitHub(linked);
+        await refreshGuestProfile();
+      }
       await sync(account, refresh);
+      if (account !== owner()) return "GitHub account changed.";
       problem = "";
       if (refresh) window.dispatchEvent(new Event("shadertown:restored"));
     } catch (cause) {
       problem = cause instanceof Error ? cause.message : String(cause);
     }
     render();
+    return problem;
   }
   function connect() {
     popup = window.open("/api/github/connect", "shadertown-github", "popup,width=600,height=720");
@@ -166,15 +184,12 @@ export function initGitHub(button: HTMLButtonElement) {
     popup = null;
     try {
       const account = await api<Account>("me", "");
-      if (!await confirmPopup("Store on GitHub", `Sync all local shaders and demos with @${account.login}? Each project is stored as a secret Gist. Anyone with its link can view it. This also restores projects from GitHub.`, "Start syncing")) {
-        await api("disconnect", "", "POST");
-        return;
-      }
-      localStorage.setItem(ownerKey, String(account.id));
-      await run(true);
+      showStorage(account);
     } catch (cause) { alert(String(cause)); }
   });
-  button.onclick = () => {
+  function showStorage(account?: Account) {
+    let busy = false;
+    let awaitingConsent = !!account;
     const dialog = document.createElement("dialog");
     dialog.className = "popup user-popup";
     dialog.setAttribute("aria-label", "GitHub storage");
@@ -185,35 +200,97 @@ export function initGitHub(button: HTMLButtonElement) {
         <p role="status"></p>
       </div>`;
     const content = dialog.querySelector(".user-popup-content")!;
-    content.querySelector("p[role]")!.textContent = problem || (owner()
+    const status = content.querySelector<HTMLElement>("p[role]")!;
+    const heading = dialog.querySelector("h2")!;
+    const close = dialog.querySelector("button")!;
+    status.textContent = account ? `Sync all local shaders and demos with @${account.login}? This also restores projects from GitHub.` : problem || (owner()
       ? "Disconnecting leaves your local projects and Gists intact."
       : "Local saves work without GitHub.");
-    dialog.querySelector("button")!.onclick = () => dialog.close();
+    close.textContent = account ? "Cancel" : "Close";
+    close.onclick = () => dialog.close();
     const action = (label: string, handler: () => void) => {
       const control = document.createElement("button");
       control.textContent = label;
-      control.onclick = () => { dialog.close(); handler(); };
+      control.onclick = handler;
       content.append(control);
     };
-    if (owner()) action("Sync now", () => void run(true));
-    action(owner() ? "Reconnect GitHub" : "Connect GitHub", connect);
-    if (owner()) action("Disconnect", async () => {
+    const authorize = () => { dialog.close(); connect(); };
+    async function start() {
+      busy = true;
+      awaitingConsent = false;
+      close.disabled = true;
+      close.textContent = "Close";
+      heading.textContent = "Syncing…";
+      status.textContent = "Checking GitHub for changes and saving your local projects.";
+      content.replaceChildren(status);
+      let failure: string;
+      try {
+        if (account) {
+          Guest.linkGitHub(account);
+          await refreshGuestProfile();
+        }
+        failure = await run(true);
+      } catch (cause) {
+        failure = cause instanceof Error ? cause.message : String(cause);
+      }
+      if (!failure) {
+        heading.textContent = "Sync complete";
+        status.textContent = "Your shaders and demos are up to date. Future changes will sync automatically when you save.";
+      } else {
+        heading.textContent = "Sync incomplete";
+        const reconnect = /Reconnect GitHub|account changed|GitHub request failed \(403\)/i.test(failure);
+        const tooLarge = /size limit|too large/i.test(failure);
+        const next = reconnect ? "Reconnect GitHub to grant Gist access."
+          : tooLarge ? "Reduce the project size before trying again."
+          : /changed|409/i.test(failure) ? "Retry to pick up the latest changes."
+          : /429/.test(failure) ? "GitHub is limiting requests. Wait a few minutes before retrying."
+          : /fetch|network|offline|timeout/i.test(failure) ? "Check your connection and try again."
+          : "Try syncing again in a moment.";
+        status.textContent = `Your local projects are safe. ${next}`;
+        const details = document.createElement("p");
+        details.textContent = failure;
+        details.style.whiteSpace = "pre-line";
+        content.append(details);
+        if (reconnect) action("Reconnect GitHub", authorize);
+        else if (!tooLarge) action("Retry sync", start);
+      }
+      busy = false;
+      close.disabled = false;
+      close.focus();
+    }
+    if (account) action("Start syncing", start);
+    else if (owner()) action("Sync now", start);
+    if (!account) action(owner() ? "Reconnect GitHub" : "Connect GitHub", authorize);
+    if (!account && owner()) action("Disconnect", async () => {
+      dialog.close();
       localStorage.removeItem(ownerKey);
+      await refreshGuestProfile();
       problem = "";
       render();
       await api("disconnect", "", "POST").catch(() => alert("Sync stopped. Reconnect to the network to clear the GitHub session."));
     });
-    closePopupOnBackdrop(dialog);
-    dialog.onclose = () => dialog.remove();
+    dialog.oncancel = event => { if (busy) event.preventDefault(); };
+    closePopupOnBackdrop(dialog, () => { if (!busy) dialog.close(); });
+    dialog.onclose = () => {
+      dialog.remove();
+      if (awaitingConsent) void api("disconnect", "", "POST").catch(cause => alert(String(cause)));
+    };
     document.body.append(dialog);
     dialog.showModal();
-  };
+  }
+  button.onclick = () => showStorage();
   window.addEventListener("shadertown:local-change", () => {
+    if (!owner()) return;
     clearTimeout(timer);
     timer = window.setTimeout(() => void run(false), 800);
   });
   window.addEventListener("online", () => void run(true));
-  window.addEventListener("storage", event => { if (event.key === ownerKey) render(); });
+  window.addEventListener("storage", event => {
+    if (event.key === ownerKey || event.key?.startsWith("shadertown:github:profile:")) {
+      void refreshGuestProfile();
+      render();
+    }
+  });
   render();
   void run(true);
 }

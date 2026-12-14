@@ -1,5 +1,6 @@
 import { sharePath } from "../publicLinks";
-import { createPublicLinkControls, type PublicLinkActions } from "./publicLinkControls";
+import { confirmPopup } from "./popup";
+import { createGalleryControls, createPublicLinkControls, type PublicLinkActions } from "./publicLinkControls";
 
 export interface SketchPlaybackSettings {
   duration: number;
@@ -65,7 +66,6 @@ export function createSketchMetadataSettings(
   onChange: () => void,
   onFork?: () => void,
   publicLinkActions?: PublicLinkActions,
-  confirmAction: (title: string, message: string, confirmLabel: string) => Promise<boolean> = async (_title, message, _confirmLabel) => window.confirm(message),
 ): HTMLElement {
   const root = document.createElement("div");
   root.className = "sketch-metadata-settings";
@@ -231,14 +231,22 @@ export function createSketchMetadataSettings(
     const publicLinkSection = document.createElement("div");
     publicLinkSection.className = "code-sketch-public-link";
 
-    const controls = createPublicLinkControls(metadata, publicLinkActions, confirmAction, { kiosk: metadata.kind === "demo", gallery: metadata.guest });
+    const controls = createPublicLinkControls(metadata, publicLinkActions, confirmPopup, { kiosk: metadata.kind === "demo", unlisted: metadata.guest });
     const warning = document.createElement("small");
     const internetWarning = document.createElement("strong");
     internetWarning.textContent = "! A public link can be used by anyone online outside the class. !";
     warning.append("A public link is to share with friends without a class account.", document.createElement("br"), internetWarning);
-    if (metadata.guest) warning.textContent = "Publish a snapshot of the last saved version under your GitHub username. Local changes stay private until you publish again.";
+    if (metadata.guest) warning.textContent = "Unlisted. Anyone with the link can view the saved snapshot without signing in.";
     publicLinkSection.append(controls, warning);
     row("public link", publicLinkSection);
+    if (metadata.guest) {
+      const gallery = document.createElement("div");
+      gallery.className = "code-sketch-public-link";
+      const note = document.createElement("small");
+      note.textContent = "Show the last saved version in the public feed under your GitHub username.";
+      gallery.append(createGalleryControls(metadata.id), note);
+      row("gallery", gallery);
+    }
   }
   heading("Organization");
   select("category", String(changes.category ?? metadata.category), [["", ""], ...metadata.categories.map((category) => [category.id, category.name] as [string, string])], (value) => {

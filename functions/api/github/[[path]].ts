@@ -62,7 +62,13 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
   const { GITHUB_CLIENT_ID: client, GITHUB_CLIENT_SECRET: secret } = env;
   const callback = `${url.origin}/api/github/callback`;
   const method = request.method;
-  if (path === "gallery" && method === "GET") return gallery(request, env.GALLERY);
+  const shareRoute = path === "gallery" || path === "links";
+  if (shareRoute && method === "GET") return gallery(request, env.GALLERY);
+  if (path === "categories" && method === "GET") {
+    if (!env.GALLERY) return Response.json([]);
+    const categories = await env.GALLERY.prepare("SELECT id, name FROM gallery_categories ORDER BY position").all();
+    return Response.json(categories.results);
+  }
   if (method !== "GET" && request.headers.get("Origin") !== url.origin) return error("Invalid origin", 403);
   if (path === "disconnect" && method === "POST") {
     const result = new Headers(headers);
@@ -123,7 +129,15 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
     const user = await github<{ id: number; login: string }>("/user");
     if (path === "me" && method === "GET") return Response.json({ id: user.id, login: user.login }, { headers });
     if (request.headers.get("X-GitHub-Owner") !== String(user.id)) return error("GitHub account changed.", 409);
-    if (path === "gallery") return await gallery(request, env.GALLERY, user);
+    if (path === "gallery-access" && method === "GET") {
+      if (!env.GALLERY) return error("The public gallery is not configured.", 503);
+      const account = await env.GALLERY.prepare("SELECT role FROM gallery_users WHERE github_id = ?")
+        .bind(user.id).first<{ role: string }>();
+      const owned = await env.GALLERY.prepare("SELECT id, local_id FROM gallery WHERE owner = ?").bind(user.id).all<{ id: string; local_id: string }>();
+      return Response.json({ admin: account?.role === "admin", owned: owned.results.map(row => row.id),
+        published: owned.results.map(row => row.local_id) }, { headers });
+    }
+    if (shareRoute) return await gallery(request, env.GALLERY, user);
     if (path === "gists" && method === "GET") {
       const page = Number(url.searchParams.get("page") ?? 1);
       if (!Number.isSafeInteger(page) || page < 1) return error("Invalid page", 400);

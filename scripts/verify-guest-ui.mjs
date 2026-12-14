@@ -63,8 +63,8 @@ try {
   await tab("my");
   await page.locator(".library-card-actions").getByRole("button", { name: "Settings" }).click();
   const settings = page.locator("dialog.sketch-settings-popup");
-  page.once("dialog", dialog => dialog.accept());
   await settings.getByRole("button", { name: "PUBLISH TO GALLERY" }).click();
+  await button("Publish").click();
   await settings.getByText("Connect GitHub before publishing.").waitFor();
   await settings.getByLabel("name", { exact: true }).fill("Evening sky");
   await settings.getByRole("button", { name: "SAVE SETTINGS", exact: true }).click();

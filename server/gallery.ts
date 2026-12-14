@@ -35,30 +35,44 @@ export async function gallery(request: Request, db: D1Database | undefined, auth
   if (!db) return failure("The public gallery is not configured.", 503);
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
+  const unlisted = url.pathname.endsWith("/links");
+  const table = unlisted ? "shared_links" : "gallery";
   if (request.method === "GET") {
     if (id) {
-      const row = await db.prepare("SELECT content FROM gallery WHERE id = ?").bind(id).first<{ content: string }>();
-      return row ? new Response(row.content, { headers: { "Content-Type": "application/json" } }) : failure("Publication not found.", 404);
+      const row = await db.prepare(`SELECT content FROM ${table} WHERE id = ?`).bind(id).first<{ content: string }>();
+      return row ? new Response(row.content, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } }) : failure("Publication not found.", 404);
     }
+    if (unlisted) return failure("Link ID required.");
     const kind = url.searchParams.get("kind");
     if (kind !== "sketch" && kind !== "demo") return failure("Invalid gallery type.");
     const offset = Number(url.searchParams.get("offset") ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0) return failure("Invalid offset.");
-    const rows = await db.prepare("SELECT summary FROM gallery WHERE kind = ? ORDER BY published_at DESC, id LIMIT 20 OFFSET ?")
+    const filter = url.searchParams.get("teacher") === "1" ? "AND id IN (SELECT publication_id FROM gallery_teacher)" : "";
+    const rows = await db.prepare(`SELECT summary FROM gallery WHERE kind = ? ${filter} ORDER BY published_at DESC, id LIMIT 20 OFFSET ?`)
       .bind(kind, offset).all<{ summary: string }>();
     return Response.json(rows.results.map(row => JSON.parse(row.summary)));
   }
   if (!author) return failure("Connect GitHub before publishing.", 401);
+  // Public IDs let owners manage imported snapshots even without an IndexedDB
+  // copy. Check permission at deletion time, never from client-provided roles.
+  if (!unlisted && request.method === "DELETE" && id?.startsWith("gallery-")) {
+    const removed = await db.prepare(`DELETE FROM gallery WHERE id = ? AND
+      (owner = ? OR EXISTS (SELECT 1 FROM gallery_users WHERE github_id = ? AND role = 'admin'))
+      RETURNING owner, local_id`).bind(id, author.id, author.id).first<{ owner: number; local_id: string }>();
+    if (!removed) return failure("Publication not found or permission denied.", 404);
+    return Response.json({ localId: removed.owner === author.id ? removed.local_id : null });
+  }
   if (!id || !uuid.test(id)) return failure("Invalid local project.");
   if (request.method === "DELETE") {
-    const result = await db.prepare("DELETE FROM gallery WHERE owner = ? AND local_id = ?").bind(author.id, id).run();
-    return result.meta.changes ? Response.json({ removed: true }) : failure("Publication not found.", 404);
+    // Moderation or another device may already have removed this snapshot.
+    await db.prepare(`DELETE FROM ${table} WHERE owner = ? AND local_id = ?`).bind(author.id, id).run();
+    return Response.json({ removed: true });
   }
   if (request.method !== "PUT") return failure("Unsupported method.", 405);
   const raw = await request.text();
   if (new TextEncoder().encode(raw).length > 950000) return failure("Project is too large to publish.", 413);
-  const existing = await db.prepare("SELECT id FROM gallery WHERE owner = ? AND local_id = ?").bind(author.id, id).first<{ id: string }>();
-  const publication = existing?.id ?? `gallery-${crypto.randomUUID()}`;
+  const existing = await db.prepare(`SELECT id FROM ${table} WHERE owner = ? AND local_id = ?`).bind(author.id, id).first<{ id: string }>();
+  const publication = existing?.id ?? `${unlisted ? "gallery-link" : "gallery"}-${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   let project, dependencies;
   try {
@@ -88,6 +102,13 @@ export async function gallery(request: Request, db: D1Database | undefined, auth
   const summary = JSON.stringify({ ...project, shader: undefined, tweaks: undefined, items: [], audio: undefined, extraAudio: undefined });
   const content = JSON.stringify({ project, dependencies });
   if (new TextEncoder().encode(content + summary).length > 1800000) return failure("Project is too large to publish.", 413);
+  if (unlisted) {
+    const link = await db.prepare(`INSERT INTO shared_links(id, owner, local_id, content) VALUES(?, ?, ?, ?)
+      ON CONFLICT(owner, local_id) DO UPDATE SET content = excluded.content
+      WHERE shared_links.id = excluded.id RETURNING id`).bind(publication, author.id, id, content).first();
+    if (!link) return failure("Link changed, please retry.", 409);
+    return Response.json({ publicLink: `/${kind}/${publication}` });
+  }
   const row = await db.prepare(`INSERT INTO gallery(id, owner, local_id, kind, summary, content, published_at)
     VALUES(?, ?, ?, ?, ?, ?, ?) ON CONFLICT(owner, local_id) DO UPDATE SET
     content = excluded.content, summary = excluded.summary, published_at = excluded.published_at

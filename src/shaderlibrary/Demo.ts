@@ -2607,7 +2607,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
         demo.publicLink = null;
         demo.hasPublicLink = false;
       },
-    }, confirmPopup);
+    });
     const apply = document.createElement("button");
     settingsApply = apply;
     apply.className = "code-sketch-save";

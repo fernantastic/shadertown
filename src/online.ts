@@ -11,6 +11,7 @@ export interface MultiuserRoomSummary {
 
 export interface OnlineUser {
   guest?: boolean;
+  githubLogin?: string;
   username: string;
   displayName: string;
   role: "student" | "admin" | "visitor";
@@ -159,8 +160,17 @@ export async function logout(): Promise<void> {
   session = undefined;
 }
 
+export async function refreshGuestProfile(displayName?: string): Promise<OnlineUser> {
+  const user = await me();
+  if (user.guest) {
+    Object.assign(user, Guest.profile(displayName));
+    window.dispatchEvent(new CustomEvent("shadertown:profile", { detail: user }));
+  }
+  return user;
+}
+
 export async function updateProfile(displayName: string): Promise<OnlineUser> {
-  if ((await me()).guest) return session = Promise.resolve(Guest.profile(displayName));
+  if ((await me()).guest) return refreshGuestProfile(displayName);
   const response = await fetch("/api/auth/profile", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -172,7 +182,7 @@ export async function updateProfile(displayName: string): Promise<OnlineUser> {
 export async function listSketches(list: SketchList, options?: RequestInit): Promise<SketchSummary[]> {
   if (list === "rooms") return listRooms();
   if ((await me()).guest) {
-    if (list === "class") return (await (await import("./githubSync")).galleryList("sketch")) as SketchSummary[];
+    if (list === "class" || list === "professor") return (await (await import("./githubSync")).galleryList("sketch", list === "professor")) as SketchSummary[];
     return list === "my" ? (await Guest.projects()).filter(Guest.isSketch) : [];
   }
   const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`, options);
@@ -211,14 +221,14 @@ export async function loadPublicSketch(slug: string, options?: RequestInit): Pro
 }
 
 export async function createPublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<string> {
-  if ((await me()).guest) return (await import("./githubSync")).publish(id);
+  if ((await me()).guest) return (await import("./githubSync")).shareSnapshot(id, "links");
   const response = await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "POST" });
   return (await responseJson<{ publicLink: string }>(response)).publicLink;
 }
 
 export async function revokePublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<void> {
   if ((await me()).guest) {
-    await (await import("./githubSync")).publish(id, true);
+    await (await import("./githubSync")).shareSnapshot(id, "links", true);
     return;
   }
   await responseJson(await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
@@ -369,7 +379,10 @@ export async function sections(): Promise<SectionRecord[]> {
 }
 
 export async function categories(): Promise<CategoryRecord[]> {
-  if ((await me()).guest) return [];
+  if ((await me()).guest) {
+    // An unavailable gallery must not block opening a local project.
+    return fetch("/api/github/categories").then(responseJson<CategoryRecord[]>).catch(() => []);
+  }
   return (await responseJson<{ categories: CategoryRecord[] }>(await fetch("/api/categories"))).categories;
 }
 
