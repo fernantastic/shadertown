@@ -22,10 +22,11 @@ License: MIT - Copyright © 2026 Julian Garnier.
 
 ## Texture assets
 
-Texture files are hosted externally in a Cloudflare R2 bucket. Not included in this version, but leaving this notice here for future use.
+Full-resolution texture files are hosted externally in Cloudflare R2. The picker also bundles small WebP previews of Poly Haven's `brick_floor_04`, `metal_plate_02` and `oak_wood_planks` maps, resized from their 1K JPGs.
 
 - Luke’s Generic Textures - CC0-1.0 - https://lukewasthefish.itch.io/lukes-generic-textures
 - NOVA Shader sample textures - MIT - https://github.com/CyberAgentGameEntertainment/NovaShader
 - Poly Haven Environment Maps - CC0-1.0 - https://polyhaven.com/hdris
+- Poly Haven texture previews - CC0-1.0 - https://polyhaven.com/textures
 - Screaming Brain Noise Texture Pack - CC0-1.0 - https://opengameart.org/content/700-noise-textures
 - Blue Noise Textures Copyright © 2016-2017 Christoph Peters - CC0-1.0 - https://github.com/Calinou/free-blue-noise-textures

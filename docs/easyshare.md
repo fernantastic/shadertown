@@ -10,9 +10,13 @@ URL, not a different deployment hostname for each visit.
 - Bind an isolated D1 database as `GALLERY` and apply `server/gallery.sql`.
   This is not the existing accounts database (`DB`). Guest mode does not
   populate the gallery from account data.
-- Register a dedicated GitHub OAuth app with homepage
-  `https://easyshare.shadertown.pages.dev` and authorization callback
-  `https://easyshare.shadertown.pages.dev/api/github/callback`.
+- Without a `TEXTURES` binding, the preview reads the public catalog and
+  texture files from `publicTextureOrigin` in `site.config.json`. No R2 write
+  credentials are needed. Sites with their own `TEXTURES` binding use it first.
+- Register a GitHub OAuth app with homepage `https://shadertown.party` and
+  callbacks `https://easyshare.shadertown.pages.dev/api/github/callback` and
+  `https://shadertown.party/api/github/callback`. Use the stable hostnames,
+  not per-deployment URLs. Each host has its own browser session.
 - Set `GITHUB_CLIENT_ID` and encrypted `GITHUB_CLIENT_SECRET` in the
   Pages environment and redeploy. Pages preview bindings are shared by all
   preview branches; only use them for trusted deployments. Do not put the
@@ -20,8 +24,8 @@ URL, not a different deployment hostname for each visit.
 
 ## Behavior
 
-Connecting requests GitHub's `gist` scope. The access token stays in an
-HttpOnly cookie. The app syncs one secret Gist per project, not the whole
+Connecting requests GitHub's `gist` scope. Access and refresh tokens stay in
+secure HttpOnly cookies. The app syncs one secret Gist per project, not the whole
 IndexedDB revision history. A secret Gist is readable by anyone with its URL.
 Projects over 950,000 serialized bytes remain local and report a sync error.
 Disconnect stops syncing without deleting projects or Gists. To revoke the
@@ -51,6 +55,7 @@ initialized from `server/gallery.sql`. Run:
 
 ```sh
 CHROME_CHANNEL=chrome node scripts/verify-guest-ui.mjs
+CHROME_CHANNEL=chrome node scripts/verify-guest-assets.mjs
 ```
 
 This test navigates from `/` and uses the visible editor, picker, playback,
@@ -58,3 +63,6 @@ export and delete controls without mocking HTTP. Set `GALLERY_FIXTURES=1`
 to also test remixing a public shader titled `Fixture Sky` and a public demo
 titled `Fixture Timeline` that uses that shader. These must already be in
 the test gallery.
+
+The asset test reads the live public texture library. It decodes the icons
+and picker previews, then assigns a managed texture and reloads a guest shader.

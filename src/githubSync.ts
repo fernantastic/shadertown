@@ -9,10 +9,23 @@ const ownerKey = "shadertown:github:owner";
 const checkpointKey = (owner: string, id: string) => `shadertown:github:${owner}:${id}`;
 
 async function api<T>(path: string, owner: string, method = "GET", data?: object): Promise<T> {
-  const response = await fetch(`/api/github/${path}`, {
+  const send = () => fetch(`/api/github/${path}`, {
     method, headers: { "Content-Type": "application/json", "X-GitHub-Owner": owner },
     body: data && JSON.stringify(data),
   });
+  let response = await send();
+  if (response.status === 401 && owner) {
+    // GitHub rotates refresh tokens. Another tab may already have renewed
+    // this session while we were waiting for the lock.
+    await navigator.locks.request("shadertown:github-refresh", async () => {
+      if (localStorage.getItem(ownerKey) !== owner) throw new Error("GitHub account changed.");
+      const current = await fetch("/api/github/me");
+      if (current.status !== 401) return;
+      const refreshed = await fetch("/api/github/refresh", { method: "POST" });
+      if (!refreshed.ok) throw new Error("Reconnect GitHub to continue.");
+    });
+    response = await send();
+  }
   if (response.status === 204) return undefined as T;
   const result = await response.json();
   if (!response.ok) throw new Error(result.error ?? "GitHub unavailable");

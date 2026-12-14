@@ -304,7 +304,6 @@ async function deleteLibraryPack(env: Env, user: AppUser, id: string): Promise<R
 }
 
 async function listLibrary(env: Env): Promise<Response> {
-  // The guest preview has the bundled texture catalog but no managed R2 depot.
   if (!env.TEXTURES) return json({ textures: [], packs: [] });
   const index = await ensureLibraryIndex(env);
   return json({ textures: index.textures, packs: index.packs, revision: index.revision, generated: index.generated }, 200, { "Cache-Control": "no-cache" });
@@ -1748,10 +1747,26 @@ async function updateProfile(request: Request, env: Env, user: AppUser): Promise
 export const onRequest: PagesFunction<Env> = async (context) => {
   const { request, env } = context;
   const url = new URL(request.url);
+  // Previews share the public catalog without giving preview code an R2
+  // binding with production write access. Never forward cookies or auth.
+  const asset = url.pathname.startsWith(`/api/assets/${texturePrefix}`) || url.pathname.startsWith("/api/assets/v1/");
+  if (!env.TEXTURES && request.method === "GET" && (url.pathname === "/api/library" || asset)
+    && site.publicTextureOrigin && url.origin !== site.publicTextureOrigin) {
+    const source = new URL(url.pathname, site.publicTextureOrigin);
+    if (asset && url.searchParams.has("v")) source.searchParams.set("v", url.searchParams.get("v")!);
+    const response = await fetch(source, { redirect: "manual" });
+    if (response.status >= 300 && response.status < 400) return error("Unexpected texture redirect", 502);
+    const headers = new Headers();
+    for (const name of ["Content-Type", "Cache-Control", "ETag", "Access-Control-Allow-Origin"]) {
+      const value = response.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return new Response(response.body, { status: response.status, headers });
+  }
   if (url.pathname.startsWith("/api/assets/") && request.method === "GET") {
     const path = url.pathname.slice("/api/assets/".length);
     const headers = new Headers({ "Access-Control-Allow-Origin": "*" });
-    const object = path.startsWith(texturePrefix) || path.startsWith("v1/") ? await env.TEXTURES.get(path) : null;
+    const object = asset ? await env.TEXTURES?.get(path) : null;
     if (!object) return new Response(null, { status: 404, headers });
     object.writeHttpMetadata(headers);
     headers.set("etag", object.httpEtag);

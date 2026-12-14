@@ -31,6 +31,11 @@ export const getRecentTextureUrls = recentTextureUrls.get;
 export const rememberRecentTextureUrl = recentTextureUrls.remember;
 export const forgetRecentTextureUrl = recentTextureUrls.forget;
 const assetPreviewUrls = new Map<string, string>();
+// Legacy PBR entries without a thumbnail otherwise load 4K/8K originals
+// just by scrolling the picker. Prefer a depot thumbnail whenever present.
+const bundledPreviews = import.meta.glob<string>("../assets/texture-previews/*.webp", {
+  eager: true, import: "default", query: "?url&no-inline",
+});
 const storedCategoryByKey = new Map<string, string>();
 let depotTexturesLoaded = false;
 
@@ -42,29 +47,37 @@ export async function loadDepotTextures(): Promise<void> {
     if (!response.ok) throw new Error(`Library request failed: ${response.status}`);
     const data = await response.json() as {
       packs?: Array<TexturePack & { id: string; keyspace: string }>;
-      textures?: Array<{ key: string; category: string; variants: Record<string, string>; format: "webp" | "jpg" | "png" | "avif" | "hdr"; packId: string; colorSpace: "srgb" | "data"; tiling: boolean }>;
+      textures?: Array<{ key: string; category: string; previewUrl: string; variants: Record<string, string>; format: "webp" | "jpg" | "png" | "avif" | "hdr"; packId: string; colorSpace: "srgb" | "data"; tiling: boolean }>;
     };
     for (const pack of data.packs ?? []) depotPacks[pack.id] = pack;
+    const previews = new Map(data.textures?.map(texture => [texture.key, texture.previewUrl]));
     for (const texture of data.textures ?? []) {
       if (!texture.key) continue;
       storedCategoryByKey.set(texture.key, texture.category);
       const existing = assets.has(texture.key);
+      // Older environment maps are separate <name>_2k.hdr and
+      // <name>_preview.webp objects, indexed as two unrelated WebPs.
+      const rawHdr = /\.hdr(?:[?#]|$)/i.test(texture.previewUrl);
+      const format = rawHdr ? "hdr" : texture.format;
+      const filename = texture.key.split("/").at(-1)?.replace(/\.png$/, ".webp");
+      const preview = texture.variants.preview ?? bundledPreviews[`../assets/texture-previews/${filename}`]
+        ?? (rawHdr ? previews.get(texture.key.replace(/_\d+k\.png$/i, "_preview.png")) : texture.previewUrl);
       assets.set(texture.key, {
         baseUrl: "",
         asset: {
           pack: texture.packId,
           w: 0,
           h: 0,
-          depth: texture.format === "hdr" ? 16 : 8,
+          depth: format === "hdr" ? 16 : 8,
           alpha: true,
           colorSpace: texture.colorSpace,
           tiling: texture.tiling,
           master: false,
           sha256: "",
-          variants: managedTextureVariants(texture.format, texture.variants),
+          variants: managedTextureVariants(format, texture.variants),
         },
       });
-      if (texture.variants.preview) assetPreviewUrls.set(texture.key, texture.variants.preview);
+      if (preview) assetPreviewUrls.set(texture.key, preview);
       if (!existing) {
         (categories[texture.category] ??= []).push(texture.key);
         allKeys.push(texture.key);

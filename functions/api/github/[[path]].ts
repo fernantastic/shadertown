@@ -7,6 +7,7 @@ interface Env {
 }
 
 const session = "__Host-shadertown-github";
+const refreshSession = "__Host-shadertown-github-refresh";
 const challenge = "__Host-shadertown-github-state";
 const filename = /^shadertown-([a-f0-9-]{36})\.json$/;
 const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
@@ -17,6 +18,24 @@ function cookie(name: string, value: string, seconds: number) {
 
 function error(message: string, status: number) {
   return Response.json({ error: message }, { status, headers });
+}
+
+async function exchange(params: URLSearchParams) {
+  const response = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST", redirect: "manual", headers: { Accept: "application/json" }, body: params,
+  });
+  if (!response.ok) return null;
+  const grant = await response.json() as {
+    access_token?: string; scope?: string; expires_in?: number;
+    refresh_token?: string; refresh_token_expires_in?: number;
+  };
+  if (!grant.access_token || grant.scope !== "gist") return null;
+  const result = new Headers(headers);
+  // Expire the access cookie slightly early so the next request can renew it.
+  const lifetime = grant.expires_in ? Math.max(1, grant.expires_in - 60) : 30 * 86400;
+  result.append("Set-Cookie", cookie(session, grant.access_token, lifetime));
+  result.append("Set-Cookie", cookie(refreshSession, grant.refresh_token ?? "", grant.refresh_token_expires_in ?? 0));
+  return result;
 }
 
 interface Gist {
@@ -46,7 +65,18 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
   if (path === "gallery" && method === "GET") return gallery(request, env.GALLERY);
   if (method !== "GET" && request.headers.get("Origin") !== url.origin) return error("Invalid origin", 403);
   if (path === "disconnect" && method === "POST") {
-    return new Response(null, { status: 204, headers: { ...headers, "Set-Cookie": cookie(session, "", 0) } });
+    const result = new Headers(headers);
+    for (const name of [session, refreshSession, challenge]) result.append("Set-Cookie", cookie(name, "", 0));
+    return new Response(null, { status: 204, headers: result });
+  }
+  if (path === "refresh" && method === "POST") {
+    const refresh = cookies.get(refreshSession);
+    if (!client || !secret || !refresh) return error("Reconnect GitHub to continue.", 401);
+    const result = await exchange(new URLSearchParams({
+      client_id: client, client_secret: secret, grant_type: "refresh_token", refresh_token: refresh,
+    }));
+    if (!result) return error("Reconnect GitHub to continue.", 401);
+    return new Response(null, { status: 204, headers: result });
   }
   if (path === "connect" && method === "GET") {
     if (!client || !secret) return new Response("GitHub storage is not configured on this site yet.", { status: 503, headers });
@@ -67,15 +97,11 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
     if (!state || !verifier || state !== url.searchParams.get("state") || !code || !client || !secret) {
       return error("GitHub authorization was cancelled or expired. Please try again.", 400);
     }
-    const response = await fetch("https://github.com/login/oauth/access_token", {
-      method: "POST", headers: { Accept: "application/json" },
-      body: new URLSearchParams({ client_id: client, client_secret: secret, code, redirect_uri: callback, code_verifier: verifier }),
-    });
-    const grant = await response.json() as { access_token?: string; scope?: string };
-    if (!response.ok || !grant.access_token || grant.scope !== "gist") return error("GitHub did not grant Gist access.", 403);
-    const result = new Headers(headers);
+    const result = await exchange(new URLSearchParams({
+      client_id: client, client_secret: secret, code, redirect_uri: callback, code_verifier: verifier,
+    }));
+    if (!result) return error("GitHub did not grant Gist access.", 403);
     result.append("Set-Cookie", cookie(challenge, "", 0));
-    result.append("Set-Cookie", cookie(session, grant.access_token, 30 * 86400));
     result.set("Content-Type", "text/html; charset=utf-8");
     return new Response(`Connected. You may close this window.<script>
       if (window.opener) { window.opener.postMessage("shadertown:github", location.origin); window.close(); }
@@ -87,10 +113,10 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
   if (!token) return error("Connect GitHub to continue.", 401);
   async function github<T>(endpoint: string, init?: RequestInit): Promise<T> {
     const response = await fetch(`https://api.github.com${endpoint}`, {
-      ...init, redirect: "error", headers: { Authorization: `Bearer ${token}`, "User-Agent": "Shadertown",
+      ...init, redirect: "manual", headers: { Authorization: `Bearer ${token}`, "User-Agent": "Shadertown",
         Accept: "application/vnd.github+json", "Content-Type": "application/json" },
     });
-    if (!response.ok) throw error(`GitHub request failed (${response.status}).`, response.status);
+    if (!response.ok) throw error(`GitHub request failed (${response.status}).`, response.status < 400 ? 502 : response.status);
     return await response.json() as T;
   }
   try {

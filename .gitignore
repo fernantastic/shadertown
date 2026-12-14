@@ -12,6 +12,8 @@ playwright/.auth/
 
 # Production build outputs
 dist/
+# The vendored public-domain icon pack ships its source SVGs in dist/.
+!public/icons/public-domain-icons/dist/
 .wrangler/
 
 # System files

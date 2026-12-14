@@ -2035,6 +2035,7 @@ span[data-icon="transport vespa"] {
     transform: scale(var(--code-folding-arrow-scale));
 }
 
+.icon-card span[data-icon="audio waveform"],
 #dev-panel .gui_root span[data-icon="audio waveform"],
 .shared-audio-control span[data-icon="audio waveform"] {
     display: block;
