@@ -31,6 +31,7 @@ export interface SketchRenderSettingsState {
 }
 
 export interface SketchMetadata {
+  guest?: boolean;
   kind?: "sketch" | "demo";
   id: string | null;
   shortId?: string;
@@ -226,15 +227,16 @@ export function createSketchMetadataSettings(
     const classLinkControls = document.createElement("div");
     classLinkControls.appendChild(copyClassLink);
     classLinkSection.append(classLinkControls, classLinkNote);
-    row("class link", classLinkSection);
+    if (!metadata.guest) row("class link", classLinkSection);
     const publicLinkSection = document.createElement("div");
     publicLinkSection.className = "code-sketch-public-link";
 
-    const controls = createPublicLinkControls(metadata, publicLinkActions, confirmAction, { kiosk: metadata.kind === "demo" });
+    const controls = createPublicLinkControls(metadata, publicLinkActions, confirmAction, { kiosk: metadata.kind === "demo", gallery: metadata.guest });
     const warning = document.createElement("small");
     const internetWarning = document.createElement("strong");
     internetWarning.textContent = "! A public link can be used by anyone online outside the class. !";
     warning.append("A public link is to share with friends without a class account.", document.createElement("br"), internetWarning);
+    if (metadata.guest) warning.textContent = "Publish a snapshot of the last saved version under your GitHub username. Local changes stay private until you publish again.";
     publicLinkSection.append(controls, warning);
     row("public link", publicLinkSection);
   }

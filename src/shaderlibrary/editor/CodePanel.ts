@@ -2920,6 +2920,9 @@ export async function setupCodePanel(
   };
 
   const refresh = async () => {
+    // Saving a new shader replaces its temporary editor model. Its delayed
+    // compile must not run against the disposed model or the next sketch.
+    window.clearTimeout(recompileTimer);
     if (isDemoRoute()) {
       setStatus("");
       return;

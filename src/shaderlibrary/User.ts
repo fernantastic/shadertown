@@ -31,7 +31,13 @@ export async function openUserPopup(dialog: HTMLDialogElement): Promise<void> {
     writeUserSettings({ downsampleOverride: downsampleEnabled.checked ? Number(downsample.value) : null });
     downsampleValue.textContent = downsampleEnabled.checked ? `${Math.round(Number(downsample.value) * 100)}%` : "default";
   };
-  document.getElementById("user-logout")!.onclick = async () => {
+  const signIn = document.getElementById("user-logout")!;
+  if (user.guest) signIn.textContent = "Sign in";
+  signIn.onclick = async () => {
+    if (user.guest) {
+      window.location.href = "/login";
+      return;
+    }
     status.textContent = "Logging out…";
     await Online.logout();
     window.location.href = "/login";

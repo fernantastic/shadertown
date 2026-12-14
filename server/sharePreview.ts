@@ -1,8 +1,8 @@
 import site from "../site.config.json" with { type: "json" };
-import { isShowcasePlaybackSlug, type ShareKind } from "../src/publicLinks";
+import { isShowcasePlaybackSlug, type ShareKind } from "../src/publicLinks.ts";
 
 export interface SharePreviewEnv {
-  DB: D1Database;
+  DB?: D1Database;
   ASSETS: Fetcher;
 }
 
@@ -21,7 +21,7 @@ function escapeHtml(value: string): string {
 export async function sharePreview(request: Request, env: SharePreviewEnv, id: string, kind: ShareKind): Promise<Response> {
   const pageUrl = new URL(request.url);
   const token = pageUrl.searchParams.get("public");
-  if (isShowcasePlaybackSlug(token)) {
+  if (!env.DB || isShowcasePlaybackSlug(token)) {
     return env.ASSETS.fetch(new URL("/index.html", request.url));
   }
   const table = kind === "demo" ? "demos" : "sketches";

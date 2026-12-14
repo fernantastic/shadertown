@@ -967,6 +967,9 @@ async function openOnlineSketch(
     throw cause;
   }
   if (generation !== navigationGeneration) return;
+  if (onlineUser.guest && sketch.id.startsWith("gallery-") && !new URLSearchParams(location.search).has("kiosk")) {
+    return openSketchCopy("fork", { ...sketch, type: "online", tweaks: sketch.tweaks as TweaksFile }, {}, shouldPushState);
+  }
   let roomClient: SketchCollaboration | null = null;
   if (import.meta.env.MODE !== "demo-archive" && sketch.room && !sketch.historical) {
     const { SketchCollaboration } = await import("../collaboration/SketchCollaboration");
@@ -3206,6 +3209,7 @@ async function initAppMode(ctx: MainAppContext, playbackOnly: boolean): Promise<
             transient: runtimeSketch.transient !== undefined,
             isAdmin: onlineUser.role === "admin",
             isVisitor: onlineUser.role === "visitor",
+            guest: onlineUser.guest,
             sections: availableSections,
             categories: availableCategories,
             classes: availableClasses,

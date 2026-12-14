@@ -98,6 +98,11 @@ class ShaderLibrary extends HTMLElement {
   /** Wire up the library and start the app. Call once the element is in the
    *  DOM (e.g. from src/main.ts's initApp()). */
   async init(): Promise<void> {
+    const github = this.querySelector<HTMLButtonElement>("#header-github");
+    if (github && (await import("../online").then(api => api.me())).guest) {
+      const { initGitHub } = await import("../githubSync");
+      initGitHub(github);
+    }
     if (window.location.pathname === "/docs" || window.location.pathname.startsWith("/docs/")) {
       const { initDocs } = await import("./Docs");
       await initDocs(this);

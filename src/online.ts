@@ -1,6 +1,8 @@
 import site from "../site.config.json" with { type: "json" };
 import type { PublicShowcase, ShowcaseCatalogItem, ShowcaseConfig } from "./showcaseConfig";
 
+import * as Guest from "./guestLibrary";
+
 export type SketchList = "my" | "class" | "professor" | "rooms";
 
 export interface MultiuserRoomSummary {
@@ -8,6 +10,7 @@ export interface MultiuserRoomSummary {
 }
 
 export interface OnlineUser {
+  guest?: boolean;
   username: string;
   displayName: string;
   role: "student" | "admin" | "visitor";
@@ -120,13 +123,21 @@ async function responseJson<T>(response: Response): Promise<T> {
   return data;
 }
 
-export async function me(): Promise<OnlineUser | null> {
+let session: Promise<OnlineUser> | undefined;
+
+export function me(): Promise<OnlineUser> {
+  return session ??= resolveUser();
+}
+
+async function resolveUser(): Promise<OnlineUser> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 5000);
   try {
     const response = await fetch("/api/auth/me", { signal: controller.signal });
-    if (response.status === 401) return null;
-    return (await responseJson<{ user: OnlineUser }>(response)).user;
+    if (response.status === 401) return Guest.profile();
+    return (await responseJson<{ user: OnlineUser }>(response)).user ?? Guest.profile();
+  } catch {
+    return Guest.profile();
   } finally {
     window.clearTimeout(timeout);
   }
@@ -138,14 +149,18 @@ export async function login(username: string, password: string): Promise<OnlineU
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
   });
-  return (await responseJson<{ user: OnlineUser }>(response)).user;
+  const user = (await responseJson<{ user: OnlineUser }>(response)).user;
+  session = Promise.resolve(user);
+  return user;
 }
 
 export async function logout(): Promise<void> {
   await responseJson(await fetch("/api/auth/logout", { method: "POST" }));
+  session = undefined;
 }
 
 export async function updateProfile(displayName: string): Promise<OnlineUser> {
+  if ((await me()).guest) return session = Promise.resolve(Guest.profile(displayName));
   const response = await fetch("/api/auth/profile", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -156,11 +171,16 @@ export async function updateProfile(displayName: string): Promise<OnlineUser> {
 
 export async function listSketches(list: SketchList, options?: RequestInit): Promise<SketchSummary[]> {
   if (list === "rooms") return listRooms();
+  if ((await me()).guest) {
+    if (list === "class") return (await (await import("./githubSync")).galleryList("sketch")) as SketchSummary[];
+    return list === "my" ? (await Guest.projects()).filter(Guest.isSketch) : [];
+  }
   const response = await fetch(`/api/sketches?list=${encodeURIComponent(list)}`, options);
   return (await responseJson<{ sketches: SketchSummary[] }>(response)).sketches;
 }
 
 export async function listRooms(): Promise<SketchSummary[]> {
+  if ((await me()).guest) return [];
   const response = await fetch("/api/rooms");
   return (await responseJson<{ rooms: SketchSummary[] }>(response)).rooms;
 }
@@ -170,6 +190,16 @@ export async function deleteRoom(roomId: string): Promise<void> {
 }
 
 export async function loadSketch(id: string, revisionId?: string, options?: RequestInit): Promise<SketchPackage> {
+  if (id.startsWith("gallery-")) {
+    const project = await (await import("./githubSync")).galleryProject(id);
+    if (!Guest.isSketch(project)) throw new Error("Expected a sketch.");
+    return project;
+  }
+  if ((await me()).guest) {
+    const project = await Guest.load(id, revisionId);
+    if (!Guest.isSketch(project)) throw new Error("Expected a sketch.");
+    return project;
+  }
   const query = revisionId ? `?revision=${encodeURIComponent(revisionId)}` : "";
   const response = await fetch(`/api/sketches/${encodeURIComponent(id)}${query}`, options);
   return (await responseJson<{ sketch: SketchPackage }>(response)).sketch;
@@ -181,11 +211,16 @@ export async function loadPublicSketch(slug: string, options?: RequestInit): Pro
 }
 
 export async function createPublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<string> {
+  if ((await me()).guest) return (await import("./githubSync")).publish(id);
   const response = await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "POST" });
   return (await responseJson<{ publicLink: string }>(response)).publicLink;
 }
 
 export async function revokePublicLink(id: string, kind: import("./publicLinks").ShareKind = "sketch"): Promise<void> {
+  if ((await me()).guest) {
+    await (await import("./githubSync")).publish(id, true);
+    return;
+  }
   await responseJson(await fetch(`/api/${kind === "demo" ? "demos" : "sketches"}/${encodeURIComponent(id)}/public-link`, { method: "DELETE" }));
 }
 
@@ -246,6 +281,7 @@ export async function createSketch(input: {
   sourceRevisionId?: string;
   isDraft?: boolean;
 }): Promise<SketchSummary> {
+  if ((await me()).guest) return Guest.createSketch(input);
   const response = await fetch("/api/sketches", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -265,6 +301,7 @@ export async function saveRevision(
     trigger?: "compile" | "tweak_change" | "periodic" | "collaboration_periodic";
   },
 ): Promise<{ id: string; unchanged: boolean }> {
+  if ((await me()).guest) return Guest.saveRevision(id, input);
   const response = await fetch(`/api/sketches/${encodeURIComponent(id)}/revisions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -277,6 +314,7 @@ export async function updateSketch(
   id: string,
   input: { title?: string; note?: string; category?: string; className?: string; editableBy?: "only_me" | "everyone"; sectionId?: string | null; visibility?: SketchSummary["visibility"] },
 ): Promise<SketchSummary> {
+  if ((await me()).guest) return Guest.updateSketch(id, input);
   const response = await fetch(`/api/sketches/${encodeURIComponent(id)}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -286,6 +324,7 @@ export async function updateSketch(
 }
 
 export async function deleteSketch(id: string): Promise<void> {
+  if ((await me()).guest) return Guest.remove(id);
   await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
@@ -293,6 +332,7 @@ export async function saveThumbnail(
   id: string,
   input: { canonicalDataUrl?: string; revisionDataUrl?: string; revisionId?: string },
 ): Promise<void> {
+  if ((await me()).guest) return Guest.thumbnail(id, input);
   await responseJson(await fetch(`/api/sketches/${encodeURIComponent(id)}/thumbnail`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -301,6 +341,7 @@ export async function saveThumbnail(
 }
 
 export async function listRevisions(id: string): Promise<SketchRevision[]> {
+  if ((await me()).guest) return Guest.revisions(id);
   const response = await fetch(`/api/sketches/${encodeURIComponent(id)}/revisions`);
   return (await responseJson<{ revisions: SketchRevision[] }>(response)).revisions;
 }
@@ -322,11 +363,13 @@ export interface AdminUserRecord {
 }
 
 export async function sections(): Promise<SectionRecord[]> {
+  if ((await me()).guest) return [];
   const response = await fetch("/api/sections");
   return (await responseJson<{ sections: SectionRecord[] }>(response)).sections;
 }
 
 export async function categories(): Promise<CategoryRecord[]> {
+  if ((await me()).guest) return [];
   return (await responseJson<{ categories: CategoryRecord[] }>(await fetch("/api/categories"))).categories;
 }
 
@@ -374,6 +417,7 @@ export async function adminData(): Promise<{ users: AdminUserRecord[]; sections:
 }
 
 export async function classes(): Promise<string[]> {
+  if ((await me()).guest) return [];
   return (await responseJson<{ classes: string[] }>(await fetch("/api/classes"))).classes;
 }
 
@@ -496,10 +540,21 @@ export interface DemoRecord {
 }
 
 export async function listDemos(options?: RequestInit): Promise<DemoRecord[]> {
+  if ((await me()).guest) return (await Guest.projects()).filter((project): project is DemoRecord => !Guest.isSketch(project));
   return (await responseJson<{ demos: DemoRecord[] }>(await fetch("/api/demos", options))).demos;
 }
 
 export async function loadDemo(id: string, token?: string | null, revisionId?: string | null, options?: RequestInit): Promise<DemoRecord> {
+  if (!token && id.startsWith("gallery-")) {
+    const project = await (await import("./githubSync")).galleryProject(id);
+    if (Guest.isSketch(project)) throw new Error("Expected a demo.");
+    return project;
+  }
+  if (!token && (await me()).guest) {
+    const project = await Guest.load(id, revisionId);
+    if (Guest.isSketch(project)) throw new Error("Expected a demo.");
+    return project;
+  }
   const path = token ? `/api/public-demos/${encodeURIComponent(token)}` : `/api/demos/${encodeURIComponent(id)}${revisionId ? `?revision=${encodeURIComponent(revisionId)}` : ""}`;
   return (await responseJson<{ demo: DemoRecord }>(await fetch(path, options))).demo;
 }
@@ -509,6 +564,12 @@ export async function loadDemoSketch(token: string, id: string): Promise<SketchP
 }
 
 export async function loadLastCompiledDemoSketch(id: string, token: string | null, signal: AbortSignal, before?: string): Promise<SketchPackage> {
+  if (!token && (await me()).guest) {
+    const history = await Guest.revisions(id);
+    const previous = history.slice(before ? history.findIndex(row => row.id === before) + 1 : 0).find(row => row.compiled);
+    if (!previous) throw new Error("No earlier compiled revision.");
+    return loadSketch(id, previous.id);
+  }
   const sketchId = encodeURIComponent(id);
   const path = token ? `/api/public-demos/${encodeURIComponent(token)}/sketches/${sketchId}` : `/api/sketches/${sketchId}`;
   const params = new URLSearchParams({ lastCompiled: "1" });
@@ -517,33 +578,48 @@ export async function loadLastCompiledDemoSketch(id: string, token: string | nul
 }
 
 export async function createDemo(input: Partial<import("./shaderlibrary/demoEditing").DemoDraft> = {}): Promise<DemoRecord> {
+  if ((await me()).guest) return Guest.createDemo(input);
   return (await responseJson<{ demo: DemoRecord }>(await fetch("/api/demos", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Untitled Demo", ...input }),
   }))).demo;
 }
 
 export async function updateDemo(id: string, input: Partial<Pick<DemoRecord, "extraAudio" | "render" | "audio" | "title" | "note" | "category" | "visibility" | "editableBy" | "sectionId" | "className" | "defaultDuration" | "fadeInDuration" | "fadeOutDuration" | "items">> & { restoreRevisionId?: string }, baseVersion?: number): Promise<DemoRecord> {
+  if ((await me()).guest) return Guest.updateDemo(id, input, baseVersion);
   return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...input, ...(baseVersion === undefined ? {} : { baseVersion }) }),
   }))).demo;
 }
 
 export async function deleteDemo(id: string): Promise<void> {
+  if ((await me()).guest) return Guest.remove(id);
   await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}`, { method: "DELETE" }));
 }
 
 export async function listDemoRevisions(id: string): Promise<Array<{ id: string; action: SketchRevision["action"]; createdAt: string; createdByName: string; saved: boolean }>> {
+  if ((await me()).guest) return Guest.revisions(id);
   return (await responseJson<{ revisions: Awaited<ReturnType<typeof listDemoRevisions>> }>(await fetch(`/api/demos/${encodeURIComponent(id)}/revisions`))).revisions;
 }
 
 export async function copyDemo(id: string, action: "fork" | "save_as", draft: import("./shaderlibrary/demoEditing").DemoDraft, revisionId?: string): Promise<DemoRecord> {
+  if ((await me()).guest) return Guest.createDemo(draft, action, id, revisionId);
   return (await responseJson<{ demo: DemoRecord }>(await fetch(`/api/demos/${encodeURIComponent(id)}/copy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, draft, revisionId }) }))).demo;
 }
 
 export async function uploadDemoThumbnail(id: string, blob: Blob, manual = true): Promise<void> {
+  if ((await me()).guest) {
+    const canonicalDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    return Guest.thumbnail(id, { canonicalDataUrl }, manual);
+  }
   await responseJson(await fetch(`/api/demos/${encodeURIComponent(id)}/thumbnail`, { method: "PUT", headers: { "Content-Type": blob.type, "X-Thumbnail-Manual": String(manual) }, body: blob }));
 }
 
 export async function listSelectableSketches(scope: "my" | "class" | "professor" = "class"): Promise<SketchSummary[]> {
+  if ((await me()).guest) return listSketches(scope);
   return (await responseJson<{ sketches: SketchSummary[] }>(await fetch(`/api/sketches?list=available&scope=${scope}`))).sketches;
 }

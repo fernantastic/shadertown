@@ -155,6 +155,7 @@ async function openSketchSettings(sketch: Online.SketchSummary | Online.DemoReco
       historical: false,
       isAdmin: user?.role === "admin",
       isVisitor: user?.role === "visitor",
+      guest: user?.guest,
       canSetEditableBy: true,
       sections,
       categories,
@@ -469,7 +470,9 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
       share.disabled = true;
       try {
         if (!publicLink) {
-          if (!await confirmPopup("Make public link", "Anyone with the link can view. This will be visible to the internet. Continue?", "Make public link")) return;
+          if (!await confirmPopup(guestGallery ? "Publish to gallery" : "Make public link", guestGallery
+            ? "The demo and its shaders will be public in the gallery under your GitHub username. Continue?"
+            : "Anyone with the link can view. This will be visible to the internet. Continue?", guestGallery ? "Publish" : "Make public link")) return;
           publicLink = await Online.createPublicLink(demoId, "demo");
           updateShareLabel();
         } else {
@@ -550,7 +553,8 @@ function openDemoPlayback(href: string, title: string, author: string, aspect = 
   realtime.onclick = () => setMode("realtime", true);
   video.onclick = () => setMode("video", true);
   best.onclick = () => setMode("best", true);
-  void fetchDemoPlayback(demoId, url.searchParams.get("public"), lookup.signal).catch(() => null).then(result => {
+  if (guestGallery) setMode("realtime");
+  else void fetchDemoPlayback(demoId, url.searchParams.get("public"), lookup.signal).catch(() => null).then(result => {
     if (lookup.signal.aborted) return;
     videoUrl = result?.url ?? null;
     masterUrl = result?.masterUrl ?? null;
@@ -705,7 +709,7 @@ async function render(list: BrowseList, push = true): Promise<void> {
     history.pushState({}, "", `/browse?${params}`);
   }
   localStorage.setItem(pickerListStorageKey ?? browseListStorageKey, list);
-  title.textContent = browseLabels[list];
+  title.textContent = guestGallery && layout === "class" ? (demosOnly ? "Public Demos" : "Public Shaders") : browseLabels[list];
   const exportAllButton = document.getElementById("library-export-all");
   const libraryHeader = document.getElementById("library-header");
   const libraryFilter = document.getElementById("library-filter");
@@ -736,7 +740,9 @@ async function render(list: BrowseList, push = true): Promise<void> {
       ? (await Online.listDemos()).filter(demo => recentDemoIds.includes(demo.id)).sort((a, b) => recentDemoIds.indexOf(a.id) - recentDemoIds.indexOf(b.id)).slice(0, 10)
       : [];
     if (demosOnly) {
-      const demos = (await Online.listDemos()).filter(demo => layout === "my" ? demo.owned : layout === "class" ? demo.visibility === "class" : demo.visibility === "professor");
+      const demos = guestGallery && layout === "class"
+        ? await (await import("../githubSync")).galleryList("demo") as Online.DemoRecord[]
+        : (await Online.listDemos()).filter(demo => layout === "my" ? demo.owned : layout === "class" ? demo.visibility === "class" : demo.visibility === "professor");
       sketches = demos.map(demo => ({ ...demo, demo, purpose: null, isDraft: false, sourceSketchId: null, sourceSketchTitle: null, sourceSketchType: null, savedRevisionId: "", publicLink: demo.publicLink ?? null, hasPublicLink: demo.hasPublicLink ?? false, room: null }));
     } else {
       sketches = picker && (list === "my" || list === "class" || list === "professor")
@@ -907,6 +913,8 @@ async function render(list: BrowseList, push = true): Promise<void> {
   }
 }
 
+let guestGallery = false;
+
 function selectedList(): BrowseList {
   const value = new URLSearchParams(window.location.search).get("list");
   if (pickerListStorageKey) {
@@ -945,6 +953,13 @@ export async function initBrowse(): Promise<void> {
     openDemoPlayback(link.href, card.dataset.demoTitle ?? "", card.dataset.demoAuthor ?? "", Number(card.dataset.demoAspect) || 16 / 9, card.classList.contains("library-card-owned"));
   });
   const user = await requireUser();
+  guestGallery = !!user.guest;
+  if (guestGallery) {
+    for (const [list, label] of [["class", "Public Shaders"], ["demos-class", "Public Demos"]]) {
+      document.querySelector(`#library-tabs [data-list="${list}"]`)!.lastChild!.textContent = label;
+      document.querySelector(`[data-list-description="${list}"]`)!.textContent = "Shared by the community. Save a copy to make it yours.";
+    }
+  }
   browseIsAdmin = user.role === "admin";
   try {
     const response = await fetch(`${import.meta.env.BASE_URL}features.json`);
@@ -1014,6 +1029,7 @@ export async function initBrowse(): Promise<void> {
     void render(selectedList(), false);
     void syncDemoPlayback();
   });
+  window.addEventListener("shadertown:restored", () => void render(selectedList(), false));
   await render(selectedList(), window.location.pathname === "/");
   await syncDemoPlayback();
   if (new URLSearchParams(window.location.search).get("new") === "1") void createSketch();

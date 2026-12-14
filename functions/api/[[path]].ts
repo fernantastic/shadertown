@@ -304,6 +304,8 @@ async function deleteLibraryPack(env: Env, user: AppUser, id: string): Promise<R
 }
 
 async function listLibrary(env: Env): Promise<Response> {
+  // The guest preview has the bundled texture catalog but no managed R2 depot.
+  if (!env.TEXTURES) return json({ textures: [], packs: [] });
   const index = await ensureLibraryIndex(env);
   return json({ textures: index.textures, packs: index.packs, revision: index.revision, generated: index.generated }, 200, { "Cache-Control": "no-cache" });
 }

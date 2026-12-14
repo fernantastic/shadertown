@@ -8,8 +8,9 @@ const shortId = "abc12";
 
 async function preview(id, thumbnail = true) {
   const db = new DatabaseSync(":memory:");
-  db.exec("CREATE TABLE sketches (id TEXT PRIMARY KEY, short_id TEXT, title TEXT, thumbnail BLOB)");
-  db.prepare("INSERT INTO sketches VALUES (?, ?, ?, ?)").run(sketchId, shortId, 'A & B "sketch"', thumbnail ? new Uint8Array([1]) : null);
+  db.exec(`CREATE TABLE sketches (id TEXT PRIMARY KEY, short_id TEXT, title TEXT, thumbnail BLOB,
+    deleted_at TEXT, public_slug TEXT, visibility TEXT DEFAULT 'professor', is_draft INTEGER DEFAULT 0)`);
+  db.prepare("INSERT INTO sketches(id, short_id, title, thumbnail) VALUES (?, ?, ?, ?)").run(sketchId, shortId, 'A & B "sketch"', thumbnail ? new Uint8Array([1]) : null);
   const env = {
     DB: {
       prepare(sql) {
@@ -35,6 +36,15 @@ async function preview(id, thumbnail = true) {
     db.close();
   }
 }
+
+test("local sketches load the editor without an account database", async () => {
+  const response = await onRequestGet({
+    request: new Request(`https://example.com/sketch/${sketchId}`),
+    env: { ASSETS: { fetch: url => new Response(url.pathname) } },
+    params: { id: sketchId },
+  });
+  assert.equal(await response.text(), "/index.html");
+});
 
 for (const id of [sketchId, shortId]) {
   test(`anonymous preview includes sketch metadata and canonical thumbnail for ${id}`, async () => {

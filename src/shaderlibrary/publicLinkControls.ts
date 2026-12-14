@@ -7,7 +7,7 @@ export function createPublicLinkControls(
   state: { publicLink?: string | null },
   publicLinkActions: PublicLinkActions,
   confirmAction: (title: string, message: string, confirmLabel: string) => Promise<boolean>,
-  { kiosk = false, createLabel = "MAKE PUBLIC LINK" } = {},
+  { kiosk = false, gallery = false, createLabel = gallery ? "PUBLISH TO GALLERY" : "MAKE PUBLIC LINK" } = {},
 ): HTMLDivElement {
   const controls = document.createElement("div");
   const renderPublicLink = () => {
@@ -18,7 +18,9 @@ export function createPublicLinkControls(
       makePublic.className = "code-sketch-save";
       makePublic.textContent = createLabel;
       makePublic.addEventListener("click", async () => {
-        if (!await confirmAction("Make public link", "Anyone with the link can view. This will be visible to the internet. Continue?", "Make public link")) return;
+        if (!await confirmAction(gallery ? "Publish to gallery" : "Make public link", gallery
+          ? "Your saved project and any included shaders will be public in the gallery under your GitHub username. Continue?"
+          : "Anyone with the link can view. This will be visible to the internet. Continue?", gallery ? "Publish" : "Make public link")) return;
         makePublic.disabled = true;
         makePublic.textContent = "CREATING…";
         try {

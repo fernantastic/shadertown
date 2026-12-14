@@ -131,6 +131,11 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     render: { aspect: DEMO_DEFAULT_ASPECT, downsample: null, fixedResolution: null },
     items: [], createdAt: "", updatedAt: "", savedAt: "", thumbnailUrl: "",
   } : await Online.loadDemo(id, publicToken, revisionId).catch(cause => { overlay.remove(); throw cause; });
+  if (!player && !offline && demo.id.startsWith("gallery-") && (await Online.me()).guest) {
+    unsaved = true;
+    demo = { ...demo, id: "new-demo", sourceDemoId: demo.id, owned: true, manageable: true, editable: true,
+      visibility: "private", ownerName: (await Online.me()).displayName };
+  }
   const rememberDemo = () => {
     try {
       const key = "shaderlibrary-recent-demos";
@@ -929,6 +934,9 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     syncSidebar();
     if (!playing) scheduleViewSave();
   };
+  // A gallery project can be saved as-is, but opening it isn't an edit
+  // and shouldn't trigger an unsaved-changes warning on navigation.
+  const canSaveGalleryCopy = () => unsaved && demo.sourceDemoId?.startsWith("gallery-");
   const syncDirty = () => {
     for (const id of invalidDurations.keys()) if (!demo.items.some(item => item.id === id)) invalidDurations.delete(id);
     for (const key of invalidFades.keys()) {
@@ -946,7 +954,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       if (!dirty) draftStore.clear();
       else if (!draftStore.write(historySnapshot(), demo.editVersion ?? 0)) status.textContent = "Local recovery storage is unavailable. Save your demo before leaving this page.";
     }
-    save.disabled = readOnly || saving || !dirty;
+    save.disabled = readOnly || saving || (!dirty && !canSaveGalleryCopy());
     save.classList.toggle("dirty", dirty);
     sidebarSave.disabled = save.disabled;
     sidebarSave.classList.toggle("dirty", dirty);
@@ -2482,7 +2490,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
       host.flushUniforms();
       syncDirty();
-      if (unsaved && !dirty) return;
+      if (unsaved && !dirty && !canSaveGalleryCopy()) return;
       if (invalidDefaultDuration !== null) { status.textContent = "Invalid default demo duration"; return; }
       if (invalidDurations.size) {
         status.textContent = "Correct the invalid clip duration before saving";
@@ -2519,6 +2527,18 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
       }
       demo.editVersion = updated.editVersion ?? demo.editVersion;
       demo.thumbnailManual = demo.thumbnailManual || updated.thumbnailManual;
+      if (user?.guest) {
+        // Guest saves copy public dependencies into IndexedDB. Reconcile only
+        // the IDs that still match the submission, preserving in-flight edits.
+        const copies = new Map(updated.items.map(item => [item.id, item.sketchId]));
+        for (const item of submitted.items) {
+          const localId = copies.get(item.id);
+          if (!item.sketchId?.startsWith("gallery-") || !localId) continue;
+          const current = demo.items.find(candidate => candidate.id === item.id);
+          if (current?.sketchId === item.sketchId) current.sketchId = localId;
+          item.sketchId = localId;
+        }
+      }
       editing.accept(submitted, updated);
       const unchanged = editing.matches(demo, submitted) && invalidDefaultDuration === null && !invalidDurations.size && !invalidFades.size;
       if (unchanged) { demo = updated; demoHistory.replace(historySnapshot()); }
@@ -2575,7 +2595,7 @@ export async function initDemo(id: string | null, host: DemoHost, offline?: Demo
     const heading = document.createElement("h2");
     heading.textContent = "Demo settings";
     const changes: SketchMetadataChanges = {};
-    const fields = createSketchMetadataSettings({ ...demo, id: unsaved ? null : demo.id, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", isVisitor: user?.role === "visitor", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("save_as"); }, {
+    const fields = createSketchMetadataSettings({ ...demo, guest: user?.guest, id: unsaved ? null : demo.id, kind: "demo", purpose: null, publicLink: demo.publicLink ?? null, historical: !!demo.historical, canSetEditableBy: demo.manageable, canSetPermissions: demo.manageable, isAdmin: user?.role === "admin", isVisitor: user?.role === "visitor", sections: [...sections], categories: [...categories], classes: [...classes] }, changes, () => { Object.assign(demo, changes); markDirty(); }, () => { void copy("save_as"); }, {
       create: async () => {
         const link = await Online.createPublicLink(demo.id, "demo");
         demo.publicLink = link;
